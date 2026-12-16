@@ -19,7 +19,7 @@ risk: high   # sensation du face-pop non prouvée — échec = repli slint avant
 
 ## Description
 
-Workspace 4 crates (`bmad-core`, `bmad-watch`, `bmad-engine` coquille vide, `bmad-ui` = egui/eframe + wgpu), fixtures sur la vraie install `_bmad/` du disque, parser SKILL.md bout en bout jusqu'à l'affichage ; premier lot d'idiomes natifs (~1 semaine) : titlebar app-drawn + drag zone, scrollbar overlay 8 px, tooltip custom — et le face-pop tween (overshoot .58s scale 1.075 + settle) sur un comp vivant, validé sensoriellement par Gilles sur build réel avant d'engager les vues.
+Workspace 4 crates (`bmad-core`, `bmad-watch` et `bmad-engine` en coquille, `bmad-ui` = egui/eframe + wgpu), fixtures sur la vraie install `_bmad/` du disque, parser SKILL.md bout en bout jusqu'à l'affichage (le watch live — notify, debounce, recompute vN — suit l'initiative-native-views : Decision 2026-12-16) ; premier lot d'idiomes natifs (~1 semaine) : titlebar app-drawn + drag zone, scrollbar overlay 8 px, tooltip custom — et le face-pop tween (overshoot .58s scale 1.075 + settle) sur un comp vivant, validé sensoriellement par Gilles sur build réel avant d'engager les vues.
 
 ## Outcome
 

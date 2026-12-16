@@ -1,0 +1,16 @@
+# Children of initiative-first-live-skill (P1), in build order. Le gate sensoriel de l'epic 1 bloque l'epic 2 et toute initiative à vues du programme.
+
+[[epic]]
+id = 1
+slug = "epic-native-idiomes-p1" # ~1 semaine — chiffre acté Gilles (lot d'idiomes P1)
+title = "Les idiomes natifs validés au gate sensoriel"
+description = "Un shell eframe minimal dont le chrome et la sensation passent le gate : titlebar app-drawn avec zone drag, scrollbar overlay 8 px, tooltip custom 150 ms, face-pop tween sur un comp vivant — Gilles valide la sensation sur build réel avant toute vue."
+covers = ["INIT-01"]
+
+[[epic]]
+id = 2
+slug = "epic-premier-skill-disque" # ~1 semaine — chiffrage Sofia (Decision: 2026-12-16)
+title = "Un skill du vrai disque à l'écran"
+description = "Le parser SKILL.md de `bmad-core`, testé sur un corpus fixtures, affiche les skills du vrai projet BMAD dans une fenêtre egui au chrome des idiomes — la preuve disque→écran, sans watch live."
+covers = ["INIT-01"]
+after = [{ epic = 1, needs = "le gate sensoriel face-pop passé et les idiomes chrome disponibles" }]

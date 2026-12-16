@@ -19,7 +19,7 @@ risk: medium   # ~2 semaines de vues (chiffre acté) sur idiomes déjà validés
 
 ## Description
 
-Rail d'activités 64 px avec tooltips obligatoires ; Sprint/Kanban, ticket tree, Documents et Sessions en panneaux flottants au-dessus du cockpit permanent (overlays intra-fenêtre) ; Réglages en fenêtre flottante avec l'onglet « Serveur d'inférence » au contrat figé Sally (un seul bouton « Tester la connexion », trois états uniques sur les dots, modèle choisi uniquement dans la liste vérifiée) et le bandeau SearXNG posé ; dégradation du watcher visible dans la barre de statut (dot ambre + horodatage, INV-2) ; navigation clavier complète.
+Rail d'activités 64 px avec tooltips obligatoires ; Sprint/Kanban, ticket tree, Documents et Sessions en panneaux flottants au-dessus du cockpit permanent (overlays intra-fenêtre) ; Réglages en fenêtre flottante avec l'onglet « Serveur d'inférence » au contrat figé Sally (un seul bouton « Tester la connexion », trois états uniques sur les dots, modèle choisi uniquement dans la liste vérifiée) et le bandeau SearXNG posé ; `bmad-watch` : notify + debounce 300 ms + recompute complet en snapshots versionnés vN livrés par channel interne, dégradation visible dans la barre de statut (dot ambre + horodatage des données affichées, INV-2) — repris ici depuis l'initiative-first-live-skill (Decision: 2026-12-16) ; navigation clavier complète.
 
 ## Outcome
 
