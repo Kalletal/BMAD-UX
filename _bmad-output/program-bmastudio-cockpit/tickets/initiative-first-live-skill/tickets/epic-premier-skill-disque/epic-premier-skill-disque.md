@@ -11,7 +11,7 @@ sources:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P1 (fixtures, parser skills + vue catalogue bout en bout), table des crates bmad-core / bmad-watch, risque « dérive du format BMad »
 companions: []
 after: [epic-native-idiomes-p1]
-refined: false
+refined: true
 risk: medium   # parsers défensifs sur corpus fixtures ; ~1 semaine (chiffrage Sofia)
 ---
 
@@ -31,11 +31,26 @@ Pas d'OKR en source ; critère de sortie P1 : « un skill affiché depuis le vra
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | Aucun (pas d'OKR en source) | — | Critère P1 : skill affiché depuis le vrai disque, testé sur fixtures | idem | idem | Test fixtures + démonstration build réel | à détailler au raffinage |
+| — | Aucun (pas d'OKR en source) | — | Critère P1 : skill affiché depuis le vrai disque, testé sur fixtures | idem | idem | Test fixtures + démonstration build réel | S1 story-catalogue-natif (cargo test vert + démo disque→écran) |
 
 ## Invariants
 
 - **INV-3 — Le filesystem est la base :** `_bmad/` et `.agents/skills/` sont parsés directement du disque, jamais recopiés dans un store interne.
+
+## Requirements
+
+- **E02-REQ-01 — Workspace qui compile :** WHEN la compilation du projet root est lancée, THEN le workspace cargo des quatre crates passe sans erreur.
+- **E02-REQ-02 — Corpus fixtures réel :** WHEN les tests tournent sur `tests/fixtures/`, THEN ils lisent une install BMad réelle reproduite dans le repo, jamais un store interne (INV-3).
+- **E02-REQ-03 — Parsing typé résolu :** WHEN le parser lit un SKILL.md valide du disque, THEN `bmad-core` rend un modèle `Skill` typé avec frontmatter résolu, en lecture directe du fichier.
+- **E02-REQ-04 — Erreur de parse isolée :** IF un artefact du corpus est malformé, THEN le parser retourne une erreur `Result` pour cet artefact seul et continue les autres sans s'arrêter.
+- **E02-REQ-05 — Skill affiché depuis le vrai disque :** WHEN l'app démarre sur la racine du projet ouvert, THEN le catalogue natif egui liste les skills réels du disque avec leur nom résolu (INV-3).
+- **E02-REQ-06 — Rendu au style transplanté :** WHEN le catalogue s'affiche, THEN il utilise le style/Visuals eframe unique nourri des tokens `DESIGN.md`, sans aucun chrome web.
+
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **S1** story-catalogue-natif (disque→écran) | Workspace 4 crates + corpus fixtures réel + parser `bmad-core` typé et défensif + catalogue egui au style DESIGN.md, vérifiés par cargo test puis démo build | E02-REQ-01, E02-REQ-02, E02-REQ-03, E02-REQ-04, E02-REQ-05, E02-REQ-06 | INV-3 | — (pas d'OKR en source) |
 
 ## Done when
 
@@ -57,4 +72,5 @@ Pas d'OKR en source ; critère de sortie P1 : « un skill affiché depuis le vra
 ## Notes
 
 - Decision: 2026-12-16 — `bmad-watch` (notify + debounce + recompute vN) bascule dans l'initiative-native-views où sa dégradation visible est un exit P2 ; cette initiative ne prouve que disque→écran. Approuvé par Gilles.
+- Decision: 2026-12-16 — même convention EARS française que l'epic sibling `epic-native-idiomes-p1` (voir sa Notes) : écart « shall » du lint advisory assumé, validation utilisateur sur le texte.
 - Decision: 2026-12-16 — chiffrage affiné de l'initiative : idiomes ~1 semaine (acté) + disque→écran ~1 semaine (Sofia) ≈ 2 semaines au total, cohérent avec le re-chiffrage programme.
