@@ -13,7 +13,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # « Comportements liés au rendu natif » — gagne en conflit surface
 companions: []
 after: []
-refined: false
+refined: true
 risk: high   # sensation du face-pop non prouvée ; échec = repli slint avant toute vue
 ---
 
@@ -33,11 +33,27 @@ Pas d'OKR en source ; le critère de sortie P1 du doc v2.0.0 tient lieu de cible
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | Aucun (pas d'OKR en source) | — | Gate sensoriel Gilles sur build réel | idem | idem | Validation manuelle sur build réel, une fois | à détailler au raffinage |
+| — | Aucun (pas d'OKR en source) | — | Gate sensoriel Gilles sur build réel | idem | idem | Validation manuelle sur build réel, une fois | S1 story-idiomes-natifs (gate sensoriel) |
 
 ## Invariants
 
 Hérite des invariants du programme ; aucun ne lie directement cet epic (ni tokens, ni statut serveur, ni store).
+
+## Requirements
+
+- **E01-REQ-01 — Fenêtre frameless unique :** BMAStudio ouvre une fenêtre eframe sans décoration ; aucun chrome OS dessiné par le gestionnaire de fenêtres n'est visible.
+- **E01-REQ-02 — Titlebar app-drawn fonctionnelle :** l'app dessine sa titlebar (mark + titre à gauche, minimize/maximize/close à droite) et chaque clic sur un bouton accompli son action OS.
+- **E01-REQ-03 — Zone drag centrale :** WHEN le pointeur glisse dans la zone centrale de la titlebar, THEN l'app déplace la fenêtre avec tout son contenu.
+- **E01-REQ-04 — Scrollbars overlay 8 px :** WHEN une surface scrollable déborde, THEN l'app dessine sa scrollbar overlay 8 px sur rail transparent et ne délègue jamais au système.
+- **E01-REQ-05 — Tooltip custom 150 ms :** WHEN le pointeur survole un déclencheur du démo, THEN l'app affiche son propre popup dessiné après 150 ms ; aucun tooltip OS natif n'est autorisé.
+- **E01-REQ-06 — Face-pop signature en tween natif :** WHEN déclenché sur le comp vivant, THEN le moteur joue la courbe .58s overshoot scale 1.075 puis settle (.982/1.012) en immediate-mode.
+- **E01-REQ-07 — État pressé des contrôles dessinés :** WHEN un contrôle cliquable de l'app est pressé, THEN il affiche l'état scale .98 (~60 ms).
+
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **S1** story-idiomes-natifs (gate sensoriel) | Shell eframe frameless + quatre idiomes contractuels et face-pop sur un comp de démo, validés au gate sensoriel de Gilles | E01-REQ-01, E01-REQ-02, E01-REQ-03, E01-REQ-04, E01-REQ-05, E01-REQ-06, E01-REQ-07 | — (aucun INV lié à cet epic) | — (pas d'OKR en source) |
 
 ## Done when
 
@@ -60,5 +76,6 @@ Hérite des invariants du programme ; aucun ne lie directement cet epic (ni toke
 
 ## Notes
 
-- Decision: 2026-12-16 — lot d'idiomes isolé en epic propre et validé avant toute vue ; approuvé par Gilles.
+- Decision: 2026-12-16 — périmètre P1 borné aux quatre idiomes + face-pop ; statut bar, rail, fullscreen/alt+Enter, welcome surface et focus ring clavier complet restent aux vues (exit P2). Approuvé Gilles.
+- Decision: 2026-12-16 — clauses EARS tenues en français avec validation utilisateur ; `spec_lint.py` (advisory) signale l'absence du mot-clé « shall » sur les lignes REQ — écart volontaire assumé, réécriture anglaise seulement si un outil aval la demande.
 - Open question: sensation du face-pop au gate — si échec, bascule slint (Gilles + Winston + Sally, fin P1).
