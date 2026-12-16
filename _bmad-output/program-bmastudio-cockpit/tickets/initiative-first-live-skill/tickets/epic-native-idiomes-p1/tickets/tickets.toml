@@ -1,0 +1,23 @@
+# Children of epic-native-idiomes-p1. Une story chunky : le batch d'idiomes est indivisible à vérifier (on ouvre la fenêtre et tout se voit).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Les idiomes natifs jouent sur un comp vivant et passent le gate de Gilles"
+description = "Sur un comp de démo, les quatre idiomes contractuels (titlebar app-drawn + drag, scrollbar overlay 8 px, tooltip custom 150 ms) et le face-pop signature tournent en tween immediate-mode ; Gilles valide la sensation sur build réel."
+verify = "Build réel ouvert : titlebar dessinée avec boutons fonctionnels, drag central déplacant la fenêtre, scroll sans scrollbar système, tooltip dessiné à 150 ms, face-pop joué — et Gilles dit oui au gate sensoriel."
+covers = ["E01-REQ-01", "E01-REQ-02", "E01-REQ-03", "E01-REQ-04", "E01-REQ-05", "E01-REQ-06", "E01-REQ-07"]
+okrs = []
+invariants = []
+hitl = true # la validation sensorielle finale est un geste de Gilles sur build réel, pas une étape de l'agent
+risk = "high" # tout l'univers visuel du programme repose sur ces idiomes ; un check au-delà des critères : pacing de frames sous stress scroll (Notes)
+references = [
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens thumb/motion transplantés)",
+  "ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section Comportements liés au rendu natif",
+  "contract — _bmad-output/prototypes/bmad-studio-native/handoff-winston-v2.md, décisions DECIDE (gelé)",
+]
+context = [
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+  "_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md",
+]
+refine = true # sera levé à refined: true sur approbation du texte ci-dessus (déjà donné en session)

@@ -1,0 +1,22 @@
+# Children of epic-premier-skill-disque. Une story chunky : la preuve disque→écran est indivisible (parser seul ne prouve rien à l'écran).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le catalogue natif affiche les skills réels du projet ouvert"
+description = "Le workspace quatre crates compile, le parser `bmad-core` lit les SKILL.md directement du disque sur un corpus fixtures réel (erreur isolée par artefact malformé), et le catalogue egui affiche les skills du projet ouvert au style transplanté de DESIGN.md."
+verify = "`cargo test` vert sur les fixtures (dont un SKILL.md malformé en erreur isolée) ; build lancé sur ce projet : les vrais skills BMad s'affichent dans la fenêtre egui, lus en direct du disque."
+covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-05", "E02-REQ-06"]
+okrs = []
+invariants = ["INV-3"]
+hitl = false
+risk = "medium" # parsers = socle de toutes les vues suivantes, mais le corpus fixtures les rend vérifiables sans gate humain
+references = [
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens transplantés dans le style eframe)",
+  "ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section Information Architecture (Skills & Workflows)",
+]
+context = [
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+]
+refine = true # sera levé à refined: true sur approbation du texte (déjà donné en session)

@@ -1,0 +1,18 @@
+[package]
+name = "bma-studio"
+version = "0.1.0"
+edition = "2021"
+
+# Shell eframe du cockpit BMAStudio (epic idiomes natifs P1).
+# Backend de rendu : wgpu, conformément à la décision 3 du solution design.
+[dependencies]
+eframe = {
+  version = "0.31",
+  default-features = false,
+  # wgpu + plateformes desktop (x11/wayland requis par winit sous Linux)
+  features = ["wgpu", "x11", "wayland"]
+}
+egui = "0.31"
+
+[profile.release]
+lto = true
