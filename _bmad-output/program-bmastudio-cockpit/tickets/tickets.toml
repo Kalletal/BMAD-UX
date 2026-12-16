@@ -1,0 +1,49 @@
+# Children of program-bmastudio-cockpit, in build order (phases P1–P6 du doc v2.0.0 → capacités).
+# Table order is build order; `id` permanent. Phases are never cut as containers — they set the order and the exit gates.
+
+[[initiative]]
+id = 1
+slug = "initiative-first-live-skill" # P1
+title = "Un premier skill vivant à l'écran dans une fenêtre egui"
+description = "Un skill du vrai projet BMAD s'affiche depuis le disque via le parser et le watch, rendu par un chrome 100 % app-drawn ; Gilles valide la sensation du face-pop sur build réel (gate sensoriel avant toute vue)."
+covers = ["INIT-01"]
+
+[[initiative]]
+id = 2
+slug = "initiative-native-views" # P2
+title = "Le cockpit se pilote entièrement, souris et clavier"
+description = "Rail d'activités 64 px, Sprint/Kanban, ticket tree, Documents et Sessions en overlays intra-fenêtre ; Réglages flottant avec l'onglet Serveur d'inférence (contrat figé Sally) ; 5 vues live, dégradation watcher visible, navigation clavier complète."
+covers = ["INIT-02"]
+after = [{ initiative = 1, needs = "le shell egui et les idiomes natifs validés au gate face-pop" }]
+
+[[initiative]]
+id = 3
+slug = "initiative-engine-text-chat" # P3
+title = "Gilles parle à son modèle local en streaming dans la fenêtre"
+description = "`bmad-engine` v1 : chat streaming sans outils contre le serveur d'inférence LM Studio, budget contexte mesuré par tier, annulation fonctionnelle ; le gate capacité Qwen4 est passé avant toute configuration du modèle."
+covers = ["INIT-03"]
+after = [{ initiative = 1, needs = "le shell egui pour converser dans la fenêtre" }]
+
+[[initiative]]
+id = 4
+slug = "initiative-tool-loop-flows" # P4
+title = "Un skill BMad exécute ses scripts et écrit ses artefacts vus live"
+description = "Boucle tool-calling bornée à la whitelist Annexe A cœur, gestionnaire multi-sessions avec annulation, preview markdown cliquable ; un vrai flux de bout en bout alimente le watch qui recompute le snapshot."
+covers = ["INIT-04"]
+after = [{ initiative = 3, needs = "la chaîne texte streaming prouvée" }, { initiative = 2, needs = "les vues Sessions et la palette Ctrl+K sur données réelles" }]
+
+[[initiative]]
+id = 5
+slug = "initiative-gated-externals" # P5
+title = "Les outils externes arrivent gategardés, jamais silencieusement"
+description = "Client MCP stdio (`rmcp`) : ajout explicite de serveurs, chips d'outils par session à défaut persisté (~10 outils visé), garde-fou anti-injection dur ; recherche web SearXNG derrière un switch éteint par défaut."
+covers = ["INIT-05"]
+after = [{ initiative = 4, needs = "la boucle tool-calling pour exposer les outils externes" }, { initiative = 2, needs = "l'écran Réglages et le bandeau SearXNG posé en P2" }]
+
+[[initiative]]
+id = 6
+slug = "initiative-parallel-roundtable" # P6 — déferrable (Decision: 2026-12-16)
+title = "Plusieurs agents tournent réellement en parallèle, dots honnêtes"
+description = "N sessions concurrentes du gestionnaire avec vues parallèles en table ronde (ellipse ≤ 12 sièges) et annulation groupée ; le débit Qwen4/serving local est mesuré avant toute promesse de latence."
+covers = ["INIT-06"]
+after = [{ initiative = 4, needs = "le gestionnaire multi-sessions déjà en place" }]

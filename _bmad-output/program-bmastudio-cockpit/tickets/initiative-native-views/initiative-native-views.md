@@ -1,0 +1,36 @@
+---
+tracker_id: ""
+type: initiative
+title: "Le cockpit se pilote entièrement, souris et clavier"
+parent: program-bmastudio-cockpit
+covers: ["INIT-02"]
+okrs: []
+sources:
+  - _bmad-output/program-bmastudio-cockpit/program-bmastudio-cockpit.md
+  - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P2, overlays intra-fenêtre, contrat connexion inférence figé
+  - _bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md     # contrat écran Serveur d'inférence — figé, inchangé en v2
+  - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # rail 64 px, chrome app-drawn, gagne en conflit surface
+companions: []
+after: [initiative-first-live-skill]
+risk: medium   # ~2 semaines de vues (chiffre acté) sur idiomes déjà validés par le gate P1
+---
+
+# Le cockpit se pilote entièrement, souris et clavier (P2)
+
+## Description
+
+Rail d'activités 64 px avec tooltips obligatoires ; Sprint/Kanban, ticket tree, Documents et Sessions en panneaux flottants au-dessus du cockpit permanent (overlays intra-fenêtre) ; Réglages en fenêtre flottante avec l'onglet « Serveur d'inférence » au contrat figé Sally (un seul bouton « Tester la connexion », trois états uniques sur les dots, modèle choisi uniquement dans la liste vérifiée) et le bandeau SearXNG posé ; dégradation du watcher visible dans la barre de statut (dot ambre + horodatage, INV-2) ; navigation clavier complète.
+
+## Outcome
+
+Gilles pilote tout le cockpit sans quitter la fenêtre ni le clavier : 5 vues live sur données réelles, chaque état honnête (Jamais de faux vert), Réglages d'inférence au contrat validé.
+
+## References
+
+- [contract — _bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md]
+- [ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, sections native behaviors / contrats v2 gelés]
+- [solution-design — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, section Integration (flux connexion inférence) / P2]
+
+## Notes
+
+- Open question: thème light conservé ou abandonné en v2 natif ? (ASSUMPTION doc : abandonné, dark-first.) Gilles, avant de démarrer cette initiative, non bloquant.
