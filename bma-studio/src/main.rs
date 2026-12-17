@@ -554,19 +554,21 @@ fn draw_facepop_overlay(ui: &mut egui::Ui, screen: Rect, state: &mut FacePopStat
         painter.rect_stroke(rect, r, Stroke::new(p, alpha(LINE)), egui::StrokeKind::Middle);
 
         // Contenu de la carte rogné AU PANNEAU : en fenêtre très étroite (`base_w` suit 92 % du
-        // viewport sous ~470 pt) les galleys pourraient dépasser de la bordure --line. Ici le
-        // clip intersecté est VOULU (finding F4 revue quick) — à l'opposé du backdrop plus haut.
+        // viewport sous ~470 pt) le contenu pourrait dépasser de la bordure --line. Ici le clip
+        // intersecté est VOULU (finding F4 revue quick) — à l'opposé du backdrop plus haut.
         let content = ui.painter().with_clip_rect(rect);
 
-        // Contenu de la carte démo : trois lignes ancrées au coin haut-gauche du panneau et
-        // mises à l'échelle avec lui. `Painter::galley` ancre par le coin supérieur gauche
-        // (finding F1 slice 5) ; tailles de police en points logiques, sans × ppp (slice REQ-04).
-        let s = pose.scale;
-        let x0 = rect.left() + 30.0 * p * s; // padding comp `28px 30px`
+        // Contenu rasterisé UNE SEULE FOIS par taille constante, puis transformé sommet par
+        // sommet chaque frame avec le panneau — exactement ce que fait le compositeur d'un
+        // navigateur sur la couche du texte. La version précédente re-layoutait les galleys à
+        // une taille de police multipliée par le scale animé ; le rasteriseur changeait alors de
+        // grille à chaque pas et les glyphes MORPHOSAIENT à l'écran — saccade constatée sur le
+        // build réel par Gilles le 2026-12-17. Coordonnées des meshes `row.visuals.mesh` : espace
+        // galley local (décalées de l'ancre au rendu, cf. `tessellator.rs`) ; couleurs en sRGBA.
         let title = ui.ctx().fonts(|f| {
             f.layout_no_wrap(
                 "Profil agent — face-pop".to_owned(),
-                egui::FontId::new(15.0 * s.max(0.2), egui::FontFamily::Proportional),
+                egui::FontId::new(15.0, egui::FontFamily::Proportional),
                 TEXT,
             )
         });
@@ -574,33 +576,80 @@ fn draw_facepop_overlay(ui: &mut egui::Ui, screen: Rect, state: &mut FacePopStat
             f.layout_no_wrap(
                 ".58 s · overshoot scale 1.075 → settle .982 / 1.012 — tween immediate-mode"
                     .to_owned(),
-                egui::FontId::new(11.5 * s.max(0.2), egui::FontFamily::Proportional),
+                egui::FontId::new(11.5, egui::FontFamily::Proportional),
                 FAINT,
             )
         });
         let hint = ui.ctx().fonts(|f| {
             f.layout_no_wrap(
                 "Échap ou clic hors panneau — fermeture reverse 200 ms, sans élasticité".to_owned(),
-                egui::FontId::new(10.5 * s.max(0.2), egui::FontFamily::Proportional),
+                egui::FontId::new(10.5, egui::FontFamily::Proportional),
                 FAINT,
             )
         });
 
-        // Ligne 1 : pastille accent r7 + titre, centrés verticalement sur la première bande.
-        let row1_cy = rect.top() + (28.0 * p + 9.0 * p) * s;
-        content.circle_filled(pos2(x0 + 7.0 * p * s, row1_cy), 7.0 * p * s, alpha(ACCENT));
-        content.galley(
-            pos2(x0 + 24.0 * p * s, row1_cy - title.size().y * 0.5),
-            title,
+        // Géométrie au REPOS (panneau centré C0 sans offset ni scale) : le contenu y est posé,
+        // puis emporté par la même transformation que la boîte courante — un point q du repos se
+        // retranche de C0 et se reprojecte depuis le centre courant avec (sx, sy). Identité au
+        // repos (u=1) ; cohérent bord à bord pendant tout le tween.
+        let c0 = screen.center();
+        let map_pt = |q: egui::Pos2| {
+            egui::pos2(center.x + sx * (q.x - c0.x), center.y + sy * (q.y - c0.y))
+        };
+
+        // Dépose un galley à `anchor` (coin haut-gauche, espace repos) : translation d'ancre,
+        // projection de la transformation panneau, et teinte alpha du fade courant sur chaque
+        // sommet (espace gamma comme le TextShape d'egui).
+        let bake_block = |galley: &std::sync::Arc<egui::Galley>, anchor: egui::Pos2, tint: Color32| {
+            let mut mesh = egui::epaint::Mesh::default();
+            for row in &galley.rows {
+                if row.visuals.mesh.is_empty() {
+                    continue;
+                }
+                let base = mesh.vertices.len();
+                for v in &row.visuals.mesh.vertices {
+                    let q = map_pt(egui::pos2(anchor.x + v.pos.x, anchor.y + v.pos.y));
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: q,
+                        uv: v.uv,
+                        color: tint.gamma_multiply(v.color.a() as f32 / 255.0),
+                    });
+                }
+                mesh.indices
+                    .extend(row.visuals.mesh.indices.iter().map(|i| i + base as u32));
+            }
+            if !mesh.vertices.is_empty() {
+                content.add(egui::epaint::Shape::Mesh(std::sync::Arc::new(mesh)));
+            }
+        };
+
+        // Ligne 1 au repos : pastille accent r7 + titre (padding comp `28px 30px`).
+        let left_rest = c0.x - base_w / 2.0;
+        let top_rest = c0.y - base_h / 2.0;
+        let row1_cy_r = top_rest + (28.0 * p + 9.0 * p);
+        content.circle_filled(
+            map_pt(pos2(left_rest + 37.0 * p, row1_cy_r)),
+            7.0 * p * sy,
+            alpha(ACCENT),
+        );
+        bake_block(
+            &title,
+            pos2(left_rest + 54.0 * p, row1_cy_r - title.size().y * 0.5),
             alpha(TEXT),
         );
 
         // Lignes 2 et 3 empilées sous la première.
-        let row2_y = rect.top() + (28.0 * p + 26.0 * p) * s;
-        content.galley(pos2(x0, row2_y), sub, alpha(FAINT));
-        content.galley(
-            pos2(x0, rect.bottom() - (16.0 * p + hint.size().y) * s.max(0.4)),
-            hint,
+        bake_block(
+            &sub,
+            pos2(left_rest + 30.0 * p, top_rest + (28.0 * p + 26.0 * p)),
+            alpha(FAINT),
+        );
+        bake_block(
+            &hint,
+            pos2(
+                left_rest + 30.0 * p,
+                top_rest + base_h - (16.0 * p + hint.size().y),
+            ),
             alpha(FAINT),
         );
     }
