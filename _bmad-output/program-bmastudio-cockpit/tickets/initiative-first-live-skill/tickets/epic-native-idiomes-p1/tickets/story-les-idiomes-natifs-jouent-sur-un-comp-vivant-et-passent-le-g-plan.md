@@ -80,6 +80,20 @@ Append-only; vide jusqu'au premier loopback de review.
 
 Aucun finding différé : tous les vrais étaient des corrections simples. Verdicts : 0 high / 2 medium / 3 low / 1 false.
 
+### Passe visuelle post-built (2026-12-17, règle AGENTS.md « revue visuelle obligatoire »)
+
+Build réel lancé sur GNOME/Wayland via computer-use-linux (lancement, captures, clics). Deux findings réels attrapés que l'inspection statique avait manqués :
+
+- **V1 `high` — boutons de fenêtre jamais rendus** : le titre posé en enfant `horizontal_centered` frère du bloc RTL consommait toute la largeur restante ; les trois boutons s'allouaient hors du clip et n'apparaissaient à l'écran (captures `evidence-slice-req02/bug-titlebar-sans-boutons.png`). Deux variantes de layout testées en cascade ont échoué (groupe RTL d'abord → mark/titre désalignés ; rects explicites → idem). Correction retenue : **une seule rangée** — éléments gauche alloués au curseur, puis enfant `right_to_left` recevant la largeur restante. Re-vérifié : rendu conforme comp.
+- **V2 `low` — écart de pas entre boutons (52 px mesuré vs 44 attendus)** : l'`item_spacing` par défaut d'egui s'ajoutait au gap 2 px du `.wctl`. Correction : `spacing_mut().item_spacing.x = 0` dans la rangée RTL. Re-mesuré conforme.
+
+Vérification fonctionnelle après correctifs (clics réels via portal, captures + bounds `list_windows`) :
+- maximize → bounds passent de (403,266) 1280×800 à l'aire de travail GNOME (67,32) 1853×1168 (`apres-clic-maximiser.png`), puis restauration au second clic ✓
+- minimize → fenêtre `hidden:true`, focus transféré ; réactivation puis rendue OK ✓
+- close → processus terminé proprement ✓ — E01-REQ-02 rempli sur build réel.
+
+Preuves : `_bmad-output/program-bmastudio-cockpit/evidence-slice-req02/`. Le gate sensoriel de Gilles (validation subjective) reste le sien, inchangé.
+
 ### Slice 1 — E01-REQ-01
 
 Passe « quick » (lens unique, sous-agent session 783e4985) — verdicts : 0 high / 1 medium / 1 low / 0 maybe-false.

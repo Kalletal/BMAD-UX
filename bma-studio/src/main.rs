@@ -77,10 +77,12 @@ fn draw_titlebar(ctx: &egui::Context) {
         .show(ctx, |ui| {
             let p = ui.pixels_per_point();
 
-            draw_logo_mark(ui); // mark : comp `.logo-mark`
-
-            // Titre + sous-titre (comp `.tb-name` / `.tb-sub`).
+            // Une seule rangée horizontale : les éléments de gauche allouent depuis le
+            // curseur, puis l'enfant RTL reçoit la largeur restante et colle ses boutons
+            // au bord droit. Deux enfants de layout frères (titre d'abord) faisaient
+            // disparaître le second — piège vérifié visuellement sur build réel.
             ui.horizontal_centered(|ui| {
+                draw_logo_mark(ui); // mark : comp `.logo-mark`
                 ui.add_space(10.0 * p);
                 ui.label(egui::RichText::new("BMAStudio").strong().color(TEXT));
                 ui.label(
@@ -88,22 +90,30 @@ fn draw_titlebar(ctx: &egui::Context) {
                         .color(FAINT)
                         .size(12.0),
                 );
-            });
 
-            // Boutons fenêtre alignés à droite ; ordre de push inversé car layout RTL.
-            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if window_button(ui, egui::Id::new("wbtn_close"), IconKind::Close) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                ui.add_space(2.0 * p); // comp : `.wctl{gap:2px}`
-                if window_button(ui, egui::Id::new("wbtn_maximize"), IconKind::Maximize) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                }
-                ui.add_space(2.0 * p);
-                if window_button(ui, egui::Id::new("wbtn_minimize"), IconKind::Minimize) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                }
+                // Boutons fenêtre à droite ; ordre de push inversé car layout RTL.
+                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Le comp n'a que `.wctl{gap:2px}` ; sans ce zero, l'item_spacing
+                    // par défaut d'egui s'ajoute au gap (mesuré 52 px entre centres,
+                    // au lieu des 44 attendus — vérifié sur captures).
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    if window_button(ui, egui::Id::new("wbtn_close"), IconKind::Close) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    ui.add_space(2.0 * p); // comp : `.wctl{gap:2px}`
+                    if window_button(ui, egui::Id::new("wbtn_maximize"), IconKind::Maximize) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                    }
+                    ui.add_space(2.0 * p);
+                    if window_button(
+                        ui,
+                        egui::Id::new("wbtn_minimize"),
+                        IconKind::Minimize,
+                    ) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                });
             });
 
             // Bordure basse pleine largeur (comp : `border-bottom: 1px solid var(--line)`).
