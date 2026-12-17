@@ -1,12 +1,12 @@
 ---
-title: 'Workspace cargo des quatre crates qui compile — slice E02-REQ-01'
+title: 'Corpus fixtures réel — slice E02-REQ-02'
 type: feature
 ticket: 1
 created: '2026-12-17'
 status: built
-baseline_revision: 4f588fd7eb443689cb37994339e8d74f112ab833
+baseline_revision: 244029c6de4220021ab5e45eded45192d4f29b59
 route: oneshot
-route_source: pinned
+route_source: auto
 risk: medium
 review: quick
 review_source: pinned
@@ -42,6 +42,20 @@ context:
 - E02-REQ-01: WHEN la compilation du projet root est lancée (`cargo build` à la racine), THEN le workspace cargo des quatre crates passe sans erreur.
 - Garde-fils hors REQ (non contractuel) : le binaire porté s'exécute et rend l'identique au repos validé de l'épic idiomes — aucun changement de rendu avec ce slice.
 
+**Slice 2 — execution (E02-REQ-02, corpus fixtures réel) :**
+
+Traces : **E02-REQ-02** + invariant **INV-3** (story 2.1 couvre les REQ 01..06 ; ce run ne construit que E02-REQ-02 — le parser typé est le slice E02-REQ-03, l'erreur isolée E02-REQ-04, le catalogue écran E02-REQ-05).
+
+**Execution:**
+
+- [x] `bmad-core/tests/fixtures/bmad-project/.agents/skills/<31 skills>/` -- reproduire dans le repo une install BMad réelle : copie intégrale de `.agents/skills/` du disque (les 31 skills, SKILL.md + fichiers compagnons, ~5,2 Mo), sous la forme d'un arborescence-projet miroir (`bmad-project/.agents/skills/`) que les slices suivants pointeront comme « projet ouvert » -- E02-REQ-02
+- [x] `bmad-core/tests/fixtures/bmad-project/README.md` -- provenance datée du corpus : source exacte (`.agents/skills/`, commit d'où la copie provient), effectif épinglé 31, et la note « un SKILL.md imbriqué existe sous `bmad-toolsmith/shapes/plain-skill/assets/sample-skill/` — les scans de catalogue doivent compter au premier niveau » -- E02-REQ-02
+- [x] `bmad-core/tests/corpus_fixtures.rs` -- test d'intégrité du corpus, **std-only** (règle dure : bmad-core sans dépendance) : la liste épinglée des 31 noms de skills est présente exactement (aucun manquant, aucun surplus), chaque répertoire contient un `SKILL.md` dont le frontmatter commence par `---` et porte des champs non vides `name:`/`description:` ; lecture directe du disque via `std::fs` depuis `CARGO_MANIFEST_DIR` (INV-3 : jamais de store interne) -- E02-REQ-02
+
+**Acceptance Criteria:**
+
+- E02-REQ-02: WHEN les tests tournent sur `tests/fixtures/`, THEN ils lisent une install BMad réelle reproduite dans le repo, jamais un store interne (INV-3).
+
 ## Implementation Notes
 
 Oneshot : plan court par design du run ; les décisions d'implémentation viendront s'y greffer en append-only ci-dessous. Point d'attention relevé à la planification : le dépôt est sale hors périmètre (suppressions/docs `_bmad-output/prototypes/*`) — même situation que l'épic idiomes, consignée là-bas ; commits de ce run bornés aux chemins listés ci-dessus.
@@ -56,6 +70,13 @@ Oneshot : plan court par design du run ; les décisions d'implémentation viendr
   - Pré-revue : `cargo build --manifest-path Cargo.toml` SUCCESS, zéro erreur, zéro warning ; `cargo test --workspace` ok sur les sept cibles de test. Lock racine régénéré sans réseau bloquant (cache registre).
   - Passe visuelle AGENTS.md (règle « revue visuelle obligatoire ») : build réel lancé (`target/debug/bmad-ui`, pid 1334824, GNOME/Wayland), fenêtre « BMAStudio » 1280×800 ouverte et rendue ; capture au repos `_bmad-output/program-bmastudio-cockpit/evidence-e02-req01-workspace/00-repose-apres-portage.png` — comparaison PIL contre la baseline du slice REQ-07 (`evidence-slice-req07/03-repose-final-build-pointeur-hors.png`) : **bbox de différence None, md5 identique `28fdb13ea69be403e6a17073b9b9a59e`** — portage au rendu zéro régression. Gestes idiomatiques non rejoués (chip/Échap/drag) : le code rendu est bit-pour-bit inchangé, l'équivalence pixel couvre l'ensemble du contrat de rendu ; instance de vérification fermée après capture.
   - Post-triage (newline F5) : newline final ajouté aux 8 fichiers neufs ; `cargo test --workspace` re-joué SUCCESS, zéro warning — aucun effet sémantique attendu ni observé (changements purement terminaux).
+
+- Slice 2 (E02-REQ-02), 2026-12-17 :
+  - Route oneshot auto : données dominantes (copie `cp -a` vérifiée identique via `diff -rq`, 5,2 Mo / 571 fichiers) + un seul fichier de test uniforme (~135 lignes std-only), pas de conception à arbitrer.
+  - Arborescence-miroir retenue : les fixtures vivent sous `bmad-core/tests/fixtures/bmad-project/.agents/skills/` (miroir d'un « projet ouvert » BMad) pour que les slices REQ-03..05 pointent la même racine sans réaménagement ; provenance + effectif épinglé consignés dans le README du dossier fixture.
+  - Piège corpus documenté au bon endroit : un second `SKILL.md` imbriqué existe (asset modèle de bmad-toolsmith) — tout scan catalogue doit compter au premier niveau, sinon vrai disque ET fixtures comptent 32. Consigné README + cette note pour le slice E02-REQ-05.
+  - Test d'intégrité std-only assumé : aucun parsing YAML ici (contrat du slice REQ-03) — vérification structurelle (ouvreuse `---`, clôture, champs `name:`/`description:` non vides) + liste épinglée des 31 noms comme ancre contre la dérive BMad (risque « dérive du format » du solution design).
+  - Vérification plan exécutée : `cargo test -p bmad-core` SUCCESS (2 tests), `cargo test --workspace` SUCCESS ; revue quick sans finding (triage ci-dessous) ; diff de revue au repos `/tmp/bmad-e02req02-review.diff` (corpus en manifeste + preuve d'intégrité plutôt qu'en diff inline — 5 Mo hors contexte).
 
 ## Plan Change Log
 
@@ -73,6 +94,12 @@ Append-only; vide jusqu'au premier loopback de review.
 
 Verdicts : 0 high / 1 medium différé (F1, règle AGENTS.md) / 2 low patchés-par-documentation (F3/F4) / 1 low staging résolu au commit (F2) / 1 low patché code (F5). Rien d'autre dans deferred-work.md pour ce slice.
 
+### Slice E02-REQ-02 : passe « quick » (lens unique, sous-agent session 7a200a4f du projet BMAD-UX ; modèle Qwen4 35B A3B — même niveau que la session)
+
+**Aucun finding.** La relectrice a vérifié de façon indépendante contre le disque : intégrité octet-pour-octet (`diff -rq` muet entre `.agents/skills/` et les fixtures), liste épinglée des 31 présente exactement, frontmatter `---` + champs non vides sur chaque SKILL.md, arborescence sans fichiers parasites au premier niveau, bmad-core toujours sans dépendance (règle dure respectée), INV-3 satisfaite par construction (lecture directe via `std::fs`, aucun store interne). Elle a noté l'absence de newline final sur les deux fichiers neufs en le jugeant hors finding — balayé quand même ici selon la convention F5 du slice précédent : newline ajouté aux deux fichiers, `cargo test --workspace` re-joué SUCCESS (2 tests corpus + cibles workspace, zéro échec). Rien ajouté à deferred-work.md pour ce slice.
+
+Passe visuelle AGENTS.md : non applicable — aucun code de rendu touché par ce slice (corpus données + test) ; la règle impose de le dire explicitement plutôt que d'omettre en silence.
+
 ## Verification
 
 **Commands:**
@@ -81,3 +108,8 @@ Verdicts : 0 high / 1 medium différé (F1, règle AGENTS.md) / 2 low patchés-p
 
 **Manual checks (if no CLI):**
 - Passe visuelle AGENTS.md : lancer le binaire porté, capture d'écran au repos à comparer au hash de repos de l'épic idiomes (`6d6e5240…`, evidence-slice-req07) — rendu inchangé attendu ; toute différence est un finding.
+
+**Slice 2 (E02-REQ-02) :**
+- `cargo test -p bmad-core` -- expected: SUCCESS, les tests d'intégrité du corpus passent sur les fixtures de `tests/fixtures/`
+- `cargo test --workspace` -- expected: SUCCESS (non-régression workspace)
+- Passe visuelle AGENTS.md : non applicable à ce slice — aucun code de rendu touché (données de fixture + tests) ; dit explicitement ici, la règle exige de le dire plutôt que de l'omettre en silence.
