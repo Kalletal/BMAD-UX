@@ -1,0 +1,10 @@
+[package]
+name = "bmad-watch"
+version = "0.1.0"
+edition = "2021"
+
+# Watcher notify + debounce du cockpit BMAStudio : recomput complet en snapshots vN,
+# jamais de diffs incrémentaux (solution design). Livré par l'initiative native-views
+# (Decision 2026-12-16) — coquille ici, aucune logique métier.
+
+[dependencies]

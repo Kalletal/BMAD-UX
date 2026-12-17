@@ -1,0 +1,10 @@
+[package]
+name = "bmad-core"
+version = "0.1.0"
+edition = "2021"
+
+# Modèles typés + parsers purs du cockpit BMAStudio (frontmatter SKILL.md, ticket tree...).
+# Règle dure du solution design : AUCUNE dépendance UI ni I/O en écriture ici ;
+# chaque artefact parse en `Result` typé. Coquille pour l'instant — le parser arrive au slice suivant.
+
+[dependencies]

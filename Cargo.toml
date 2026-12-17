@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["bmad-ui", "bmad-core", "bmad-watch", "bmad-engine"]
+
+# Workspace du cockpit BMAStudio (solution design : 4 crates par frontière de responsabilité).
+# Le profil release vit ici : dans un workspace, les profils se déclarent à la racine.
+[profile.release]
+lto = true

@@ -1,10 +1,11 @@
 [package]
-name = "bma-studio"
+name = "bmad-ui"
 version = "0.1.0"
 edition = "2021"
 
-# Shell eframe du cockpit BMAStudio (epic idiomes natifs P1).
+# Shell eframe du cockpit BMAStudio (epic idiomes natifs P1, porté ici en crate bmad-ui).
 # Backend de rendu : wgpu, conformément à la décision 3 du solution design.
+# Logique métier interdite dans cette crate ; rendu + intentions utilisateur uniquement.
 [dependencies]
 eframe = {
   version = "0.31",
@@ -14,5 +15,4 @@ eframe = {
 }
 egui = "0.31"
 
-[profile.release]
-lto = true
+# Le profil release du workspace vit dans le Cargo.toml racine.

@@ -1,0 +1,10 @@
+[package]
+name = "bmad-engine"
+version = "0.1.0"
+edition = "2021"
+
+# Moteur d'agents du cockpit BMAStudio : client OpenAI-compatible streaming,
+# boucle tool-calling à outils en liste blanche fixe (solution design).
+# Seule crate qui exécute. Coquille pour l'instant — le moteur arrive aux phases P3/P4.
+
+[dependencies]
