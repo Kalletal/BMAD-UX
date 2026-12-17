@@ -279,21 +279,46 @@ fn draw_demo_surface(
         pos2(rect.right() - SB_SLOT * p - 10.0 * p, rect.top() + 10.0 * p + chip_size.y),
     );
     let chip_resp = ui.interact(chip_rect, Id::new("facepop_chip"), Sense::click());
-    // Pill token DESIGN.md (badges/chips/tabs) : rayon = demi-hauteur.
-    ui.painter().rect_filled(
-        chip_rect,
-        CornerRadius::same((chip_size.y / 2.0).round() as u8),
-        if chip_resp.hovered() { P2 } else { PANEL },
-    );
-    ui.painter().rect_stroke(
-        chip_rect,
-        CornerRadius::same((chip_size.y / 2.0).round() as u8),
-        Stroke::new(p, LINE),
-        egui::StrokeKind::Middle,
-    );
-    let text_pos =
-        chip_rect.min + (chip_size - chip_galley.size()) * 0.5;
-    ui.painter().galley(text_pos, chip_galley, TEXT);
+    // E01-REQ-07 — état pressé (EXPERIENCE.md « États cliquables ») : la pilule se contracte
+    // à .98 du centre pendant le maintien. Au repos s vaut EXACTEMENT 1.0 → chemin, géométrie et
+    // galley strictement ceux d'avant ce slice (hash de repos garanti inchangé). Le rect de hit
+    // reste pleine taille : un `transform` CSS ne change pas la layout non plus.
+    let press_s =
+        pressed_scale(ui, Id::new("facepop_chip_press"), chip_resp.is_pointer_button_down_on());
+    if press_s >= 1.0 {
+        // Pill token DESIGN.md (badges/chips/tabs) : rayon = demi-hauteur.
+        ui.painter().rect_filled(
+            chip_rect,
+            CornerRadius::same((chip_size.y / 2.0).round() as u8),
+            if chip_resp.hovered() { P2 } else { PANEL },
+        );
+        ui.painter().rect_stroke(
+            chip_rect,
+            CornerRadius::same((chip_size.y / 2.0).round() as u8),
+            Stroke::new(p, LINE),
+            egui::StrokeKind::Middle,
+        );
+        let text_pos =
+            chip_rect.min + (chip_size - chip_galley.size()) * 0.5;
+        ui.painter().galley(text_pos, chip_galley, TEXT);
+    } else {
+        // Pose pressée/retour : pilule et texte contractés du centre par la même échelle ; le
+        // galley est pré-rastérisé puis transformé sommet par sommet (jamais re-layout — V2b).
+        let size = chip_size * press_s;
+        let shrunk = Rect::from_center_size(chip_rect.center(), size);
+        let r = CornerRadius::same((shrunk.height() / 2.0).round() as u8);
+        ui.painter().rect_filled(
+            shrunk,
+            r,
+            if chip_resp.hovered() { P2 } else { PANEL },
+        );
+        ui.painter().rect_stroke(shrunk, r, Stroke::new(p, LINE), egui::StrokeKind::Middle);
+        let anchor = chip_rect.min + (chip_size - chip_galley.size()) * 0.5;
+        let c = chip_rect.center();
+        add_galley_mapped(ui.ctx(), ui.painter(), &chip_galley, anchor, |q| {
+            pos2(c.x + press_s * (q.x - c.x), c.y + press_s * (q.y - c.y))
+        });
+    }
     if chip_resp.clicked() && facepop.opened_at.is_none() {
         facepop.opened_at = Some(std::time::Instant::now());
         facepop.closing_started = None;
@@ -417,6 +442,99 @@ fn draw_demo_tooltip(ui: &egui::Ui, anchor: Rect, bounds: Rect, text: &str) {
     // avec size.y = galley_h + 10p.
     let text_pos = pos2(popup.min.x + 11.0 * p, popup.min.y + 5.0 * p);
     ui.painter().galley(text_pos, galley, TEXT);
+}
+
+// --- E01-REQ-07 — État pressé des contrôles dessinés -------------------------------------------
+// Contrat : EXPERIENCE.md « États cliquables » — tout élément cliquable se contracte à scale .98
+// en ~60 ms au pressage et revient au relâchement. egui (comme l'OS) ne fournit aucun état pressé
+// pour du rendu app-drawn : le tween est porté par l'état de l'app, échantillonné chaque frame en
+// immediate-mode — même pattern que le face-pop. EXPERIENCE.md fige valeur et durée, pas la courbe :
+// arbitrage acté = `ease` CSS standard cubic-bezier(.25,.1,.25,1) ; le mockup v2 (`.active{scale(.97)}`
+// sans transition) est cédé en conflit surface au contrat EXPERIENCE/EARS.
+
+/// Durée du tween d'état pressé (EXPERIENCE.md « États cliquables » : ~60 ms).
+const PRESSED_SCALE_S: f32 = 0.06;
+/// Valeur contractuelle de l'état pressé (scale .98, EXPERIENCE.md « États cliquables »).
+const PRESSED_SCALE: f32 = 0.98;
+
+/// Pose pressée d'un contrôle à un instant t.
+#[derive(Clone, Copy)]
+struct PressAnim {
+    down: bool,
+    from: f32,
+    target: f32,
+    start: std::time::Instant,
+}
+
+fn press_anim_scale(a: &PressAnim) -> f32 {
+    let elapsed = a.start.elapsed().as_secs_f32();
+    if elapsed >= PRESSED_SCALE_S {
+        return a.target; // pose EXACTE au terme : rendu de repos strictement identique au pré-slice.
+    }
+    let u = (elapsed / PRESSED_SCALE_S).clamp(0.0, 1.0);
+    let e = css_bezier(u, 0.25, 0.1, 0.25, 1.0); // `ease` CSS standard — arbitrage au bloc ci-dessus.
+    a.from + (a.target - a.from) * e
+}
+
+/// Scale courant d'un contrôle cliquable — état pressé immediate-mode (E01-REQ-07).
+/// Porté par la `Data` egui sous cet id : front montant/descendant du maintien détecté entre
+/// frames ; un re-pressage en cours de retour repart de la pose COURANTE (interruption comme un
+/// `transition` CSS). Le repaint est redemandé tant que le tween tourne pour achever l'animation
+/// pointeur immobile.
+fn pressed_scale(ui: &egui::Ui, id: Id, is_down: bool) -> f32 {
+    let now = std::time::Instant::now();
+    let mut anim = ui
+        .data_mut(|d| d.get_temp::<PressAnim>(id))
+        .unwrap_or(PressAnim { down: false, from: 1.0, target: 1.0, start: now });
+    if anim.down != is_down {
+        anim = PressAnim {
+            down: is_down,
+            from: press_anim_scale(&anim),
+            target: if is_down { PRESSED_SCALE } else { 1.0 },
+            start: now,
+        };
+    }
+    let s = press_anim_scale(&anim);
+    ui.data_mut(|d| d.insert_temp(id, anim));
+    if now.duration_since(anim.start).as_secs_f32() < PRESSED_SCALE_S {
+        ui.ctx().request_repaint();
+    }
+    s
+}
+
+/// Dépose un galley PRÉ-RASTÉRISE dans le painter en passant chaque sommet par `map` — même
+/// technique que la carte face-pop (leçon V2b slice 6 : jamais de re-layout/re-rastérisation du
+/// texte en cours d'animation ; les UV des meshs de lignes sont des TEXELS non normalisés, à
+/// diviser par la taille d'atlas — c'est le tessellateur qui le fait pour Shape::Text).
+fn add_galley_mapped(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    galley: &egui::Galley,
+    anchor: egui::Pos2,
+    map: impl Fn(egui::Pos2) -> egui::Pos2,
+) {
+    let tex_size = ctx.fonts(|f| f.font_image_size());
+    let uv_scale = egui::vec2(1.0 / tex_size[0] as f32, 1.0 / tex_size[1] as f32);
+    let mut mesh = egui::epaint::Mesh::default();
+    for row in &galley.rows {
+        if row.visuals.mesh.is_empty() {
+            continue;
+        }
+        let base = mesh.vertices.len();
+        for v in &row.visuals.mesh.vertices {
+            let q = map(egui::pos2(anchor.x + v.pos.x, anchor.y + v.pos.y));
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: q,
+                uv: egui::pos2(v.uv.x * uv_scale.x, v.uv.y * uv_scale.y),
+                color: v.color, // couleurs déjà portées par le galley (TEXT opaque).
+            });
+        }
+        mesh.indices
+            .extend(row.visuals.mesh.indices.iter().map(|i| i + base as u32));
+    }
+    if !mesh.vertices.is_empty() {
+        painter.add(egui::epaint::Shape::Mesh(std::sync::Arc::new(mesh)));
+    }
 }
 
 /// Échantillonne la fonction temporelle d'une courbe CSS `cubic-bezier(x1,y1,x2,y2)` :
@@ -830,11 +948,20 @@ fn window_button(ui: &mut egui::Ui, id: egui::Id, kind: IconKind) -> bool {
     // lui-même ses états, on leur prête ceux du widget.
     let response = ui.interact(rect, id, Sense::click());
 
+    // E01-REQ-07 — état pressé (EXPERIENCE.md « États cliquables ») : fond et icône se contractent
+    // à .98 du centre pendant le maintien ; au repos s == 1.0 exactement → rendu inchangé.
+    let s = pressed_scale(ui, id.with("press"), response.is_pointer_button_down_on());
+
     let is_close = matches!(kind, IconKind::Close);
     if response.hovered() {
         let bg = if is_close { CLOSE_HOVER_BG } else { P2 };
-        ui.painter_at(rect)
-            .rect_filled(rect, CornerRadius::same(7), bg);
+        let box_ = if s >= 1.0 {
+            rect
+        } else {
+            Rect::from_center_size(rect.center(), rect.size() * s)
+        };
+        ui.painter_at(box_)
+            .rect_filled(box_, CornerRadius::same(7), bg);
     }
 
     // Icône : faint au repos (tous boutons), rosée au survol du close, text ailleurs.
@@ -846,8 +973,9 @@ fn window_button(ui: &mut egui::Ui, id: egui::Id, kind: IconKind) -> bool {
         TEXT
     };
 
-    // Le comp dessine un viewBox 12×12 dans une boîte de 11 px : échelle rendue = 11/12.
-    let icon_scale = p * 11.0 / 12.0;
+    // Le comp dessine un viewBox 12×12 dans une boîte de 11 px : échelle rendue = 11/12 ;
+    // l'état pressé contracte l'icône entière (offsets ET trait, comme un `transform` CSS).
+    let icon_scale = p * 11.0 / 12.0 * s;
     draw_window_icon(&ui.painter(), rect.center(), kind, icon_color, icon_scale);
     response.clicked()
 }
