@@ -3,14 +3,14 @@ title: 'Shell eframe frameless — slice E01-REQ-01 (fenêtre unique sans chrome
 type: feature
 ticket: 1
 created: '2026-12-16'
-status: in-progress
-baseline_revision: 539bc681bb7bc7bafa6c1679d77e0df16ab876a8
+status: built
+baseline_revision: bbfe0a5a06b1dafc74bfd7fd42beaa4f433860c4
 route: oneshot
 route_source: pinned
 risk: high
 review: quick
 review_source: pinned
-lenses_ran: []
+lenses_ran: ["quick"]
 review_loop_iteration: 0
 context:
   - _bmad-output/prototypes/bmad-studio/DESIGN.md
@@ -36,8 +36,13 @@ context:
 - [x] `bma-studio/Cargo.toml` -- créer le projet binaire `bma-studio`, dépendance eframe (features wgpu), édition 2021+ -- premier artefact Rust du dépôt ; doit compiler offline après fetch initial
 - [x] `bma-studio/src/main.rs` -- shell eframe minimal : viewport frameless (`Decorations::None`) au démarrage, titre « BMAStudio », contenu de placeholder sombre neutre (aucune logique métier — non-goal epic) -- E01-REQ-01
 
+**Slice 2 — execution (E01-REQ-02, titlebar app-drawn) :**
+
+- [x] `bma-studio/src/main.rs` -- titlebar app-drawn 40 px : fond `--soft`, bordure basse `--line`, mark pastille accent + halo à gauche, titre « BMAStudio » + sous-titre faint, boutons minimize/maximize/close 42×28 r7 à droite avec hover (`--p2` ; close `#5A2B2B`/`#FFD9D9`) et icônes filaires du comp -- chaque clic envoie sa ViewportCommand OS (Close / Maximized(!état) / Minimized) -- E01-REQ-02
+
 **Acceptance Criteria:**
 - E01-REQ-01: WHEN le build est lancé, THEN une unique fenêtre eframe s'ouvre sans décoration du gestionnaire de fenêtres (aucun titlebar/bord OS visible ; chrome à venir par l'app dans les slices suivants).
+- E01-REQ-02: WHEN l'on clique sur minimize / maximize / close de la titlebar dessinée, THEN chaque bouton accomplit son action OS attendue (réduire, basculer maximiser/restaurer, fermer).
 
 ## Implementation Notes
 
@@ -47,13 +52,35 @@ Agent-owned. Oneshot : ce run borne E01-REQ-01 seul (demande explicite de Gilles
 - Fichiers créés : `bma-studio/Cargo.toml`, `bma-studio/src/main.rs`, `bma-studio/.gitignore` (target/), `bma-studio/Cargo.lock` (versionné, projet binaire).
 - Vérification plan exécutée : `cargo build` SUCCESS. Le check manuel (fenêtre frameless) n'est pas automatisable ici ; à jouer par Gilles au lancement du démo.
 - Risque résiduel pour le gate E01-REQ-01 : sur Linux, la disparition des décorations dépend du compositeur (`_MOTIF_WM_HINTS` sous X11, `xdg_toplevel.set_decorations` sous Wayland) ; aucun fallback côté code — un échec visuel serait environnemental.
-- `accesskit` (a11y) est désactivé par `default-features = false` : à réactiver avant les REQ de focus ring clavier (vues P2) — consigné dans deferred-work.md.
+- Slice 2 (REQ-02), 2026-12-16 :
+  - API egui 0.31 relevées au fil du build : `TopBottomPanel::exact_height` + `show_separator_line(false)` (bordure tracée à la main en token LINE) ; état maximisé lu via `ctx.input(|i| i.viewport().maximized)` ; `ViewportCommand::Close` est une variante sans parenthèses ; `egui::Margin` est en i8.
+  - Gradient du mark deep→glow approximé par un aplati médian #4FA0F0 + halo accent ~18 % (le comp CSS fait un linear-gradient + box-shadow) ; le gradient exact reste aux vues P2 — pas de perte pour la titlebar fonctionnelle, à revalider au gate sensoriel.
+  - Hover des boutons fenêtre inclus (contrat `.wbtn` du comp : `--p2`, close `#5A2B2B`/`#FFD9D9`) ; l'état pressé scale .98 (E01-REQ-07) et le drag central (E01-REQ-03) restent aux slices suivants.
+  - Arbre git sale hors périmètre au démarrage de ce slice (suppressions/docs non suivies dans `_bmad-output/prototypes/bmad-studio{,-native}`) : touché par personne, commit du slice borné à `bma-studio/src/main.rs`.
+  - Vérification plan exécutée : `cargo build --manifest-path bma-studio/Cargo.toml` SUCCESS sans warning. Check manuel (trois actions OS au clic + captures des trois états) réservé au démo réel de Gilles.
+  - Triage review quick (slice 2) : cinq correctifs balaillés en un patch — bordure basse tracée depuis l'aire du viewport (pleine largeur, plus amputée des marges internes), icônes à l'échelle rendue 11/12 + gap 2 px entre boutons (`.wctl`), halo du mark reconstruit sur le token --accent (#5AA2FF, alpha ~30 % — approximation d'un box-shadow flouté, actée au code), branche morte d'icône aplaties, newline final de `main.rs` rétabli. Re-build SUCCESS sans warning.
+  - Note future extension macOS : egui-winit ne renseigne pas `ViewportInfo::maximized` hors init sur macOS (deadlock winit, issue #3494) — le basculement maximiser/restaurer supposerait alors un fallback côté app ; hors périmètre P1 (cibles X11/Wayland).
 
 ## Plan Change Log
 
 Append-only; vide jusqu'au premier loopback de review.
 
+- 2026-12-16 — slice REQ-02 : `baseline_revision` repositionné sur bbfe0a5 (merge du slice REQ-01 déjà trié) pour borner le diff de cette passe à la titlebar ; tasks/AC étendues au slice 2 ci-dessus. Le bloc frozen n'a pas été touché.
+
 ## Review Triage Log
+
+### Slice 2 — E01-REQ-02 : passe « quick » (lens unique, sous-agent session c64358ed ; modèle par défaut muet → bascule demandée par Gilles sur Qwen4 35B A3B)
+
+- **F1 bordure basse pas pleine largeur (`ui.max_rect()` amputé des marges internes)** — `medium`, vrai (confirmé dans `Frame::begin`/`show_dyn` d'egui 0.31.1). Patch : ligne tracée depuis `ctx.available_rect()`, pleine largeur.
+- **F2 basculement maximiser/restaurer cassé si l'état n'est pas rapporté** — `false`. Réfuté sur la cible : egui-winit 0.31.1 (`src/lib.rs:1008-1014`) renseigne `maximized = Some(window.is_maximized())` partout sauf macOS (deadlock winit #3494), et le handler `ViewportCommand::Maximized` resynchronise l'info ; P1 cible X11/Wayland. Caveat macOS noté en Implementation Notes.
+- **F3 pas de newline final dans main.rs** — `low`, vrai (xxd : EOF sur `7d`). Régression du slice 2, correction triviale balaillée (le log F4 du slice 1 restait vrai pour lui).
+- **F4 géométrie des icônes à l'échelle viewBox + gap `.wctl` manquant** — `low`, vrai (comp : SVG viewBox 12×12 rendu dans une boîte 11 px ; `.wctl{gap:2px}`). Patch : échelle 11/12 appliquée aux coordonnées et au stroke, deux espaces de 2 px ajoutés entre boutons.
+- **F5 halo construit depuis --deep au lieu du token contractuel --accent** — `medium`, vrai (comp : box-shadow rgba(90,162,255,.45) = #5AA2FF). Patch : constant ACCENT ajouté, alpha ~30 % justifié au code (pas d'ombre floutée en egui).
+- **F6 branche morte dans le choix de couleur d'icône** — `low`, vrai ; aplaties avec le patch F4/F5 (suppression simple, coût nul).
+
+Aucun finding différé : tous les vrais étaient des corrections simples. Verdicts : 0 high / 2 medium / 3 low / 1 false.
+
+### Slice 1 — E01-REQ-01
 
 Passe « quick » (lens unique, sous-agent session 783e4985) — verdicts : 0 high / 1 medium / 1 low / 0 maybe-false.
 
