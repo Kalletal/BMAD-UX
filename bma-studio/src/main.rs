@@ -598,8 +598,13 @@ fn draw_facepop_overlay(ui: &mut egui::Ui, screen: Rect, state: &mut FacePopStat
         };
 
         // Dépose un galley à `anchor` (coin haut-gauche, espace repos) : translation d'ancre,
-        // projection de la transformation panneau, et teinte alpha du fade courant sur chaque
-        // sommet (espace gamma comme le TextShape d'egui).
+        // projection de la transformation panneau, teinte alpha du fade courant sur chaque
+        // sommet (espace gamma comme le TextShape d'egui), et NORMALISATION des UV : les meshs
+        // de lignes portent des coordonnées en TEXELS non normalisés (« divide by the texture
+        // size », doc `RowVisuals` — c'est le tessellateur qui le fait pour Shape::Text) ; un
+        // Shape::Mesh direct avec ces UV échantillonne hors de l'atlas → texte invisible.
+        let tex_size = ui.ctx().fonts(|f| f.font_image_size());
+        let uv_scale = egui::vec2(1.0 / tex_size[0] as f32, 1.0 / tex_size[1] as f32);
         let bake_block = |galley: &std::sync::Arc<egui::Galley>, anchor: egui::Pos2, tint: Color32| {
             let mut mesh = egui::epaint::Mesh::default();
             for row in &galley.rows {
@@ -611,7 +616,7 @@ fn draw_facepop_overlay(ui: &mut egui::Ui, screen: Rect, state: &mut FacePopStat
                     let q = map_pt(egui::pos2(anchor.x + v.pos.x, anchor.y + v.pos.y));
                     mesh.vertices.push(egui::epaint::Vertex {
                         pos: q,
-                        uv: v.uv,
+                        uv: egui::pos2(v.uv.x * uv_scale.x, v.uv.y * uv_scale.y),
                         color: tint.gamma_multiply(v.color.a() as f32 / 255.0),
                     });
                 }
