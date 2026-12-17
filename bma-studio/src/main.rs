@@ -29,6 +29,11 @@ const SB_THUMB_MIN_LEN: f32 = 32.0;
 /// Hauteur contractuelle de la titlebar (comp : `.titlebar{height:40px}`).
 const TITLEBAR_HEIGHT: f32 = 40.0;
 
+/// Délai de survol avant affichage du tooltip custom (EXPERIENCE.md : « popup custom
+/// 150 ms » — le comp CSS affiche son `::before` sans délai ; le contrat UX tranche
+/// pour les ~150 ms), en secondes.
+const TOOLTIP_DELAY_S: f64 = 0.15;
+
 fn main() -> eframe::Result {
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
@@ -50,11 +55,25 @@ fn main() -> eframe::Result {
     }))
 }
 
+/// État du tooltip custom en cours (E01-REQ-05) : quel déclencheur est survolé et
+/// depuis quand — le popup ne s'affiche qu'après TOOLTIP_DELAY_S de survol continu.
+struct TipState {
+    hovered: Option<usize>,
+    since: std::time::Instant,
+}
+
+impl Default for TipState {
+    fn default() -> Self {
+        Self { hovered: None, since: std::time::Instant::now() }
+    }
+}
+
 /// Placeholder neutre : fond sombre, aucune logique métier (non-goal epic).
 #[derive(Default)]
 struct BmaStudioApp {
     /// Offset vertical de la liste démo (points), clampé [0, contenu−vue] à chaque frame.
     scroll_offset: f32,
+    tip: TipState,
 }
 
 impl eframe::App for BmaStudioApp {
@@ -65,7 +84,8 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                draw_demo_surface(ui, rect, &mut self.scroll_offset);
+                let Self { scroll_offset, tip, .. } = self;
+                draw_demo_surface(ui, rect, scroll_offset, tip);
             });
     }
 }
@@ -74,7 +94,7 @@ impl eframe::App for BmaStudioApp {
 /// 8 px, rail transparent, thumb pilule `--line`, jamais de barre système — rendu
 /// wgpu/egui intégral). Liste volontairement longue pour dépasser la vue ;
 /// aucune logique métier derrière (non-goal epic).
-fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32) {
+fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32, tip: &mut TipState) {
     let p = ui.pixels_per_point();
 
     const ROWS: usize = 48;
@@ -97,6 +117,9 @@ fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32) {
 
     let overflow = (content_h - view_h).max(0.0);
     *offset = offset.clamp(0.0, overflow);
+
+    // E01-REQ-05 : déclencheur hover détecté ce frame (une seule ligne par frame).
+    let mut hovered_now: Option<usize> = None;
 
     // Contenu peint avec le painter rogné à la surface : les lignes défilent contre l'offset.
     {
@@ -139,6 +162,22 @@ fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32) {
                 [pos2(rect.left() + 16.0 * p, y_top + row_h), pos2(rect.right(), y_top + row_h)],
                 Stroke::new(p, LINE),
             );
+
+            // E01-REQ-05 : déclencheur du tooltip — rect de survol propre à chaque
+            // ligne (peinture et interaction séparées ; la liste reste 100 % app-drawn).
+            // La fente de la scrollbar est exclue pour que le survol/drag du thumb ne
+            // lève pas de popup par-dessus le geste.
+            let trigger = Rect::from_min_max(
+                pos2(rect.left(), y_top),
+                pos2(rect.right() - SB_SLOT * p, y_top + row_h),
+            )
+            .intersect(rect);
+            if trigger.is_positive() {
+                let resp = ui.interact(trigger, Id::new(("demo_row", i)), Sense::hover());
+                if resp.hovered() {
+                    hovered_now = Some(i);
+                }
+            }
         }
     }
 
@@ -174,6 +213,85 @@ fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32) {
             LINE,
         );
     }
+
+    // --- Tooltip custom (E01-REQ-05) : délai de survol puis popup dessiné par l'app.
+    // Machine à états minimale : entrée dans un déclencheur → horodatage ; sortie ou
+    // changement de déclencheur → masquage immédiat ; affichage après 150 ms continus.
+    match hovered_now {
+        Some(i) if tip.hovered != Some(i) => {
+            tip.hovered = Some(i);
+            tip.since = std::time::Instant::now();
+        }
+        None => tip.hovered = None,
+        _ => {}
+    }
+    if let Some(idx) = tip.hovered {
+        let elapsed = tip.since.elapsed().as_secs_f64();
+        if elapsed < TOOLTIP_DELAY_S {
+            // Pointeur immobile : aucune frame ne suivrait des événements souris ;
+            // réveiller l'app juste pour que le délai s'écoule jusqu'au bout.
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(
+                ((TOOLTIP_DELAY_S - elapsed) * 1000.0) as u64 + 8,
+            ));
+        } else {
+            // Rect écran courant de la ligne déclencheur (dépend du scroll).
+            let y_top = rect.top() + caption_h + (idx as f32) * row_h - *offset;
+            let anchor = Rect::from_min_max(
+                pos2(rect.left(), y_top),
+                pos2(rect.right() - SB_SLOT * p, y_top + row_h),
+            );
+            if anchor.intersect(rect).is_positive() {
+                draw_demo_tooltip(ui, anchor, rect, &format!("Entrée {:02} / {} — tooltip custom ~150 ms", idx + 1, ROWS));
+            }
+        }
+    }
+}
+
+/// Popup du tooltip custom (E01-REQ-05), tokens du comp `[data-tip]:hover::before`
+/// (`dashboard-native.html`) : fond `--p2`, bordure 1 px `--line`, texte `--text`,
+/// padding 5×11, radius 8, une seule ligne. Positionné sous le déclencheur aligné à
+/// gauche avec un décalage de 12 px (le comp rail le pose à droite ; ici les lignes
+/// sont pleine largeur), retourné au-dessus si la place manque en bas, et clampé
+/// dans la surface. Aucun widget egui natif (`on_hover_text`) n'est utilisé : le
+/// popup est entièrement peint par l'app — conformément au contrat « aucun tooltip
+/// OS natif ». Écart acté : le comp impose `font-weight:600` ; egui n'a pas de graisse
+/// par FontId et aucune police semibold n'est embarquée ici — rendu au poids régulier,
+/// exact aux vues (finding F2 slice 5, différé).
+fn draw_demo_tooltip(ui: &egui::Ui, anchor: Rect, bounds: Rect, text: &str) {
+    let p = ui.pixels_per_point();
+    let galley = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::new(11.0, egui::FontFamily::Proportional),
+            TEXT,
+        )
+    });
+    let size = galley.size() + egui::vec2(22.0 * p, 10.0 * p); // padding comp 5 px × 11 px
+    let gap = 6.0 * p;
+    let x = (anchor.left() + 12.0 * p).clamp(bounds.left(), (bounds.right() - size.x).max(bounds.left()));
+    let below = anchor.bottom() + gap;
+    let y = if below + size.y <= bounds.bottom() {
+        below
+    } else {
+        (anchor.top() - gap - size.y).max(bounds.top())
+    };
+    let popup = Rect::from_min_size(pos2(x, y), size);
+
+    // Ombre du comp `0 14px 30px rgba(0,0,0,.4)` : egui n'a pas de flou ; comme pour
+    // le halo du mark (slice REQ-02) l'approximation retenue est l'omission — un quad
+    // noir dur rendrait pire que le comp. À revalider au gate sensoriel, exact aux vues.
+    ui.painter().rect_filled(popup, CornerRadius::same((8.0 * p).round() as u8), P2);
+    ui.painter().rect_stroke(
+        popup,
+        CornerRadius::same((8.0 * p).round() as u8),
+        Stroke::new(p, LINE),
+        egui::StrokeKind::Middle,
+    );
+    // `Painter::galley` ancre son texte par le coin SUPÉRIEUR GAUCHE du galley (TextShape
+    // translaté sans Align2 — finding F1 slice 5) : padding comp 5 px en haut, symétrique
+    // avec size.y = galley_h + 10p.
+    let text_pos = pos2(popup.min.x + 11.0 * p, popup.min.y + 5.0 * p);
+    ui.painter().galley(text_pos, galley, TEXT);
 }
 
 /// Titlebar app-drawn (E01-REQ-02/03) : mark + titre à gauche, minimize/maximize/

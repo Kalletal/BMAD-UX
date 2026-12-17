@@ -1,10 +1,10 @@
 ---
-title: 'Shell eframe frameless — slice E01-REQ-01 (fenêtre unique sans chrome OS)'
+title: 'Shell eframe frameless — slice E01-REQ-05 (tooltip custom 150 ms)'
 type: feature
 ticket: 1
 created: '2026-12-16'
 status: built
-baseline_revision: 1085a57c9fea4538d9a252b83190347e14ac43a7
+baseline_revision: 2829e3da71a7daee6715637e3335185b473238de
 route: oneshot
 route_source: pinned
 risk: high
@@ -47,15 +47,29 @@ context:
 **Slice 4 — execution (E01-REQ-04, scrollbars overlay 8 px) :**
 
 - [x] `bma-studio/src/main.rs` -- surface démo scrollable dans le CentralPanel (liste longue dépassant la vue, fond BG_DARK, aucune logique métier -- non-goal epic) + scrollbar **overlay dessinée par l'app** : fente 8 px collée au bord droit de la surface, rail transparent (rien n'est peint sous le thumb), thumb pilule token `--line` (#2A2F3B, rayon = largeur/2 « border-radius:99px » du comp) centré dans la fente avec l'inset 2 px de sa `border:2px solid var(--bg)` ; thumb draggable (drag vertical → offset inverse proportionnel), molette sur la surface qui scrolle, offset clampé [0, contenu−vue] -- E01-REQ-04
-- [x] Vérifier qu'aucune scrollbar n'est déléguée au système : rendu wgpu/egui uniquement (pas de widget natif OS dans le chainage) ; test négatif visuel en revue (captures avant/après scroll, rail transparent visible sur contenu)
+**Slice 5 — execution (E01-REQ-05, tooltip custom 150 ms) :**
+
+- [x] `bma-studio/src/main.rs` -- déclencheurs de tooltip dans la surface démo : chaque ligne visible de la liste devient un rect d'interaction hover (`ui.interact` + `Id::new(("demo_row", i))`, `Sense::hover`) avec son texte-tip propre ; aucun widget `on_hover_text`/tooltip egui natif n'est utilisé (le popup est entièrement dessiné par l'app) -- E01-REQ-05
+- [x] `bma-studio/src/main.rs` -- machine à états du délai (implémentée via `std::time::Instant` — `InputState` d'egui 0.31 n'expose aucune horloge, cf. Implementation Notes) : au survol d'un déclencheur, horodater l'entrée ; afficher le popup seulement après **150 ms** de survol continu (`hover_started_at` comparé à `ctx.input(|i| i.unix_time)` en secondes) ; cacher immédiatement si le pointeur quitte le rect du déclencheur ou change de déclencheur ; `request_repaint_after` armé pendant l'attente pour que le timer se déclenche même sans mouvement -- E01-REQ-05
+- [x] `bma-studio/src/main.rs` -- popup dessiné par l'app (tokens du comp `[data-tip]:hover::before`) : panneau arrondi r8 sur fond `--p2`, bordure 1 px `--line`, texte `--text` ~11 pt, padding 5×11, une seule ligne (nowrap), positionné sous le déclencheur aligné à gauche avec un décalage +12 px comme le comp, clampé dans la fenêtre ; peint au-dessus de tout (painter après la surface et le thumb) -- E01-REQ-05
+- [x] Passe visuelle post-built (règle AGENTS.md) exécutée — preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req05/` ; détail sous Review Triage Log → passe visuelle. Le minutage fin avant/après 150 ms n'est pas isolable via les gestes portal (latence > délai) — dit explicitement ici, le « minutage à l'œil sur deux survols » reste au gate sensoriel de Gilles
 
 **Acceptance Criteria:**
 - E01-REQ-01: WHEN le build est lancé, THEN une unique fenêtre eframe s'ouvre sans décoration du gestionnaire de fenêtres (aucun titlebar/bord OS visible ; chrome à venir par l'app dans les slices suivants).
 - E01-REQ-02: WHEN l'on clique sur minimize / maximize / close de la titlebar dessinée, THEN chaque bouton accomplit son action OS attendue (réduire, basculer maximiser/restaurer, fermer).
 - E01-REQ-03: WHEN le pointeur glisse dans la zone centrale de la titlebar, THEN l'app déplace la fenêtre avec tout son contenu (sans flicker ; boutons fenêtre toujours cliquables par-dessus).
 - E01-REQ-04: WHEN une surface scrollable du démo déborde, THEN l'app dessine sa scrollbar overlay 8 px sur rail transparent (thumb pilule `--line`, draggable) et ne délègue jamais au système.
+- E01-REQ-05: WHEN le pointeur survole un déclencheur du démo, THEN l'app affiche son propre popup dessiné après ~150 ms ; aucun tooltip OS natif n'est autorisé.
 
 ## Implementation Notes
+
+- Slice 5 (REQ-05), 2026-12-17 :
+  - API egui 0.31 relevées au fil du build : `egui::Rect` n'a ni `is_empty()` en ce sens — `is_positive()` (emath 0.31.1 `rect.rs:487`) teste min<max ; `InputState` (dans `ctx.input(|i| ...)`) **n'expose pas** d'horloge de frame (`unix_time` absent) → délai mesuré en `std::time::Instant` porté par l'état du tooltip, ce qui est aussi plus fidèle au ressenti (temps mural vs horloge de frame). `Context::request_repaint_after(Duration)` existe et permet le déclenchement du timer pointeur immobile ; `Painter::galley(pos, galley, color)` dessine un galley pré-mesuré (`ctx.fonts(|f| f.layout_no_wrap(...))`) — largeur exacte du texte pour dimensionner le popup sans approximation de glyphes.
+  - Déclencheurs : chaque ligne visible reçoit `ui.interact(trigger, Id::new(("demo_row", i)), Sense::hover())`, rect intersecté avec la surface et amputé de la fente scrollbar (8 px) pour que survol/drag du thumb ne lève pas de popup par-dessus le geste. Peinture (clipped painter) et interaction restent découplées comme au slice 4.
+  - Machine à états : une seule entrée hover possible par frame (lignes disjointes) ; entrée → horodatage, sortie/changement → masquage immédiat (seul le délai d'AFFICHAGE est contractuel — EXPERIENCE.md ne fixe pas de délai de fermeture), affichage ≥ 150 ms. `request_repaint_after(reste + 8 ms)` armé uniquement pendant l'attente.
+  - Popup : tokens exacts du comp `[data-tip]:hover::before` (`dashboard-native.html`) — fond `--p2`, bordure 1 px `--line` (StrokeKind::Middle), texte ~11 pt `--text` une ligne, padding 5×11, radius 8. Position sous le déclencheur aligné à gauche +12 px (le comp rail le pose à droite ; lignes pleine largeur ici → pas de place à droite), retourné au-dessus si la place manque en bas, clampé dans la surface. Ombre `0 14px 30px rgba(0,0,0,.4)` du comp omise (egui sans flou — même arbitrage que le halo du mark REQ-02) ; à revalider au gate sensoriel.
+  - Aucun widget egui natif de tooltip (`on_hover_text`) utilisé : rendu entièrement app-drawn, conforme « aucun tooltip OS natif » (test négatif visuel en passe post-built).
+  - Vérification plan exécutée : `cargo build --manifest-path bma-studio/Cargo.toml` SUCCESS sans warning.
 
 - Slice 4 (REQ-04), 2026-12-17 :
   - Scrollbars egui 0.31 écartées comme solution directe : `ScrollStyle` ne pilote que largeurs/opacités — le thumb est peint en `rect_filled` avec le `corner_radius` GLOBAL des visuals (jamais pilule) sur un fond `extreme_bg_color` opaque (rail jamais transparent). Écart non rattrapable par style → chrome app-drawn à la main, cohérent avec le pattern du slice (titlebar/drag dessinés).
@@ -95,8 +109,32 @@ Append-only; vide jusqu'au premier loopback de review.
 - 2026-12-16 — slice REQ-02 : `baseline_revision` repositionné sur bbfe0a5 (merge du slice REQ-01 déjà trié) pour borner le diff de cette passe à la titlebar ; tasks/AC étendues au slice 2 ci-dessus. Le bloc frozen n'a pas été touché.
 - 2026-12-17 — slice REQ-03 : `baseline_revision` repositionné sur 27997ad (merge des slices REQ-01/REQ-02 triés) pour borner le diff de cette passe à la zone drag ; tasks/AC étendues au slice 3 ci-dessus. Le bloc frozen n'a pas été touché.
 - 2026-12-17 — slice REQ-04 : `baseline_revision` repositionné sur 1085a57 (HEAD après tri des slices REQ-01/02/03, docs F2 incluse) pour borner le diff de cette passe aux scrollbars overlay ; tasks/AC étendues au slice 4 ci-dessus. Le bloc frozen n'a pas été touché.
+- 2026-12-17 — slice REQ-05 : `baseline_revision` repositionné sur 2829e3d (HEAD après commit du slice REQ-04 trié, correctifs F1/F2 inclus) pour borner le diff de cette passe aux tooltips custom ; tasks/AC étendues au slice 5 ci-dessus. Le bloc frozen n'a pas été touché.
 
 ## Review Triage Log
+
+### Slice 5 — E01-REQ-05 : passe « quick » (lens unique, sous-agent session 914bc88b ; modèle Qwen4 35B A3B)
+
+- **F1 texte du popup ancré au centre vertical → glyphes débordant sous le panneau** (`Painter::galley` ancre par le coin supérieur gauche — TextShape translaté sans Align2, vérifié sur sources vendorées epaint `text_shape.rs:60`) — `medium`, vrai : défaut visible à CHAQUE affichage du tooltip, violation directe des tokens comp (padding 5×11) que la doc de la fonction revendiquait. Patch balaillé : ancrage `popup.min.y + 5p` (symétrique avec `size.y = galley_h + 10p`) ; re-vérifié sur capture native (texte intégralement dans le panneau).
+- **F2 graisse du texte non transplantée** (comp `[data-tip]:hover::before` impose `font-weight:600` ; aucune police semibold embarquée, egui n'a pas de graisse par FontId) — `low`, vrai : écart cosmétique constant mais visible. Correctif minimal sûr absent (exigerait d'embarquer une famille « semibold » ou un slot FontFamily — au-delà d'une correction simple) → **defer** consigné dans deferred-work.md ; écart acté au code en commentaire.
+- **F3 passe visuelle post-built absente au moment de la revue statique (règle AGENTS.md)** — vrai à l'instant T, `maybe-false` a posteriori : résolue dans la foulée par le présent run (section ci-dessous), jamais omise en silence.
+
+Conformités confirmées par le relecteur sans finding : machine à états conforme au plan ; rects déclencheurs disjoints, fente scrollbar exclue ; z-order du popup après surface et thumb ; clamp dans la surface ; aucune régression REQ-01..04 (titlebar/drag/filtre ctrl+molette intouchés) ; aucun `on_hover_text` nulle part (moitié structurelle du test négatif « aucun tooltip OS »). Déviation plan→code assumée : le plan citait `ctx.input(|i| i.unix_time)` — inexistant sur toute API publique d'egui 0.31.1 (grep crate) ; implementation en `std::time::Instant`, rationnel consigné aux Implementation Notes.
+
+Verdicts : 0 high / 1 medium patché (F1) / 1 low différé (F2) / 1 vrai-puis-résolu (F3).
+
+#### Passe visuelle post-built (2026-12-17, règle AGENTS.md « revue visuelle obligatoire »)
+
+Build réel lancé sur GNOME/Wayland via computer-use-linux ; preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req05/` :
+
+- Repos (`00-repose.png`) : rendu inchangé vs slice REQ-04, aucun popup sans survol.
+- Survol « Entrée 05 » synthétisé par clic portail en ligne (`01`/`02-apres-delai-popup.png`) : popup « Entrée 05 / 48 — tooltip custom ~150 ms », texte exact par déclencheur, position sous la ligne +6 px aligné à gauche (+12 px surface), peint au-dessus des lignes.
+- Capture native résolution (`04-popup-fine.png`, mesures Pillow) : fond `#20242E` = --p2 EXACT ; bordures 1 px haut/bas `#2A2F3B` = --line EXACT (y 658/681 pour une boîte d'environ 24 px) ; texte anti-aliasé dans la famille --text, intégralement DANS le panneau (fix F1 confirmé au pixel) ; une seule ligne.
+- Changement de déclencheur (`03-survol-meme-appel.png`, capture plein écran même appel) : le popup précédent a DISPARU dès que le pointeur a quitté sa ligne (masquage immédiat ✓), pas de popup neuf sur la nouvelle ligne au moment capturé.
+- Sortie du survol vers la titlebar (`05-survol-quitte-popup-absent.png`) : rendu identique octet-pour-octet au repos — masquage net ✓.
+- Test négatif « aucun tooltip OS natif » : capture plein écran sans aucune chrome tooltip système ; code sans `on_hover_text` ni tooltip natif (revue) ✓. Le popup visible est 100 % app-drawn.
+
+Limite dite explicitement (clause AGENTS.md) : la latence des allers-retours MCP portal excède les 150 ms — impossible d'isoler une capture « avant délai » fiable ; le minutage fin reste au gate sensoriel de Gilles (« minutage à l'œil sur deux survols », table de vérification story). La logique de temporisation et son armement repaint ont été relus en revue par inspection. Le build de vérification est laissé ouvert pour que Gilles joue les gestes lui-même.
 
 ### Slice 4 — E01-REQ-04 : passe « quick » (lens unique, sous-agent session b4963e40 ; modèle Qwen4 35B A3B)
 
