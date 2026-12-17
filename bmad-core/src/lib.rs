@@ -8,7 +8,12 @@
 //! quote simple avec escape `''`) en un modèle typé [`Skill`], avec erreurs typées [`ParseError`].
 //! Lecture directe du disque via [`read_skill`] (INV-3 : le filesystem est la base de données,
 //! jamais de store interne). Zéro dépendance : uniquement `std`.
+//!
+//! Livraison E02-REQ-04 (story catalogue-natif) : le scan catalogue [`skill::scan_skills_dir`] est
+//! arrivé — un premier niveau de répertoire, une [`skill::EntryScan`] par artefact avec son
+//! propre [`Result`] typé : la boucle ne s'interrompt jamais sur un artefact malformé et continue
+//! les autres (isolation par artefact).
 
 pub mod skill;
 
-pub use skill::{parse_skill, read_skill, ParseError, Skill};
+pub use skill::{parse_skill, read_skill, scan_skills_dir, EntryScan, ParseError, Skill};

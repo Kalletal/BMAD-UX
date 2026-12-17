@@ -1,10 +1,10 @@
 ---
-title: 'Parsing typé résolu — slice E02-REQ-03'
+title: 'Erreur de parse isolée — slice E02-REQ-04'
 type: feature
 ticket: 1
 created: '2026-12-17'
 status: built
-baseline_revision: 41df253838bf47388f5d358681663f63c50fc3cc
+baseline_revision: 41be025472836b4a590a32c3760056e048bb8eb3
 route: full
 route_source: auto
 risk: medium
@@ -87,6 +87,37 @@ Never : pas de parseur YAML général ni de support des scalaires repliés/multi
 - E02-REQ-03: WHEN le parser lit un SKILL.md valide du disque, THEN `bmad-core` rend un modèle `Skill` typé avec frontmatter résolu, en lecture directe du fichier.
 - Garde-fils hors REQ (non contractuel) : les 31 fixtures ET les skills réels de ce repo parsent sans erreur — preuve que l'épinglage v7.2.1 tient ; toute variante d'erreur est typée et porte son contexte (la boucle d'isolation corpus arrive au slice E02-REQ-04).
 
+**Slice 4 — plan & execution (E02-REQ-04, erreur de parse isolée) :**
+
+Traces : **E02-REQ-04** + invariant **INV-3** (lecture directe du disque par le scan ; story 2.1 couvre les REQ 01..06 — ce run ne construit que E02-REQ-04, le catalogue écran est le slice E02-REQ-05/06).
+
+**Boundaries & Constraints (figées à l'approbation) :**
+
+Always : lecture directe du disque via `std::fs` (INV-3 — jamais de store interne) ; `bmad-core` reste sans AUCUNE dépendance, aucun type egui/rendu ; scan AU PREMIER NIVEAU uniquement (piège README fixture : l'asset imbriqué bmad-toolsmith ferait compter 32 au lieu de 31) ; un `Result` typé par artefact — la boucle ne s'arrête JAMAIS sur un `Err`.
+
+Never : ne pas toucher le corpus épinglé 31, ni les tests existants (`corpus_fixtures.rs`, `parse_skill_corpus.rs`, `read_real_project.rs`) ; pas de scan récursif ; pas de logique d'affichage du catalogue (contrat E02-REQ-05/06, slice suivant) ; sémantique du parser v7.2.1 figée (`parse_skill`/`read_skill` inchangés).
+
+**I/O & Edge-Case Matrix :**
+
+| ID | Scénario | Entrée / État | Sortie attendue | Gestion d'erreur |
+|----|----------|---------------|-----------------|------------------|
+| E02-REQ-04 | HAPPY_PATH — scan du projet fixture mixte (1 artefact malformé parmi 3 skills) | dossier `.agents/skills/` fixture : alpha Ok, beta-malformé Err, gamma Ok (ordre alphabétique : le mauvais est ENTRE deux bons) | `Vec<EntryScan>` de 3 entrées triées par nom ; beta = `Err` typée, alpha et gamma = `Ok(Skill)` résolus | la boucle continue jusqu'au bout — l'entrée suivant l'Err existe et parse (preuve « sans s'arrêter ») |
+| E02-REQ-04 | ERROR_CASE — isolation par artefact | SKILL.md avec scalaire replié `>-` en description | `Err(ParseError::ScalaireHorsContrat{cle:"description"})` porté par CE fichier seulement | les autres artefacts restent Ok ; l'erreur porte son contexte (clé) |
+| E02-REQ-04 | GUARD — scan du corpus épinglé 31 au premier niveau | `.agents/skills/` des fixtures bmad-project (asset imbriqué présent en profondeur) | exactement 31 entrées, toutes Ok, aucun panic | décompte premier niveau prouvé par le code (pas 32) |
+| E02-REQ-04 | ERROR_CASE — dossier de scan illisible | chemin absent ou non-dossier | `Err(ParseError::Io{path})` au niveau du retour racine, aucune entrée, aucun panic | seule cause d'échec global ; les erreurs par artefact restent dans les entrées |
+
+**Execution:**
+
+- [x] `bmad-core/src/skill.rs` -- API de scan catalogue : `pub struct EntryScan { path: PathBuf, result: Result<Skill, ParseError> }` et `pub fn scan_skills_dir(dir) -> Result<Vec<EntryScan>, ParseError>` : lit `.agents/skills/`-like au premier niveau (`read_dir`, tri par nom de dossier pour l'ordre déterministe), une entrée par skill (dossier contenant un `SKILL.md`) ; dossiers sans SKILL.md et fichiers ignorés (même convention que le test disque réel REQ-03) ; chaque artefact parse via `read_skill` et son `Result` vit dans SON entrée — la boucle ne s'interrompt jamais sur Err ; le `Result` racine porte uniquement l'échec IO du dossier lui-même -- E02-REQ-04
+- [x] `bmad-core/src/lib.rs` -- re-export `EntryScan`, `scan_skills_dir` + ligne de doc module (rôle scan livré) ; zéro dépendance préservée -- E02-REQ-04
+- [x] `bmad-core/tests/fixtures/bmad-projet-corrompu/.agents/skills/{skill-alpha,skill-beta-malforme,skill-gamma}/SKILL.md` + README -- données synthétiques dédiées au cas négatif d'isolation (deux SKILL.md valides minimaux v7.2.1 ; beta : scalaire replié `>-` en description) ; README explique la provenance dédiée et qu'il NE SONT PAS le corpus épinglé 31 -- E02-REQ-04
+- [x] `bmad-core/tests/scan_isolation.rs` -- tests d'intégration std-only : (1) scan du projet-corrompu → 3 entrées triées, beta seule Err(`ScalaireHorsContrat{description}`), gamma Ok malgré l'Err précédent ; (2) scan du corpus épinglé 31 → exactement 31 entrées toutes Ok ; (3) dossier absent → `Err(Io)` sans panic -- E02-REQ-04
+
+**Acceptance Criteria:**
+
+- E02-REQ-04: IF un artefact du corpus est malformé, THEN le parser retourne une erreur `Result` pour cet artefact seul et continue les autres sans s'arrêter.
+- Garde-fils hors REQ (non contractuel) : `cargo test --workspace` vert (non-régression des tests REQ-02/03 inchangés), `cargo clippy -p bmad-core --all-targets` zéro warning, lock racine inchangé (aucune nouvelle dépendance).
+
 ## Code Map
 
 - `bmad-core/src/lib.rs` -- coquille actuelle : doc de module + rien d'autre, zéro dépendance ; seul point de re-export public du crate.
@@ -95,6 +126,15 @@ Never : pas de parseur YAML général ni de support des scalaires repliés/multi
 - Format de référence vérifié dans le corpus réel : frontmatter exactement `name:` + `description:` sur 31/31 ; description presque partout en quote simple YAML (`'...'`), 5 fichiers avec escape `''`→`'` (ex. bmad-agent-dev: « says ''how should I build this''' »), 5 scalaires simples non quotés ; aucun scalaire replié/multiligne dans v7.2.1.
 - Version à épingler : module method **7.2.1** d'après `.agents/skills/bmod-method/bmod.toml` (`version = "7.2.1"`) — notée via `tickets.py note` à la livraison (assumption du story).
 - Piège hérité du slice précédent : SKILL.md imbriqué sous bmad-toolsmith (asset) — les tests de ce slice ne scannent PAS en récursif, ils lisent des chemins directs (fixtures listés / premier niveau pour le repo réel).
+
+**Code Map Slice 4 (E02-REQ-04) :**
+
+- `bmad-core/src/skill.rs` -- surface publique existante réutilisée telle quelle : `read_skill(path)` (IO wrappé en `ParseError::Io{path,source}` puis `parse_skill`) et l'enum `ParseError` à 6 variantes ; NE PAS modifier la sémantique du parser — le slice ajoute un module de scan à côté.
+- `bmad-core/src/lib.rs` -- point de re-export public unique (`pub use skill::{...}`) ; doc de module déjà structurée par livraison (ajouter la ligne slice 4).
+- Convention « premier niveau » établie dans `tests/read_real_project.rs` : scanner = lister les dossiers d'entrée, ignorer fichiers et dossiers sans `SKILL.md`. Le scan produit la MÊME convention en library (pas seulement en test) pour que REQ-05 hérite du décompte juste.
+- Corpus épinglé : `tests/fixtures/bmad-project/.agents/skills/` reste INTOUCHÉ (test d'effectif exactement-31). Le cas malformé vit dans un NOUVEAU dossier fixture sibling `tests/fixtures/bmad-projet-corrompu/` — aucun impact sur l'ancre REQ-02.
+- Cause d'erreur déterministe pour beta : scalaire replié `>-` → `ScalaireHorsContrat{cle}` (variante déjà prouvée unitairement en REQ-03 ; pas de nouvelle variante à inventer).
+- `bmad-core/Cargo.toml` -- `[dependencies]` vide à préserver (règle dure) ; aucun changement attendu.
 
 ## Implementation Notes
 
@@ -131,6 +171,19 @@ Oneshot : plan court par design du run ; les décisions d'implémentation viendr
   - `cargo build --manifest-path Cargo.toml` SUCCESS à la racine. `cargo clippy -p bmad-core --all-targets` : 0 warning après correction d'un `needless_borrow` (le `cargo build` seul ne le signalait pas ; consigné ici car les warnings sont « tolérés mais à signaler »).
   - Passe visuelle AGENTS.md : **non applicable** — aucun code de rendu touché par ce slice (crate lib pure std + tests) ; dit explicitement, la règle impose de le dire plutôt que de l'omettre en silence.
 
+- Slice 4 (E02-REQ-04), 2026-12-17 : `baseline_revision` repositionnée sur 41be025 (HEAD au lancement du nouveau périmètre) — les slices 1–3 ont chacun déjà eu leur revue depuis leur propre baseline ; la diff de ce run ne porte donc que le travail E02-REQ-04.
+
+- Implémentation slice 4 (E02-REQ-04), 2026-12-17 :
+  - Arbre livré : `EntryScan` + `scan_skills_dir` ajoutés dans `bmad-core/src/skill.rs` (sémantique du parser inchangée — le bloc existant est intact, re-testé ci-dessous), re-export + doc de module dans `lib.rs`, fixture dédiée `tests/fixtures/bmad-projet-corrompu/` (3 SKILL.md synthétiques + README de provenance), `tests/scan_isolation.rs` (3 tests).
+  - Décision d'API : le `Result` racine ne porte que les échecs IO du parcours/listage du répertoire ; toute erreur d'artefact vit dans SON entrée — la boucle ne s'interrompt jamais sur un Err de parse. Ordre déterministe par tri des noms de dossier (OsString, aucune perte non-UTF-8).
+  - Convention premier niveau portée en LIBRARY (pas seulement test) : dossiers sans SKILL.md et fichiers ignorés — REQ-05 hérite du décompte juste (piège asset imbriqué bmad-toolsmith clos par le garde-test « exactement 31 »).
+
+- Vérification plan exécutée (2026-12-17) :
+  - `cargo test --workspace` SUCCESS : `scan_isolation.rs` 3/3 vert (isolation beta entre deux bons, corpus épinglé exactement 31 entrées Ok au premier niveau, dossier absent et non-répertoire en `Err(Io)` sans panic) ; non-régression REQ-02/03 intacte (`corpus_fixtures.rs` 2 tests, `parse_skill_corpus.rs` 8 tests, `read_real_project.rs` 1 test).
+  - `cargo clippy -p bmad-core --all-targets` : 0 warning. Lock racine inchangé (aucune entrée nouvelle — `bmad-core/Cargo.toml` non touché, `[dependencies]` toujours vide).
+  - Post-patch revue F1 (2026-12-17) : échecs de métadonnées d'entrées (`file_type`, stat du SKILL.md hors NotFound) désormais remontés en `Err(Io)` racine au lieu d'être avalés ; re-test complet SUCCESS après patch, clippy 0 warning.
+  - Passe visuelle AGENTS.md : **non applicable** — aucun code de rendu touché par ce slice (crate lib pure std + fixtures + tests) ; dit explicitement, la règle impose de le dire plutôt que de l'omettre en silence.
+
 ## Plan Change Log
 
 Append-only; vide jusqu'au premier loopback de review.
@@ -161,6 +214,15 @@ Verdicts : 0 high / 1 medium patché (F1) / rien d'autre ; aucun deferred ajout�
 
 Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit explicitement (règle AGENTS).
 
+### Slice E02-REQ-04 : passe « quick » (lens unique, sous-session bf9446b7 du projet BMAD-UX ; modèle Qwen4 35B A3B — même niveau que la session)
+
+- **F1 `bmad-core/src/skill.rs` `scan_skills_dir` : échecs de métadonnées par entrée avalés en silence (fail-open), troisième classe d'échec hors contrat** — `medium`, vrai, vérifié dans le code (`file_type().map(...).unwrap_or(false)` avale EACCES et coquins ; `!is_file()` confond absent et inaccessible) : un skill sous erreur de stat disparaissait du catalogue sans signal ni racine Err ni entrée Err — contredisait le doc de contrat et la convention héritée (`read_real_project.rs` utilise `.expect`) ; risque portés sur REQ-05 (sous-comptage silencieux). Route **patch**, appliqué dans cette session : `file_type` en erreur → `Err(Io)` racine ; présence du SKILL.md via `fs::metadata` avec NotFound ignoré normalement et toute autre erreur remontée. Vérifié après patch (`cargo test --workspace` SUCCESS, clippy 0 warning).
+- **F2 plan slice 4 : cases Execution non cochées ni log daté de vérification/décisions malgré `status: in-review`, contre le pattern des slices 1–3** — `low`, vrai (traces absentes au moment de la revue ; les gardes-fils tests/clippy/lock n'étaient consignés nulle part dans le story). Résolu par finalisation : cases cochées, entrée Implementation Notes datée + bloc « Vérification plan exécutée » ajoutés ci-dessus — même traitement que F4 du slice 1.
+
+Verdicts : 0 high / 1 medium patché (F1) / 1 low patché-par-finalisation (F2) ; rien d'autre, aucun deferred ajouté pour ce slice. La relectrice a vérifié sans finding : diff == disque sur les chemins du slice, corpus épinglé et tests existants intouchés, règle dure zéro-dépendance respectée, INV-3 satisfaite (std::fs direct), déterminisme beta→`ScalaireHorsContrat{description}` confirmé à la trace.
+
+Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit explicitement (règle AGENTS).
+
 ## Verification
 
 **Commands:**
@@ -179,3 +241,9 @@ Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit ex
 - `cargo test -p bmad-core` -- expected: SUCCESS, les tests corpus + disque réel du parser passent (31/31 fixtures typés, skills réels parsés)
 - `cargo test --workspace` -- expected: SUCCESS (non-régression, zéro nouvelle dépendance dans le lock de bmad-core)
 - Passe visuelle AGENTS.md : non applicable à ce slice — aucun code de rendu touché (crate lib pure + tests) ; dit explicitement ici.
+
+**Slice 4 (E02-REQ-04) :**
+- `cargo test -p bmad-core` -- expected: SUCCESS, les tests `scan_isolation.rs` passent : beta malformée seule en Err typée, gamma parsé malgré l'Err précédent, corpus épinglé exactement 31 entrées Ok, dossier absent → `Err(Io)`
+- `cargo test --workspace` -- expected: SUCCESS (non-régression des tests REQ-02/03 inchangés)
+- `cargo clippy -p bmad-core --all-targets` -- expected: 0 warning ; lock racine inchangé
+- Passe visuelle AGENTS.md : non applicable à ce slice — crate lib pure sans rendu (même convention que les slices 2 et 3) ; dit explicitement ici.

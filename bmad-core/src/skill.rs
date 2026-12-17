@@ -181,3 +181,70 @@ fn resoudre_valeur(valeur_brute: &str) -> Result<String, ErreurValeur> {
 fn enlever_cr(ligne: &str) -> &str {
     ligne.strip_suffix('\r').unwrap_or(ligne)
 }
+
+/// Une ligne du scan catalogue : exactement un [`Result`] par artefact lu du disque.
+/// L'erreur éventuelle vit dans SON entrée — jamais elle n'interrompt le parcours des autres.
+#[derive(Debug)]
+pub struct EntryScan {
+    /// Chemin du `SKILL.md` de l'artefact (contexte de diagnostic portés par [`ParseError`]).
+    pub path: PathBuf,
+    /// Résultat typé pour CE artefact seul : [`Skill`] résolu, ou la cause d'échec du fichier.
+    pub result: Result<Skill, ParseError>,
+}
+
+/// Scanne un répertoire de skills au PREMIER NIVEAU uniquement et rend une entrée par skill,
+/// triées par nom de dossier (ordre déterministe).
+///
+/// Contrat d'isolation : chaque artefact parse en `read_skill` et son [`Result`] vit dans SON
+/// [`EntryScan`] — un frontmatter malformé ne fait PAS échouer le scan des autres fichiers.
+/// Les entrées non-skill sont ignorées (fichiers, dossiers sans `SKILL.md`) : même convention
+/// que le test disque réel — un scan récursif compterait les assets imbriqués comme des skills.
+///
+/// Le [`Result`] racine ne porte QUE les échecs IO du parcours du répertoire lui-même
+/// (`ParseError::Io` — listage, métadonnées d'entrées) : c'est la seule cause d'échec global ;
+/// toute erreur d'artefact reste dans les entrées. Un seul `SKILL.md` absent est un ignoré normal,
+/// jamais un échec avalé en silence.
+pub fn scan_skills_dir(dir: impl AsRef<Path>) -> Result<Vec<EntryScan>, ParseError> {
+    let dir = dir.as_ref();
+    let entrees = fs::read_dir(dir).map_err(|source| ParseError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+
+    // D'abord les dossiers contenant un SKILL.md, triés par nom (déterminisme ; OsString,
+    // aucune perte sur des noms non UTF-8).
+    let mut skill_dirs: Vec<std::ffi::OsString> = Vec::new();
+    for entree in entrees {
+        let entree = match entree {
+            Ok(e) => e,
+            Err(source) => return Err(ParseError::Io { path: dir.to_path_buf(), source }),
+        };
+        // Échec de métadonnée d'une entrée = échec IO du parcours : remonté, jamais avalé
+        // (sinon un skill sous EACCES disparaîtrait du catalogue sans signal).
+        let est_dossier = match entree.file_type() {
+            Ok(t) => t.is_dir(),
+            Err(source) => return Err(ParseError::Io { path: dir.to_path_buf(), source }),
+        };
+        if !est_dossier {
+            continue; // fichiers du répertoire : hors contrat skill.
+        }
+        let chemin_skill = entree.path().join("SKILL.md");
+        match fs::metadata(&chemin_skill) {
+            Ok(m) if m.is_file() => skill_dirs.push(entree.file_name()),
+            // Absent OU pas un fichier : hors contrat skill — ignoré normalement.
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => {}
+            Err(source) => return Err(ParseError::Io { path: dir.to_path_buf(), source }),
+        }
+    }
+    skill_dirs.sort();
+
+    let mut scan = Vec::with_capacity(skill_dirs.len());
+    for nom in skill_dirs {
+        let chemin_skill = dir.join(&nom).join("SKILL.md");
+        // Isolation par artefact : le Result de CE fichier est porté, la boucle continue.
+        let resultat = read_skill(&chemin_skill);
+        scan.push(EntryScan { path: chemin_skill, result: resultat });
+    }
+    Ok(scan)
+}
