@@ -1,10 +1,10 @@
 ---
-title: 'Shell eframe frameless — slice E01-REQ-05 (tooltip custom 150 ms)'
+title: 'Shell eframe frameless — slice E01-REQ-06 (face-pop signature en tween natif)'
 type: feature
 ticket: 1
 created: '2026-12-16'
 status: built
-baseline_revision: 2829e3da71a7daee6715637e3335185b473238de
+baseline_revision: 88cecd9d37f47a96cc3aa8b73bd24e44ef90e70d
 route: oneshot
 route_source: pinned
 risk: high
@@ -54,14 +54,33 @@ context:
 - [x] `bma-studio/src/main.rs` -- popup dessiné par l'app (tokens du comp `[data-tip]:hover::before`) : panneau arrondi r8 sur fond `--p2`, bordure 1 px `--line`, texte `--text` ~11 pt, padding 5×11, une seule ligne (nowrap), positionné sous le déclencheur aligné à gauche avec un décalage +12 px comme le comp, clampé dans la fenêtre ; peint au-dessus de tout (painter après la surface et le thumb) -- E01-REQ-05
 - [x] Passe visuelle post-built (règle AGENTS.md) exécutée — preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req05/` ; détail sous Review Triage Log → passe visuelle. Le minutage fin avant/après 150 ms n'est pas isolable via les gestes portal (latence > délai) — dit explicitement ici, le « minutage à l'œil sur deux survols » reste au gate sensoriel de Gilles
 
+**Slice 6 — execution (E01-REQ-06, face-pop signature en tween natif) :**
+
+- [x] `bma-studio/src/main.rs` -- déclencheur dans la surface démo : chip app-drawn « Déclencher le face-pop » (position fixe sous la titlebar, tokens comp) ; aucun widget/animation egui native (pas d'`animate_...`) — le tween est porté par l'état de l'app et échantillonné à chaque frame en immediate-mode -- E01-REQ-06
+- [x] `bma-studio/src/main.rs` -- sampler `cubic-bezier(.22,1.45,.36,1)` numérique (bisection sur la composante X) + track de keyframes dwPop échantillonnée SEGMENT PAR SEGMENT avec cette courbe (sémantique CSS d'`animation-timing-function`) : scale [(0 %, .6), (52 %, 1.075), (72 %, .982), (88 %, 1.012), (100 %, 1)], offset de translation en % de la taille du panneau, opacity [(0 %, 0), (30 %, 1)] puis tenu à 1 — durée totale .58 s mesurée en `std::time::Instant`, repaint armé pendant toute l'animation -- E01-REQ-06
+- [x] `bma-studio/src/main.rs` -- panneau face-pop peint par l'app (tokens comp : fond `--panel` #1A1E26, bordure 1 px `--line`, radius **20** = rounded.xl « chose qui vient vers toi », backdrop rgba(8,10,14,.55) plein écran y compris sur la zone titlebar, z-order au-dessus de tout) ; rotateY approximé par compression horizontale cos(angle) (egui est 2D, pas de perspective — écart acté pour le gate sensoriel) -- E01-REQ-06
+- [x] `bma-studio/src/main.rs` -- fermeture : Échap ou clic hors panneau rejoue la sortie du comp v1 en .2 s vers la pose cachée (scale .64, rotateY −14°, opacity 0) — courbe « ease-out » CSS standard par arbitrage DESIGN.md (« closes in 200ms ease-out reverse, no elastic exit », finding F2 revue quick) ; pas d'API egui native pour autant -- E01-REQ-06
+- [x] Passe visuelle post-built (règle AGENTS.md) exécutée — preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req06/` ; détail sous Review Triage Log → passe visuelle. Un écart visuel réel y a été attrapé et corrigé avant revue (backdrop rogné sous la titlebar, clip intersect) — V1 ci-dessous.
+
 **Acceptance Criteria:**
 - E01-REQ-01: WHEN le build est lancé, THEN une unique fenêtre eframe s'ouvre sans décoration du gestionnaire de fenêtres (aucun titlebar/bord OS visible ; chrome à venir par l'app dans les slices suivants).
 - E01-REQ-02: WHEN l'on clique sur minimize / maximize / close de la titlebar dessinée, THEN chaque bouton accomplit son action OS attendue (réduire, basculer maximiser/restaurer, fermer).
 - E01-REQ-03: WHEN le pointeur glisse dans la zone centrale de la titlebar, THEN l'app déplace la fenêtre avec tout son contenu (sans flicker ; boutons fenêtre toujours cliquables par-dessus).
 - E01-REQ-04: WHEN une surface scrollable du démo déborde, THEN l'app dessine sa scrollbar overlay 8 px sur rail transparent (thumb pilule `--line`, draggable) et ne délègue jamais au système.
 - E01-REQ-05: WHEN le pointeur survole un déclencheur du démo, THEN l'app affiche son propre popup dessiné après ~150 ms ; aucun tooltip OS natif n'est autorisé.
+- E01-REQ-06: WHEN le chip de déclenchement est cliqué sur la surface démo, THEN le panneau face-pop joue la courbe .58 s avec overshoot scale 1.075 (~52 %) puis settle (.982 @72 % / 1.012 @88 %) en tween immediate-mode fluide, sans saccade visible ; fermeture 200 ms reverse (pas de sortie élastique).
 
 ## Implementation Notes
+
+- Slice 6 (REQ-06), 2026-12-17 :
+  - Track d'animation tranchée par Gilles et consignée au memlog de l'epic : option A = track dwPop complète des tokens motion face-pop-open de DESIGN.md + keyframes du prototype v1 (historique git) ; le mockup v2 simplifié n'est pas le contrat. Curves vérifiées par réplication Python exacte du sampler : keys nominales exactes (pic 1.075 @ u=.52, .982 @ .72, 1.012 @ .88, repos strict à u=1) ; le pic RENDU atteint 1.1064 vers t≈136 ms — fidèle au navigateur : l'easing `.22,1.45,.36,1` est appliqué intervalle par intervalle et son dépassement au-delà de 1 s'ajoute aux valeurs des keys. À valider sensoriellement au gate.
+  - Piège API egui 0.31 (attrapé par la passe visuelle avant revue, V1) : `Painter::with_clip_rect` INTERSECTE le clip du painter parent (`painter.rs:71`) — impossible d'étendre un paint au-delà de l'aire du panneau central ; pour peindre plein viewport il faut cloner et `set_clip_rect`. Le backdrop ne couvrait donc pas la titlebar ; corrigé, re-vérifié au pixel (#14171D → #0D0F15 = mélange rgba(8,10,14,.55) exact).
+  - Fuite de drag sous overlay (revue quick F3) vérifiée dans `hit_test.rs` : `hits.drag` est résolu sans égard aux widgets click-sense au-dessus — clic et molette étaient neutralisés par le backdrop mais pas le thumb ; gardé par `facepop.opened_at`, re-vérifié sur build réel (drag 250 px sous voile → hash repos identique).
+  - Fermeture : courbe « ease-out » CSS standard cubic-bezier(0,0,.58,1) — arbitrage DESIGN.md (« close in 200ms ease-out reverse ») sur le `transition:.2s ease` du mockup v1 supprimé ; l'AC ne fixe pas la courbe exacte, seule la non-élasticité. Pose cachée = base CSS `.agent-drawer` (scale .64, rotateY −14°, opacity 0).
+  - rotateY approché par compression horizontale cos(angle) (egui est 2D, pas de perspective 1100px comme le comp) ; ombre box-shadow et backdrop-filter blur omis même arbitrage que halo REQ-02 / ombre tooltip REQ-05 — tout ça au gate sensoriel.
+  - Chip déclencheur en haut à droite : les lignes situées dessous perdent survol/tooltip dans sa zone (priorité pointeur) ; acceptable sur démo, acté au code.
+  - Latence des allers-retours portal > durée du tween (.58 s) : aucune capture « milieu d'animation » fiable n'est possible via les gestes MCP — même limite que slice REQ-05, dite explicitement. La courbe est prouvée numériquement (réplication du sampler), la géométrie de repos au pixel (panneau 460×208 centré, bords LINE à x 410/870 et y 296/504, tokens exacts) ; le « sans saccade visible » et la mesure de pacing restent au gate sensoriel de Gilles.
+  - Vérification plan exécutée : `cargo build --manifest-path bma-studio/Cargo.toml` SUCCESS sans warning (deux builds : pré-revue puis post-patches triage).
 
 - Slice 5 (REQ-05), 2026-12-17 :
   - API egui 0.31 relevées au fil du build : `egui::Rect` n'a ni `is_empty()` en ce sens — `is_positive()` (emath 0.31.1 `rect.rs:487`) teste min<max ; `InputState` (dans `ctx.input(|i| ...)`) **n'expose pas** d'horloge de frame (`unix_time` absent) → délai mesuré en `std::time::Instant` porté par l'état du tooltip, ce qui est aussi plus fidèle au ressenti (temps mural vs horloge de frame). `Context::request_repaint_after(Duration)` existe et permet le déclenchement du timer pointeur immobile ; `Painter::galley(pos, galley, color)` dessine un galley pré-mesuré (`ctx.fonts(|f| f.layout_no_wrap(...))`) — largeur exacte du texte pour dimensionner le popup sans approximation de glyphes.
@@ -110,8 +129,32 @@ Append-only; vide jusqu'au premier loopback de review.
 - 2026-12-17 — slice REQ-03 : `baseline_revision` repositionné sur 27997ad (merge des slices REQ-01/REQ-02 triés) pour borner le diff de cette passe à la zone drag ; tasks/AC étendues au slice 3 ci-dessus. Le bloc frozen n'a pas été touché.
 - 2026-12-17 — slice REQ-04 : `baseline_revision` repositionné sur 1085a57 (HEAD après tri des slices REQ-01/02/03, docs F2 incluse) pour borner le diff de cette passe aux scrollbars overlay ; tasks/AC étendues au slice 4 ci-dessus. Le bloc frozen n'a pas été touché.
 - 2026-12-17 — slice REQ-05 : `baseline_revision` repositionné sur 2829e3d (HEAD après commit du slice REQ-04 trié, correctifs F1/F2 inclus) pour borner le diff de cette passe aux tooltips custom ; tasks/AC étendues au slice 5 ci-dessus. Le bloc frozen n'a pas été touché.
+- 2026-12-17 — slice REQ-06 : `baseline_revision` repositionné sur 88cecd9 (HEAD après commit du slice REQ-05 trié, correctif F1 inclus) pour borner le diff de cette passe au face-pop ; tasks/AC étendues au slice 6 ci-dessus. Source de la track d'animation tranchée par Gilles et consignée dans `.memlog.md` de l'epic : option A = track complète dwPop (.58 s, pic 1.075 @52 %, settle .982@72 %/1.012@88 %) conforme à la clause figée EARS et aux tokens motion de DESIGN.md ; le mockup v2 simplifié n'est pas le contrat. Le bloc frozen n'a pas été touché.
 
 ## Review Triage Log
+
+### Slice 6 — E01-REQ-06 : passe « quick » (lens unique, sous-agent session bb8227de ; modèle Qwen4 35B A3B)
+
+- **F1 passe visuelle post-built et consignation du plan absentes à l'instant T de la revue** — vrai-puis-résolu : les tasks slice 6 n'étaient pas cochées ni documentées quand le relecteur a inspecté ; résolues dans la présente finalisation (tasks cochées, notes écrites, preuves référencées ci-dessous). Même mécanique que F3 slice REQ-05 : jamais omise en silence.
+- **F2 fermeture en `ease` alors que l'autorité citée (DESIGN.md) dit « ease-out », arbitrage non consigné** — `low`, vrai. Patch balaillé : courbe basculée sur cubic-bezier(0,0,.58,1) (« ease-out » CSS standard), commentaire et notes portent l'arbitrage DESIGN.md > mockup v1 supprimé ; re-build SUCCESS.
+- **F3 le thumb de scrollbar reste draggable sous le backdrop (egui résout `hits.drag` sans égard au click-sense superposé)** — `medium`, vrai : vérifié par le relecteur dans `hit_test.rs` et en contradiction avec les commentaires du code et le comportement comp `.drawer-ov{pointer-events:auto}` ; geste naturel déclenchable à tout moment. Patch balaillé : drag ignoré tant que la couche est ouverte, RE-VÉRIFIÉ sur build réel — drag 250 px dans la fente sous voile puis Échap → capture repos identique octet-pour-octet au baseline (`f5b454ff7ce5`, preuves `evidence-slice-req06/09`/`10`).
+- **F4 galleys de la carte démo potentiellement plus larges que le panneau en fenêtre < ~470 pt** — `low`, vrai mais cosmétique et démo-seule ; correctif minimal simple balaillé : peinture du contenu rognée au rect du panneau (le clip intersecté est ici voulu).
+- **F5 doc « overshoot elastic » heurtant la formulation EARS/DESIGN.md « no elastic exit » + commentaire de fermeture incohérent avec la courbe** — `low`, vrai ; même racine que F2 (arbitrage et formulation de commentaire), lissé dans le même patch : commentaires distinguent l'overshoot d'OUVERTURE du « no elastic exit » de fermeture.
+
+Verdicts : 0 high / 1 medium patché (F3) / 4 low-trouvé-puis-résolu ou patché / 0 différé. Rien dans deferred-work.md pour ce slice ; aucune régression REQ-01..05 constatée (hash de repos inchangés à travers tous les builds).
+
+#### Passe visuelle post-built (2026-12-17, règle AGENTS.md « revue visuelle obligatoire »)
+
+Build réel lancé sur GNOME/Wayland via computer-use-linux ; preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req06/` (`00`→`10`) :
+
+- Repos avec chip pilule token (« Déclencher le face-pop », top-right de la surface) sans régression du rendu REQ-01..05 — `00`, hash commun aux repos finaux.
+- **V1 (attrapé par cette passe AVANT revue, corrigé avant commit)** : backdrop rogné sous la titlebar — cause racine `with_clip_rect` intersecte le clip parent (`painter.rs:71`) ; corrigé clone + `set_clip_rect(screen)`, re-vérifié au pixel : titlebar #14171D → #0D0F15 = mélange rgba(8,10,14,.55) du comp EXACT — `06`/`07`.
+- Ouverture sur chip : panneau 460×208 centré au pixel (bords LINE à x 410/870, y 296/504), fond --panel #1A1E26 exact, radius 20, backdrop plein viewport titlebar comprise — `02` puis `07`.
+- Fermetures : Échap et clic hors panneau ramènent au repos octet-pour-octet (hash f5b454ff7ce5) — `03`, `05`, `10`.
+- Post-triage (patches F2/F3/F4/F5) : drag thumb 250 px sous voile bloqué (repos final == repos initial), builds reconstruits sans warning, app laissée OUVERTE au repos pour que Gilles joue les gestes lui-même (pid consigné aux logs de session).
+- Test négatif implicite : aucune animation egui native (`animate_*`) ni widget système utilisé ; tween 100 % état+échantillonnage manual.
+
+Limite dite explicitement (clause AGENTS.md, même que slice REQ-05) : latence portal > .58 s → pas de capture milieu d'animation isolable ; la courbe est validée numériquement et la pose finale au pixel, le « sans saccade visible » / pacing / sensation restent au gate sensoriel de Gilles.
 
 ### Slice 5 — E01-REQ-05 : passe « quick » (lens unique, sous-agent session 914bc88b ; modèle Qwen4 35B A3B)
 

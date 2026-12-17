@@ -14,6 +14,7 @@ const P2: Color32 = Color32::from_rgb(0x20, 0x24, 0x2e); // --p2 (hover boutons 
 const TEXT: Color32 = Color32::from_rgb(0xe8, 0xeb, 0xf0); // --text
 const FAINT: Color32 = Color32::from_rgb(0x5f, 0x68, 0x78); // --faint (icônes au repos)
 const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa2, 0xff); // --accent (halo du mark)
+const PANEL: Color32 = Color32::from_rgb(0x1a, 0x1e, 0x26); // --panel (fond du panneau face-pop)
 // Hover du bouton close : `.wbtn.close:hover` du comp.
 const CLOSE_HOVER_BG: Color32 = Color32::from_rgb(0x5a, 0x2b, 0x2b);
 const CLOSE_HOVER_TEXT: Color32 = Color32::from_rgb(0xff, 0xd9, 0xd9);
@@ -33,6 +34,55 @@ const TITLEBAR_HEIGHT: f32 = 40.0;
 /// 150 ms » — le comp CSS affiche son `::before` sans délai ; le contrat UX tranche
 /// pour les ~150 ms), en secondes.
 const TOOLTIP_DELAY_S: f64 = 0.15;
+
+// --- E01-REQ-06 : la signature face-pop en tween immediate-mode -------------------------
+// Track dwPop complète (.58 s, pic overshoot scale 1.075 @52 %, settle .982@72 % puis
+// 1.012@88 %) — chiffres figés de EARS E01-REQ-06 et tokens motion.face-pop-open de
+// DESIGN.md ; détail des poses intermédiaires repris du prototype v1 (source documentée,
+// cf. memlog de l'epic). Pas d'API d'animation egui : c'est volontairement un échantillonnage
+// manuel par frame — le tween EST la mécanique immediate-mode que le gate sensoriel valide.
+
+/// Durée de l'ouverture signature (DESIGN.md motion.face-pop-open : .58 s).
+const FACEPOP_OPEN_S: f32 = 0.58;
+/// Sortie « reverse » sans élasticité (DESIGN.md : close en 200 ms ease-out), en secondes.
+const FACEPOP_CLOSE_S: f32 = 0.20;
+
+// Tracks dwPop du prototype v1 — [(fraction de la durée, valeur)]. Unités CSS :
+// translate en % de la boîte du panneau, rotateY en degrés.
+const FP_KEYS_SCALE: [(f32, f32); 5] =
+    [(0.0, 0.6), (0.52, 1.075), (0.72, 0.982), (0.88, 1.012), (1.0, 1.0)];
+const FP_KEYS_ROT: [(f32, f32); 5] = [
+    (0.0, -18.0),
+    (0.52, 4.0),
+    (0.72, -1.4),
+    (0.88, 0.5),
+    (1.0, 0.0),
+];
+const FP_KEYS_TX: [(f32, f32); 5] = [
+    (0.0, -40.0),
+    (0.52, -51.2),
+    (0.72, -49.5),
+    (0.88, -50.3),
+    (1.0, -50.0),
+];
+const FP_KEYS_TY: [(f32, f32); 5] = [
+    (0.0, -45.0),
+    (0.52, -50.6),
+    (0.72, -49.8),
+    (0.88, -50.1),
+    (1.0, -50.0),
+];
+/// Opacité : keys CSS dwPop (0 % invisible → 30 % opaque), puis tenue à 1.
+const FP_KEYS_ALPHA: [(f32, f32); 2] = [(0.0, 0.0), (0.3, 1.0)];
+/// Pose cachée de la fermeture : base CSS `.agent-drawer` du comp v1 (scale .64,
+/// rotateY −18°…−14°, recentré, opacity 0).
+const FP_HIDDEN: FacePopPose = FacePopPose {
+    scale: 0.64,
+    ry_deg: -14.0,
+    tx_pct: -50.0,
+    ty_pct: -50.0,
+    opacity: 0.0,
+};
 
 fn main() -> eframe::Result {
     let viewport = egui::ViewportBuilder::default()
@@ -74,6 +124,26 @@ struct BmaStudioApp {
     /// Offset vertical de la liste démo (points), clampé [0, contenu−vue] à chaque frame.
     scroll_offset: f32,
     tip: TipState,
+    facepop: FacePopState,
+}
+
+/// État du panneau face-pop (E01-REQ-06) : None = retiré de l'écran ; sinon horodatage
+/// d'ouverture, et éventuellement début de fermeture + pose instantanée au déclenchement
+/// (continuité même si Échap arrive en pleine ouverture).
+#[derive(Default)]
+struct FacePopState {
+    opened_at: Option<std::time::Instant>,
+    closing_started: Option<(std::time::Instant, FacePopPose)>,
+}
+
+/// Pose du panneau à un instant t, dans les unités CSS de la track dwPop.
+#[derive(Clone, Copy)]
+struct FacePopPose {
+    scale: f32,
+    ry_deg: f32,
+    tx_pct: f32,
+    ty_pct: f32,
+    opacity: f32,
 }
 
 impl eframe::App for BmaStudioApp {
@@ -84,8 +154,14 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, .. } = self;
-                draw_demo_surface(ui, rect, scroll_offset, tip);
+                let Self { scroll_offset, tip, facepop } = self;
+                draw_demo_surface(ui, rect, scroll_offset, tip, facepop);
+                // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
+                // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
+                // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
+                // capte donc aussi le pointeur sur les boutons fenêtre — comportement du
+                // comp (chrome bloqué tant que la couche est ouverte ; Échap referme).
+                draw_facepop_overlay(ui, ctx.screen_rect(), facepop);
             });
     }
 }
@@ -94,7 +170,13 @@ impl eframe::App for BmaStudioApp {
 /// 8 px, rail transparent, thumb pilule `--line`, jamais de barre système — rendu
 /// wgpu/egui intégral). Liste volontairement longue pour dépasser la vue ;
 /// aucune logique métier derrière (non-goal epic).
-fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32, tip: &mut TipState) {
+fn draw_demo_surface(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    offset: &mut f32,
+    tip: &mut TipState,
+    facepop: &mut FacePopState,
+) {
     let p = ui.pixels_per_point();
 
     const ROWS: usize = 48;
@@ -181,6 +263,42 @@ fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32, tip: &mut 
         }
     }
 
+    // E01-REQ-06 : chip de déclenchement du face-pop — position fixe en haut à droite de la
+    // surface. Les lignes situées dessous perdent survol/tooltip au profit du clic dans sa
+    // zone (alloué APRÈS les lignes → priorité pointeur) ; acceptable sur une démo, dit ici.
+    let chip_galley = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            "Déclencher le face-pop".to_owned(),
+            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+            TEXT,
+        )
+    });
+    let chip_size = egui::vec2(chip_galley.size().x + 26.0 * p, 30.0 * p);
+    let chip_rect = Rect::from_min_max(
+        pos2(rect.right() - SB_SLOT * p - 10.0 * p - chip_size.x, rect.top() + 10.0 * p),
+        pos2(rect.right() - SB_SLOT * p - 10.0 * p, rect.top() + 10.0 * p + chip_size.y),
+    );
+    let chip_resp = ui.interact(chip_rect, Id::new("facepop_chip"), Sense::click());
+    // Pill token DESIGN.md (badges/chips/tabs) : rayon = demi-hauteur.
+    ui.painter().rect_filled(
+        chip_rect,
+        CornerRadius::same((chip_size.y / 2.0).round() as u8),
+        if chip_resp.hovered() { P2 } else { PANEL },
+    );
+    ui.painter().rect_stroke(
+        chip_rect,
+        CornerRadius::same((chip_size.y / 2.0).round() as u8),
+        Stroke::new(p, LINE),
+        egui::StrokeKind::Middle,
+    );
+    let text_pos =
+        chip_rect.min + (chip_size - chip_galley.size()) * 0.5;
+    ui.painter().galley(text_pos, chip_galley, TEXT);
+    if chip_resp.clicked() && facepop.opened_at.is_none() {
+        facepop.opened_at = Some(std::time::Instant::now());
+        facepop.closing_started = None;
+    }
+
     // Thumb overlay : rien n'est peint sous lui (rail transparent comme le comp).
     if overflow > 0.5 {
         let slot_w = SB_SLOT * p;
@@ -193,6 +311,13 @@ fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32, tip: &mut 
         let travel = (track_len - thumb_len).max(1.0);
         let ty = track_top + (*offset / overflow) * (track_len - thumb_len);
 
+        // Couche face-pop ouverte : le drag du thumb est neutralisé — egui résout `hits.drag`
+        // sans égard aux widgets click-sense posés au-dessus (`hit_test.rs`), donc un backdrop
+        // seul ne suffit pas à bloquer le geste ; scroller derrière le voile modifierait la
+        // liste hors champ de vision. Le comp CSS (`.drawer-ov{pointer-events:auto}`) bloque
+        // tout pareillement — revue quick slice REQ-06, finding F3.
+        let overlay_open = facepop.opened_at.is_some();
+
         // Interaction ENREGISTRÉE avant la peinture : le drag du thumb porte son propre delta.
         let x_right = rect.right() - inset;
         let thumb_rect = Rect::from_min_max(
@@ -200,7 +325,7 @@ fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32, tip: &mut 
             pos2(x_right, (ty + thumb_len).min(track_top + track_len)),
         );
         let resp = ui.interact(thumb_rect, Id::new("demo_scrollbar_thumb"), Sense::drag());
-        if resp.dragged() {
+        if resp.dragged() && !overlay_open {
             *offset += resp.drag_delta().y * (overflow / travel);
             *offset = offset.clamp(0.0, overflow);
         }
@@ -292,6 +417,219 @@ fn draw_demo_tooltip(ui: &egui::Ui, anchor: Rect, bounds: Rect, text: &str) {
     // avec size.y = galley_h + 10p.
     let text_pos = pos2(popup.min.x + 11.0 * p, popup.min.y + 5.0 * p);
     ui.painter().galley(text_pos, galley, TEXT);
+}
+
+/// Échantillonne la fonction temporelle d'une courbe CSS `cubic-bezier(x1,y1,x2,y2)` :
+/// pour une avance normalisée u ∈ [0,1], résout X(t)=u par bissection (X strictement
+/// croissant quand x1,x2 ∈ [0,1]) puis rend Y(t). Y dépasse 1 en cours de courbe pour
+/// (.22,1.45,.36,1) — c'est l'overshoot du comp à l'OUVERTURE (le « no elastic exit » porte
+/// uniquement sur la fermeture), reproduit tel quel.
+fn css_bezier(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let comp = |t: f32, a: f32, b: f32| {
+        let s = 1.0 - t;
+        3.0 * s * s * t * a + 3.0 * s * t * t * b + t * t * t
+    };
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..24 {
+        let mid = (lo + hi) * 0.5;
+        if comp(mid, x1, x2) < u {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    comp((lo + hi) * 0.5, y1, y2)
+}
+
+/// Interpole une track de keyframes CSS [(fraction, valeur), ...]. Chaque SEGMENT est easé
+/// par la courbe temporelle — sémantique d'`animation-timing-function`, appliquée intervalle
+/// par intervalle : un segment dont la courbe dépasse 1 en cours de route déborde donc
+/// légèrement au-delà de sa valeur cible, exactement comme dans un navigateur. Au-delà du
+/// dernier repère la dernière valeur est tenue.
+fn track_sample(keys: &[(f32, f32)], u: f32, ease: impl Fn(f32) -> f32) -> f32 {
+    let last = keys.len() - 1;
+    for w in 0..last {
+        let (f0, v0) = keys[w];
+        let (f1, v1) = keys[w + 1];
+        if u <= f1 || w == last - 1 {
+            let s = ((u - f0) / (f1 - f0)).clamp(0.0, 1.0);
+            return v0 + (v1 - v0) * ease(s);
+        }
+    }
+    keys[last].1
+}
+
+/// Pose de l'ouverture à l'avancement u = elapsed / .58 : chaque canal est sa propre track
+/// dwPop easées segment par segment par la courbe signature — le dépassement du pic vient des
+/// deux sources à la fois (valeurs des keys ET dépassement de la courbe), fidèlement au CSS.
+fn fp_open_pose(u: f32) -> FacePopPose {
+    let open = |x: f32| css_bezier(x, 0.22, 1.45, 0.36, 1.0);
+    FacePopPose {
+        scale: track_sample(&FP_KEYS_SCALE, u, &open),
+        ry_deg: track_sample(&FP_KEYS_ROT, u, &open),
+        tx_pct: track_sample(&FP_KEYS_TX, u, &open),
+        ty_pct: track_sample(&FP_KEYS_TY, u, &open),
+        opacity: track_sample(&FP_KEYS_ALPHA, u, &open).clamp(0.0, 1.0),
+    }
+}
+
+/// Panneau face-pop plein écran + backdrop (E01-REQ-06) : la couche « effet de face » dont la
+/// signature tween .58 s est précisément ce que le gate sensoriel valide. Peint APÈS toute
+/// l'UI avec un painter rogné au screen_rect — recouvre y compris la zone titlebar (comp
+/// `.ovl{inset:0}`) et capte le pointeur sur chrome ; Échap ou clic hors panneau referme.
+fn draw_facepop_overlay(ui: &mut egui::Ui, screen: Rect, state: &mut FacePopState) {
+    let Some(opened_at) = state.opened_at else { return };
+    let p = ui.pixels_per_point();
+
+    // Pose du frame courant : ouverture échantillonnée sur la track dwPop, ou fermeture
+    // reverse depuis l'instantané pris au geste de refermer.
+    let pose;
+    let animating;
+    if let Some((close_start, from)) = state.closing_started {
+        let uc = (close_start.elapsed().as_secs_f32() / FACEPOP_CLOSE_S).clamp(0.0, 1.0);
+        // Courbe « ease-out » CSS standard — arbitrage DESIGN.md (« closes in 200ms ease-out
+        // reverse — no elastic exit », source des tokens) sur le `transition:.2s ease` du mockup
+        // v1 supprimé ; aucune des deux n'est élastique, l'AC ne fixe pas la courbe exacte.
+        let e = css_bezier(uc, 0.0, 0.0, 0.58, 1.0);
+        pose = FacePopPose {
+            scale: from.scale + (FP_HIDDEN.scale - from.scale) * e,
+            ry_deg: from.ry_deg + (FP_HIDDEN.ry_deg - from.ry_deg) * e,
+            tx_pct: from.tx_pct + (FP_HIDDEN.tx_pct - from.tx_pct) * e,
+            ty_pct: from.ty_pct + (FP_HIDDEN.ty_pct - from.ty_pct) * e,
+            opacity: from.opacity + (FP_HIDDEN.opacity - from.opacity) * e,
+        };
+        animating = uc < 1.0;
+    } else {
+        let uo = opened_at.elapsed().as_secs_f32() / FACEPOP_OPEN_S;
+        pose = fp_open_pose(uo.clamp(0.0, 1.0));
+        animating = uo < 1.0;
+    }
+
+    // Teinte des tokens par l'opacité courante du panneau (fade CSS). Le backdrop-filter
+    // blur du comp n'est pas reproductible en egui — omission documentée comme pour le halo
+    // (slice REQ-02) et l'ombre du tooltip (slice REQ-05), à revalider au gate sensoriel.
+    let alpha = |c: Color32| {
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (pose.opacity * c.a() as f32) as u8)
+    };
+
+    // Échap referme — snapshot de la pose courante, continuité garantie même en pleine ouverture.
+    let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+    if state.closing_started.is_none() && esc {
+        state.closing_started = Some((std::time::Instant::now(), pose));
+    }
+
+    // Géométrie CSS dwPop : translate en % de la boîte NON-scalée (l'ordre des transform
+    // fonctions place le translate avant le scale), scale autour du centre ; rotateY approché
+    // par compression horizontale cos(angle) — egui est 2D, sans perspective.
+    let base_w = 460.0f32.min(screen.width() / p * 0.92) * p; // comp v1 `width:min(460px,92vw)`
+    let base_h = 208.0 * p;
+    let sx = pose.scale * pose.ry_deg.to_radians().cos();
+    let sy = pose.scale;
+    let center = screen.center()
+        + egui::vec2(
+            (pose.tx_pct / 100.0 + 0.5) * base_w,
+            (pose.ty_pct / 100.0 + 0.5) * base_h,
+        );
+    let rect = Rect::from_center_size(center, egui::vec2(base_w * sx.max(0.0), base_h * sy));
+
+    if pose.opacity > 0.003 {
+        // Attention API egui 0.31 vérifiée sur sources (`painter.rs:71`) : `with_clip_rect`
+        // n'ÉCRASE pas le clip, il l'INTERSECTE avec celui du painter parent — or le painter
+        // de ce panneau central est déjà rogné sous la titlebar. Pour peindre par-dessus tout
+        // le viewport (comp `.ovl{inset:0}`), on clone et on remplace via `set_clip_rect`.
+        let mut painter = ui.painter().clone();
+        painter.set_clip_rect(screen);
+
+        // Backdrop comp `.ovl` : rgba(8,10,14,.55) plein viewport.
+        painter.rect_filled(
+            screen,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(8, 10, 14, (pose.opacity * 0.55 * 255.0).round() as u8),
+        );
+
+        // Panneau `.agent-drawer` : fond --panel, bordure 1 px --line, radius 20 = rounded.xl
+        // « chose qui vient vers toi ». Ombre box-shadow omise (pas de flou egui).
+        let r = CornerRadius::same((20.0 * p * pose.scale).clamp(0.0, 254.0) as u8);
+        painter.rect_filled(rect, r, alpha(PANEL));
+        painter.rect_stroke(rect, r, Stroke::new(p, alpha(LINE)), egui::StrokeKind::Middle);
+
+        // Contenu de la carte rogné AU PANNEAU : en fenêtre très étroite (`base_w` suit 92 % du
+        // viewport sous ~470 pt) les galleys pourraient dépasser de la bordure --line. Ici le
+        // clip intersecté est VOULU (finding F4 revue quick) — à l'opposé du backdrop plus haut.
+        let content = ui.painter().with_clip_rect(rect);
+
+        // Contenu de la carte démo : trois lignes ancrées au coin haut-gauche du panneau et
+        // mises à l'échelle avec lui. `Painter::galley` ancre par le coin supérieur gauche
+        // (finding F1 slice 5) ; tailles de police en points logiques, sans × ppp (slice REQ-04).
+        let s = pose.scale;
+        let x0 = rect.left() + 30.0 * p * s; // padding comp `28px 30px`
+        let title = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(
+                "Profil agent — face-pop".to_owned(),
+                egui::FontId::new(15.0 * s.max(0.2), egui::FontFamily::Proportional),
+                TEXT,
+            )
+        });
+        let sub = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(
+                ".58 s · overshoot scale 1.075 → settle .982 / 1.012 — tween immediate-mode"
+                    .to_owned(),
+                egui::FontId::new(11.5 * s.max(0.2), egui::FontFamily::Proportional),
+                FAINT,
+            )
+        });
+        let hint = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(
+                "Échap ou clic hors panneau — fermeture reverse 200 ms, sans élasticité".to_owned(),
+                egui::FontId::new(10.5 * s.max(0.2), egui::FontFamily::Proportional),
+                FAINT,
+            )
+        });
+
+        // Ligne 1 : pastille accent r7 + titre, centrés verticalement sur la première bande.
+        let row1_cy = rect.top() + (28.0 * p + 9.0 * p) * s;
+        content.circle_filled(pos2(x0 + 7.0 * p * s, row1_cy), 7.0 * p * s, alpha(ACCENT));
+        content.galley(
+            pos2(x0 + 24.0 * p * s, row1_cy - title.size().y * 0.5),
+            title,
+            alpha(TEXT),
+        );
+
+        // Lignes 2 et 3 empilées sous la première.
+        let row2_y = rect.top() + (28.0 * p + 26.0 * p) * s;
+        content.galley(pos2(x0, row2_y), sub, alpha(FAINT));
+        content.galley(
+            pos2(x0, rect.bottom() - (16.0 * p + hint.size().y) * s.max(0.4)),
+            hint,
+            alpha(FAINT),
+        );
+    }
+
+    // Clic hors panneau referme aussi — backdrop alloué en tout dernier de la frame →
+    // priorité pointeur sur toute l'UI (chrome compris, comportement du comp).
+    let backdrop_resp = ui.interact(screen, Id::new("facepop_backdrop"), Sense::click());
+    if state.closing_started.is_none() && backdrop_resp.clicked() {
+        let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
+            Some(pt) => !rect.contains(pt),
+            None => false,
+        };
+        if outside {
+            state.closing_started = Some((std::time::Instant::now(), pose));
+        }
+    }
+
+    // Tween actif : redessiner à chaque frame jusqu'à son terme. Au repos ouvert, plus aucune
+    // repaint n'est armée — l'écran est statique.
+    if animating {
+        ui.ctx().request_repaint();
+    }
+    if let Some((close_start, _)) = state.closing_started {
+        if close_start.elapsed().as_secs_f32() >= FACEPOP_CLOSE_S {
+            // Fermeture achevée : overlay retiré de l'écran (dernière pose déjà invisible).
+            state.opened_at = None;
+            state.closing_started = None;
+        }
+    }
 }
 
 /// Titlebar app-drawn (E01-REQ-02/03) : mark + titre à gauche, minimize/maximize/
