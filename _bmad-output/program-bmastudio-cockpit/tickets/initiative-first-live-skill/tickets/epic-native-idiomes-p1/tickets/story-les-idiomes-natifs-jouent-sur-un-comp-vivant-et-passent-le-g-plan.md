@@ -4,7 +4,7 @@ type: feature
 ticket: 1
 created: '2026-12-16'
 status: built
-baseline_revision: 88cecd9d37f47a96cc3aa8b73bd24e44ef90e70d
+baseline_revision: f8dc65778b44b0547199fe747884aa1154a48636
 route: oneshot
 route_source: pinned
 risk: high
@@ -62,6 +62,13 @@ context:
 - [x] `bma-studio/src/main.rs` -- fermeture : Échap ou clic hors panneau rejoue la sortie du comp v1 en .2 s vers la pose cachée (scale .64, rotateY −14°, opacity 0) — courbe « ease-out » CSS standard par arbitrage DESIGN.md (« closes in 200ms ease-out reverse, no elastic exit », finding F2 revue quick) ; pas d'API egui native pour autant -- E01-REQ-06
 - [x] Passe visuelle post-built (règle AGENTS.md) exécutée — preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req06/` ; détail sous Review Triage Log → passe visuelle. Un écart visuel réel y a été attrapé et corrigé avant revue (backdrop rogné sous la titlebar, clip intersect) — V1 ci-dessous.
 
+**Slice 7 — execution (E01-REQ-07, état pressé des contrôles dessinés) :**
+
+- [x] `bma-studio/src/main.rs` -- machine à états du pressed-state commune aux contrôles cliquables : scale échantillonné par l'app vers .98 en ~60 ms à la pression (front montant `is_pointer_button_down_on()` entre frames), retour vers 1 au relâchement ; tween interruptible (re-pressage en cours de retour repris depuis la pose courante) ; repaint armé tant que le tween tourne -- E01-REQ-07
+- [x] `bma-studio/src/main.rs` -- état pressé appliqué aux trois boutons fenêtre dessinés : fond hover et icône tracés vers .98 du centre du bouton pendant le maintien (géométrie pure, pas de rasterisation animée) -- E01-REQ-07
+- [x] `bma-studio/src/main.rs` -- état pressé appliqué au chip face-pop : pilule + bordure tracées géométriquement à .98 et galley du texte transformé sommet par sommet (mesh UV normalisés, jamais re-layout — leçon V2b slice 6) ; chemin `painter.galley` de repos inchangé pour garantir le hash de repos -- E01-REQ-07
+- [x] Passe visuelle post-built (règle AGENTS.md) exécutée avec ralentisseur temporaire du tween (précédent BMA_FP_TIME_SCALE slice 6, retiré avant commit) — preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req07/` ; hash de repos comparé à celui des slices REQ-04..06
+
 **Acceptance Criteria:**
 - E01-REQ-01: WHEN le build est lancé, THEN une unique fenêtre eframe s'ouvre sans décoration du gestionnaire de fenêtres (aucun titlebar/bord OS visible ; chrome à venir par l'app dans les slices suivants).
 - E01-REQ-02: WHEN l'on clique sur minimize / maximize / close de la titlebar dessinée, THEN chaque bouton accomplit son action OS attendue (réduire, basculer maximiser/restaurer, fermer).
@@ -69,8 +76,19 @@ context:
 - E01-REQ-04: WHEN une surface scrollable du démo déborde, THEN l'app dessine sa scrollbar overlay 8 px sur rail transparent (thumb pilule `--line`, draggable) et ne délègue jamais au système.
 - E01-REQ-05: WHEN le pointeur survole un déclencheur du démo, THEN l'app affiche son propre popup dessiné après ~150 ms ; aucun tooltip OS natif n'est autorisé.
 - E01-REQ-06: WHEN le chip de déclenchement est cliqué sur la surface démo, THEN le panneau face-pop joue la courbe .58 s avec overshoot scale 1.075 (~52 %) puis settle (.982 @72 % / 1.012 @88 %) en tween immediate-mode fluide, sans saccade visible ; fermeture 200 ms reverse (pas de sortie élastique).
+- E01-REQ-07: WHEN un contrôle cliquable dessiné par l'app (bouton fenêtre ou chip) est maintenu pressé, THEN son rendu se contracte à scale .98 du centre en ~60 ms et revient au relâchement ; aucun widget natif ne fournit l'état.
 
 ## Implementation Notes
+
+- Slice 7 (REQ-07), 2026-12-17 :
+  - Contrat retenu : EXPERIENCE.md « États cliquables » (tout élément cliquable — scale .98, ~60 ms) ; la clause EARS figée du ticket porte la même valeur. Le `.btn-primary:active{scale(.97)}` sans transition du mockup v2 est cédé en conflit surface (précédent : EXPERIENCE gagne). La courbe n'est fixée ni par le contrat ni par le comp → arbitrage acté `ease` CSS standard cubic-bezier(.25,.1,.25,1), retour au relâchement sur la même durée (symétrie ; EXPERIENCE ne fixe pas la fermeture).
+  - Périmètre : les contrôles CLICABLES de la démo — 3 boutons fenêtre + chip face-pop. Les lignes démo sont hover-seules (`Sense::hover()`, déclencheurs tooltip) et le thumb drag-seul : aucun contrat comp/EXPERIENCE ne leur donne d'état pressé ; hors périmètre, dit ici pour ne pas être omis en silence.
+  - Implémentation : tween immediate-mode unique `pressed_scale()` (état porté par la `Data` egui, front montant/descendant entre frames via `is_pointer_button_down_on()`, re-pressage pendant un retour repris depuis la pose courante — interruption comme un `transition` CSS ; repaint armé tant que le tween tourne). Au terme du tween la valeur est EXACTEMENT .98 ou 1.0 → au repos s==1.0 et tous les chemins de peinture retombent sur les expressions d'avant ce slice : hash de repos garanti inchangé par construction.
+  - Boutons fenêtre : contraction géométrique pure (fond hover recentré à size×s, icône passée à icon_scale×s — offsets ET trait comme un `transform` CSS). Pas de rasterisation animée.
+  - Chip : pilule/bordure contractées du centre ; texte via `add_galley_mapped()` — galley pré-rastérisé transformé sommet par sommet avec UV normalisés par la taille d'atlas (leçon V2b slice 6 appliquée d'emblée ; le helper reprend le pattern de `bake_block` du face-pop sans toucher à ce code déjà validé).
+  - Le rect de hit reste pleine taille pendant l'animation (un `transform` CSS ne change pas la layout non plus) — aucun impact sur les clics, vérifié fonctionnellement.
+  - Vérification plan exécutée : `cargo build --manifest-path bma-studio/Cargo.toml` SUCCESS sans warning — DEUX builds : pré-revue puis post-retrait du ralentisseur temporaire (`BMA_PRESSED_SLOWMO`/`BMA_PRESSED_FREEZE`, grep de confirmation = 0 résidu dans l'arbre commité). Findings F1/F2 revue quick : voir Review Triage Log → slice 7.
+  - Artefact capture `evidence-slice-req07/02-tooltip-pointer-residu-explique.png` (finding F2, consigné ici) : le geste portal laissait le pointeur posé sur une ligne démo sous le chip ; après 150 ms de survol le tooltip REQ-05 s'affiche — comportement CONTRACTUEL de ce slice antérieur, pas une régression : l'app ne rend que ce contrat. Le hash de repos propre (pointeur écarté) redevient identique au baseline (`6d6e5240`, `03`).
 
 - Suite slice 6 — saccade du texte constatée par Gilles sur build réel (2026-12-17, post-livraison) :
   - Cause racine : le contenu de la carte re-layoutait ses galleys chaque frame avec une taille de police × scale animé ; le rasteriseur changeant de grille à chaque pas, les glyphes morphosaient visiblement pendant le tween.
@@ -139,8 +157,26 @@ Append-only; vide jusqu'au premier loopback de review.
 - 2026-12-17 — slice REQ-04 : `baseline_revision` repositionné sur 1085a57 (HEAD après tri des slices REQ-01/02/03, docs F2 incluse) pour borner le diff de cette passe aux scrollbars overlay ; tasks/AC étendues au slice 4 ci-dessus. Le bloc frozen n'a pas été touché.
 - 2026-12-17 — slice REQ-05 : `baseline_revision` repositionné sur 2829e3d (HEAD après commit du slice REQ-04 trié, correctifs F1/F2 inclus) pour borner le diff de cette passe aux tooltips custom ; tasks/AC étendues au slice 5 ci-dessus. Le bloc frozen n'a pas été touché.
 - 2026-12-17 — slice REQ-06 : `baseline_revision` repositionné sur 88cecd9 (HEAD après commit du slice REQ-05 trié, correctif F1 inclus) pour borner le diff de cette passe au face-pop ; tasks/AC étendues au slice 6 ci-dessus. Source de la track d'animation tranchée par Gilles et consignée dans `.memlog.md` de l'epic : option A = track complète dwPop (.58 s, pic 1.075 @52 %, settle .982@72 %/1.012@88 %) conforme à la clause figée EARS et aux tokens motion de DESIGN.md ; le mockup v2 simplifié n'est pas le contrat. Le bloc frozen n'a pas été touché.
+- 2026-12-17 — slice REQ-07 : `baseline_revision` repositionné sur f8dc657 (HEAD après validation sensorielle partielle du face-pop par Gilles) pour borner le diff de cette passe à l'état pressé ; tasks/AC étendues au slice 7 ci-dessus. Contrat retenu : EXPERIENCE.md « États cliquables » (scale .98, ~60 ms — gagne en conflit surface sur le `.active{scale(.97)}` sans transition du mockup v2). Périmètre : les contrôles CLICABLES de la démo (3 boutons fenêtre + chip face-pop) ; les lignes démo sont hover-seules et le thumb est drag-seul — pas des contrôles cliquables au sens du contrat. Le bloc frozen n'a pas été touché.
 
 ## Review Triage Log
+
+### Slice 7 — E01-REQ-07 : passe « quick » (lens unique, sous-agent session aadb5b64 du projet BMAD-UX ; modèle Qwen4 35B A3B)
+
+- **F1 registre de vérification manquant pour le slice 7** — `low`, vrai à l'instant T : aucune ligne « Vérification plan exécutée » dans les notes du slice, alors que la discipline du repo la porte depuis REQ-02 (retraits de diagnostic inclus). Résolu par ce patch : builds pré-revue et post-retrait du ralentisseur loggués ci-dessus (SUCCESS sans warning ×2 ; hash de repos final recontrôlé `6d6e5240`).
+- **F2 artefact visuel consigné uniquement par nom de fichier** — `low`, vrai : l'écart (« tooltip résiduel ») n'était pas retranscrit en note datée comme le veut AGENTS.md étape 4. Diagnostic écrit dans les notes du slice : latence/synthèse pointeur MCP, comportement REQ-05 contractuel sous le geste, aucune régression de rendu (hash `6d6e5240` identique au baseline dès que le pointeur est écarté).
+
+Verdicts : 0 high / 0 medium / 2 low patchés (consignation plan, aucun changement de code) / 0 différé. Rien dans deferred-work.md pour ce slice ; relecteur a par ailleurs confirmé sans finding la machine d'état partagée, l'exactitude des extrémités du tween (repos bit-identique au baseline — invariance hash par construction), le portage fidèle du pattern `bake_block`/UV normalisés et l'unicité des ids. Ligne EXPERIENCE « focus ring accent discret » : hors périmètre P1 acté dès la note de décision 2026-12-16 (exit P2) — pas une omission silencieuse.
+
+#### Passe visuelle post-built (2026-12-17, règle AGENTS.md « revue visuelle obligatoire »)
+
+Build réel lancé sur GNOME/Wayland via computer-use-linux ; preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req07/` (`00`→`05`) :
+
+- Repos bit-pour-bit identique au repos final des slices REQ-04..06 (md5 `6d6e5240e1b6001a88707cf8e1eba441`, diff nul sur les trois captures de comparaison) — zéro régression visuelle (`00`).
+- Pose pressée gelée capturée via ralentisseur temporaire du tween ×30 + gel du relâchement (hook diagnostic retiré avant commit, grep 0 résidu) : pilule mesurée **142 → 139 px** (= .98 × 142) contractée symétriquement autour du centre ; texte « Déclencher le face-pop » rendu INTACT via le chemin meshs transformés (leçon V2b appliquée d'emblée, pas de mode échec glyphes invisibles) — `01` + crops ×2 comparatifs.
+- Fonctionnel à vitesse normale sur l'arbre commité : minimize → fenêtre `hidden:true`, réactivation ✓ ; maximiser/restaurer par bounds (353,216 1280×800 ↔ aire de travail 67,32 1853×1168) ✓ — le tween pressé n'avale aucun clic ; chip → face-pop ouvre (`04`), Échap → retour AU HASH DE REPOS exact (`05`) ✓.
+- Limite dite explicitement (clause AGENTS.md, même famille que slices REQ-05/06) : MCP sans primitif maintien pressé et gestes portal atomiques — la contraction des boutons fenêtre (~0.84 px à p=1 sur fond/icône) n'est pas isolable en capture fiable ; elle partage exactement le helper `pressed_scale` prouvé sur le chip (contraction géométrique pure, inspectée en revue). Le « ressenti » du .98/60 ms reste au gate sensoriel de Gilles.
+- Build de vérification laissé OUVERT au repos pour que Gilles joue les gestes lui-même (pid 1325717 consigné aux logs de session).
 
 ### Slice 6 — E01-REQ-06 : passe « quick » (lens unique, sous-agent session bb8227de ; modèle Qwen4 35B A3B)
 
