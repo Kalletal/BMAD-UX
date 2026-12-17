@@ -13,6 +13,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # « Comportements liés au rendu natif » — gagne en conflit surface
 companions: []
 after: []
+status: done
 refined: true
 risk: high   # sensation du face-pop non prouvée ; échec = repli slint avant toute vue
 ---
@@ -57,10 +58,10 @@ Hérite des invariants du programme ; aucun ne lie directement cet epic (ni toke
 
 ## Done when
 
-- [ ] La fenêtre s'ouvre sans chrome OS : titlebar app-drawn fonctionnelle (drag zone + boutons fenêtre peints et cliquables).
-- [ ] Scrollbars overlay 8 px sur rail transparent et tooltip custom ~150 ms opérationnels sur un contenu scrollable réel.
-- [ ] Le face-pop (.58s overshoot scale 1.075 + settle) tourne en tween immediate-mode sur un comp vivant, sans saccade visible.
-- [ ] Gilles valide la sensation sur build réel (gate P1) ; IF échec de sensation THEN décision repli slint est enregistrée avant toute vue (contrats UI moteur-indépendants).
+- [x] La fenêtre s'ouvre sans chrome OS : titlebar app-drawn fonctionnelle (drag zone + boutons fenêtre peints et cliquables).
+- [x] Scrollbars overlay 8 px sur rail transparent et tooltip custom ~150 ms opérationnels sur un contenu scrollable réel.
+- [x] Le face-pop (.58s overshoot scale 1.075 + settle) tourne en tween immediate-mode sur un comp vivant, sans saccade visible.
+- [x] Gilles valide la sensation sur build réel (gate P1 — passé, oui, voir Notes 2026-12-17) ; IF échec de sensation THEN décision repli slint est enregistrée avant toute vue (contrats UI moteur-indépendants).
 
 ## Boundaries
 
@@ -78,4 +79,4 @@ Hérite des invariants du programme ; aucun ne lie directement cet epic (ni toke
 
 - Decision: 2026-12-16 — périmètre P1 borné aux quatre idiomes + face-pop ; statut bar, rail, fullscreen/alt+Enter, welcome surface et focus ring clavier complet restent aux vues (exit P2). Approuvé Gilles.
 - Decision: 2026-12-16 — clauses EARS tenues en français avec validation utilisateur ; `spec_lint.py` (advisory) signale l'absence du mot-clé « shall » sur les lignes REQ — écart volontaire assumé, réécriture anglaise seulement si un outil aval la demande.
-- Open question: sensation du face-pop au gate — si échec, bascule slint (Gilles + Winston + Sally, fin P1).
+- Decision: 2026-12-17 — GATE sensoriel P1 PASSÉ et épic fermé `done` : Gilles (chat Amélia) « Pour moi la story 1.1 est ok je pense qu'on peut la fermer ». Story 1.1 portée `done` sur cette décision ; open question sensation face-pop résolue sans bascule slint (verdict « l'animation est parfaite » sur build réel + aval global du gate). Rétrospective d'épic non jouée : épic mono-story déjà trié slice par slice avec preuves visuelles consignées au plan — décision de Gilles, rejouable à la demande via `bmad-retrospective`. Détails et preuves : plan de la story 1.1 (Review Triage Log + evidence-slice-req02..07).

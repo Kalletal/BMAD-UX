@@ -3,7 +3,7 @@ title: 'Shell eframe frameless — slice E01-REQ-06 (face-pop signature en tween
 type: feature
 ticket: 1
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: f8dc65778b44b0547199fe747884aa1154a48636
 route: oneshot
 route_source: pinned
@@ -97,7 +97,8 @@ context:
   - Vérification plan exécutée : `cargo build --manifest-path bma-studio/Cargo.toml` SUCCESS sans warning ; rendu au repos inchangé (hashs de repos précédents toujours valables).
   - V2b — régression attrapée par Gilles immédiatement après le correctif mesh (texte ABSENT du panneau mais animation bonne) : les UV des meshs de lignes d'egui sont en TEXELS non normalisés (« divide by the texture size », doc `RowVisuals` ; c'est le tessellateur qui normalise pour Shape::Text). Un `Shape::Mesh` direct échantillonnait hors de l'atlas → glyphes invisibles, géométrie intacte — ce signalement croisé confirme au passage que la saccade initiale venait bien du TEXTE re-rastérisé (l'état « sans texte » animait correctement). Correctif : UV normalisés par `fonts().font_image_size()` dans le bake. Vérifié par stats pixel contre la capture de contenu connue BON avant maillage (`07-...`) : titre même span x 440..624 (836 vs 707 px), lignes FAINT équivalentes (1469 vs 1441 px) — preuve `evidence-slice-req06/11`→renommée, `13`, `14`. Leçon consignée : ne jamais livrer un chemin de rendu custom sans vérification visuelle au repos OBLIGATOIRE sur ce build précis (le « build SUCCESS » ne prouvait rien ici).
 
-- Validation sensorielle partielle (2026-12-17) : Gilles, sur build réel à vitesse normale après correctifs `e7f8935`+`fa7a3d6`, verdict « L'animation est parfaite » sur le face-pop — la courbe .58 s / overshoot / settle en tween immediate-mode passe son épreuve des yeux ; la saccade initiale était bien due au texte re-rastérisé. Le GATE sensoriel P1 formel de la story (démo complète des quatre idiomes + REQ-07, décision explicite oui/non consignée ici) reste ouvert.
+- Validation sensorielle partielle (2026-12-17) : Gilles, sur build réel à vitesse normale après correctifs `e7f8935`+`fa7a3d6`, verdict « L'animation est parfaite » sur le face-pop — la courbe .58 s / overshoot / settle en tween immediate-mode passe son épreuve des yeux ; la saccade initiale était bien due au texte re-rastérisé.
+- **GATE sensoriel P1 formel : PASSÉ — oui** (2026-12-17). Décision explicite de Gilles, en chat Amélia : « Pour moi la story 1.1 est ok je pense qu'on peut la fermer ». Démo complète des quatre idiomes + REQ-07 acceptée ; les résidus sensoriels reportés aux slices (pacing fin, ressenti .98/60 ms, minutage tooltip) sont avalisés par cette décision sans réserve consignée. Story fermée `done` sur cette validation ; ticket 2.1 (`epic-premier-skill-disque`) débloqué de son gate.
 
 - Slice 6 (REQ-06), 2026-12-17 :
   - Track d'animation tranchée par Gilles et consignée au memlog de l'epic : option A = track dwPop complète des tokens motion face-pop-open de DESIGN.md + keyframes du prototype v1 (historique git) ; le mockup v2 simplifié n'est pas le contrat. Curves vérifiées par réplication Python exacte du sampler : keys nominales exactes (pic 1.075 @ u=.52, .982 @ .72, 1.012 @ .88, repos strict à u=1) ; le pic RENDU atteint 1.1064 vers t≈136 ms — fidèle au navigateur : l'easing `.22,1.45,.36,1` est appliqué intervalle par intervalle et son dépassement au-delà de 1 s'ajoute aux valeurs des keys. À valider sensoriellement au gate.
