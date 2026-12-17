@@ -60,9 +60,9 @@ impl eframe::App for BmaStudioApp {
     }
 }
 
-/// Titlebar app-drawn (E01-REQ-02) : mark + titre à gauche, minimize/maximize/close
-/// à droite. Chaque bouton accomplit son action OS réelle via ViewportCommand.
-/// La zone drag centrale est le slice suivant (E01-REQ-03).
+/// Titlebar app-drawn (E01-REQ-02/03) : mark + titre à gauche, minimize/maximize/
+/// close à droite ; chaque bouton accomplit son action OS réelle via ViewportCommand,
+/// et la zone centrale déplace la fenêtre via StartDrag.
 fn draw_titlebar(ctx: &egui::Context) {
     egui::TopBottomPanel::top("titlebar")
         .exact_height(TITLEBAR_HEIGHT)
@@ -78,6 +78,46 @@ fn draw_titlebar(ctx: &egui::Context) {
         )
         .show(ctx, |ui| {
             let p = ui.pixels_per_point();
+
+            // Zone drag centrale (E01-REQ-03) : le pressage gauche dans la bande
+            // déclenche un déplacement OS de la fenêtre (`_NET_WM_MOVERESIZE` en X11,
+            // `xdg_toplevel._move` en Wayland), avec tout son contenu solidaire.
+            // Rect pris depuis l'aire du viewport pleine largeur (même source que la
+            // bordure tracée plus bas) : `ui.min_rect()` serait amputé des marges internes
+            // 16/8 px, laissant deux colonnes de mort aux bords. Enregistrée AVANT les
+            // widgets : alloués ensuite, ils gardent la priorité au pointeur (boutons
+            // fenêtre toujours cliquables par-dessus).
+            let avail = ui.ctx().available_rect();
+            let drag_zone = egui::Rect::from_min_max(
+                avail.min,
+                egui::pos2(avail.max.x, avail.min.y + TITLEBAR_HEIGHT),
+            );
+            let drag_resp = ui.interact(drag_zone, egui::Id::new("titlebar_drag_zone"), egui::Sense::click());
+            // StartDrag attend le bouton gauche pressé immédiatement avant l'appel.
+            // `is_pointer_button_down_on` est résolu par la priorité des widgets (faux
+            // sur un bouton fenêtre) mais ne filtre PAS le bouton : le front montant
+            // n'est armé que s'il y a eu pressage PRIMAIRE ce frame, sinon winit
+            // enverrait un MOVERESIZE « Button 1 » pour un pressage droit.
+            let primary_press = ctx.input(|i| {
+                i.events.iter().any(
+                    |e| matches!(
+                        e,
+                        egui::Event::PointerButton {
+                            pressed: true,
+                            button: egui::PointerButton::Primary,
+                            ..
+                        }
+                    ),
+                )
+            });
+            let down = drag_resp.is_pointer_button_down_on();
+            let was_down = ui
+                .data_mut(|d| d.get_temp::<bool>(egui::Id::new("titlebar_drag_was_down")))
+                .unwrap_or(false);
+            if down && !was_down && primary_press {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("titlebar_drag_was_down"), down));
 
             // Une seule rangée horizontale : les éléments de gauche allouent depuis le
             // curseur, puis l'enfant RTL reçoit la largeur restante et colle ses boutons
@@ -121,7 +161,6 @@ fn draw_titlebar(ctx: &egui::Context) {
             // Bordure basse pleine largeur (comp : `border-bottom: 1px solid var(--line)`).
             // Tracée depuis l'aire disponible du viewport, pas le rect de contenu du panneau
             // (amputé des marges internes left/right), en fin de closure pour passer au-dessus.
-            let avail = ui.ctx().available_rect();
             let y = avail.min.y + TITLEBAR_HEIGHT - 0.5 * p;
             ui.painter().line_segment(
                 [egui::pos2(avail.min.x, y), egui::pos2(avail.max.x, y)],

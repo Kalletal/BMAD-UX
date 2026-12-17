@@ -4,7 +4,7 @@ type: feature
 ticket: 1
 created: '2026-12-16'
 status: built
-baseline_revision: bbfe0a5a06b1dafc74bfd7fd42beaa4f433860c4
+baseline_revision: 27997ad30647cb00cd983a7326d62d0ca373a629
 route: oneshot
 route_source: pinned
 risk: high
@@ -40,11 +40,23 @@ context:
 
 - [x] `bma-studio/src/main.rs` -- titlebar app-drawn 40 px : fond `--soft`, bordure basse `--line`, mark pastille accent + halo à gauche, titre « BMAStudio » + sous-titre faint, boutons minimize/maximize/close 42×28 r7 à droite avec hover (`--p2` ; close `#5A2B2B`/`#FFD9D9`) et icônes filaires du comp -- chaque clic envoie sa ViewportCommand OS (Close / Maximized(!état) / Minimized) -- E01-REQ-02
 
+**Slice 3 — execution (E01-REQ-03, zone drag centrale) :**
+
+- [x] `bma-studio/src/main.rs` -- zone drag de la titlebar : interaction click sur l'aire du panneau tracée SOUS les widgets ; au pressage (`just_pressed`) envoyer `ViewportCommand::StartDrag` (délégué au compositeur/WM : `_NET_WM_MOVERESIZE` en X11, `xdg_toplevel._move` en Wayland) -- la fenêtre se déplace avec tout son contenu ; les boutons fenêtre gardent la priorité au pointeur -- E01-REQ-03
+
 **Acceptance Criteria:**
 - E01-REQ-01: WHEN le build est lancé, THEN une unique fenêtre eframe s'ouvre sans décoration du gestionnaire de fenêtres (aucun titlebar/bord OS visible ; chrome à venir par l'app dans les slices suivants).
 - E01-REQ-02: WHEN l'on clique sur minimize / maximize / close de la titlebar dessinée, THEN chaque bouton accomplit son action OS attendue (réduire, basculer maximiser/restaurer, fermer).
+- E01-REQ-03: WHEN le pointeur glisse dans la zone centrale de la titlebar, THEN l'app déplace la fenêtre avec tout son contenu (sans flicker ; boutons fenêtre toujours cliquables par-dessus).
 
 ## Implementation Notes
+
+- Slice 3 (REQ-03), 2026-12-17 :
+  - `ViewportCommand::StartDrag` existe en egui 0.31 et est implémenté par winit 0.30 sur les deux cibles P1 : X11 via `_NET_WM_MOVERESIZE` (`drag_initiate`) et Wayland via `xdg_toplevel._move` avec le serial du dernier pressage — aucun fallback à écrire côté app, contrairement au caveat frameless de REQ-01. Le drag est porté par le WM/compositeur : fenêtre déplacée avec tout son contenu sans boucle de mouvement dans l'app.
+  - API egui relevées : pas de `Response::just_pressed()` en 0.31 (c'est du `PointerState`) ; front montant détecté via `is_pointer_button_down_on()` + booléen temp entre frames (`Data`), ce qui respecte aussi la priorité des widgets — sur un bouton fenêtre (alloué après, même couche) c'est lui qui capture le pointeur, donc pas de StartDrag parasite.
+  - Zone : toute l'aire du panneau titlebar MOINS les boutons (mark + titre inclus dans la drag zone ; le comp HTML n'a pas d'app-region explicite — contracte EARS « zone centrale », superset sans effet sur les contrôles).
+  - Vérification plan exécutée : `cargo build --manifest-path bma-studio/Cargo.toml` SUCCESS sans warning. Drag réel joué en revue visuelle (détails sous Review Triage Log → passe visuelle post-built).
+  - Triage review quick (slice 3) : F1/F3/F5 patchés en un second build — filtrage du pressage au bouton PRIMAIRE dans le front montant (`Event::PointerButton{pressed:true,button:Primary}` scanné ce frame ; egui ne filtre pas le bouton et winit X11 enverrait MOVERESIZE « Button 1 » pour un droit), rect de drag pleine largeur via `ctx.available_rect()` (même source que la bordure) au lieu de `min_rect()` amputé des marges 16/8, doc header mis à jour. F2 différé dans deferred-work.md (garde has_focus d'egui-winit sur premier clic fenêtre non focalisée — X11 uniquement en pratique ; cible Wayland vérifiée). Re-vérification visuelle post-patch : centres +300/+100 exact, bande de bord gauche 703→953 draggable (zone morte F3 comblée), boutons toujours prioritaires (maximize/restaurer OK).
 
 Agent-owned. Oneshot : ce run borne E01-REQ-01 seul (demande explicite de Gilles) — la story 1.1 n'est pas terminée après ce slice ; le plan reste ouvert pour REQ 02..07 et le gate sensoriel hitl.
 - `eframe` avec `default-features = false` exige les features plateforme `x11`/`wayland` : sans elles, winit ne compile pas sous Linux (surprise rencontrée au premier build).
@@ -66,8 +78,29 @@ Agent-owned. Oneshot : ce run borne E01-REQ-01 seul (demande explicite de Gilles
 Append-only; vide jusqu'au premier loopback de review.
 
 - 2026-12-16 — slice REQ-02 : `baseline_revision` repositionné sur bbfe0a5 (merge du slice REQ-01 déjà trié) pour borner le diff de cette passe à la titlebar ; tasks/AC étendues au slice 2 ci-dessus. Le bloc frozen n'a pas été touché.
+- 2026-12-17 — slice REQ-03 : `baseline_revision` repositionné sur 27997ad (merge des slices REQ-01/REQ-02 triés) pour borner le diff de cette passe à la zone drag ; tasks/AC étendues au slice 3 ci-dessus. Le bloc frozen n'a pas été touché.
 
 ## Review Triage Log
+
+### Slice 3 — E01-REQ-03 : passe « quick » (lens unique, sous-agent session 5d7146b1 ; modèle Qwen4 35B A3B) + passe visuelle post-built
+
+- **F1 pressage droit/médian déclenche StartDrag ; commentaire annonçait « gauche seulement »** — `low`, vrai (egui 0.31.1 `interaction.rs:162-173` : tout bouton fixe `potential_click_id` ; winit X11 envoie MOVERESIZE avec « Button 1 » codé en dur, Wayland prend `latest_button_serial()` sans vérifier le bouton). Patch balaillé : front montant armé seulement si un pressage PRIMAIRE est présent ce frame (`Event::PointerButton`). Réserve actée au code : un droit maintenu puis gauche pressé dans le MÊME maintien rate le déclencheur (front déjà consommé) — acceptable sur une titlebar.
+- **F2 garde `has_focus` d'egui-winit : premier geste vers fenêtre non focalisée possiblement ignoré, pas de re-tentative** — `maybe-false`. La garde existe vraiment (`lib.rs:1358-1364`) mais le scénario n'a pas pu être rejoué ici (cible GNOME/Wayland ; les gestes vérifiés passent). Serait tranché par un clic-glisser X11 sur fenêtre non focalisée. Pas de correctif minimal sûr (renvoi StartDrag par frame = spam MOVERESIZE pendant un drag actif) → **defer** consigné dans deferred-work.md.
+- **F3 zone exclut les bandes 16 px gauche / 8 px droite (`min_rect()` amputé des marges internes)** — `low`, vrai (même piège que F2 slice 2, confirmé `frame.rs:391-407` ; EARS « zone centrale » littéralement tenu, mais écart réel avec la note d'implémentation). Patch : rect de drag depuis `ctx.available_rect()` pleine largeur. Re-vérifié au build réel : pressage en x=710 (ancienne zone morte) déplace la fenêtre +250/−100 exact.
+- **F4 aucune vérification visuelle consignée — revue déclarée incomplète (règle AGENTS.md)** — vrai au moment de la passe statique ; résolu : passe visuelle exécutée en parallèle sur build réel (GNOME/Wayland, computer-use-linux) — preuves ci-dessous.
+- **F5 doc comment périmé (`(E01-REQ-02)` alors que le corps porte aussi REQ-03)** — `low`, vrai ; balaillé dans le patch (« E01-REQ-02/03 »).
+
+Verdicts : 0 high / 0 medium / 4 low (F1, F3, F4-trouvé-puis-résolu, F5) / 1 maybe-false différé (F2).
+
+#### Passe visuelle post-built (2026-12-17, règle AGENTS.md « revue visuelle obligatoire »)
+
+Build réel lancé sur GNOME/Wayland via computer-use-linux, deux instances successives (avant/après patch triage), fenêtre pid 1280817 gardée ouverte :
+
+- Drag centre titlebar (+400,−80) : bounds (403,266) → (803,186), delta pointeur exact, contenu solidaire — E01-REQ-03 rempli (`apres-drag-fenetre-deplacee.png`).
+- Priorité des boutons préservée par-dessus la zone : maximize → aire de travail GNOME (67,32) 1853×1168 puis restauration au second clic, sur les DEUX builds (`post-triage-fenetre-restauree.png`, `post-patch-drag-pleine-largeur.png`).
+- Post-patch : drag centre (+300,+100) exact ; bande de bord gauche (ancienne zone morte F3) draggable +250/−100 exact.
+
+Preuves : `_bmad-output/program-bmastudio-cockpit/evidence-slice-req03/`. Sensation au gate sensoriel : inchangée, reste à Gilles. Le build de vérification est laissé ouvert pour qu'il joue le geste lui-même.
 
 ### Slice 2 — E01-REQ-02 : passe « quick » (lens unique, sous-agent session c64358ed ; modèle par défaut muet → bascule demandée par Gilles sur Qwen4 35B A3B)
 
