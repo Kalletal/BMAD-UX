@@ -92,6 +92,8 @@ Vérification fonctionnelle après correctifs (clics réels via portal, captures
 - minimize → fenêtre `hidden:true`, focus transféré ; réactivation puis rendue OK ✓
 - close → processus terminé proprement ✓ — E01-REQ-02 rempli sur build réel.
 
+- **V3 `low` — mark rendu en carré au lieu d'un rond** (constat visuel de Gilles sur build réel, 2026-12-17) : cause racine double — l'optimisation epaint « prerasterized discs » trace les petits cercles pleins comme des quads texturés dont les coins ressortaient opaques, et `painter_at` rognait le halo à l'allocation du mark. Correction : `tessellation_options.prerasterized_discs = false` au démarrage (option globale, coût nul à ce stade) + marque tracée avec le peintre global sans clip. Re-vérifié par profil de cordes symétrique (10→26→10 px sur la capture) : rond + halo conformes comp.
+
 Preuves : `_bmad-output/program-bmastudio-cockpit/evidence-slice-req02/`. Le gate sensoriel de Gilles (validation subjective) reste le sien, inchangé.
 
 ### Slice 1 — E01-REQ-01

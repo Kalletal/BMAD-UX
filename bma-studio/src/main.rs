@@ -33,11 +33,13 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
 
-    eframe::run_native(
-        "BMAStudio",
-        options,
-        Box::new(|_cc| Ok(Box::<BmaStudioApp>::default())),
-    )
+    eframe::run_native("BMAStudio", options, Box::new(|cc| {
+        // Les petits cercles pleins passent sinon par le chemin « prerasterized discs »
+        // d'epaint (quad texturé) qui rendait notre mark en CARRÉ au lieu d'un rond
+        // (vérifié sur captures — constat visuel E01-REQ-02). Géométrie réelle à la place.
+        cc.egui_ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
+        Ok(Box::<BmaStudioApp>::default())
+    }))
 }
 
 /// Placeholder neutre : fond sombre, aucune logique métier (non-goal epic).
@@ -133,9 +135,11 @@ fn draw_titlebar(ctx: &egui::Context) {
 fn draw_logo_mark(ui: &mut egui::Ui) {
     let p = ui.pixels_per_point();
     let size = 20.0 * p; // comp : `width/height: 20px`
-    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
-    let painter = ui.painter_at(rect);
-    let center = rect.center();
+    let (_rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    // Peintre global sans clip : le halo (r > allocation) doit déborder comme un
+    // `box-shadow` du comp ; painter_at aurait rogné le rond dans l'allocation.
+    let painter = ui.painter();
+    let center = _rect.center();
     // Halo du comp : `box-shadow: 0 0 14px rgba(90,162,255,.45)` en token --accent.
     // Pas d'ombre floutée en egui : un disque plein à .45 brûlerait le rendu ;
     // alpha rabaissé à ~30 % pour approcher la tombée du flou (approx actée).
