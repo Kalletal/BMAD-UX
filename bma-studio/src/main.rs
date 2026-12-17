@@ -3,7 +3,7 @@
 //! E01-REQ-01 : fenêtre unique, sans décoration du gestionnaire de fenêtres ;
 //! le chrome est dessiné par l'app (titlebar app-drawn dans ce slice).
 
-use egui::{Color32, CornerRadius, Sense, Stroke};
+use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
@@ -17,6 +17,14 @@ const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa2, 0xff); // --accent (halo d
 // Hover du bouton close : `.wbtn.close:hover` du comp.
 const CLOSE_HOVER_BG: Color32 = Color32::from_rgb(0x5a, 0x2b, 0x2b);
 const CLOSE_HOVER_TEXT: Color32 = Color32::from_rgb(0xff, 0xd9, 0xd9);
+
+// Scrollbar overlay contractuelle (comp `::-webkit-scrollbar`) : fente 8 px,
+// rail transparent, thumb pilule `--line` (= LINE) avec la bordure 2 px `--bg`
+// du comp retirée des deux côtés — bande ~4 px centrée dans la fente.
+const SB_SLOT: f32 = 8.0;
+const SB_BORDER: f32 = 2.0;
+/// Longueur minimale (points) du thumb pour rester saisissable quand le contenu déborde beaucoup.
+const SB_THUMB_MIN_LEN: f32 = 32.0;
 
 /// Hauteur contractuelle de la titlebar (comp : `.titlebar{height:40px}`).
 const TITLEBAR_HEIGHT: f32 = 40.0;
@@ -44,7 +52,10 @@ fn main() -> eframe::Result {
 
 /// Placeholder neutre : fond sombre, aucune logique métier (non-goal epic).
 #[derive(Default)]
-struct BmaStudioApp;
+struct BmaStudioApp {
+    /// Offset vertical de la liste démo (points), clampé [0, contenu−vue] à chaque frame.
+    scroll_offset: f32,
+}
 
 impl eframe::App for BmaStudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -53,10 +64,115 @@ impl eframe::App for BmaStudioApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
-                ui.centered_and_justified(|ui| {
-                    ui.colored_label(TEXT, "BMAStudio — shell P1");
-                });
+                let rect = ui.available_rect_before_wrap();
+                draw_demo_surface(ui, rect, &mut self.scroll_offset);
             });
+    }
+}
+
+/// Surface démo scrollable + scrollbar overlay dessinée par l'app (contrat UX :
+/// 8 px, rail transparent, thumb pilule `--line`, jamais de barre système — rendu
+/// wgpu/egui intégral). Liste volontairement longue pour dépasser la vue ;
+/// aucune logique métier derrière (non-goal epic).
+fn draw_demo_surface(ui: &mut egui::Ui, rect: Rect, offset: &mut f32) {
+    let p = ui.pixels_per_point();
+
+    const ROWS: usize = 48;
+    let row_h = 36.0 * p;
+    let caption_h = 72.0 * p;
+    let content_h = caption_h + (ROWS as f32) * row_h;
+    let view_h = rect.height();
+
+    // La molette ne scrolle que pointeur posé sur la surface ; le drag du thumb porte son propre delta.
+    // Ctrl/Cmd+molette est l'idiome zoom (egui comme navigateur) — ce geste ne doit pas
+    // scroller la liste : `raw_scroll_delta` s'accumule avant ce filtrage chez egui,
+    // donc on écarte nous-mêmes le cas zoom.
+    let surf_resp = ui.interact(rect, Id::new("demo_surface"), Sense::hover());
+    if surf_resp.hovered() {
+        let zoom_mod = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+        if !zoom_mod {
+            *offset -= ui.input(|i| i.raw_scroll_delta.y);
+        }
+    }
+
+    let overflow = (content_h - view_h).max(0.0);
+    *offset = offset.clamp(0.0, overflow);
+
+    // Contenu peint avec le painter rogné à la surface : les lignes défilent contre l'offset.
+    {
+        let clipped = ui.painter().with_clip_rect(rect);
+
+        // Caption de démo (scrolle avec la liste) ; ignorée une fois entièrement
+        // sortie par le haut de la surface.
+        let y0 = rect.top() - *offset;
+        if y0 + caption_h > rect.top() {
+            clipped.text(
+                pos2(rect.left() + 16.0 * p, y0 + 24.0 * p),
+                egui::Align2::LEFT_CENTER,
+                "Démo du shell P1",
+                egui::FontId::new(15.0, egui::FontFamily::Proportional),
+                TEXT,
+            );
+            clipped.text(
+                pos2(rect.left() + 16.0 * p, y0 + 46.0 * p),
+                egui::Align2::LEFT_CENTER,
+                "Liste scrollable — la scrollbar est dessinée par l'app",
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                FAINT,
+            );
+        }
+
+        // Lignes visibles uniquement : bornes calculées depuis l'offset courant.
+        let first = (((*offset - caption_h) / row_h).floor().max(0.0)) as usize;
+        let last = (((( *offset + view_h - caption_h) / row_h).ceil()).min(ROWS as f32)) as usize;
+        for i in first..last {
+            let y_top = rect.top() + caption_h + (i as f32) * row_h - *offset;
+            clipped.text(
+                pos2(rect.left() + 16.0 * p, y_top + row_h / 2.0),
+                egui::Align2::LEFT_CENTER,
+                format!("Entrée de démo {:02} / {:02}", i + 1, ROWS),
+                egui::FontId::new(13.5, egui::FontFamily::Proportional),
+                TEXT,
+            );
+            // Séparateur discret en token --line (même bordure que la titlebar).
+            clipped.line_segment(
+                [pos2(rect.left() + 16.0 * p, y_top + row_h), pos2(rect.right(), y_top + row_h)],
+                Stroke::new(p, LINE),
+            );
+        }
+    }
+
+    // Thumb overlay : rien n'est peint sous lui (rail transparent comme le comp).
+    if overflow > 0.5 {
+        let slot_w = SB_SLOT * p;
+        let inset = SB_BORDER * p;
+        let track_top = rect.top() + inset;
+        let track_len = (rect.bottom() - rect.top()) - 2.0 * inset;
+        // Proportion vue/contenu comme le navigateur ; plancher de saisie borné par la piste.
+        let thumb_len =
+            ((view_h / content_h) * track_len).clamp(SB_THUMB_MIN_LEN.min(track_len), track_len);
+        let travel = (track_len - thumb_len).max(1.0);
+        let ty = track_top + (*offset / overflow) * (track_len - thumb_len);
+
+        // Interaction ENREGISTRÉE avant la peinture : le drag du thumb porte son propre delta.
+        let x_right = rect.right() - inset;
+        let thumb_rect = Rect::from_min_max(
+            pos2(rect.right() - slot_w + inset, ty),
+            pos2(x_right, (ty + thumb_len).min(track_top + track_len)),
+        );
+        let resp = ui.interact(thumb_rect, Id::new("demo_scrollbar_thumb"), Sense::drag());
+        if resp.dragged() {
+            *offset += resp.drag_delta().y * (overflow / travel);
+            *offset = offset.clamp(0.0, overflow);
+        }
+
+        // Pilule token --line ; rayon = demi-largeur (comp `border-radius:99px`).
+        let thumb_w = x_right - thumb_rect.left();
+        ui.painter().rect_filled(
+            thumb_rect,
+            CornerRadius::same((thumb_w / 2.0) as u8),
+            LINE,
+        );
     }
 }
 

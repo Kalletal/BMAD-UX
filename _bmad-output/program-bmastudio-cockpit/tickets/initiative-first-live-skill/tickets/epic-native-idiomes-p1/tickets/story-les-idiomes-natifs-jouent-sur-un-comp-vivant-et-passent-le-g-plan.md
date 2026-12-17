@@ -4,7 +4,7 @@ type: feature
 ticket: 1
 created: '2026-12-16'
 status: built
-baseline_revision: 27997ad30647cb00cd983a7326d62d0ca373a629
+baseline_revision: 1085a57c9fea4538d9a252b83190347e14ac43a7
 route: oneshot
 route_source: pinned
 risk: high
@@ -44,12 +44,27 @@ context:
 
 - [x] `bma-studio/src/main.rs` -- zone drag de la titlebar : interaction click sur l'aire du panneau tracée SOUS les widgets ; au pressage (`just_pressed`) envoyer `ViewportCommand::StartDrag` (délégué au compositeur/WM : `_NET_WM_MOVERESIZE` en X11, `xdg_toplevel._move` en Wayland) -- la fenêtre se déplace avec tout son contenu ; les boutons fenêtre gardent la priorité au pointeur -- E01-REQ-03
 
+**Slice 4 — execution (E01-REQ-04, scrollbars overlay 8 px) :**
+
+- [x] `bma-studio/src/main.rs` -- surface démo scrollable dans le CentralPanel (liste longue dépassant la vue, fond BG_DARK, aucune logique métier -- non-goal epic) + scrollbar **overlay dessinée par l'app** : fente 8 px collée au bord droit de la surface, rail transparent (rien n'est peint sous le thumb), thumb pilule token `--line` (#2A2F3B, rayon = largeur/2 « border-radius:99px » du comp) centré dans la fente avec l'inset 2 px de sa `border:2px solid var(--bg)` ; thumb draggable (drag vertical → offset inverse proportionnel), molette sur la surface qui scrolle, offset clampé [0, contenu−vue] -- E01-REQ-04
+- [x] Vérifier qu'aucune scrollbar n'est déléguée au système : rendu wgpu/egui uniquement (pas de widget natif OS dans le chainage) ; test négatif visuel en revue (captures avant/après scroll, rail transparent visible sur contenu)
+
 **Acceptance Criteria:**
 - E01-REQ-01: WHEN le build est lancé, THEN une unique fenêtre eframe s'ouvre sans décoration du gestionnaire de fenêtres (aucun titlebar/bord OS visible ; chrome à venir par l'app dans les slices suivants).
 - E01-REQ-02: WHEN l'on clique sur minimize / maximize / close de la titlebar dessinée, THEN chaque bouton accomplit son action OS attendue (réduire, basculer maximiser/restaurer, fermer).
 - E01-REQ-03: WHEN le pointeur glisse dans la zone centrale de la titlebar, THEN l'app déplace la fenêtre avec tout son contenu (sans flicker ; boutons fenêtre toujours cliquables par-dessus).
+- E01-REQ-04: WHEN une surface scrollable du démo déborde, THEN l'app dessine sa scrollbar overlay 8 px sur rail transparent (thumb pilule `--line`, draggable) et ne délègue jamais au système.
 
 ## Implementation Notes
+
+- Slice 4 (REQ-04), 2026-12-17 :
+  - Scrollbars egui 0.31 écartées comme solution directe : `ScrollStyle` ne pilote que largeurs/opacités — le thumb est peint en `rect_filled` avec le `corner_radius` GLOBAL des visuals (jamais pilule) sur un fond `extreme_bg_color` opaque (rail jamais transparent). Écart non rattrapable par style → chrome app-drawn à la main, cohérent avec le pattern du slice (titlebar/drag dessinés).
+  - API relevées : `Painter::with_clip_rect(rect)` pour rogner au contenu (pas `clip_rect()` en setter) ; `Painter::text(pos, anchor, texte, FontId, color)` — le font précède la couleur dans 0.31 ; tailles de police en points logiques SANS multiplier par pixels_per_point (contrairement à la géométrie tracée) ; `ui.available_rect_before_wrap()` renvoie l'aire ENCORE avec les marges internes (vérifié sur captures : surface = viewport entier sous la titlebar).
+  - Signe molette vérifié sur build réel : `offset -= raw_scroll_delta.y` scrolle vers l'avant au clic bas ✓ ; drag thumb : delta écran × ratio overflow/travel, clamp [0, contenu−vue] aux deux extrémités ✓ (dernière entrée 48/48 atteinte et arrêtée net).
+  - Approx actée : le comp CSS donne au thumb une bordure opaque `--bg` de 2 px ; ici les 2 px d'inset sont transparents par-dessus le contenu (fidélité « overlay » — rien ne peint sous le rail, conformément à la table de vérification story).
+  - Vérification plan exécutée : `cargo build --manifest-path bma-studio/Cargo.toml` SUCCESS sans warning. Passe visuelle post-built (règle AGENTS.md) sur GNOME/Wayland via computer-use-linux, preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req04/`.
+  - Piège méthodologique consigné : le tool MCP `drag` prend des pixels BRUTS d'écran (pas de cible fenêtre) — un drag « fenêtre-local » vise donc un autre point à l'écran ; les captures recadrées doivent être reconverties avant tout geste. Les gestes de vérification ci-dessus ont été rejoués dans le bon espace.
+  - Reste pour le gate sensoriel (story, pas ce slice) : mesure du pacing sous stress scroll combiné tween+liste longue, et validation subjective Gilles sur build réel.
 
 - Slice 3 (REQ-03), 2026-12-17 :
   - `ViewportCommand::StartDrag` existe en egui 0.31 et est implémenté par winit 0.30 sur les deux cibles P1 : X11 via `_NET_WM_MOVERESIZE` (`drag_initiate`) et Wayland via `xdg_toplevel._move` avec le serial du dernier pressage — aucun fallback à écrire côté app, contrairement au caveat frameless de REQ-01. Le drag est porté par le WM/compositeur : fenêtre déplacée avec tout son contenu sans boucle de mouvement dans l'app.
@@ -79,8 +94,28 @@ Append-only; vide jusqu'au premier loopback de review.
 
 - 2026-12-16 — slice REQ-02 : `baseline_revision` repositionné sur bbfe0a5 (merge du slice REQ-01 déjà trié) pour borner le diff de cette passe à la titlebar ; tasks/AC étendues au slice 2 ci-dessus. Le bloc frozen n'a pas été touché.
 - 2026-12-17 — slice REQ-03 : `baseline_revision` repositionné sur 27997ad (merge des slices REQ-01/REQ-02 triés) pour borner le diff de cette passe à la zone drag ; tasks/AC étendues au slice 3 ci-dessus. Le bloc frozen n'a pas été touché.
+- 2026-12-17 — slice REQ-04 : `baseline_revision` repositionné sur 1085a57 (HEAD après tri des slices REQ-01/02/03, docs F2 incluse) pour borner le diff de cette passe aux scrollbars overlay ; tasks/AC étendues au slice 4 ci-dessus. Le bloc frozen n'a pas été touché.
 
 ## Review Triage Log
+
+### Slice 4 — E01-REQ-04 : passe « quick » (lens unique, sous-agent session b4963e40 ; modèle Qwen4 35B A3B)
+
+- **F1 garde de culling tautologique sur la caption** (`if y0 < rect.bottom()` toujours vrai après clamp) — `low`, vrai : l'intention annoncée (rognage une fois sortie de vue) n'était pas atteinte ; impact nul (painter rogné de toute façon). Patch balaillé : condition réelle `y0 + caption_h > rect.top()`.
+- **F2 Ctrl/Cmd+molette scrolle aussi la surface** (`raw_scroll_delta` accumulé avant le contrôle zoom d'egui, `input_state/mod.rs:333`) — `low`, vrai : écart avec l'idiome navigateur/zoom que le slice vise ; aucun AC couvert ni chemin de crash. Patch balaillé : écart du geste quand ctrl/cmd est maintenu (vérifié sur sources vendorées egui 0.31.1 par le relecteur).
+- **F3 note processus AGENTS.md** — pas un défaut : la passe quick est inspection seule, et l'obligation visuelle est tenue par la passe post-built du même run (preuves ci-dessous). Consignée ici pour ne jamais omettre en silence.
+
+Verdicts : 0 high / 0 medium / 2 low patchés / 1 note. Rien différé ; aucune régression REQ-01/02/03 (code titlebar non touché, confirmé par le relecteur).
+
+#### Passe visuelle post-built (2026-12-17, règle AGENTS.md « revue visuelle obligatoire »)
+
+Build réel lancé sur GNOME/Wayland via computer-use-linux ; preuves `_bmad-output/program-bmastudio-cockpit/evidence-slice-req04/` :
+
+- Repos (`repose-liste-debut.png`) : thumb pilule `LINE #2A2F3B` mesuré ~317 px dans la fente 8 px collée au bord droit (ratio vue/contenu ≈ 0.42 conforme), inset 2 px transparent ; colonne du thumb à >95 % de `--bg` pur → rail réellement transparent ; aucune scrollbar OS visible nulle part (test négatif ✓).
+- Molette sur la surface (`apres-molette-un-clic.png`) : une page vers l'avant, signe correct, thumb suit proportionnellement (+84 px mesurés).
+- Drag du thumb (`apres-drag-thumb-bottom.png`) : dernière entrée 48/48 atteinte, clamp net en fin de piste ; run pixel [~480..797] confirme la position.
+- Post-triage (patches F1/F2) : rendu au repos inchangé octet-pour-octet (`post-triage-repose.png`), molette normale re-vérifiée fonctionnelle. Le geste ctrl+molette n'est pas synthétisable via le portal MCP — garde vérifiée par inspection des sources egui ; à jouer au gate si Gilles le souhaite.
+
+Piège consigné : le tool `drag` de computer-use-linux prend des pixels bruts d'écran (pas de cible fenêtre) ; captures recadrées à reconvertir avant tout geste. Deux instances du build de vérification laissaient ouverte coexistaient pendant la passe — l'instance pré-patch a été remplacée par le build trié (pid consigné dans les logs de session) ; une instance ancienne d'un slice antérieur (pid 1273148, pré-REQ-04) reste ouverte de la session REQ-03.
 
 ### Slice 3 — E01-REQ-03 : passe « quick » (lens unique, sous-agent session 5d7146b1 ; modèle Qwen4 35B A3B) + passe visuelle post-built
 
