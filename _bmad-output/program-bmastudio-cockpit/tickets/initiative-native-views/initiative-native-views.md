@@ -33,4 +33,7 @@ Gilles pilote tout le cockpit sans quitter la fenêtre ni le clavier : 5 vues li
 
 ## Notes
 
+- Decision: 2026-12-17 — décompte « 5 vues live » validé par Gilles : catalogue Skills (P1), Sprint/Kanban+tree tickets, Documents, Sessions, Réglages ; la vue Agents est hors P2. Approuvé Gilles.
+- Decision: 2026-12-17 — fond permanent des panneaux = le catalogue natif de P1 ; le background table ronde complet vient avec P6 (dashboard/table ronde absent des exits P2 du doc). Approuvé Gilles.
+- Decision: 2026-12-17 — initiative découpée en 3 epics : cockpit-vivant-nav (plomberie watch/rail/nav + primitive overlay) → panneaux-vues ∥ réglages-inference ; chaque Done when inclut la revue visuelle du repo (`AGENTS.md`, 2026-12-17).
 - Open question: thème light conservé ou abandonné en v2 natif ? (ASSUMPTION doc : abandonné, dark-first.) Gilles, avant de démarrer cette initiative, non bloquant.

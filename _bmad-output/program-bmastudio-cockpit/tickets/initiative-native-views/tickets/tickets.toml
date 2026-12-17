@@ -1,0 +1,24 @@
+# Children of initiative-native-views (P2), en ordre de build. Les epics 2 et 3 consomment la plomberie de l'epic 1 ; ils sont parallélisables entre eux.
+
+[[epic]]
+id = 1
+slug = "epic-cockpit-vivant-nav" # ~3 jours — chiffrage Sofia (Decision: 2026-12-17)
+title = "Le cockpit respire et se pilote au clavier"
+description = "`bmad-watch` recompute des snapshots vN à chaque édition sur disque ; barre de statut 26 px avec dot watcher et fraîcheur honnêtes, rail d'activités 64 px à tooltips dessinés par l'app, primitive overlay intra-fenêtre + pile Esc, navigation clavier complète (Ctrl+K, Ctrl+B, focus ring)."
+covers = ["INIT-02"]
+
+[[epic]]
+id = 2
+slug = "epic-panneaux-vues" # ~5 jours — chiffrage Sofia
+title = "Les vues du projet en panneaux flottants"
+description = "Sprint/Kanban + ticket tree lus depuis les tickets.toml réels, Documents et Sessions affichés dans des panneaux flottants au-dessus du cockpit permanent — jamais une page qui remplace la vue ; sessions honnêtement offline tant que le moteur n'existe pas (INV-2)."
+covers = ["INIT-02"]
+after = [{ epic = 1, needs = "la plomberie watch/snapshots vN et la primitive overlay + pile Esc" }]
+
+[[epic]]
+id = 3
+slug = "epic-reglages-inference" # ~4 jours — chiffrage Sofia ; seul epic à toucher le réseau
+title = "Réglages flottants au contrat inférence figé"
+description = "Fenêtre flottante Réglages au-dessus du cockpit avec l'onglet « Serveur d'inférence » intégralement au contrat Sally (ping réel GET /v1/models, liste vérifiée zéro saisie libre, trois états uniques) ; bandeau SearXNG posé mais inerte jusqu'en P5 ; zéro token respecté (INV-1)."
+covers = ["INIT-02"]
+after = [{ epic = 1, needs = "l'icône Réglages du rail, la fenêtre flottante et le vocabulaire des dots" }]

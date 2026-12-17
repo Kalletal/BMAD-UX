@@ -1,10 +1,10 @@
 ---
-title: 'Erreur de parse isolée — slice E02-REQ-04'
+title: 'Catalogue écran depuis le vrai disque — slice E02-REQ-05'
 type: feature
 ticket: 1
 created: '2026-12-17'
-status: built
-baseline_revision: 41be025472836b4a590a32c3760056e048bb8eb3
+status: draft
+baseline_revision: 782569e68c001c2d8a8aab18e3bb9a276d6a1cf7
 route: full
 route_source: auto
 risk: medium
@@ -118,6 +118,43 @@ Never : ne pas toucher le corpus épinglé 31, ni les tests existants (`corpus_f
 - E02-REQ-04: IF un artefact du corpus est malformé, THEN le parser retourne une erreur `Result` pour cet artefact seul et continue les autres sans s'arrêter.
 - Garde-fils hors REQ (non contractuel) : `cargo test --workspace` vert (non-régression des tests REQ-02/03 inchangés), `cargo clippy -p bmad-core --all-targets` zéro warning, lock racine inchangé (aucune nouvelle dépendance).
 
+**Slice 5 — plan & execution (E02-REQ-05, catalogue écran depuis le vrai disque) :**
+
+Traces : **E02-REQ-05** + invariant **INV-3** (story 2.1 couvre les REQ 01..06 ; ce run ne construit que E02-REQ-05 — la preuve contractuelle E02-REQ-06 reste le slice suivant de cette story, même si la passe visuelle de ce run produira une première evidence de style).
+
+**Boundaries & Constraints (figées à l'approbation) :**
+
+Always : scan `.agents/skills/` via `bmad-core::scan_skills_dir` au démarrage — lecture directe du disque, INV-3 ; décompte premier niveau hérité tel quel (piège asset imbriqué clos en REQ-04) ; noms résolus affichés dans la liste native egui avec les tokens UNIQUES du shell (`--bg/--line/--text/...`) ; idiomes validés au gate P1 réutilisés tels quels — scrollbar overlay 8 px, tooltip ~150 ms, état pressé .98/60 ms, chip face-pop.
+
+Never : pas de fraîcheur live (watcher notify + recompute vN = non-goal epic, Decision 2026-12-16 → initiative native-views) ; pas de barre de statut ni welcome surface (frontière P2 du story) ; ne PAS toucher la sémantique parser/scan `bmad-core` (REQ-03/04 figées), les tests existants, ni le corpus épinglé 31 ; zéro dépendance préservée dans `bmad-core/Cargo.toml` — la nouvelle liaison est bmad-ui → bmad-core, jamais l'inverse ; aucune crate externe ajoutée.
+
+**I/O & Edge-Case Matrix :**
+
+| ID | Scénario | Entrée / État | Sortie attendue | Gestion d'erreur |
+|----|----------|---------------|-----------------|------------------|
+| E02-REQ-05 | HAPPY_PATH — app lancée sur la racine du projet BMad courant (build réel, root = repo) | `.agents/skills/` réel scanné au premier niveau via `scan_skills_dir` | une ligne par skill (style de ligne démo réemployé : 36 px, séparateur `--line`) avec le nom résolu exact du dossier/SKILL.md — 31 lignes sur ce repo à date | aucune ; lu en direct, aucun store |
+| E02-REQ-05 | HAPPY_PATH — description résolue au survol | ligne skill survolée ≥ TOOLTIP_DELAY_S (150 ms) | tooltip custom validé du shell affichant la `description` résolue du skill (frontmatter résolu visible, done-when epic) | pas de nouveau mécanisme : idiome tooltip réutilisé |
+| E02-REQ-05 | ERROR_CASE — artefact malformé dans le projet ouvert | entrée `Err(ParseError)` renvoyée par le scan | ligne d'erreur VISIBLE marquant la cause typée du skill concerné ; les autres lignes s'affichent quand même (isolation REQ-04 observable à l'écran, jamais de sous-comptage silencieux) — arbitrage OQ2 | l'app ne panique pas ; une Err d'entrée reste dans son entrée |
+| E02-REQ-05 | ERROR_CASE — racine illisible ou `.agents/skills/` absent | `Err(Io)` au scan root | message visible explicite dans la zone de contenu, fenêtre intacte et fermable | aucune panic ; le chrome reste opérationnel |
+| GUARD | non-régression du chrome validé (hors REQ) | titlebar, scrollbar overlay, chip face-pop + panneau, boutons fenêtre | rendu identique au repos P1 — seule la liste passe des lignes démo aux skills réels | capture avant/après à la passe visuelle AGENTS.md |
+
+**Execution:**
+
+- [ ] `bmad-ui/Cargo.toml` -- ajouter `[dependencies] bmad-core = { path = "../bmad-core" }` ; le Cargo.lock racine gagne l'entrée de liaison workspace-member (aucune crate externe, `bmad-core/Cargo.toml` inchangé sans dépendance) -- E02-REQ-05
+- [ ] `bmad-ui/src/main.rs` -- résolution du root « projet ouvert » au démarrage : premier argument CLI optionnel (`std::env::args().nth(1)`), sinon le cwd — arbitrage OQ1 ; appel unique `scan_skills_dir(root/.agents/skills)` dans `main()` avant `run_native`, résultat stocké dans l'état de `BmaStudioApp` (l'erreur IO racine est portée dans l'état, jamais paniquée) -- E02-REQ-05
+- [ ] `bmad-ui/src/main.rs` -- remplacer la liste démo (`caption « Démo du shell P1 »` + 48 lignes placeholder) par le catalogue réel : une ligne de 36 px avec séparateur `--line` par entrée, nom résolu en TEXT ; survol ≥ 150 ms → tooltip custom affichant la description résolue ; entrée Err dessinée comme ligne d'erreur visible à la cause typée (OQ2) -- E02-REQ-05
+- [ ] `bmad-ui/src/main.rs` -- conserver intacts : titlebar, scrollbar overlay (`content_h` désormais porté par la vraie liste ; thumb min déjà borné), chip face-pop et panneau, boutons fenêtre ; clamp du scroll sur la nouvelle hauteur de contenu -- E02-REQ-05
+
+**Acceptance Criteria:**
+
+- E02-REQ-05: WHEN l'app démarre sur la racine du projet ouvert, THEN le catalogue natif egui liste les skills réels du disque avec leur nom résolu (INV-3).
+- Garde-fils hors REQ (non contractuel) : `cargo test --workspace` vert ; passe visuelle AGENTS.md — build réel lancé sur ce repo, décompte visible à l'écran == `ls .agents/skills | wc -l`, captures au repos dans un dossier evidence de ce slice.
+
+## Open Questions
+
+1. **Root du projet ouvert** — comment l'app sait-elle quel répertoire scanner ? (a) cwd seul : `cargo run` depuis la racine suffit, le plus simple ; (b) RECOMMANDÉ — argument CLI optionnel avec repli sur le cwd : la ligne de vérification (« lancement sur la racine ») est satisfaite dans les deux cas, et (b) permet de démontrer l'ouverture d'un AUTRE projet BMad par chemin sans quitter le repo.
+2. **Skill malformé à l'écran** — qu'affiche le catalogue pour une entrée `Err` ? (a) aucune ligne — compte de skills propres mais sous-comptage silencieux des artefacts cassés ; (b) RECOMMANDÉ — ligne d'erreur visible portant la cause typée : maintient l'isolation REQ-04 observable à l'écran et ne fait jamais disparaître un skill en silence.
+
 ## Code Map
 
 - `bmad-core/src/lib.rs` -- coquille actuelle : doc de module + rien d'autre, zéro dépendance ; seul point de re-export public du crate.
@@ -135,6 +172,15 @@ Never : ne pas toucher le corpus épinglé 31, ni les tests existants (`corpus_f
 - Corpus épinglé : `tests/fixtures/bmad-project/.agents/skills/` reste INTOUCHÉ (test d'effectif exactement-31). Le cas malformé vit dans un NOUVEAU dossier fixture sibling `tests/fixtures/bmad-projet-corrompu/` — aucun impact sur l'ancre REQ-02.
 - Cause d'erreur déterministe pour beta : scalaire replié `>-` → `ScalaireHorsContrat{cle}` (variante déjà prouvée unitairement en REQ-03 ; pas de nouvelle variante à inventer).
 - `bmad-core/Cargo.toml` -- `[dependencies]` vide à préserver (règle dure) ; aucun changement attendu.
+
+**Code Map Slice 5 (E02-REQ-05) :**
+
+- `bmad-ui/src/main.rs` (1022 lignes, fichier unique) — la liste démo vit dans `draw_demo_surface` (~l. 173–455) : caption + `ROWS = 48`, lignes 36·p en TEXT 13.5 avec séparateurs LINE — c'est exactement le style de ligne à réemployer pour les skills ; le tooltip custom (`TipState`/`hovered_now`/rects déclencheur moins la fente SB_SLOT) et le chip face-pop alloué APRÈS les lignes sont indépendants du contenu listé. `BmaStudioApp { scroll_offset, tip, facepop }` — c'est ici que vit l'état de scan ajouté.
+- Surface publique `bmad-core` consommée telle quelle (REQ-03/04) : `scan_skills_dir(dir) -> Result<Vec<EntryScan>, ParseError>` (tri par nom, premier niveau, un `Result` par artefact), `EntryScan { path, result }`, `Skill { name, description }` résolus — re-exportés dans `bmad-core/src/lib.rs`. À consommer SANS modification.
+- Aucun argument n'est lu aujourd'hui : `main()` construit directement `ViewportBuilder` + closure `eframe::run_native(...)` → le scan peut avoir lieu dans `main()`, moved dans la struct de l'app capturée par la closure. Lecture des arguments = `std::env` pur, zéro crate.
+- Effectif démo attendu (constat du jour, PAS à épingler en dur) : 31 skills dans `.agents/skills/` de ce repo — même effectif que le corpus fixtures ; la passe visuelle compare l'écran au `ls` réel, pas à un nombre figé.
+- Scrollbar overlay pilotée par `content_h = caption + ROWS·row_h` (~l. 291) : remplacer ce calcul par la hauteur de la vraie liste sans toucher la logique du thumb (`SB_THUMB_MIN_LEN` garantit déjà la saisissabilité même si la liste est courte — à 31 lignes × 36 px le contenu dépasse encore la vue ~730 px).
+- Tokens hérités du shell existant (rien à définir) : `BG_DARK/SOFT/LINE/P2/TEXT/FAINT/ACCENT/PANEL` ; une couleur dédiée ligne d'erreur n'existe pas dans les tokens DESIGN.md transposés — la ligne Err doit se composer avec les tokens existants (arbitrage OQ2).
 
 ## Implementation Notes
 
@@ -247,3 +293,8 @@ Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit ex
 - `cargo test --workspace` -- expected: SUCCESS (non-régression des tests REQ-02/03 inchangés)
 - `cargo clippy -p bmad-core --all-targets` -- expected: 0 warning ; lock racine inchangé
 - Passe visuelle AGENTS.md : non applicable à ce slice — crate lib pure sans rendu (même convention que les slices 2 et 3) ; dit explicitement ici.
+
+**Slice 5 (E02-REQ-05) :**
+- `cargo test --workspace` -- expected: SUCCESS, non-régression des tests REQ-02/03/04 inchangés
+- `cargo build --manifest-path Cargo.toml` -- expected: SUCCESS ; seule évolution du lock = liaison bmad-ui → bmad-core (aucune crate externe)
+- Passe visuelle AGENTS.md : **s'applique à ce slice** — premier slice avec code de rendu. Lancer le build réel sur la racine de ce repo, vérifier fenêtre + liste des skills réels (décompte == `ls .agents/skills`), captures dans `_bmad-output/program-bmastudio-cockpit/evidence-e02-req05-disque-ecran/` ; chrome comparé au repos P1 (inchangé attendu)
