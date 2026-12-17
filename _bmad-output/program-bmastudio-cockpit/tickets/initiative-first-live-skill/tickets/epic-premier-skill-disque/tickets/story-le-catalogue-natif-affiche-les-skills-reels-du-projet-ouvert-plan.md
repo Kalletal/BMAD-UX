@@ -1,11 +1,11 @@
 ---
-title: 'Corpus fixtures réel — slice E02-REQ-02'
+title: 'Parsing typé résolu — slice E02-REQ-03'
 type: feature
 ticket: 1
 created: '2026-12-17'
 status: built
-baseline_revision: 244029c6de4220021ab5e45eded45192d4f29b59
-route: oneshot
+baseline_revision: 41df253838bf47388f5d358681663f63c50fc3cc
+route: full
 route_source: auto
 risk: medium
 review: quick
@@ -56,6 +56,46 @@ Traces : **E02-REQ-02** + invariant **INV-3** (story 2.1 couvre les REQ 01..06 ;
 
 - E02-REQ-02: WHEN les tests tournent sur `tests/fixtures/`, THEN ils lisent une install BMad réelle reproduite dans le repo, jamais un store interne (INV-3).
 
+**Slice 3 — plan & execution (E02-REQ-03, parsing typé résolu) :**
+
+Traces : **E02-REQ-03** + invariant **INV-3** (story 2.1 couvre les REQ 01..06 ; ce run ne construit que E02-REQ-03 — la boucle d'isolation corpus est le slice E02-REQ-04, catalogue écran E02-REQ-05/06).
+
+**Boundaries & Constraints (figées à l'approbation) :**
+
+Always : lecture directe du disque via `std::fs` (INV-3 — jamais de store interne) ; `bmad-core` reste sans AUCUNE dépendance (règle dure solution design, aucun type UI) ; parser épinglé contre le format BMad v7.2.1 (module method, `.agents/skills/bmod-method/bmod.toml`) — l'assumption du story exige de noter ce numéro à la livraison.
+
+Never : pas de parseur YAML général ni de support des scalaires repliés/multilignes (`>` `|` `+`) hors contrat v7.2.1 (Err documenté plutôt que silence) ; pas de boucle scan/isolation multi-artefacts (contrat E02-REQ-04, slice suivant) ; aucun type egui/rendu dans bmad-core ; ni les tests existants du corpus, ni `bmad-ui`/`bmad-watch`/`bmad-engine` ne sont touchés.
+
+**I/O & Edge-Case Matrix :**
+
+| ID | Scénario | Entrée / État | Sortie attendue | Gestion d'erreur |
+|----|----------|---------------|-----------------|------------------|
+| E02-REQ-03 | HAPPY_PATH — SKILL.md valide des 31 fixtures lus en direct du disque | frontmatter `name:`/`description:` (scalaire simple ou entre quotes simples avec escape `''`) + corps markdown | `Ok(Skill { name, description })` résolu : quotes retirées, `''`→`'`, scalaires simples tels quels | Aucune erreur attendue sur le corpus 31/31 (prouvé par test) |
+| E02-REQ-03 | HAPPY_PATH — INV-3 sur disque réel : `.agents/skills` de CE projet lu en direct | mêmes fichiers réels hors fixtures | même modèle typé, lu sans copie ni store | Échec = finding (le contrat dit lecture directe) |
+| E02-REQ-03 | ERROR_CASE — artefact hors contrat v7.2.1 isolé | ouvreuse `---` absente / frontmatter non clôturé / champ manquant ou vide / scalaire replié-multiligne inconnu | `Err(ParseError)` porté par CE fichier seulement ; le Result par artefact est livré ici — la boucle qui continue sur les autres est E02-REQ-04 | Variante typée distincte par cause, avec contexte (ligne/champ) |
+
+**Execution:**
+
+- [x] `bmad-core/src/skill.rs` -- modèle typé `Skill { name: String, description: String }`, enum `ParseError` (Io, OuvreuseAbsente, FrontmatterNonCloture, LigneMalformee{ligne}, ChampVide{champ}, ScalaireHorsContrat{cle}), et parser pur documenté `parse_skill(&str) -> Result<Skill, ParseError>` : sous-ensemble YAML v7.2.1 uniquement (scalaire simple | quote simple avec escape `''`), résolution = valeur déquotée non vide pour name/description -- E02-REQ-03
+- [x] `bmad-core/src/skill.rs` -- lecteur disque public `read_skill(path) -> Result<Skill, ParseError>` : `std::fs::read_to_string` puis parse ; erreurs IO wrappées en `ParseError::Io` — lecture directe, aucun store (INV-3) -- E02-REQ-03
+- [x] `bmad-core/src/lib.rs` -- doc de module mise à jour (rôle parser livré) + re-export `Skill`, `ParseError`, `parse_skill`, `read_skill` ; toujours zéro dépendance -- E02-REQ-03
+- [x] `bmad-core/tests/parse_skill_corpus.rs` -- test d'intégration : les 31 SKILL.md des fixtures parsés EN DIRECT DU DISQUE (read_skill) rendent un modèle typé ; name résolu exactement égal au nom du dossier/liste épinglée, description sans quote brute ni `''` résiduel ; cas unitaires négatifs sur chaînes (chaque variante d'erreur atteinte au moins une fois) -- E02-REQ-03
+- [x] `bmad-core/tests/read_real_project.rs` -- preuve INV-3 « et du vrai _bmad/ » : chaque SKILL.md du `.agents/skills/` réel de ce repo parse Ok en lecture directe (parse seul, pas d'effectif épinglé — l'install ne doit pas casser le test) -- E02-REQ-03
+
+**Acceptance Criteria:**
+
+- E02-REQ-03: WHEN le parser lit un SKILL.md valide du disque, THEN `bmad-core` rend un modèle `Skill` typé avec frontmatter résolu, en lecture directe du fichier.
+- Garde-fils hors REQ (non contractuel) : les 31 fixtures ET les skills réels de ce repo parsent sans erreur — preuve que l'épinglage v7.2.1 tient ; toute variante d'erreur est typée et porte son contexte (la boucle d'isolation corpus arrive au slice E02-REQ-04).
+
+## Code Map
+
+- `bmad-core/src/lib.rs` -- coquille actuelle : doc de module + rien d'autre, zéro dépendance ; seul point de re-export public du crate.
+- `bmad-core/Cargo.toml` -- `[dependencies]` vide à préserver (règle dure) ; aucun changement attendu dans ce slice.
+- `bmad-core/tests/corpus_fixtures.rs` + fixture README -- corpus épinglé 31 sous `tests/fixtures/bmad-project/.agents/skills/` (slice E02-REQ-02) : c'est le disque que les tests de parsing pointent ; NE PAS modifier (l'intégrité est un contrat séparé).
+- Format de référence vérifié dans le corpus réel : frontmatter exactement `name:` + `description:` sur 31/31 ; description presque partout en quote simple YAML (`'...'`), 5 fichiers avec escape `''`→`'` (ex. bmad-agent-dev: « says ''how should I build this''' »), 5 scalaires simples non quotés ; aucun scalaire replié/multiligne dans v7.2.1.
+- Version à épingler : module method **7.2.1** d'après `.agents/skills/bmod-method/bmod.toml` (`version = "7.2.1"`) — notée via `tickets.py note` à la livraison (assumption du story).
+- Piège hérité du slice précédent : SKILL.md imbriqué sous bmad-toolsmith (asset) — les tests de ce slice ne scannent PAS en récursif, ils lisent des chemins directs (fixtures listés / premier niveau pour le repo réel).
+
 ## Implementation Notes
 
 Oneshot : plan court par design du run ; les décisions d'implémentation viendront s'y greffer en append-only ci-dessous. Point d'attention relevé à la planification : le dépôt est sale hors périmètre (suppressions/docs `_bmad-output/prototypes/*`) — même situation que l'épic idiomes, consignée là-bas ; commits de ce run bornés aux chemins listés ci-dessus.
@@ -77,6 +117,19 @@ Oneshot : plan court par design du run ; les décisions d'implémentation viendr
   - Piège corpus documenté au bon endroit : un second `SKILL.md` imbriqué existe (asset modèle de bmad-toolsmith) — tout scan catalogue doit compter au premier niveau, sinon vrai disque ET fixtures comptent 32. Consigné README + cette note pour le slice E02-REQ-05.
   - Test d'intégrité std-only assumé : aucun parsing YAML ici (contrat du slice REQ-03) — vérification structurelle (ouvreuse `---`, clôture, champs `name:`/`description:` non vides) + liste épinglée des 31 noms comme ancre contre la dérive BMad (risque « dérive du format » du solution design).
   - Vérification plan exécutée : `cargo test -p bmad-core` SUCCESS (2 tests), `cargo test --workspace` SUCCESS ; revue quick sans finding (triage ci-dessous) ; diff de revue au repos `/tmp/bmad-e02req02-review.diff` (corpus en manifeste + preuve d'intégrité plutôt qu'en diff inline — 5 Mo hors contexte).
+
+- Slice 3 (E02-REQ-03), 2026-12-17 :
+  - **Version épinglée à la livraison (assumption du story) : BMad Method v7.2.1** — relue dans `.agents/skills/bmod-method/bmod.toml` (`version = "7.2.1"`). La consignation demandée via `tickets.py note` a été tentée et **refusée par l'outil** (ticket avec plan/statut : « its build has already read the ticket ») — la note est donc portée ici, dans le log append-only du story.
+  - Arbre livré sous le Code Map : `bmad-core/src/skill.rs` (modèle `Skill`, enum `ParseError` à 6 variantes exactement comme figé au plan, parser pur + lecteur disque), re-export dans `lib.rs`, deux fichiers de test d'intégration (`parse_skill_corpus.rs` 8 tests, `read_real_project.rs` 1 test). `bmad-core/Cargo.toml` non touché (dépendances toujours vides — vérifié : lock racine inchangé, zéro nouvelle entrée).
+  - Décisions de résolution documentées dans la doc du module : champ requis **absent OU résolu vide → même variante** `ChampVide` (le contrat v7.2.1 ne les distingue pas) ; valeurs hors sous-ensemble (`>`/`|`, `&`/`*`, `{`/`[`) → `ScalaireHorsContrat{cle}` ; quote simple : fermante = dernier caractère, `''` → `'` en résolution ; CRLF toléré, lignes blanches du bloc frontmatter tolérées. `ParseError::Io` porte `{ path, source }` (le plan listait la variante sans champs — le chemin ajouté sert au contexte exigé par la matrice d'erreurs).
+  - Sémantique « première cause gagne » assumée et testée : dans un frontmatter non clôturé dont une ligne interne est hors `cle: valeur`, `LigneMalformee` est rendu avant `FrontmatterNonCloture` (le contrat exige une erreur typée par artefact, pas de priorité entre causes).
+  - Scans confirmés au survol du corpus : 26/31 descriptions en quote simple avec escapes `''` (dont bmad-agent-dev), 5 scalaires simples non quotés (`bmad-brainstorming`, `bmad-forge-idea`, les 3 `bmod-*`), names tous non quotés — conforme au Code Map, aucun scalaire replié.
+
+- Vérification plan exécutée (2026-12-17) :
+  - `cargo test -p bmad-core` SUCCESS : corpus fixtures 31/31 parsés en direct du disque (`read_skill`), skills réels du repo tous Ok, les 6 variantes d'erreur atteintes au moins une fois ; `corpus_fixtures.rs` inchangé et toujours vert (2 tests).
+  - `cargo test --workspace` SUCCESS — zéro échec, aucune cible workspace touchée par ce slice.
+  - `cargo build --manifest-path Cargo.toml` SUCCESS à la racine. `cargo clippy -p bmad-core --all-targets` : 0 warning après correction d'un `needless_borrow` (le `cargo build` seul ne le signalait pas ; consigné ici car les warnings sont « tolérés mais à signaler »).
+  - Passe visuelle AGENTS.md : **non applicable** — aucun code de rendu touché par ce slice (crate lib pure std + tests) ; dit explicitement, la règle impose de le dire plutôt que de l'omettre en silence.
 
 ## Plan Change Log
 
@@ -100,6 +153,14 @@ Verdicts : 0 high / 1 medium différé (F1, règle AGENTS.md) / 2 low patchés-p
 
 Passe visuelle AGENTS.md : non applicable — aucun code de rendu touché par ce slice (corpus données + test) ; la règle impose de le dire explicitement plutôt que d'omettre en silence.
 
+### Slice E02-REQ-03 : passe « quick » (lens unique, sous-agent session 4fafc102 du projet BMAD-UX ; modèle Qwen4 35B A3B — même niveau que la session)
+
+- **F1 `bmad-core/src/skill.rs` `resoudre_valeur` : scalaire entre guillemets doubles hors contrat v7.2.1 résolu silencieusement** — `medium`, vrai, vérifié dans le code (le discriminant HorsContrat ne listait que `>`/`|`/`&`/`*`/`{`/`[` ; un leading `"` retombait en scalaire simple avec la quote littérale dans la valeur) : violait le Never figé « Err documenté plutôt que silence » et affaiblissait la détection de dérive BMad, seul intérêt du parser épinglé à erreurs typées — portée en fail-open mais hors périmètre du corpus actuel (0 occurrence sur 31/31). Route **patch**, appliqué par re-mise en relation de l'implémenteur (session fc229fa0) : `"` ajouté au discriminant + énumération de la doc mise à jour + cas dans la boucle ScalaireHorsContrat du test ; vérifié dans l'arbre et re-testé (`cargo test --workspace` SUCCESS, clippy 0 warning). Corpus toujours vert : aucune fixture v7.2.1 n'utilise de quotes doubles.
+
+Verdicts : 0 high / 1 medium patché (F1) / rien d'autre ; aucun deferred ajouté pour ce slice. Points vérifiés sans problème par la relectrice : diff == disque sur les 4 chemins, épinglage v7.2.1 confirmé dans bmod.toml, escape `''` vérifié à la main contre bmad-agent-dev.
+
+Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit explicitement (règle AGENTS).
+
 ## Verification
 
 **Commands:**
@@ -113,3 +174,8 @@ Passe visuelle AGENTS.md : non applicable — aucun code de rendu touché par ce
 - `cargo test -p bmad-core` -- expected: SUCCESS, les tests d'intégrité du corpus passent sur les fixtures de `tests/fixtures/`
 - `cargo test --workspace` -- expected: SUCCESS (non-régression workspace)
 - Passe visuelle AGENTS.md : non applicable à ce slice — aucun code de rendu touché (données de fixture + tests) ; dit explicitement ici, la règle exige de le dire plutôt que de l'omettre en silence.
+
+**Slice 3 (E02-REQ-03) :**
+- `cargo test -p bmad-core` -- expected: SUCCESS, les tests corpus + disque réel du parser passent (31/31 fixtures typés, skills réels parsés)
+- `cargo test --workspace` -- expected: SUCCESS (non-régression, zéro nouvelle dépendance dans le lock de bmad-core)
+- Passe visuelle AGENTS.md : non applicable à ce slice — aucun code de rendu touché (crate lib pure + tests) ; dit explicitement ici.
