@@ -3,8 +3,8 @@ title: 'Catalogue écran depuis le vrai disque — slice E02-REQ-05'
 type: feature
 ticket: 1
 created: '2026-12-17'
-status: draft
-baseline_revision: 782569e68c001c2d8a8aab18e3bb9a276d6a1cf7
+status: in-progress
+baseline_revision: 6c65c9dad32d40b723d1344c9579da418b21095b
 route: full
 route_source: auto
 risk: medium
@@ -26,6 +26,11 @@ context:
 **Problem:** Aucun workspace cargo n'existe dans le dépôt : la story exige quatre crates (`bmad-core`, `bmad-watch`, `bmad-engine` en coquille, `bmad-ui` = shell eframe issu de l'epic idiomes), mais seul un projet autonome `bma-studio/` est là — rien qui compile depuis la racine du projet root.
 
 **Approach:** Monter le workspace cargo à la racine : manifeste `[workspace]`, porter le code des idiomes dans la crate `bmad-ui` (git mv de `bma-studio/`, aucun changement de rendu), et créer les trois autres crates en coquilles lib sans logique métier — la compilation du projet root passe pour les quatre.
+
+**Décisions OQ du slice E02-REQ-05 (Gilles, 2026-12-19) :**
+
+Decision: OQ1 tranché par Gilles : option (b), argument CLI optionnel avec repli sur le cwd — la question est fermée, ne pas re-demander au build.
+Decision: OQ2 tranché par Gilles : option (b), ligne d'erreur visible portant la cause typée ; composition avec les tokens DESIGN.md existants (aucun token erreur dédié) — la question est fermée, ne pas re-demander au build.
 </frozen-after-approval>
 
 ## Tasks & Acceptance
@@ -150,11 +155,6 @@ Never : pas de fraîcheur live (watcher notify + recompute vN = non-goal epic, D
 - E02-REQ-05: WHEN l'app démarre sur la racine du projet ouvert, THEN le catalogue natif egui liste les skills réels du disque avec leur nom résolu (INV-3).
 - Garde-fils hors REQ (non contractuel) : `cargo test --workspace` vert ; passe visuelle AGENTS.md — build réel lancé sur ce repo, décompte visible à l'écran == `ls .agents/skills | wc -l`, captures au repos dans un dossier evidence de ce slice.
 
-## Open Questions
-
-1. **Root du projet ouvert** — comment l'app sait-elle quel répertoire scanner ? (a) cwd seul : `cargo run` depuis la racine suffit, le plus simple ; (b) RECOMMANDÉ — argument CLI optionnel avec repli sur le cwd : la ligne de vérification (« lancement sur la racine ») est satisfaite dans les deux cas, et (b) permet de démontrer l'ouverture d'un AUTRE projet BMad par chemin sans quitter le repo.
-2. **Skill malformé à l'écran** — qu'affiche le catalogue pour une entrée `Err` ? (a) aucune ligne — compte de skills propres mais sous-comptage silencieux des artefacts cassés ; (b) RECOMMANDÉ — ligne d'erreur visible portant la cause typée : maintient l'isolation REQ-04 observable à l'écran et ne fait jamais disparaître un skill en silence.
-
 ## Code Map
 
 - `bmad-core/src/lib.rs` -- coquille actuelle : doc de module + rien d'autre, zéro dépendance ; seul point de re-export public du crate.
@@ -233,6 +233,8 @@ Oneshot : plan court par design du run ; les décisions d'implémentation viendr
 ## Plan Change Log
 
 Append-only; vide jusqu'au premier loopback de review.
+
+- 2026-12-19 — reprise du plan pour le slice E02-REQ-05 : `baseline_revision` repositionnée sur 6c65c9d (HEAD au lancement du nouveau périmètre, même convention que la slice 4) ; OQ1/OQ2 tranchées par Gilles repris dans le bloc figé en tant que décisions, section Open Questions supprimée. Code Map slice 5 revérifié contre l'arbre : exports `scan_skills_dir`/`EntryScan`/`Skill` présents (`bmad-core/src/lib.rs:19`), liste démo dans `draw_demo_surface` (ROWS=48, `content_h = caption + ROWS·row_h`), aucun argument CLI lu aujourd'hui ; effectif réel du repo constaté à 31 skills.
 
 ## Review Triage Log
 

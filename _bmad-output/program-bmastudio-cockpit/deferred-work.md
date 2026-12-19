@@ -12,3 +12,4 @@
 - source_plan: `_bmad-output/program-bmastudio-cockpit/tickets/initiative-first-live-skill/tickets/epic-premier-skill-disque/tickets/story-le-catalogue-natif-affiche-les-skills-reels-du-projet-ouvert-plan.md`
   summary: Mettre à jour la règle de revue visuelle d'AGENTS.md (ligne 13) — sa commande d'exemple `cargo run --manifest-path bma-studio/Cargo.toml` pointe désormais sur un chemin supprimé ; proposer `cargo run --manifest-path Cargo.toml` (workspace racine).
   evidence: Finding F1 de la revue quick du slice E02-REQ-01 : le portage git mv `bma-studio → bmad-ui` valide le manifeste d'exemple d'AGENTS.md. Un diff ne modifie pas AGENTS.md/règles (règle workflow) — édition humaine à confirmer par Gilles, correctif d'une ligne.
+  resolved: 2026-12-19 — corrigé avec accord de Gilles : ligne 13 d'AGENTS.md passe à `cargo run --manifest-path Cargo.toml` (workspace racine).
