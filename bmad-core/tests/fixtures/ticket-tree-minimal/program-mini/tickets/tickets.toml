@@ -1,0 +1,13 @@
+# Programme fixture du slice E04-REQ-01 — mini-arbre typé pour la matrice I/O.
+# Ordre des tables = ordre de build ; ids permanents.
+
+[[initiative]]
+id = 1
+slug = "initiative-alpha" # commentaire après valeur, accents et apostrophes comptent
+title = "Initiative alpha — l'àçent et l'apostrophe"
+covers = ["MINI-01"]
+
+[[initiative]]
+id = 2
+slug = "initiative-beta-vide"
+title = "Initiative sans arborescence sur disque (folder absent = epics vides)"

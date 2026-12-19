@@ -5,6 +5,7 @@ edition = "2021"
 
 # Modèles typés + parsers purs du cockpit BMAStudio (frontmatter SKILL.md, ticket tree...).
 # Règle dure du solution design : AUCUNE dépendance UI ni I/O en écriture ici ;
-# chaque artefact parse en `Result` typé. Coquille pour l'instant — le parser arrive au slice suivant.
+# chaque artefact parse en `Result` typé. SKILL.md livré (E02-REQ-03), arbre de tickets
+# livré en sous-ensemble TOML maison (E04-REQ-01) — la règle zéro dépendance tient toujours.
 
 [dependencies]

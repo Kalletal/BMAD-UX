@@ -1,0 +1,12 @@
+# Epics de l'initiative alpha (fixture E04-REQ-01).
+
+[[epic]]
+id = 1
+slug = "epic-un"
+title = "Epic un — premier lot"
+covers = ["MINI-01"]
+
+[[epic]]
+id = 2
+slug = "epic-deux"
+title = "Epic deux — statuts via plans joints"

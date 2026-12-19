@@ -13,7 +13,15 @@
 //! arrivé — un premier niveau de répertoire, une [`skill::EntryScan`] par artefact avec son
 //! propre [`Result`] typé : la boucle ne s'interrompt jamais sur un artefact malformé et continue
 //! les autres (isolation par artefact).
+//!
+//! Livraison E04-REQ-01 (story panneaux-vues S1) : le parseur de l'arbre de tickets est arrivé —
+//! [`ticket_tree`] lit les `tickets.toml` réels (`[[initiative]]`/`[[epic]]`/`[[entry]]`) en
+//! lecture directe du disque, joint les plans `*-plan.md` par leur frontmatter minimal et rend un
+//! modèle typé [`TicketTree`] avec états dérivés fidèles à `tickets.py`. Sous-ensemble TOML maison,
+//! zéro dépendance ; erreurs typées localisées (fichier + ligne), jamais de silence sur l'invalide.
 
 pub mod skill;
+pub mod ticket_tree;
 
 pub use skill::{parse_skill, read_skill, scan_skills_dir, EntryScan, ParseError, Skill};
+pub use ticket_tree::{load_ticket_tree, Epic, Initiative, TicketEntry, TicketKind, TicketState, TicketTree, TreeError};

@@ -1,0 +1,25 @@
+# Entrées de l'epic un (fixture E04-REQ-01) : types variés, dièse littéral dans une string,
+# valeur complexe à sauter proprement.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Story avec accents éàc, une apostrophe et un dièse dedans # pas un commentaire"
+description = "couvre la ligne PARSING_FIXTURE_COMPLET de la matrice"
+covers = ["MINI-02"]
+refine = true
+
+[[entry]]
+id = 2
+type = "spike"
+title = "Spike sans plan — reste Backlog"
+covers = []
+hitl = false
+
+[[entry]]
+id = 3
+type = "bug"
+title = "Bug avec valeur inline à sauter proprement"
+after = [{ epic = 1, needs = "dépendance inline ignorée par le parseur" }]
+okrs = []
+covers = ["MINI-01", "MINI-03"]

@@ -1,0 +1,7 @@
+# Entrées de l'epic deux (fixture E04-REQ-01) : join plan in-progress + plan orphelin.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Story en cours selon son plan joint"
+covers = ["MINI-02"]
