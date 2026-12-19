@@ -13,7 +13,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # Réglages = fenêtre flottante au-dessus du cockpit ; Esc referme — gagne en conflit surface
 companions: []
 after: [epic-cockpit-vivant-nav]
-refined: false
+refined: true
 risk: medium   # contrat figé côté UX (zéro décision ouverte) ; seul epic P2 à toucher le réseau — ping gratuit et unique appel du flux
 ---
 
@@ -40,6 +40,16 @@ Pas d'OKR en source ; contrat de sortie : flux connexion inférence figé respec
 - **INV-1 — Zéro token :** le flux ne déclenche aucune requête modèle ; le ping `/v1/models` est gratuit et n'enfreint pas ce principe.
 - **INV-2 — Jamais de faux vert :** « Connecté » = preuve du ping réussi (+ latence affichée) ; échec = wording par cas + Réessayer, jamais d'impasse.
 
+## Requirements
+
+- **E05-REQ-01 — Fenêtre flottante Réglages :** WHEN l'icône Réglages du rail est actionnée, THEN une fenêtre flottante s'ouvre au-dessus du cockpit (jamais une page) ; Esc referme la couche du dessus.
+- **E05-REQ-02 — Onglet Serveur d'inférence au contrat figé :** WHEN l'onglet s'affiche, THEN les champs sont pré-remplis selon le contrat Sally : URL `http://localhost:1234/v1`, clé optionnelle, timeout 30 s.
+- **E05-REQ-03 — Ping unique et gratuit :** WHEN « Tester la connexion » est actionné, THEN côté Rust (reqwest) exactement un `GET /v1/models` part avec le timeout de 30 s ; aucune requête modèle n'est déclenchée par ce flux (INV-1).
+- **E05-REQ-04 — Trois états uniques :** WHEN le ping tourne, THEN « Test en cours » = accent pulsé + bouton désactivé ; IF succès, THEN « Connecté » vert + latence affichée ; IF échec, THEN « Injoignable » rouge avec wording chaud par cas + Réessayer (INV-2).
+- **E05-REQ-05 — Liste vérifiée zéro saisie libre :** WHEN le ping rend la liste des modèles réellement chargés, THEN elle est affichée telle quelle et le modèle par défaut se choisit uniquement dedans — aucune saisie libre possible.
+- **E05-REQ-06 — Bandeau SearXNG posé mais inerte :** WHEN la fenêtre Réglages s'affiche, THEN le bandeau bas « Recherche web des agents » est présent avec son switch éteint et sans effet jusqu'au P5.
+- **E05-REQ-07 — Config persistée :** IF l'app redémarre, THEN URL/clé/timeout survivent ; aucune écriture dans `_bmad/` à aucun moment de ce flux.
+
 ## Done when
 
 - [ ] Icône Réglages du rail → fenêtre flottante au-dessus du cockpit (jamais une page), Esc referme la couche du dessus.
@@ -63,3 +73,5 @@ Pas d'OKR en source ; contrat de sortie : flux connexion inférence figé respec
 ## Notes
 
 - Assumption: clé API stockée dans le trousseau OS si disponible sur la plateforme, sinon fichier config documenté — repris tel quel du doc v2.0.0 ([ASSUMPTION] non confirmée plateforme par plateforme).
+- Decision: 2026-12-19 — raffinage sans prd-epic : contrat écran Sally FIGÉ (aucune décision ouverte, ne pas rouvrir), EXPERIENCE.md v2 et solution design v2.0.0 règlent l'onglet dans ses moindres détails ; IDs E05-REQ-* mintés ici (E01/E02 pris par P1).
+- Decision: 2026-12-19 — offres non sollicitées Sally / Winston passées : contrat figé = zéro surface à rouvrir, seul appel réseau du flux déjà arbitréd côté solution design ; l'onglet « Serveurs MCP » peut être posé vide (P5).

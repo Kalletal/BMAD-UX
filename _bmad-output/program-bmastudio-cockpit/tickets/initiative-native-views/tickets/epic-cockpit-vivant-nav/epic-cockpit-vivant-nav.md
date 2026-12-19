@@ -12,7 +12,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # rails/icônes/status bar contractuels — gagne en conflit surface
 companions: []
 after: []
-refined: false
+refined: true
 risk: medium   # plomberie éprouvée (snapshots vN idempotents) ; le risque visuel est déjà gated par les idiomes P1
 ---
 
@@ -39,6 +39,15 @@ Pas d'OKR en source ; critère P2 du doc : « dégradation watcher visible dans 
 - **INV-2 — Jamais de faux vert :** un dot « en cours » exige une preuve ; sinon « —/offline » — le dot Sessions reste « — » jusqu'au moteur P3, la fraîcheur horodatée fait foi.
 - **INV-3 — Le filesystem est la base :** les snapshots vN sont recomputés depuis le disque à chaque event, jamais recopiés dans un store interne.
 
+## Requirements
+
+- **E03-REQ-01 — Recompute disque versionné :** WHEN un fichier surveillé change sur le disque, THEN `bmad-watch` (notify + debounce 300 ms) recompte l'état complet en snapshot vN livré par channel interne — jamais de diffs, lecture directe du disque (INV-3).
+- **E03-REQ-02 — Remplacement idempotent :** WHEN le snapshot vN suivant arrive, THEN il remplace l'état affiché ; IF un event est perdu ou la surveillance interrompue, THEN le recompute complet suivant répare l'affichage sur la vérité disque courante.
+- **E03-REQ-03 — Fraîcheur et dégradation visibles :** WHEN des données sont affichées, THEN la barre de statut 26 px porte leur horodatage ; IF une erreur isolée survient ou le watcher est inactif, THEN dot ambre + « Watcher inactif — données du {timestamp} » (INV-2).
+- **E03-REQ-04 — Rail d'activités 64 px :** WHEN le rail s'affiche, THEN icônes dessinées par l'app avec tooltips custom ~150 ms (jamais OS), pastille active accent sous l'icône courante, dot Sessions honnêtement « — » tant que le moteur n'existe pas (INV-2), Réglages ancré en bas.
+- **E03-REQ-05 — Primitive overlay + pile Esc :** WHEN une couche est ouverte, THEN elle se dessine au-dessus du cockpit permanent sans jamais remplacer la vue sous-jacente ; WHEN Esc est pressé, THEN la couche du dessus de la pile se referme.
+- **E03-REQ-06 — Navigation clavier complète :** WHEN Ctrl+K ou Ctrl+B sont câblés et que la navigation clavier s'effectue, THEN le focus ring 2 px accent suit toute la navigation au clavier (Ctrl+K/Ctrl+B câblés ici pour la nav ; palette sur données réelles = P4, pas contradiction).
+
 ## Done when
 
 - [ ] Une édition sur disque déclenche notify + debounce 300 ms et un recompute complet : le snapshot vN suivant remplace l'état affiché (idempotence — un event perdu se répare au prochain).
@@ -61,3 +70,5 @@ Pas d'OKR en source ; critère P2 du doc : « dégradation watcher visible dans 
 ## Notes
 
 - Assumption: debounce 300 ms repris tel quel du doc ; ajustable après mesures réelles si le recompute complet s'avère coûteux.
+- Decision: 2026-12-19 — raffinage sans prd-epic : périmètre, règles métier et surfaces réglés par le solution design v2.0.0 (validé Gilles) et les contrats EXPERIENCE.md v2 natifs cités en sources ; aucune question produit ouverte n'a bloqué. IDs E03-REQ-* mintés ici — préfixes E01/E02 pris par l'initiative P1, ordre de build du tickets.toml respecté.
+- Decision: 2026-12-19 — offres non sollicitées Sally (ux-epic) / Winston (arch-epic) passées : contrat UX v2 figé et décisions d'idiomes validées au gate P1 closent les surfaces ; le « thème light conservé ou abandonné » reste l'open question non bloquante de l'initiative, à trancher avant les vues.

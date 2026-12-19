@@ -12,7 +12,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # contrats surface : panneaux flottants au-dessus du cockpit permanent, rail + tooltips
 companions: []
 after: [epic-cockpit-vivant-nav]
-refined: false
+refined: true
 risk: medium   # vues en lecture seule sur données réelles ; parseur ticket tree étendu dans bmad-core (INV-3 direct)
 ---
 
@@ -39,6 +39,14 @@ Pas d'OKR en source ; critère P2 du doc : « 5 vues live » avec décompte vali
 - **INV-2 — Jamais de faux vert :** la vue Sessions affiche « — » / offline sans moteur (P3) ; aucun état inventé.
 - **INV-3 — Le filesystem est la base :** ticket tree, statuts et documents sont lus du disque à chaque snapshot vN ; les plans Amelia restent hors affichage shipped.
 
+## Requirements
+
+- **E04-REQ-01 — Arbre de tickets typé depuis le disque :** WHEN le parseur `bmad-core` lit un `tickets.toml` réel du repo, THEN il rend un modèle typé de l'arbre epics/initiatives/stories avec statuts, en lecture directe du fichier (INV-3).
+- **E04-REQ-02 — Sprint/Kanban + ticket tree vivants :** WHEN les vues s'affichent, THEN elles rendent les tickets réels de ce repo depuis le snapshot vN courant et se mettent à jour à chaque nouveau snapshot sans redémarrer l'app.
+- **E04-REQ-03 — Documents en direct du disque :** WHEN la vue Documents s'affiche, THEN elle liste `_bmad-output/` lu directement du disque ; au minimum un fichier est cliquable pour l'ouvrir (preview markdown = P4).
+- **E04-REQ-04 — Sessions honnêtement offline :** WHEN la vue Sessions s'affiche sans moteur (`bmad-engine` coquille), THEN elle montre « — » / offline avec le vocabulaire des dots de la plomberie E03 — aucun état inventé (INV-2).
+- **E04-REQ-05 — Panneaux flottants au-dessus du cockpit :** WHEN une vue s'ouvre ou se referme, THEN elle vit dans un panneau flottant au-dessus du catalogue permanent et ne remplace jamais la vue sous-jacente ; Esc referme la couche du dessus (pile E03).
+
 ## Done when
 
 - [ ] Sprint/Kanban + ticket tree rendus depuis les `tickets.toml` réels de ce repo, mis à jour à chaque snapshot vN sans redémarrer l'app.
@@ -61,3 +69,5 @@ Pas d'OKR en source ; critère P2 du doc : « 5 vues live » avec décompte vali
 ## Notes
 
 - Assumption: le catalogue natif de P1 sert de fond permanent du cockpit jusqu'à la vraie table ronde P6 (Decision initiative 2026-12-17).
+- Decision: 2026-12-19 — raffinage sans prd-epic : vues en lecture seule au contrat UX v2 figé (panneaux flottants, EXPERIENCE.md#Information Architecture), décompte des 5 vues validé Gilles (Decision initiative 2026-12-17) ; aucune question produit ouverte. IDs E04-REQ-* mintés ici (E01/E02 pris par P1).
+- Decision: 2026-12-19 — offres non sollicitées Sally / Winston passées : contrats surface et décision d'archi partagée (parseur dans bmad-core, INV-3) déjà réglés par le solution design v2.0.0 ; l'édition de tickets depuis l'app reste hors périmètre v2.x initial.
