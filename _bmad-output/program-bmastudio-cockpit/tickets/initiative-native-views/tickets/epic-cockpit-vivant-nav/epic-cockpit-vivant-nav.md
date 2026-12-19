@@ -32,7 +32,7 @@ Pas d'OKR en source ; critère P2 du doc : « dégradation watcher visible dans 
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | Aucun (pas d'OKR en source) | — | Exit P2 ci-contre (partial : plomberie + nav) | idem | idem | Démo build réel + revue visuelle AGENTS.md | à détailler au raffinage |
+| — | Aucun (pas d'OKR en source) | — | Exit P2 ci-contre (partial : plomberie + nav) | idem | idem | Démo build réel + revue visuelle AGENTS.md | S1 barre de statut vivante, S2 pilotage clavier complet |
 
 ## Invariants
 
@@ -72,3 +72,4 @@ Pas d'OKR en source ; critère P2 du doc : « dégradation watcher visible dans 
 - Assumption: debounce 300 ms repris tel quel du doc ; ajustable après mesures réelles si le recompute complet s'avère coûteux.
 - Decision: 2026-12-19 — raffinage sans prd-epic : périmètre, règles métier et surfaces réglés par le solution design v2.0.0 (validé Gilles) et les contrats EXPERIENCE.md v2 natifs cités en sources ; aucune question produit ouverte n'a bloqué. IDs E03-REQ-* mintés ici — préfixes E01/E02 pris par l'initiative P1, ordre de build du tickets.toml respecté.
 - Decision: 2026-12-19 — offres non sollicitées Sally (ux-epic) / Winston (arch-epic) passées : contrat UX v2 figé et décisions d'idiomes validées au gate P1 closent les surfaces ; le « thème light conservé ou abandonné » reste l'open question non bloquante de l'initiative, à trancher avant les vues.
+- Decision: 2026-12-19 — découpe en 2 stories validée Gilles : S1 plomberie watch → barre de statut vivante (EARS-01..03), S2 rail + overlay/pile Esc + nav clavier (EARS-04..06) ; même lane main.rs donc ordonnées. Toutes les stories détaillées dès l'inception par défaut demandé Gilles.

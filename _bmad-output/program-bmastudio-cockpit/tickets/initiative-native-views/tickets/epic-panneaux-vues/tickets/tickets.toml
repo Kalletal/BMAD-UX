@@ -1,0 +1,43 @@
+# Children of epic-panneaux-vues (P2 corps), en ordre de build. S1 ouvre le lane panneaux + parseur ; S2 l'étend aux deux dernières vues.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Les tickets réels du repo dans un panneau flottant Sprint/Kanban + arbre"
+description = "Le parseur `tickets.toml` typé de `bmad-core` lit en direct les arbres réels du repo et rend Sprint/Kanban + ticket tree dans un panneau flottant au-dessus du catalogue permanent, mis à jour à chaque snapshot vN sans redémarrer."
+verify = "Build réel sur ce repo : le vrai arbre d'epics/stories s'affiche en panneau ; éditer un tickets.toml sur disque → la vue suit au prochain snapshot ; Esc referme le panneau, le catalogue dessous intact — captures par étape consignées (AGENTS.md)."
+covers = ["E04-REQ-01", "E04-REQ-02", "E04-REQ-05"]
+okrs = []
+invariants = ["INV-3"]
+after = ["epic-cockpit-vivant-nav"] # provider copié de l'epic : plomberie vN + primitive overlay/pile Esc
+hitl = false
+risk = "medium" # parseur d'arbre dans bmad-core (règle dure zéro dépendance préservée) ; thème light à confirmer avant ce slice — voir Decision initiative 2026-12-19
+references = [
+  "ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section Information Architecture (panneaux flottants au-dessus du cockpit permanent)",
+]
+context = [
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+  "_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md",
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Documents et Sessions honnêtes en panneaux flottants"
+description = "La vue Documents liste `_bmad-output/` lu directement du disque avec ouverture de fichier au minimum, et la vue Sessions affiche « — »/offline au vocabulaire des dots tant que le moteur n'existe pas — tout en panneau flottant au-dessus du catalogue permanent."
+verify = "Build réel : les deux vues s'ouvrent/se referment en panneaux (Esc) sans jamais remplacer le catalogue ; un fichier de `_bmad-output/` cliquable s'ouvre ; Sessions montre « — » sans état inventé — captures par vue consignées (AGENTS.md)."
+covers = ["E04-REQ-03", "E04-REQ-04"]
+okrs = []
+invariants = ["INV-2"]
+after = [1] # panneau et pile Esc déjà en place pour la S1 ; lecture directe héritée du même lane bmad-core
+hitl = false
+risk = "low" # lecture seule sur données réelles, aucune nouvelle mécanique après S1
+references = [
+  "ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section Information Architecture (panneaux flottants au-dessus du cockpit permanent)",
+]
+context = [
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+  "_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md",
+]
+refine = true

@@ -33,7 +33,7 @@ Pas d'OKR en source ; contrat de sortie : flux connexion inférence figé respec
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | Aucun (pas d'OKR en source) | — | Contrat figé respecté, 3 états testés contre serveur réel et injoignable | idem | idem | Démo build réel + revue visuelle AGENTS.md | à détailler au raffinage |
+| — | Aucun (pas d'OKR en source) | — | Contrat figé respecté, 3 états testés contre serveur réel et injoignable | idem | idem | Démo build réel + revue visuelle AGENTS.md | S1 fenêtre posée/persistante, S2 test de connexion honnête |
 
 ## Invariants
 
@@ -75,3 +75,4 @@ Pas d'OKR en source ; contrat de sortie : flux connexion inférence figé respec
 - Assumption: clé API stockée dans le trousseau OS si disponible sur la plateforme, sinon fichier config documenté — repris tel quel du doc v2.0.0 ([ASSUMPTION] non confirmée plateforme par plateforme).
 - Decision: 2026-12-19 — raffinage sans prd-epic : contrat écran Sally FIGÉ (aucune décision ouverte, ne pas rouvrir), EXPERIENCE.md v2 et solution design v2.0.0 règlent l'onglet dans ses moindres détails ; IDs E05-REQ-* mintés ici (E01/E02 pris par P1).
 - Decision: 2026-12-19 — offres non sollicitées Sally / Winston passées : contrat figé = zéro surface à rouvrir, seul appel réseau du flux déjà arbitréd côté solution design ; l'onglet « Serveurs MCP » peut être posé vide (P5).
+- Decision: 2026-12-19 — découpe en 2 stories validée Gilles : S1 pose la fenêtre + pré-remplissage + persistance + bandeau inerte (EARS-01/02/06/07), S2 branche le ping et les trois états au contrat figé (EARS-03/04/05) — séparation par domaine d'échec : sans réseau vs seul appel réseau. Toutes les stories détaillées dès l'inception par défaut demandé Gilles.

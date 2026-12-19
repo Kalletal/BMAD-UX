@@ -32,7 +32,7 @@ Pas d'OKR en source ; critère P2 du doc : « 5 vues live » avec décompte vali
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | Aucun (pas d'OKR en source) | — | Vues live sur ce repo via snapshots vN | idem | idem | Démo build réel + revue visuelle AGENTS.md | à détailler au raffinage |
+| — | Aucun (pas d'OKR en source) | — | Vues live sur ce repo via snapshots vN | idem | idem | Démo build réel + revue visuelle AGENTS.md | S1 tickets réels panneau vivant, S2 Documents + Sessions honnêtes |
 
 ## Invariants
 
@@ -71,3 +71,4 @@ Pas d'OKR en source ; critère P2 du doc : « 5 vues live » avec décompte vali
 - Assumption: le catalogue natif de P1 sert de fond permanent du cockpit jusqu'à la vraie table ronde P6 (Decision initiative 2026-12-17).
 - Decision: 2026-12-19 — raffinage sans prd-epic : vues en lecture seule au contrat UX v2 figé (panneaux flottants, EXPERIENCE.md#Information Architecture), décompte des 5 vues validé Gilles (Decision initiative 2026-12-17) ; aucune question produit ouverte. IDs E04-REQ-* mintés ici (E01/E02 pris par P1).
 - Decision: 2026-12-19 — offres non sollicitées Sally / Winston passées : contrats surface et décision d'archi partagée (parseur dans bmad-core, INV-3) déjà réglés par le solution design v2.0.0 ; l'édition de tickets depuis l'app reste hors périmètre v2.x initial.
+- Decision: 2026-12-19 — découpe en 2 stories validée Gilles, conforme aux « deux stories prévues au raffinage » de la Description : S1 parseur + Sprint/Kanban/tree (EARS-01/02) avec le cycle de vie panneau posé (EARS-05, premier consumer), S2 Documents + Sessions honnêtes (EARS-03/04). Toutes les stories détaillées dès l'inception par défaut demandé Gilles.

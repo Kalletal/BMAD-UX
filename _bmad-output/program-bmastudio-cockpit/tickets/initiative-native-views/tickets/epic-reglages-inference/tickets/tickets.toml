@@ -1,0 +1,45 @@
+# Children of epic-reglages-inference (P2 queue), en ordre de build. S1 pose la fenêtre et sa persistance ; S2 y branche le seul appel réseau du flux, au contrat figé Sally.
+
+[[entry]]
+id = 1
+type = "story"
+title = "La fenêtre Réglages posée au contrat et persistante"
+description = "L'icône Réglages du rail ouvre une fenêtre flottante au-dessus du cockpit (jamais une page, Esc referme), avec l'onglet « Serveur d'inférence » pré-rempli selon le contrat figé Sally, le bandeau SearXNG posé mais inerte jusqu'au P5, et la config qui survit au redémarrage."
+verify = "Build réel : icône rail → fenêtre flottante ; champs pré-remplis (URL http://localhost:1234/v1, clé optionnelle, timeout 30 s) ; bandeau « Recherche web des agents » éteint et inerte ; fermeture/reprise de l'app conserve URL/clé/timeout — captures consignées (AGENTS.md)."
+covers = ["E05-REQ-01", "E05-REQ-02", "E05-REQ-06", "E05-REQ-07"]
+okrs = []
+invariants = []
+after = ["epic-cockpit-vivant-nav"] # provider copié de l'epic : icône Réglages du rail + fenêtre flottante + vocabulaire des dots
+hitl = false
+risk = "low" # pas de réseau dans cette story ; stockage config documenté par Assumption (trousseau OS sinon fichier)
+references = [
+  "contract — _bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md (contrat FIGÉ, ne pas rouvrir)",
+  "ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section Réglages → Serveur d'inférence",
+]
+context = [
+  "_bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md",
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Un test de connexion honnête en un clic"
+description = "Le bouton unique « Tester la connexion » émet exactement un `GET /v1/models` côté Rust (reqwest, timeout 30 s) : trois états uniques avec wording chaud par cas et Réessayer, liste des modèles réellement chargés affichée telle quelle, défaut choisi uniquement dedans — zéro saisie libre, zéro requête modèle."
+verify = "Build réel contre LM Studio lancé puis arrêté : Test en cours (accent pulsé + bouton désactivé) → Connecté vert + latence ; serveur injoignable → rouge + wording par cas + Réessayer ; liste vérifiée sans saisie possible — trois états capturés dans le plan (AGENTS.md)."
+covers = ["E05-REQ-03", "E05-REQ-04", "E05-REQ-05"]
+okrs = []
+invariants = ["INV-1", "INV-2"]
+after = [1] # la fenêtre et ses champs pré-remplis portent le bouton de test — même lane Réglages
+hitl = false
+risk = "medium" # seul epic P2 à toucher le réseau ; contrat figé côté UX donc risque concentré sur l'honnêteté des états
+references = [
+  "contract — _bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md (contrat FIGÉ, ne pas rouvrir)",
+  "ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section Réglages → Serveur d'inférence",
+]
+context = [
+  "_bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md",
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+]
+refine = true

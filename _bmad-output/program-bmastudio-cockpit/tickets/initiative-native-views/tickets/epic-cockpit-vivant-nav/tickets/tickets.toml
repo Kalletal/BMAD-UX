@@ -1,0 +1,44 @@
+# Children of epic-cockpit-vivant-nav (P2 tête), en ordre de build. Les deux stories partagent la même lane de code (shell bmad-ui/src/main.rs) — ordonnées, pas parallèles.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le cockpit répond dans la barre de statut quand un fichier change sur le disque"
+description = "`bmad-watch` notifie toute édition sur disque (debounce 300 ms), recompte l'état complet en snapshot vN livré par channel interne, et la barre de statut affiche fraîcheur horodatée ou dégradation ambre — preuve que le cockpit respire."
+verify = "Éditer un fichier surveillé sur build réel : le snapshot suivant remplace l'affichage dans la barre de statut (horodatage frais) ; watcher interrompu → dot ambre + « Watcher inactif — données du {timestamp} »."
+covers = ["E03-REQ-01", "E03-REQ-02", "E03-REQ-03"]
+okrs = []
+invariants = ["INV-2", "INV-3"]
+hitl = false
+risk = "medium" # plomberie que toutes les vues P2+ consommeront ; recompute complet à surveiller coût (Assumption epic)
+references = [
+  "design — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, sections rails/icônes/status bar contractuels",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens transplantés dans le style eframe)",
+]
+context = [
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+  "_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md",
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Tout piloter au clavier sans toucher une souris"
+description = "Le rail d'activités 64 px (icônes app-drawn, tooltips custom ~150 ms, pastille active, dot Sessions « — », Réglages ancré bas), la primitive overlay intra-fenêtre avec pile Esc et la navigation clavier complète (Ctrl+K/Ctrl+B câblés, focus ring 2 px) sont opérationnels."
+verify = "Build réel : survol du rail → tooltips custom ; Ctrl+K/Ctrl+B/Tab/Esc naviguent sans souris avec focus ring visible ; une couche ouverte se referme au-dessus du catalogue permanent via Esc — captures avant/après consignées (AGENTS.md)."
+covers = ["E03-REQ-04", "E03-REQ-05", "E03-REQ-06"]
+okrs = []
+invariants = ["INV-2"]
+after = [1] # même lane de code que la S1 (shell bmad-ui) — ordre, pas dépendance produit stricte
+hitl = false
+risk = "medium" # idiomes déjà validés au gate P1 ; risque visuel couvert par la passe visuelle AGENTS.md
+references = [
+  "design — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, sections Information Architecture + Comportements liés au rendu natif",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens transplantés dans le style eframe)",
+]
+context = [
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+  "_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md",
+]
+refine = true
