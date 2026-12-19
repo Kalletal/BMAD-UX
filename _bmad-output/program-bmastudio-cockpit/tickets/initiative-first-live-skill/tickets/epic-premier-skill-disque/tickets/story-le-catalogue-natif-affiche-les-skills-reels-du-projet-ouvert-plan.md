@@ -3,7 +3,7 @@ title: 'Catalogue écran depuis le vrai disque — slice E02-REQ-06 (preuve de s
 type: feature
 ticket: 1
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: 79db2ad9157a6d7160b64867f04cd29db1fe3984
 route: full
 route_source: auto
