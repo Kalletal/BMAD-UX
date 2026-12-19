@@ -12,6 +12,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # rails/icônes/status bar contractuels — gagne en conflit surface
 companions: []
 after: []
+status: done
 refined: true
 risk: medium   # plomberie éprouvée (snapshots vN idempotents) ; le risque visuel est déjà gated par les idiomes P1
 ---
@@ -50,11 +51,11 @@ Pas d'OKR en source ; critère P2 du doc : « dégradation watcher visible dans 
 
 ## Done when
 
-- [ ] Une édition sur disque déclenche notify + debounce 300 ms et un recompute complet : le snapshot vN suivant remplace l'état affiché (idempotence — un event perdu se répare au prochain).
-- [ ] Dégradation visible dans la barre de statut : erreur isolée ou watcher inactif → dot ambre + « Watcher inactif — données du {timestamp} ».
-- [ ] Rail 64 px fonctionnel : icônes dessinées par l'app, tooltips custom ~150 ms (jamais OS), pastille active sous l'icône courante, Réglages ancré en bas.
-- [ ] Overlay intra-fenêtre + pile Esc opérationnels ; Ctrl+K et Ctrl+B câblés ; focus ring 2 px accent sur toute la navigation clavier.
-- [ ] Revue visuelle selon la règle du repo (`AGENTS.md`, 2026-12-17) : build lancé, captures `list_windows`/`screenshot` avant/après consignées dans le plan — jamais omise en silence.
+- [x] Une édition sur disque déclenche notify + debounce 300 ms et un recompute complet : le snapshot vN suivant remplace l'état affiché (idempotence — un event perdu se répare au prochain). Passé : commits 7b065bb + b3c2c8a, chaos test dédié, evidence-e03-req01-watch-vivant et evidence-e03-req02-reparation-evenements-perdus.
+- [x] Dégradation visible dans la barre de statut : erreur isolée ou watcher inactif → dot ambre + « Watcher inactif — données du {timestamp} ». Passé : commit ce7a855, evidence-e03-req03-barre-statut-fraicheur.
+- [x] Rail 64 px fonctionnel : icônes dessinées par l'app, tooltips custom ~150 ms (jamais OS), pastille active sous l'icône courante, Réglages ancré en bas. Passé : commit 3a47f9c, evidence-e03-req04-rail-nav-clavier.
+- [x] Overlay intra-fenêtre + pile Esc opérationnels ; Ctrl+K et Ctrl+B câblés ; focus ring 2 px accent sur toute la navigation clavier. Passé : commit 3a47f9c, re-prouvé EN DIRECT aux commits c334202 + 32d95ce (portal/compositeur), evidence-e03-req05-recheck.
+- [x] Revue visuelle selon la règle du repo (`AGENTS.md`, 2026-12-17) : build lancé, captures `list_windows`/`screenshot` avant/après consignées dans le plan — jamais omise en silence. Passé : passe visuelle consignée aux plans des deux stories avec leurs dossiers evidence datés.
 
 ## Boundaries
 
@@ -73,3 +74,4 @@ Pas d'OKR en source ; critère P2 du doc : « dégradation watcher visible dans 
 - Decision: 2026-12-19 — raffinage sans prd-epic : périmètre, règles métier et surfaces réglés par le solution design v2.0.0 (validé Gilles) et les contrats EXPERIENCE.md v2 natifs cités en sources ; aucune question produit ouverte n'a bloqué. IDs E03-REQ-* mintés ici — préfixes E01/E02 pris par l'initiative P1, ordre de build du tickets.toml respecté.
 - Decision: 2026-12-19 — offres non sollicitées Sally (ux-epic) / Winston (arch-epic) passées : contrat UX v2 figé et décisions d'idiomes validées au gate P1 closent les surfaces ; le « thème light conservé ou abandonné » reste l'open question non bloquante de l'initiative, à trancher avant les vues.
 - Decision: 2026-12-19 — découpe en 2 stories validée Gilles : S1 plomberie watch → barre de statut vivante (EARS-01..03), S2 rail + overlay/pile Esc + nav clavier (EARS-04..06) ; même lane main.rs donc ordonnées. Toutes les stories détaillées dès l'inception par défaut demandé Gilles.
+- Clôture vérifiée par Sofia le 2026-12-20 contre les preuves d'implémentation, confirmation utilisateur (« Review ok », Gilles) : E03-REQ-01..06 livrés (commits 7b065bb → 3a47f9c + re-prouves directes c334202/32d95ce), stories S1/S2 done, revues quick closes sans finding ouvert (S1 : 1 low patché ; S2 : 1 high patché puis re-prouvé en direct) ; INV-2/INV-3 tenues par construction (snapshots recomputés, jamais de store). Conséquence : les epics panneaux-vues et réglages-inference sont débloqués — E04 ∥ E05 parallélisables dès maintenant. Rétro de l'epic non lancée ; proposition bmad-retrospective toujours valable si Gilles le demande.

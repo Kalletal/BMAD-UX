@@ -3,7 +3,7 @@ title: 'Le cockpit répond dans la barre de statut quand un fichier change sur l
 type: feature
 ticket: 1
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: b3c2c8a
 route: full
 route_source: auto

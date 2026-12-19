@@ -3,7 +3,7 @@ title: 'Tout piloter au clavier sans toucher une souris — slice S2 (rail 64 px
 type: feature
 ticket: 2
 created: '2026-12-19'
-status: built
+status: done
 baseline_revision: ce7a85539661d283cbc95a64240d58c6adecc8f2
 route: full
 route_source: auto
