@@ -1,16 +1,16 @@
 ---
-title: 'Le cockpit répond dans la barre de statut quand un fichier change sur le disque'
+title: 'Le cockpit répond dans la barre de statut quand un fichier change sur le disque — slice E03-REQ-02 (réparation après event perdu)'
 type: feature
 ticket: 1
 created: '2026-12-19'
 status: built
-baseline_revision: 01e7b576291e140104d05e239a25130d8f625ae5
+baseline_revision: 7b065bb3883ab5f7b5e3469a02efc0b2a155c602
 route: full
 route_source: auto
 risk: medium
 review: quick
 review_source: pinned
-lenses_ran: [quick]
+lenses_ran: [quick, quick-slice-req02]
 review_loop_iteration: 0
 context:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # flux lecture live + table des crates (bmad-watch)
@@ -68,7 +68,22 @@ horodatage}`) livrés par channel mpsc interne — jamais de diffs, lecture dire
 - E03-REQ-01: WHEN un fichier surveillé change sur le disque et que l'app tourne, THEN la rafale ne déclenche qu'un recompute complet ~300 ms après quiétude et UN snapshot vN (version, état complet, horodatage) traverse le channel mpsc interne — affichage remplacé en conséquence (démo réelle : ligne/erreur ajoutée ou disparue à l'écran sans relance).
 - E03-REQ-01: WHEN `.agents/skills/` est absent au démarrage, THEN le watcher reste inerte sans panic et un log stderr explicite est émis.
 
+**Slice E03-REQ-02 — Remplacement idempotent + réparation (Execution):**
+- [x] `bmad-watch/src/lib.rs` -- tests chaos dédiés « event perdu → réparation » (la seule livraison de ce slice ; la mécanique de remplacement existe déjà depuis REQ-01, zéro code de production attendu) : (a) INTERRUPTION — spawn → snapshot v1 reçu, Receiver dropé (watcher interrompu), éditions disque pendant l'arrêt, re-spawn → le BOOTSTRAP du nouveau watcher délivre l'état COMPLET relu du disque courant, aucun état périmé ne persiste ; (b) SNAPSHOT PÉRIMÉ IGNORÉ — consumer qui retient plusieurs rafales sans les consommer (affichage figé simulé), drain tardif du dernier vN : state == listing disque courant intégral, versions strictement croissantes, remplacement intégral sans file ni replay de diffs (idempotence structurelle INV-3) — DONE 2026-12-19 : `reparation_complete_apres_interruption_relanche` + `drain_tardif_remplace_par_le_dernier_vn_integral`, 5/5 verts.
+- [x] `bmad-ui/src/main.rs` -- AUCUNE modification attendue : vérifier par lecture que le drain dans `update()` ne remplace `catalog` que si `version > catalog_version` et prend l'état ENTIER du snapshot (recompute intégral only — ligne « revue du code » de la matrice story) ; toute divergence découverte ici est un finding, pas une modification silencieuse — DONE 2026-12-19 : vérifié par lecture (drain L283–297), conforme au contrat, zéro modification.
+- [x] Vérification visuelle AGENTS.md sur build réel avec root de démo jetable hors repo : scénario chaos interruption/relance (quitter l'app, éditer un SKILL.md au shell pendant l'arrêt, relancer → état courant affiché immédiatement via v1 bootstrap) + re-capture du live nominal ; captures avant/après et log consignés dans `_bmad-output/evidence-e03-req02-reparation-evenements-perdus/` (README protocole inclus) — DONE 2026-12-19 : builds réels lancés, chaos interruption/relance prouvé à l'écran + live nominal re-capturé.
+
+**Acceptance Criteria (slice E03-REQ-02):**
+- E03-REQ-02: WHEN le snapshot vN suivant arrive, THEN il remplace l'état affiché — prouvé par test consumer : après rafales non consommées puis drain tardif, l'affichage porte l'état COMPLET du dernier vN (relu du disque à la prise), sans rattrapage par diffs ni replay de file.
+- E03-REQ-02: IF un event est perdu ou la surveillance interrompue, THEN le recompute complet suivant répare l'affichage sur la vérité disque courante — prouvé par test chaos : éditions effectuées pendant l'arrêt du watcher sont présentes dès le BOOTSTRAP du watcher relancé ; et démontré sur build réel (captures avant/après consignées, règle AGENTS.md).
+
 ## Implementation Notes
+
+- 2026-12-19 — slice E03-REQ-02 implémentée. Zéro code de production touché (constat du plan confirmé) : la réparation repose déjà sur l'architecture sans file ni diffs. Deux tests chaos dédiés ajoutés à `bmad-watch` :
+  - INTERRUPTION/relance : Receiver dropé → éditions disque pendant l'arrêt → re-spawn, le BOOTSTRAP v1 de la nouvelle série délivre l'état COMPLET relu du disque (les séries de versions repartent à v1 par cycle — l'idempotence porte sur le contenu intégral, pas un compteur global ; documenté dans le test).
+  - Drain tardif : trois rafales isolées par quiétude non consommées puis remplacées avec la politique du produit (`version > appliquée`, état ENTIER) → vérité disque courante entière ; chaque snapshot intermédiaire vérifié comme état complet à sa prise (v2 = listing après une seule écriture), versions strictement croissantes, exactement 4 recomputes (bootstrap + 3).
+- Vérification visuelle AGENTS.md faite sur build réel avec root jetable `/tmp/bmad-demo-req02` : cycle 1 alpha seul → app quittée, skill-beta créé au shell pendant l'arrêt → relance affiche beta immédiatement via v1 bootstrap ; puis skill-gamma créé en pleine vie → ligne apparue sans relance (`v2 — 3 event(s) consolidé(s)`). Preuves + README dans `_bmad-output/evidence-e03-req02-reparation-evenements-perdus/`.
+- Note : les SKILL.md du root de démo n'ont pas de champ `description`, d'où des lignes d'erreur typées à l'écran (comportement E02-REQ-04/05 hors périmètre) — seuls nom et nombre de lignes font foi, prévenu dans le README.
 
 - 2026-12-19 — slice E03-REQ-01 implémenté. `bmad-watch` : API générique `spawn(dir, debounce, recompute) -> Receiver<Snapshot<T>>`, snapshot vN BOOTSTRAP au spawn, consolidation par fenêtre de quiétude, logs stderr sobres par rafale. `notify` 9.0.1 posé (plan disait « 8.x » — dérive mineure de version, API identique pour l'usage).
 - Décision backend : **PollWatcher** (intervalle 250 ms) au lieu du RecommendedWatcher/inotify — strace sur build réel montre que l'inotify récursif de notify 9 ne pose des watches QUE sur les répertoires : une édition du CONTENU d'un fichier existant n'émet aucun event, silencieusement. Le polling émet Create/Modify/Remove réels pour tout l'arbre ; contrat « crate notify + debounce » respecté. Budget latence : ~250 ms (détection) + 300 ms (quiétude) ≪ 1 s AC.
@@ -88,6 +103,8 @@ horodatage}`) livrés par channel mpsc interne — jamais de diffs, lecture dire
 |---|---|---|---|
 | Test rafale : la « troisième écriture » est un remove d'un fichier jamais créé — l'event sans effet visible annoncé n'est pas produit, commentaire faux | low | patch (correction directe appliquée) | `bmad-watch/src/lib.rs` bloc de rafale : `remove_file(...).ok()` sur chemin inexistant = no-op silencieux ; corrigé par write+remove réels — tests re-passent 3/3, diff réécrit |
 
+Passe quick slice E03-REQ-02 (2026-12-19) : EN SESSION ce harnais n'a pas de sous-agent relecteur indépendant (même limitation que la passe REQ-01 consignée ci-dessus). Relecture à œil neuf du diff `/tmp/bmad-e03req02-change.diff` contre les contrats figés et l'AC slice. **Aucun finding** — rien de high/medium/low à logger. Vérifications sans finding : (a) isolation des séries entre cycles d'interruption (channels + compteurs séparés, le thread de la série 1 meurt au send échoué sans impact sur rx2) ; (b) marge temporelle du test drain (quiétude 850 ms > budget détection+délivrance ~550 ms, même style que la suite existante, 5/5 verts avec marge réelle 2,75 s) ; (c) preuve visuelle concordante capture↔logs↔tests (3 lignes attendues = 3 capturées, v1 bootstrap après interruption, v2 live sans relance) ; (d) drain `update()` inchangé et conforme (`version >` + état entier) — la ligne « revue du code » de la matrice story est satisfaite.
+
 ## Design Notes
 
 - `spawn` prend une closure de recompute (pas d'appel direct à bmad-core) : `bmad-watch` reste général (« recomput du modèle d'app », contrat solution design) et les tests pilotent le compteur d'appels sans I/O ; c'est `bmad-ui` qui passe `scan_skills_dir`.
@@ -97,8 +114,9 @@ horodatage}`) livrés par channel mpsc interne — jamais de diffs, lecture dire
 ## Verification
 
 **Commands:**
-- `cargo test -p bmad-watch` -- expected: SUCCESS — tests debounce/rafale/vN/racine-absente verts. **FAIL → PASS** le 2026-12-19 : 3/3 verts (+ suite workspace entière verte, zéro warning nouveau clippy).
+- `cargo test -p bmad-watch` -- expected: SUCCESS — tests debounce/rafale/vN/racine-absente verts + 2 tests chaos REQ-02. ✓ re-passé le 2026-12-19 (slice E03-REQ-02) : **5/5 verts**, suite workspace entière verte.
 - `cargo build --workspace` -- expected: SUCCESS, zéro warning nouveau dans les crates touchées. ✓ (les 6 warnings clippy existants sont du code P1 hors périmètre).
 
 **Manual checks:**
 - `cargo run --manifest-path Cargo.toml` (règle visuelle AGENTS.md) : éditer un SKILL.md sous `.agents/skills/`, constater la réponse à l'écran en < 1 s + logs de rafale ; captures avant/après consignées. ✓ fait le 2026-12-19 — preuve dans `_bmad-output/evidence-e03-req01-watch-vivant/` (README protocole, `avant-final.png` / `apres-final.png`, `log-rafale-live.txt`) : rafale externe → `[bmad-watch] v2 — 3 event(s) consolidé(s)` → nouvelle ligne à l'écran sans relance.
+- Scénario chaos AGENTS.md slice E03-REQ-02 (build réel, root jetable hors repo) : ✓ fait le 2026-12-19 — preuve dans `_bmad-output/evidence-e03-req02-reparation-evenements-perdus/` (README protocole, 3 captures + logs des deux cycles) : interruption → éditions pendant l'arrêt → relance répare via v1 bootstrap affiché immédiatement ; puis édition en pleine vie → remplacement idempotent à l'écran sans relance.

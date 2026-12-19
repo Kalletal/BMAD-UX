@@ -261,6 +261,124 @@ mod tests {
         assert_eq!(total, 2, "recompute attendu : bootstrap + une seule rafale");
     }
 
+    /// E03-REQ-02 / INTERRUPTION (« event perdu ou surveillance interrompue → réparation ») :
+    /// cycle complet arrêt → éditions pendant l'arrêt → relance. La série 1 est interrompue
+    /// (Receiver dropé), le disque bouge dans l'intervalle, puis re-spawn : le BOOTSTRAP du
+    /// nouveau watcher délivre l'état COMPLET relu de la vérité disque courante — rien de la
+    /// période d'arrêt ne persiste, et aucune file à rejouer n'existe (il n'y a jamais eu de
+    /// diffs : chaque snapshot est un recompute intégral INV-3).
+    #[test]
+    fn reparation_complete_apres_interruption_relanche() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("skill-a")).unwrap();
+
+        let calls1 = Arc::new(Mutex::new(0));
+        let rx = spawn(
+            dir.path().to_path_buf(),
+            DEBOUNCE,
+            listing_recompute(dir.path().to_path_buf(), Arc::clone(&calls1)),
+        )
+        .unwrap();
+
+        let v1 = recv_at_least(&rx, 1);
+        assert_eq!(v1.version, 1);
+        assert_eq!(v1.state, vec!["skill-a".to_owned()]);
+
+        // INTERRUPTION : le consommateur lâche son Receiver (watcher interrompu) — les
+        // éditions qui suivent sont « perdues » pour toute surveillance en place.
+        drop(rx);
+        std::fs::create_dir(dir.path().join("skill-b")).unwrap();
+        std::fs::write(dir.path().join("skill-b").join("SKILL.md"), "# b pendant l'arrêt").unwrap();
+
+        // RELANCE : nouveau watcher, nouvelle série de versions. L'idempotence porte sur le
+        // CONTENU COMPLET livré (remplacement intégral), pas sur un compteur global entre cycles.
+        let calls2 = Arc::new(Mutex::new(0));
+        let rx2 = spawn(
+            dir.path().to_path_buf(),
+            DEBOUNCE,
+            listing_recompute(dir.path().to_path_buf(), Arc::clone(&calls2)),
+        )
+        .unwrap();
+
+        let snap = recv_at_least(&rx2, 1);
+        assert_eq!(snap.version, 1, "chaque cycle repart à v1 — le bootstrap répare sur la vérité courante");
+        // Réparation : les éditions de la période d'arrêt sont là dès le premier snapshot,
+        // état COMPLET relu du disque (skill-b a été créé PENDANT l'arrêt, jamais vu vivant).
+        assert_eq!(snap.state, vec!["skill-a".to_owned(), "skill-b".to_owned()]);
+    }
+
+    /// E03-REQ-02 / REMPLACEMENT IDEMPOTENT (« le snapshot vN suivant remplace l'état affiché ») :
+    /// trois rafales successives ne sont PAS consommées (affichage figé simulé), puis drain
+    /// tardif avec la politique du produit : remplacer si version > appliquée, état ENTIER.
+    /// Le dernier état livré est exactement la vérité disque courante ; les versions traversent
+    /// le channel en ordre strictement croissant ; chaque rafale isolée par quiétude n'a déclenché
+    /// qu'UN recompute (bootstrap + 3) — pas de rattrapage par diffs, pas de file à rejouer.
+    #[test]
+    fn drain_tardif_remplace_par_le_dernier_vn_integral() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("skill-a")).unwrap();
+
+        let calls = Arc::new(Mutex::new(0));
+        let rx = spawn(
+            dir.path().to_path_buf(),
+            DEBOUNCE,
+            listing_recompute(dir.path().to_path_buf(), Arc::clone(&calls)),
+        )
+        .unwrap();
+
+        // Bootstrap consommé normalement (l'affichage initial a bien eu lieu).
+        let v1 = recv_at_least(&rx, 1);
+        assert_eq!(v1.version, 1);
+
+        // AFFICHAGE FIGÉ SIMULÉ : trois rafales isolées par quiétude (poll + debounce), aucune
+        // consommée entre-temps — le consumer retient l'état v1 pendant tout ce temps.
+        let quiescence = DEBOUNCE * 2 + POLL_INTERVAL;
+        std::fs::create_dir(dir.path().join("skill-b")).unwrap();
+        std::thread::sleep(quiescence);
+        std::fs::write(dir.path().join("skill-a").join("edit.md"), "édition en figé").unwrap();
+        std::thread::sleep(quiescence);
+        std::fs::create_dir(dir.path().join("skill-c")).unwrap();
+        std::thread::sleep(quiescence);
+
+        // DRAIN TARDIF : tout ce qui est déjà livré, dans l'ordre du channel.
+        let mut recus: Vec<Snapshot<Vec<String>>> = Vec::new();
+        while let Ok(s) = rx.recv_timeout(Duration::from_millis(200)) {
+            recus.push(s);
+        }
+        assert_eq!(recus.len(), 3, "une rafale par écriture isolée — v2, v3, v4");
+
+        // Chaque snapshot livré est la vérité DISQUE courante à sa prise, pas un delta :
+        // v2 porte déjà l'état complet après la première écriture seule.
+        assert_eq!(recus[0].state, vec!["skill-a".to_owned(), "skill-b".to_owned()]);
+
+        // Versions strictement croissantes à travers le channel (ordre du flux garanti).
+        let versions: Vec<u64> = recus.iter().map(|s| s.version).collect();
+        assert!(
+            versions.windows(2).all(|w| w[1] > w[0]),
+            "versions strictement croissantes, reçu : {versions:?}"
+        );
+
+        // Politique du produit (celle de bmad-ui update()) : remplacer si version > appliquée.
+        let mut displayed = v1.state.clone();
+        let mut applied_version = v1.version;
+        for s in &recus {
+            if s.version > applied_version {
+                displayed = s.state.clone(); // remplacement INTÉGRAL — jamais d'addition de diffs
+                applied_version = s.version;
+            }
+        }
+        assert_eq!(
+            displayed,
+            vec!["skill-a".to_owned(), "skill-b".to_owned(), "skill-c".to_owned()],
+            "après réparation, l'affichage porte la vérité disque courante entière"
+        );
+        assert_eq!(applied_version, 4);
+
+        // Un recompute par rafale : bootstrap + les trois rafales retenues.
+        let total = *calls.lock().unwrap();
+        assert_eq!(total, 4, "recompute attendu : bootstrap + un par rafale, jamais par event");
+    }
+
     /// ERREUR_RACINE (matrice) : répertoire absent au spawn — pas de panic, `spawn` signale
     /// l'inactivité par None (le log stderr explicite est la trace exigée par le plan).
     #[test]
