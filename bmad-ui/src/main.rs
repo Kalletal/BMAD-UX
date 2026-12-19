@@ -12,6 +12,11 @@ use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 // E02-REQ-05 : surface publique de bmad-core consommée telle quelle (parser/scan figés REQ-03/04).
 use bmad_core::{EntryScan, ParseError};
 
+// E03-REQ-04..06 : rail d'activités + pile overlay Esc + navigation clavier. Le module porte la
+// sémantique testable (pile/focus/sélection) ; le shell ci-dessous ne fait que câbler les touches,
+// les panneaux et le rendu — dans la même famille visuelle app-drawn validée au gate P1.
+mod rail;
+
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
 const BG_DARK: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15); // --bg
@@ -274,6 +279,9 @@ struct BmaStudioApp {
     /// Slice E03-REQ-03 — instant de PRISE des données affichées (la fraîcheur horodatée fait
     /// foi) : scan de boot tant qu'aucun snapshot n'a été appliqué, puis `taken_at` du dernier vN.
     data_taken_at: std::time::SystemTime,
+    /// E03-REQ-04..06 — état du chrome de navigation (rail, pile Esc, focus clavier) ; la
+    /// sémantique vit dans `rail::NavState` (testée), le shell ne fait que câbler et peindre.
+    nav: rail::NavState,
 }
 
 impl BmaStudioApp {
@@ -283,7 +291,7 @@ impl BmaStudioApp {
         watcher_armed: bool,
         boot_taken_at: std::time::SystemTime,
     ) -> Self {
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default() }
     }
 }
 
@@ -329,18 +337,77 @@ impl eframe::App for BmaStudioApp {
             }
         }
 
+        // --- E03-REQ-05/06 : raccourcis globaux + pile Esc du chrome de navigation -------------
+        let maintenant = std::time::Instant::now();
+        if self.nav.rail_en_mouvement(maintenant) {
+            ctx.request_repaint(); // glissement .3 s D1 : redessiner chaque frame jusqu'au terme.
+        }
+        {
+            let mod_nav = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+            if mod_nav && ctx.input(|i| i.key_pressed(egui::Key::K)) {
+                // Chrome bloqué tant que la couche face-pop est ouverte (backdrop plein écran du
+                // comp `.ovl` capture le pointeur) — le clavier suit la même règle pour ne pas
+                // empiler sous un backdrop.
+                if self.facepop.opened_at.is_none() {
+                    self.nav.ouvrir_palette();
+                }
+            }
+            if mod_nav && ctx.input(|i| i.key_pressed(egui::Key::B)) {
+                self.nav.basculer_rail(maintenant); // D1 — replie/déplie le rail (idiome comp).
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
+            let backward = ctx.input(|i| i.modifiers.shift);
+            self.nav.avancer_focus(backward); // cycle en boucle ; liste vide = no-op.
+            ctx.request_repaint(); // le ring suit immédiatement, sans event souris pour redessiner.
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if let Some(rail::Stop::Rail(i)) = self.nav.focus {
+                self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
+            }
+        }
+        // Pile Esc : Échap referme la couche du DESSUS ; pile vide → no-op silencieux, jamais
+        // d'effet sur le catalogue. Le face-pop E01 lit sa propre touche quand il est seul — les
+        // deux ne peuvent pas être ouverts à la fois (garde Ctrl+K ci-dessus + backdrop bloquant).
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.nav.couches.is_empty() {
+            self.nav.pop_couche();
+        }
+
         draw_titlebar(ctx);
 
         // Slice E03-REQ-03 — barre de statut basse 26 px : dot watcher + fraîcheur à gauche,
-        // chips raccourcis à droite (toujours visibles, câblage clavier = story S2).
+        // chips raccourcis à droite (toujours visibles ; câblés depuis ce slice).
         draw_status_bar(ctx, self.watcher_armed, &self.catalog, self.data_taken_at);
+
+        // E03-REQ-04 — rail d'activités 64 px entre titlebar et barre de statut (comp `.app`
+        // grid `64px|1fr`, footer statusbar pleine largeur en dessous). Largeur échantillonnée :
+        // pendant le glissement D1 la colonne se referme et le catalogue se recentre, comme le
+        // `transition .3s` de la comp. Facteur nul = rail absent (replié au terme).
+        let facteur_rail = self.nav.facteur_rail(maintenant);
+        if facteur_rail > 0.01 {
+            egui::SidePanel::left("rail")
+                .exact_width(rail::RAIL_WIDTH * facteur_rail)
+                .resizable(false) // largeur contractuelle — pas de poignée (chrome d'instrument).
+                .show_separator_line(false) // bordure droite tracée à la main en token --line.
+                .frame(egui::Frame::new().fill(SOFT).inner_margin(egui::Margin::ZERO))
+                .show(ctx, |ui| {
+                    rail::dessiner_rail(ui, &mut self.nav);
+                });
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop, catalog, .. } = self;
-                draw_catalog_surface(ui, rect, scroll_offset, tip, facepop, catalog);
+                let Self { scroll_offset, tip, facepop, catalog, nav, .. } = self;
+                // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
+                // geste derrière le voile modifierait la liste hors champ de vision (même raison
+                // que le blocage face-pop E01, finding F3 slice REQ-06).
+                let couches_ouvertes = !nav.couches.is_empty();
+                draw_catalog_surface(ui, rect, scroll_offset, tip, facepop, catalog, couches_ouvertes);
+                // Primitive overlay (E03-REQ-05 + placeholders D2 / palette Ctrl+K) : peint après
+                // toute l'UI, backdrop plein viewport — le catalogue reste INTACT dessous.
+                rail::dessiner_couches(ui, ctx.screen_rect(), nav);
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
                 // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
@@ -362,6 +429,7 @@ fn draw_catalog_surface(
     tip: &mut TipState,
     facepop: &mut FacePopState,
     catalog: &Catalog,
+    couches_ouvertes: bool, // pile overlay E03-REQ-05 : neutralise le drag du thumb dessous.
 ) {
     let p = ui.pixels_per_point();
 
@@ -567,7 +635,7 @@ fn draw_catalog_surface(
         // seul ne suffit pas à bloquer le geste ; scroller derrière le voile modifierait la
         // liste hors champ de vision. Le comp CSS (`.drawer-ov{pointer-events:auto}`) bloque
         // tout pareillement — revue quick slice REQ-06, finding F3.
-        let overlay_open = facepop.opened_at.is_some();
+        let overlay_open = facepop.opened_at.is_some() || couches_ouvertes;
 
         // Interaction ENREGISTRÉE avant la peinture : le drag du thumb porte son propre delta.
         let x_right = rect.right() - inset;

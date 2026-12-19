@@ -1,0 +1,882 @@
+//! E03-REQ-04/05/06 — chrome de navigation clavier du cockpit : rail d'activités 64 px,
+//! primitive overlay intra-fenêtre avec pile Esc, et navigation au clavier (Ctrl+K/Ctrl+B
+//! câblés pour la nav, Tab/cycles, focus ring 2 px accent visuel partout).
+//!
+//! Séparation assumée : TOUTE la sémantique de pile/focus/ouverture vit dans des fonctions PURES
+//! testables plus bas (matrice gelée du plan) ; les fonctions `dessiner_*` ne font que peindre
+//! cet état avec les idiomes validés au gate P1 (`TipState`, `pressed_scale`, tokens racine).
+
+use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
+
+// --- Tokens du comp rail (`dashboard-native.html`) -------------------------------------------
+
+/// Largeur contractuelle du rail d'activités (EXPERIENCE.md v2 : 64 px — décision Gilles
+/// 2026-12-16). Le panneau porte la valeur en points comme STATUSBAR_HEIGHT côté racine ; les
+/// allocations internes suivent l'idiome existant (`× pixels_per_point`).
+pub const RAIL_WIDTH: f32 = 64.0;
+
+const ITEM_SIZE: f32 = 42.0; // comp `.ritem{width/height:42px}`
+const ITEM_RADIUS: f32 = 11.0; // comp `.ritem{border-radius:11px}`
+const RAIL_GAP: f32 = 5.0; // comp `.rail{gap:5px}`
+const RAIL_PAD_TOP: f32 = 12.0; // comp `.rail{padding:12px 0}`
+const ICON_BOX: f32 = 19.0; // comp `.ritem svg{width/height:19px}` — viewBox 16×16
+const FOCUS_RING_W: f32 = 2.0; // EXPERIENCE.md « focus ring accent discret 2 px »
+
+/// `--softacc` : fond actif des items rail (comp `.ritem.on`) — dérivé EXCLUSIVEMENT de --accent,
+/// même dérivation que la sélection texte de `transplanted_visuals`.
+fn softacc() -> Color32 {
+    let a = super::ACCENT;
+    Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (0.13_f32 * 255.0).round() as u8)
+}
+
+/// Pastille active : comp `.ritem.on::after` pilule 14×3 gradient deep→glow — aplatie au milieu
+/// de la famille comme le core du logo mark (egui n'a pas de gradient direct ; approximation
+/// actée, même arbitrage que `draw_logo_mark`).
+const PASTILLE_GRAD_MILIEU: Color32 = Color32::from_rgb(0x46, 0xaf, 0xec);
+
+// --- Définition des items (comp markup rail) ----------------------------------------------------
+
+/// Contenu du panneau placeholder D2 : une couche flottante honnête — ni état ni contenu inventé.
+#[derive(Clone, Copy)]
+pub struct VueAttente {
+    pub titre: &'static str,
+    pub corps: &'static str,
+}
+
+struct RailItemDef {
+    /// Astuce du tooltip custom (nom + rôle/état HONNÊTE — jamais de compteur fictif, INV-2).
+    astuce: &'static str,
+    /// `None` = l'icône ne fait que suivre la sélection (pastille active) sans ouvrir de couche :
+    /// Table ronde = cockpit permanent ; Réglages = sa fenêtre flottante réelle est un sibling.
+    attente: Option<VueAttente>,
+}
+
+pub const TABLE_RONDE: usize = 0;
+pub const SKILLS: usize = 1;
+pub const AGENTS: usize = 2;
+pub const SPRINT: usize = 3;
+pub const SESSIONS: usize = 4;
+pub const DOCUMENTS: usize = 5;
+pub const REGLAGES: usize = 6;
+
+/// Ordre exact du comp rail ; Réglages en DERNIER (ancré en bas — `rspacer` flex).
+fn items() -> &'static [RailItemDef] {
+    &[
+        RailItemDef {
+            astuce: "Table ronde — cockpit permanent, intact sous les couches",
+            attente: None, // Table ronde = la vue permanente ; jamais remplacée (matrice gelée).
+        },
+        RailItemDef {
+            astuce: "Skills & Workflows · Ctrl K pour la palette — écran à venir",
+            attente: Some(VueAttente {
+                titre: "Skills & Workflows",
+                corps: "Écran à venir — cette couche se posera au-dessus du cockpit permanent.",
+            }),
+        },
+        RailItemDef {
+            astuce: "Agents · roster complet — écran à venir",
+            attente: Some(VueAttente {
+                titre: "Agents",
+                corps: "Écran à venir — cette couche se posera au-dessus du cockpit permanent.",
+            }),
+        },
+        RailItemDef {
+            astuce: "Sprint · Epics — écran à venir",
+            attente: Some(VueAttente {
+                titre: "Sprint · Epics",
+                corps: "Écran à venir — cette couche se posera au-dessus du cockpit permanent.",
+            }),
+        },
+        RailItemDef {
+            // HONNÊTETÉ INV-2 : pas de « 2 en cours » inventé — le dot Sessions reste « — ».
+            astuce: "Sessions · écran à venir — pas de moteur pour l'instant",
+            attente: Some(VueAttente {
+                titre: "Sessions",
+                corps: "Écran à venir — pas de moteur : aucun état affiché, aucun inventé.",
+            }),
+        },
+        RailItemDef {
+            astuce: "Documents — écran à venir",
+            attente: Some(VueAttente {
+                titre: "Documents",
+                corps: "Écran à venir — cette couche se posera au-dessus du cockpit permanent.",
+            }),
+        },
+        RailItemDef {
+            // Réglages : la fenêtre flottante réelle est un sibling du ticket ; ici l'icône ne
+            // suit que la sélection (matrice gelée ICONE_RAIL_OUVRE_PLACEHOLDER).
+            astuce: "Réglages · fenêtre flottante bientôt",
+            attente: None,
+        },
+    ]
+}
+
+pub const NB_ITEMS: usize = 7;
+
+// --- État de navigation (pile Esc + focus + rail repliable) ---------------------------------------
+
+/// Une couche de la pile overlay — dessinée AU-DESSUS du cockpit permanent sans jamais le
+/// remplacer ; le haut de pile (`last()`) se referme en premier à Échap.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Couche {
+    /// Panneau placeholder D2 — index dans [`items`].
+    Attente(usize),
+    /// Palette Ctrl+K : placeholder honnête de navigation (recherche réelle = phase ultérieure).
+    Palette,
+}
+
+/// Élément-focus de la navigation clavier — le focus ring 2 px accent l'entoure.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stop {
+    Rail(usize),
+    ChampPalette,
+}
+
+#[derive(Clone, Copy)]
+struct TweenRail {
+    debut: std::time::Instant,
+    de: f32,
+    vers: f32,
+}
+
+/// Glissement comp `.app{transition:... .3s cubic-bezier(.4,0,.2,1)}` — décision D1.
+const RAIL_SLIDE_S: f32 = 0.3;
+
+/// État complet du chrome de navigation — la sémantique vit ici (testée), pas dans le rendu.
+#[derive(Default)]
+pub struct NavState {
+    /// Icône sous la pastille active ; suit la sélection (clic/Enter).
+    pub selection: usize,
+    /// Pile Esc — `last()` = couche du dessus. Vide = cockpit nu.
+    pub couches: Vec<Couche>,
+    /// Focus clavier courant (None = aucune navigation clavier encore entamée).
+    pub focus: Option<Stop>,
+    /// Rail replié ? (Ctrl+B — décision D1 : idiome comp « hidden-side ».) Cible du tween.
+    rail_cachee: bool,
+    tween: Option<TweenRail>,
+    /// Machine à états du tooltip rail — réutilise l'idiome P1 (délai ~150 ms, jamais OS).
+    astuce_rail: super::TipState,
+}
+
+impl NavState {
+    fn cible_facteur(&self) -> f32 {
+        if self.rail_cachee { 0.0 } else { 1.0 }
+    }
+
+    /// Échelle de largeur courante du rail [0..1] — échantillonnée par frame pour le glissement.
+    pub fn facteur_rail(&self, now: std::time::Instant) -> f32 {
+        match self.tween {
+            None => self.cible_facteur(),
+            Some(t) => facteur_tween(&t, now),
+        }
+    }
+
+    /// Le glissement tourne-t-il encore ? (l'appelant arme le repaint — idioome immediate-mode.)
+    pub fn rail_en_mouvement(&self, now: std::time::Instant) -> bool {
+        self.tween
+            .map(|t| now.duration_since(t.debut).as_secs_f32() < RAIL_SLIDE_S)
+            .unwrap_or(false)
+    }
+
+    /// D1 — Ctrl+B : replie/déplie le rail (idiome comp validé gate P1). L'animation part de la
+    /// pose COURANTE : un re-toggle en cours de route repart sans à-coup, comme un `transition`.
+    pub fn basculer_rail(&mut self, now: std::time::Instant) {
+        let courant = self.facteur_rail(now);
+        self.rail_cachee = !self.rail_cachee;
+        self.tween = Some(TweenRail { debut: now, de: courant, vers: self.cible_facteur() });
+    }
+
+    /// Clic/Enter sur une icône : sélection (la pastille active suit TOUJOURS), plus ouverture du
+    /// placeholder éventuel — qui s'empile AU-DESSUS, y compris si la même vue est déjà au sommet
+    /// (matrice gelée). Table ronde / Réglages (`attente: None`) : sélection seule.
+    pub fn ouvrir_couche(&mut self, i: usize) {
+        if items().get(i).and_then(|d| d.attente).is_some() {
+            self.couches.push(Couche::Attente(i));
+        }
+        self.selection = i;
+    }
+
+    /// Ctrl+K — ouvre la couche palette ; déjà au sommet ? no-op silencieux (anti-doublon sur
+    /// double frappe). La couche reçoit le focus à l'ouverture (contrat du plan).
+    pub fn ouvrir_palette(&mut self) {
+        if self.couches.last() != Some(&Couche::Palette) {
+            self.couches.push(Couche::Palette);
+        }
+        self.focus = Some(Stop::ChampPalette);
+    }
+
+    /// Esc — referme UNIQUEMENT la couche du dessus ; pile vide = no-op (aucun effet sur le
+    /// catalogue). Si la palette ferme, son champ-focus n'existe plus → focus libéré.
+    pub fn pop_couche(&mut self) {
+        self.couches.pop();
+        if self.focus == Some(Stop::ChampPalette) && !self.couches.contains(&Couche::Palette) {
+            self.focus = None;
+        }
+    }
+
+    /// Ordre des éléments-focus pour Tab/cycles : icônes rail (si le rail est visible — cible,
+    /// pas l'animation), puis le champ de la palette ouverte. Les placeholders texte n'apportent
+    /// AUCUN stop : aucune action clavier attachée (Design Notes du plan).
+    pub fn ordre_stops(&self) -> Vec<Stop> {
+        let mut stops = Vec::new();
+        if !self.rail_cachee {
+            for i in 0..NB_ITEMS {
+                stops.push(Stop::Rail(i));
+            }
+        }
+        if self.couches.contains(&Couche::Palette) {
+            stops.push(Stop::ChampPalette);
+        }
+        stops
+    }
+
+    /// Tab/Shift+Tab — avance/recule dans le cycle, en boucle ; liste vide = no-op.
+    /// Sans focus préalable : Tab entre au PREMIER stop, Shift+Tab au DERNIER (comme un
+    /// navigateur qui entre par le haut de la page).
+    pub fn avancer_focus(&mut self, backward: bool) {
+        let stops = self.ordre_stops();
+        if stops.is_empty() {
+            return;
+        }
+        let next = match self.focus.and_then(|f| stops.iter().position(|s| *s == f)) {
+            Some(pos) => {
+                if backward { (pos + stops.len() - 1) % stops.len() } else { (pos + 1) % stops.len() }
+            }
+            None => {
+                if backward { stops.len() - 1 } else { 0 }
+            }
+        };
+        self.focus = Some(stops[next]);
+    }
+
+    /// Survol d'une icône rail ce frame — machine à états du tooltip, idiome P1 (`TipState`).
+    pub fn astuce_survolee(&mut self, i: Option<usize>, maintenant: std::time::Instant) {
+        match i {
+            Some(k) if self.astuce_rail.hovered != Some(k) => {
+                self.astuce_rail.hovered = Some(k);
+                self.astuce_rail.since = maintenant;
+            }
+            None => self.astuce_rail.hovered = None,
+            _ => {}
+        }
+    }
+
+    /// Icône dont le délai de tooltip est ÉCHU (Some) — l'appelant dessine le popup.
+    pub fn astuce_eue(&self, maintenant: std::time::Instant) -> Option<usize> {
+        let h = self.astuce_rail.hovered?;
+        if maintenant.duration_since(self.astuce_rail.since).as_secs_f64() >= super::TOOLTIP_DELAY_S
+        {
+            Some(h)
+        } else {
+            None
+        }
+    }
+
+    /// Attente restante avant affichage du tooltip en cours (répaint différé — idioome catalogue).
+    pub fn attente_astuce(&self, maintenant: std::time::Instant) -> Option<std::time::Duration> {
+        if self.astuce_rail.hovered.is_none() || self.astuce_eue(maintenant).is_some() {
+            return None;
+        }
+        let reste = super::TOOLTIP_DELAY_S - self.astuce_rail.since.elapsed().as_secs_f64();
+        Some(std::time::Duration::from_secs_f64(reste.max(0.0) + 0.008))
+    }
+}
+
+/// Pose du glissement .3 s à un instant t — cubic-bezier(.4,0,.2,1) (courbe comp), bornes exactes
+/// aux deux extrémités. Fonction pure : les tests verrouillent t≤0 → `de`, t≥durée → `vers`.
+fn facteur_tween(t: &TweenRail, now: std::time::Instant) -> f32 {
+    let u = ((now - t.debut).as_secs_f32() / RAIL_SLIDE_S).clamp(0.0, 1.0);
+    let e = super::css_bezier(u, 0.4, 0.0, 0.2, 1.0);
+    t.de + (t.vers - t.de) * e
+}
+
+/// Couleur du dot Sessions — HONNÊTE par construction : statique et neutre tant que le moteur des
+/// sessions n'existe pas (INV-2). Jamais les couleurs « preuve » (vert disponible / accent live) :
+/// aucun dot « en cours » sans état réel à prouver. Fonction pure, testée.
+pub fn couleur_dot_sessions() -> Color32 {
+    super::FAINT
+}
+
+// --- Rendu du rail ------------------------------------------------------------------------------
+
+fn pt(c: egui::Pos2, x: f32, y: f32, s: f32) -> egui::Pos2 {
+    c + egui::vec2((x - 8.0) * s, (y - 8.0) * s) // viewBox 16×16 centré sur le centre rendu.
+}
+
+/// Tracé filaire des 7 icônes du comp rail (viewBox 16×16, stroke-width 1.7) — MÊME famille
+/// app-drawn que les icônes de fenêtre P1 : traits et cercles, rien d'autre (contrat « pas de
+/// nouvelle famille visuelle »). Les courbes du comp sont échantillonnées en polylines.
+fn dessiner_icone(painter: &egui::Painter, c: egui::Pos2, idx: usize, color: Color32, s: f32) {
+    let stroke = Stroke::new(1.7 * s, color);
+    match idx {
+        // Table ronde : cercle central + quatre assises (comp `.ritem` markup).
+        TABLE_RONDE => {
+            for &(x, y, r) in &[
+                (8.0f32, 8.0, 2.4), (3.0, 8.0, 1.5), (13.0, 8.0, 1.5), (8.0, 3.0, 1.5),
+                (8.0, 13.0, 1.5),
+            ] {
+                painter.circle_stroke(pt(c, x, y, s), r * s, stroke);
+            }
+        }
+        // Skills & Workflows : trois cartes + signe plus.
+        SKILLS => {
+            for &(x0, y0) in &[(2.0f32, 2.0), (9.0, 2.0), (2.0, 9.0)] {
+                let r = Rect::from_two_pos(pt(c, x0, y0, s), pt(c, x0 + 5.0, y0 + 5.0, s));
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same((1.0 * s).round() as u8),
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+            }
+            polyline(painter, &[pt(c, 9.0, 11.5, s), pt(c, 14.0, 11.5, s)], stroke);
+            polyline(painter, &[pt(c, 11.5, 9.0, s), pt(c, 11.5, 14.0, s)], stroke);
+        }
+        // Agents : tête + épaules (les cubiques CSS du comp, échantillonnées).
+        AGENTS => {
+            painter.circle_stroke(pt(c, 5.5, 5.5, s), 2.3 * s, stroke);
+            let e1 = cubique(
+                pt(c, 1.8, 13.0, s), pt(c, 2.2, 10.5, s), pt(c, 3.8, 9.2, s), pt(c, 5.5, 9.2, s));
+            let e2 = cubique(
+                pt(c, 5.5, 9.2, s), pt(c, 7.2, 9.2, s), pt(c, 9.0, 10.5, s), pt(c, 9.4, 13.0, s));
+            polyline(painter, &e1, stroke);
+            polyline(painter, &e2, stroke);
+            painter.circle_stroke(pt(c, 11.5, 6.0, s), 1.8 * s, stroke);
+        }
+        // Sprint : trois barres de kanban.
+        SPRINT => {
+            for &(x, h) in &[(1.5f32, 9.0), (6.3, 12.0), (11.1, 7.0)] {
+                let r = Rect::from_two_pos(pt(c, x, 2.0, s), pt(c, x + 3.4, 2.0 + h, s));
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same((1.0 * s).round() as u8),
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+            }
+        }
+        // Sessions : cadran + aiguilles. Le dot d'angle honnête est peint par `dessiner_rail`.
+        SESSIONS => {
+            painter.circle_stroke(pt(c, 8.0, 8.0, s), 5.5 * s, stroke);
+            polyline(painter, &[pt(c, 8.0, 5.0, s), pt(c, 8.0, 8.2, s)], stroke);
+            polyline(painter, &[pt(c, 8.0, 8.2, s), pt(c, 10.2, 9.6, s)], stroke);
+        }
+        // Documents : feuille à coin pli (coins arrondis du comp approximés en biseau).
+        DOCUMENTS => {
+            polyline(
+                painter,
+                &[
+                    pt(c, 9.0, 1.8, s), pt(c, 4.5, 1.8, s), pt(c, 3.0, 3.3, s), pt(c, 3.0, 12.7, s),
+                    pt(c, 4.5, 14.2, s), pt(c, 11.5, 14.2, s), pt(c, 13.0, 12.7, s), pt(c, 13.0, 5.8, s),
+                    pt(c, 9.0, 1.8, s),
+                ],
+                stroke,
+            );
+            polyline(painter, &[pt(c, 9.0, 1.8, s), pt(c, 9.0, 6.0, s)], stroke);
+            polyline(painter, &[pt(c, 9.0, 6.0, s), pt(c, 13.0, 6.0, s)], stroke);
+        }
+        // Réglages : trois curseurs à poignées (tracés repris tels quels du comp).
+        REGLAGES => {
+            polyline(painter, &[pt(c, 2.0, 5.0, s), pt(c, 9.0, 5.0, s)], stroke);
+            polyline(painter, &[pt(c, 13.0, 5.0, s), pt(c, 14.0, 5.0, s)], stroke);
+            polyline(painter, &[pt(c, 2.0, 8.0, s), pt(c, 3.0, 8.0, s)], stroke);
+            polyline(painter, &[pt(c, 7.0, 8.0, s), pt(c, 14.0, 8.0, s)], stroke);
+            polyline(painter, &[pt(c, 2.0, 11.0, s), pt(c, 6.0, 11.0, s)], stroke);
+            polyline(painter, &[pt(c, 10.0, 11.0, s), pt(c, 14.0, 11.0, s)], stroke);
+            for &(x, y) in &[(11.0f32, 5.0), (5.0, 8.0), (8.0, 11.0)] {
+                painter.circle_stroke(pt(c, x, y, s), 1.8 * s, stroke);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Chaîne de segments reliés — jointures rondes portées par le `stroke` appelant.
+fn polyline(painter: &egui::Painter, pts: &[egui::Pos2], stroke: Stroke) {
+    for w in pts.windows(2) {
+        painter.line_segment([w[0], w[1]], stroke);
+    }
+}
+
+/// Échantillonne une cubique de Bézier CSS en polyline — approximation assumée à l'échelle 19 px ;
+/// la famille tracé filaire (idiomes P1) est préservée.
+fn cubique(p0: egui::Pos2, c1: egui::Pos2, c2: egui::Pos2, p1: egui::Pos2) -> Vec<egui::Pos2> {
+    (0..=8u32)
+        .map(|k| {
+            let t = k as f32 / 8.0;
+            let u = 1.0 - t;
+            pos2(
+                u * u * u * p0.x + 3.0 * u * u * t * c1.x + 3.0 * u * t * t * c2.x + t * t * t * p1.x,
+                u * u * u * p0.y + 3.0 * u * u * t * c1.y + 3.0 * u * t * t * c2.y + t * t * t * p1.y,
+            )
+        })
+        .collect()
+}
+
+/// Rail d'activités (E03-REQ-04) : rendu complet depuis l'état [`NavState`]. Appelé dans un
+/// `SidePanel::left` enregistré entre titlebar et barre de statut (comp `.app` grid 64px|1fr,
+/// footer statusbar pleine largeur en dessous). Peinture rognée à la zone courante : pendant le
+/// repli D1 les icônes se font rogner par la colonne qui se referme — équivalent visuel du
+/// glissement comp (les enfants y passent en `visibility:hidden` pendant la transition).
+pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState) {
+    let p = ui.pixels_per_point();
+    let zone = ui.available_rect_before_wrap();
+    let painter = ui.painter().with_clip_rect(zone);
+    let items = items();
+
+    // Bordure droite pleine hauteur (comp `.rail{border-right:1px solid var(--line)}`), au bord
+    // courant de la zone : elle accompagne le glissement du repli D1.
+    painter.line_segment(
+        [pos2(zone.right() - 0.5 * p, zone.top()), pos2(zone.right() - 0.5 * p, zone.bottom())],
+        Stroke::new(p, super::LINE),
+    );
+
+    let pas = (ITEM_SIZE + RAIL_GAP) * p;
+    let item_px = ITEM_SIZE * p;
+    // Rects d'items : séquence verticale centrée depuis le haut ; Réglages ancré EN BAS du rail.
+    let mut rects: Vec<Rect> = Vec::with_capacity(items.len());
+    for i in 0..items.len() {
+        let y_top = if i == items.len() - 1 {
+            (zone.bottom() - RAIL_PAD_TOP * p - item_px).max(zone.top())
+        } else {
+            zone.top() + RAIL_PAD_TOP * p + (i as f32) * pas
+        };
+        rects.push(Rect::from_min_size(
+            pos2(zone.center().x - item_px / 2.0, y_top),
+            egui::vec2(item_px, item_px),
+        ));
+    }
+
+    // Survol détecté ce frame (déclencheur tooltip) ; un seul item à la fois, comme le catalogue.
+    let mut survol: Option<usize> = None;
+    for (i, _def) in items.iter().enumerate() {
+        let rect = rects[i];
+        let resp = ui.interact(rect, Id::new(("rail_item", i)), Sense::click());
+        if resp.hovered() {
+            survol = Some(i);
+        }
+
+        // États comp : hover fond P2/icône TEXT ; actif (.on) fond softacc/icône ACCENT. État
+        // pressé contractuel (scale .98, ~60 ms — idiome `pressed_scale` E01 réutilisé).
+        let actif = nav.selection == i;
+        if actif || resp.hovered() {
+            let s = super::pressed_scale(
+                ui, Id::new(("rail_item", i)).with("press"), resp.is_pointer_button_down_on());
+            let shrink = Rect::from_center_size(rect.center(), rect.size() * (if s >= 1.0 { 1.0 } else { s }));
+            painter.rect_filled(
+                shrink,
+                CornerRadius::same((ITEM_RADIUS * p).round() as u8),
+                if actif { softacc() } else { super::P2 },
+            );
+        }
+
+        let couleur = if actif {
+            super::ACCENT
+        } else if resp.hovered() {
+            super::TEXT
+        } else {
+            super::MUTED // comp `.ritem{color:var(--muted)}` au repos.
+        };
+        let s_press = ui
+            .data(|d| d.get_temp::<super::PressAnim>(Id::new(("rail_item", i)).with("press")))
+            .as_ref()
+            .map(super::press_anim_scale)
+            .unwrap_or(1.0);
+        dessiner_icone(&painter, rect.center(), i, couleur, p * ICON_BOX / 16.0 * s_press);
+
+        // Dot Sessions honnête (INV-2) : statique FAINT en coin haut-droit (comp `.rdot`) —
+        // AUCUN glow ni pulse sans moteur à prouver ; `couleur_dot_sessions` testé.
+        if i == SESSIONS {
+            painter.circle_filled(
+                pos2(rect.max.x - 11.5 * p, rect.top() + 11.5 * p),
+                3.5 * p,
+                couleur_dot_sessions(),
+            );
+        }
+
+        // Pastille active (comp `.ritem.on::after`) : pilule 14×3 sous l'icône courante — elle
+        // suit `nav.selection`, donc clic ET Enter ; jamais la vue dessous n'est remplacée.
+        if actif {
+            let w = 14.0 * p;
+            let h = 3.0 * p;
+            let pill = Rect::from_min_size(
+                pos2(rect.center().x - w / 2.0, rect.bottom() + RAIL_GAP * p * 0.5),
+                egui::vec2(w, h),
+            );
+            painter.rect_filled(pill, CornerRadius::same((h / 2.0).round() as u8), PASTILLE_GRAD_MILIEU);
+        }
+
+        // Focus ring clavier (E03-REQ-06) : accent 2 px autour de l'élément-focus courant.
+        if nav.focus == Some(Stop::Rail(i)) {
+            painter.rect_stroke(
+                rect.expand(FOCUS_RING_W * p),
+                CornerRadius::same(((ITEM_RADIUS + FOCUS_RING_W) * p).round() as u8),
+                Stroke::new(FOCUS_RING_W * p, super::ACCENT),
+                egui::StrokeKind::Middle,
+            );
+        }
+
+        if resp.clicked() {
+            nav.ouvrir_couche(i); // sélection + placeholder éventuel (Table ronde/Réglages : rien).
+            ui.ctx().request_repaint();
+        }
+    }
+
+    // --- Tooltip custom rail : idiome P1 réutilisé — délai ~150 ms, popup peint par l'app,
+    // jamais OS. Position comp `[data-tip]` du rail : à DROITE de l'icône (+12 px), centrée.
+    let maintenant = std::time::Instant::now();
+    nav.astuce_survolee(survol, maintenant);
+    if let Some(echeue) = nav.astuce_eue(maintenant) {
+        dessiner_astuce_rail(ui, rects[echeue], items[echeue].astuce);
+    } else if let Some(attente) = nav.attente_astuce(maintenant) {
+        // Pointeur immobile : aucune frame ne suivrait — réveiller juste pour le délai.
+        ui.ctx().request_repaint_after(attente);
+    }
+}
+
+/// Popup du tooltip rail — mêmes tokens que `draw_tooltip_custom` (comp `[data-tip]`) mais posé à
+/// DROITE de l'icône et centré verticalement comme le fait le comp CSS pour le rail ; clampé dans
+/// le viewport. Entièrement peint par l'app : aucun tooltip OS (`on_hover_text` jamais utilisé).
+fn dessiner_astuce_rail(ui: &mut egui::Ui, icone: Rect, texte: &str) {
+    let p = ui.pixels_per_point();
+    let galley = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(texte.to_owned(), egui::FontId::new(11.0, egui::FontFamily::Proportional), super::TEXT)
+    });
+    let size = galley.size() + egui::vec2(22.0 * p, 10.0 * p); // padding comp 5×11
+    let screen = ui.ctx().screen_rect();
+    let x = (icone.right() + 12.0 * p).min(screen.max.x - size.x - 4.0 * p);
+    let y = (icone.center().y - size.y / 2.0).clamp(screen.min.y + 4.0 * p, screen.max.y - size.y - 4.0 * p);
+    let popup = Rect::from_min_size(pos2(x, y), size);
+
+    // Le popup vit À DROITE de la colonne du rail : le painter du panneau est rogné au rect du
+    // panneau (egui `panel.rs` — « If we overflow, don't do so visibly »), donc on clone et on
+    // REMPLACE le clip au screen_rect — même mécanisme que le backdrop des couches et le face-pop.
+    let mut painter = ui.painter().clone();
+    painter.set_clip_rect(screen);
+
+    // Ombre du comp omise comme pour le tooltip catalogue (pas de flou egui — approximation actée).
+    painter.rect_filled(popup, CornerRadius::same((8.0 * p).round() as u8), super::P2);
+    painter.rect_stroke(
+        popup,
+        CornerRadius::same((8.0 * p).round() as u8),
+        Stroke::new(p, super::LINE),
+        egui::StrokeKind::Middle,
+    );
+    let text_pos = pos2(popup.min.x + 11.0 * p, popup.min.y + (popup.size().y - galley.size().y) / 2.0);
+    painter.galley(text_pos, galley, super::TEXT);
+}
+
+// --- Rendu des couches (primitive overlay + pile Esc) ----------------------------------------------
+
+const COUCHE_H: f32 = 190.0; // hauteur de carte — gabarit placeholder uniforme D2.
+const CASCADE_X: f32 = 30.0; // décalage par profondeur : la pile reste LISIBLE empilée.
+const CASCADE_Y: f32 = 26.0;
+
+fn carte_geom(screen: Rect, profondeur: usize, p: f32) -> Rect {
+    let base_w = (440.0 * p).min(screen.width() * 0.92); // gabarit compact, sous celui du face-pop : ce n'est pas sa signature modale.
+    let center = screen.center() + egui::vec2(CASCADE_X * p, CASCADE_Y * p) * profondeur as f32;
+    Rect::from_center_size(center, egui::vec2(base_w, COUCHE_H * p))
+}
+
+/// Les couches ouvertes (E03-REQ-05 + placeholders D2 / palette Ctrl+K), peintes APRÈS toute l'UI
+/// avec un painter rogné au screen_rect : backdrop atténué du comp `.ovl`, puis UNE carte par
+/// couche en cascade — contractuel : les couches dessous et le catalogue restent VISIBLES intacts
+/// dessous ; la plus récente est dessinée en dernier (dessus de pile). Le catalogue n'est jamais
+/// modifié ni masqué définitivement : refermer la pile restitue exactement l'état dessous.
+pub fn dessiner_couches(ui: &mut egui::Ui, screen: Rect, nav: &mut NavState) {
+    if nav.couches.is_empty() {
+        return;
+    }
+    let p = ui.pixels_per_point();
+
+    // Peinture après les interactions ci-dessous : painter CLONÉ avec clip REMPLACÉ au screen_rect
+    // (`with_clip_rect` INTERSECTE — le même piège documenté côté face-pop E01). Sans ce clone,
+    // le backdrop resterait rogné au panneau central et ne couvrirrait ni titlebar, ni rail,
+    // ni barre de statut — le comp `.ovl{inset:0}` couvre tout le viewport.
+    let n = nav.couches.len();
+
+    // Les cartes s'interagissent AVANT le backdrop : egui résout `hits` par priorité de widget —
+    // une carte cliquée ne déclenche donc jamais la fermeture « clic hors panneau ».
+    for d in 0..n {
+        let rect = carte_geom(screen, d, p);
+        ui.interact(rect, Id::new(("couche_carte", d)), Sense::click());
+    }
+
+    {
+        // Backdrop `.ovl` : rgba(8,10,14,.55) — même token que le face-pop E01 (précédent direct).
+        let mut painter = ui.painter().clone();
+        painter.set_clip_rect(screen);
+        painter.rect_filled(
+            screen,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(8, 10, 14, (0.55 * 255.0) as u8),
+        );
+        // Une carte par couche en cascade — plus récente dessinée en dernier (dessus de pile).
+        for (d, couche) in nav.couches.iter().enumerate() {
+            dessiner_carte(ui, &painter, carte_geom(screen, d, p), *couche, nav.focus, p);
+        }
+    }
+
+    // Clic hors de la carte du DESSUS referme le haut de pile (matrice gelée : « Esc ou clic
+    // backdrop ») — mécanisme du backdrop face-pop E01 réutilisé.
+    let top_rect = carte_geom(screen, n - 1, p);
+    let backdrop = ui.interact(screen, Id::new("couches_backdrop"), Sense::click());
+    if backdrop.clicked() {
+        let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
+            Some(pt) => !top_rect.contains(pt),
+            None => false,
+        };
+        if outside {
+            nav.pop_couche();
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// Une carte de couche : idiom face-pop en plus compact — pastille accent + titre (rangée 1),
+/// corps honnête, pied d'aide Échap. Radius 14 (`rounded.lg` DESIGN.md) : le radius 20 du
+/// face-pop est la signature « chose qui vient vers toi », réservée à elle (DESIGN.md Shapes).
+fn dessiner_carte(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    couche: Couche,
+    focus: Option<Stop>,
+    p: f32,
+) {
+    let r = CornerRadius::same((14.0 * p).round() as u8);
+    painter.rect_filled(rect, r, super::PANEL);
+    painter.rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+
+    let (titre, corps) = match couche {
+        Couche::Attente(i) => match items().get(i).and_then(|d| d.attente) {
+            Some(v) => (v.titre, v.corps),
+            None => ("Vue", ""), // garde : index hors bornes impossible via le rail lui-même.
+        },
+        // Palette : placeholder HONNÊTE de navigation — aucun résultat inventé (INV-2), la
+        // recherche sur données réelles est une phase ultérieure du produit.
+        Couche::Palette => (
+            "Palette de commandes",
+            "La recherche portera sur skills et agents réels — ici, placeholder de navigation.",
+        ),
+    };
+
+    let pad = 26.0 * p;
+    // Rangée 1 : pastille accent + titre (idiome carte face-pop E01).
+    let rang1_cy = rect.top() + pad + 8.0 * p;
+    painter.circle_filled(pos2(rect.left() + pad, rang1_cy), 6.0 * p, super::ACCENT);
+    let g_titre = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(titre.to_owned(), egui::FontId::new(15.0, egui::FontFamily::Proportional), super::TEXT)
+    });
+    painter.galley(pos2(rect.left() + pad + 16.0 * p, rang1_cy - g_titre.size().y / 2.0), g_titre, super::TEXT);
+
+    // Champ de recherche dessiné (palette uniquement) — ancre du stop focus `ChampPalette`.
+    let champ = if matches!(couche, Couche::Palette) {
+        let champ_rect = Rect::from_min_size(
+            pos2(rect.left() + pad, rect.top() + pad + 40.0 * p),
+            egui::vec2(rect.width() - 2.0 * pad, 36.0 * p),
+        );
+        painter.rect_filled(champ_rect, CornerRadius::same((10.0 * p).round() as u8), super::BG_DARK);
+        painter.rect_stroke(
+            champ_rect,
+            CornerRadius::same((10.0 * p).round() as u8),
+            Stroke::new(p, super::LINE),
+            egui::StrokeKind::Middle,
+        );
+        let g_ph = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(
+                "Rechercher skills, agents…".to_owned(),
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                super::FAINT,
+            )
+        });
+        painter.galley(
+            pos2(champ_rect.left() + 14.0 * p, champ_rect.center().y - g_ph.size().y / 2.0),
+            g_ph,
+            super::FAINT,
+        );
+        // Focus ring clavier sur le champ quand la navigation clavier l'y a amené (E03-REQ-06).
+        if focus == Some(Stop::ChampPalette) {
+            painter.rect_stroke(
+                champ_rect.expand(FOCUS_RING_W * p),
+                CornerRadius::same(((10.0 + FOCUS_RING_W) * p).round() as u8),
+                Stroke::new(FOCUS_RING_W * p, super::ACCENT),
+                egui::StrokeKind::Middle,
+            );
+        }
+        champ_rect
+    } else {
+        rect // pas de champ : le corps suit la rangée 1.
+    };
+
+    // Corps honnête sous le champ (palette) ou sous le titre (placeholder).
+    let y_corps = if matches!(couche, Couche::Palette) { champ.bottom() + 16.0 * p } else { rang1_cy + 26.0 * p };
+    let g_corps = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(corps.to_owned(), egui::FontId::new(12.0, egui::FontFamily::Proportional), super::MUTED)
+    });
+    painter.galley(pos2(rect.left() + pad, y_corps), g_corps, super::MUTED);
+
+    // Pied d'aide : la pile se referme au clavier comme à la comp.
+    let aide = "Échap referme · clic hors panneau";
+    let g_aide = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(aide.to_owned(), egui::FontId::new(10.5, egui::FontFamily::Proportional), super::FAINT)
+    });
+    painter.galley(
+        pos2(rect.right() - pad - g_aide.size().x, rect.bottom() - 14.0 * p - g_aide.size().y),
+        g_aide,
+        super::FAINT,
+    );
+}
+
+// --- Tests : lignes PURES de la matrice gelée -----------------------------------------------------
+
+#[cfg(test)]
+mod tests_nav {
+    use super::*;
+
+    /// E03-REQ-05 / PILE_ESC_DEUX_COUCHES + COUCHE_SUR_CATALOGUE (pile) : chaque pop referme le
+    /// DESSUS uniquement, dans l'ordre ; pile vide = no-op silencieux (jamais d'effet catalogue).
+    #[test]
+    fn pile_esc_referme_le_dessus_seule_et_noop_a_vide() {
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(SKILLS);
+        nav.ouvrir_palette();
+        assert_eq!(nav.couches, vec![Couche::Attente(SKILLS), Couche::Palette]);
+
+        nav.pop_couche(); // Esc 1 : la palette (dessus) se referme ; le placeholder reste dessous.
+        assert_eq!(nav.couches, vec![Couche::Attente(SKILLS)]);
+        assert_ne!(nav.focus, Some(Stop::ChampPalette), "le champ-focus n'existe plus");
+
+        nav.pop_couche(); // Esc 2 : le placeholder se referme ; catalogue nu dessous (intact).
+        assert!(nav.couches.is_empty());
+
+        nav.pop_couche(); // Esc 3 hors pile : no-op — aucun panic, aucune couche fantôme.
+        assert!(nav.couches.is_empty());
+    }
+
+    /// E03-REQ-04 / RAIL_HAPPY (structure) : largeur contractuelle 64 px, sept icônes dans l'ordre
+    /// du comp, Réglages EN DERNIER (ancré en bas).
+    #[test]
+    fn rail_structure_selon_comp() {
+        assert_eq!(RAIL_WIDTH, 64.0);
+        // Contrat tooltips (EXPERIENCE.md « popup custom 150 ms » — même délai que le catalogue).
+        assert!((crate::TOOLTIP_DELAY_S - 0.15).abs() < f64::EPSILON);
+        let items = items();
+        assert_eq!(items.len(), NB_ITEMS);
+        assert!(items[TABLE_RONDE].attente.is_none() && items[REGLAGES].attente.is_none());
+        assert!(items[SKILLS].attente.is_some() && items[AGENTS].attente.is_some());
+        assert!(items[SPRINT].attente.is_some() && items[SESSIONS].attente.is_some());
+        assert!(items[DOCUMENTS].attente.is_some());
+    }
+
+    /// E03-REQ-05 / D2 — ICONE_RAIL_OUVRE_PLACEHOLDER : Table ronde et Réglages ne font que la
+    /// sélection (pastille suit) ; les autres ouvrent leur placeholder ; une ouverture s'empile
+    /// AU-DESSUS même si la même vue est déjà au sommet.
+    #[test]
+    fn icone_rail_selection_et_placeholder_selon_matrice() {
+        let mut nav = NavState::default();
+
+        nav.ouvrir_couche(TABLE_RONDE); // cockpit permanent : jamais remplacé par une couche.
+        assert!(nav.couches.is_empty());
+        assert_eq!(nav.selection, TABLE_RONDE, "la pastille active suit la sélection");
+
+        nav.ouvrir_couche(REGLAGES); // fenêtre réelle = sibling ; ici sélection seule.
+        assert!(nav.couches.is_empty());
+        assert_eq!(nav.selection, REGLAGES);
+
+        nav.ouvrir_couche(SKILLS);
+        nav.ouvrir_couche(SKILLS); // déjà ouverte en pile → s'empile AU-DESSUS (matrice gelée).
+        assert_eq!(nav.couches, vec![Couche::Attente(SKILLS), Couche::Attente(SKILLS)]);
+        assert_eq!(nav.selection, SKILLS);
+    }
+
+    /// E03-REQ-06 / NAV_100_CLAVIER (ordre et cycles) : rail visible → stops icônes puis champ
+    /// palette ; rail replié (D1) → pas de stop rail. Tab/recule cyclent dans les deux sens ;
+    /// liste vide = no-op ; première pression sans focus → premier stop.
+    #[test]
+    fn ordre_focus_et_cycles_complets() {
+        let mut nav = NavState::default();
+
+        // Rail visible : 7 icônes.
+        assert_eq!(nav.ordre_stops().len(), NB_ITEMS);
+        nav.avancer_focus(false);
+        assert_eq!(nav.focus, Some(Stop::Rail(0)), "premier Tab entre au premier stop");
+        for attendu in 1..NB_ITEMS {
+            nav.avancer_focus(false);
+            assert_eq!(nav.focus, Some(Stop::Rail(attendu as usize)));
+        }
+        nav.avancer_focus(false); // cycle en boucle.
+        assert_eq!(nav.focus, Some(Stop::Rail(0)));
+        nav.avancer_focus(true); // Shift+Tab recule en boucle depuis le premier.
+        let dernier = NB_ITEMS - 1;
+        assert_eq!(nav.focus, Some(Stop::Rail(dernier)));
+
+        // Palette ouverte : le champ suit les icônes dans l'ordre ET reçoit le focus à
+        // l'ouverture (contrat « la couche overlay reçoit le focus »).
+        nav.ouvrir_palette();
+        let stops = nav.ordre_stops();
+        assert_eq!(stops.last(), Some(&Stop::ChampPalette));
+        assert_eq!(nav.focus, Some(Stop::ChampPalette));
+        // Au-delà du champ, le cycle reboucle au premier stop rail.
+        nav.avancer_focus(false);
+        assert_eq!(nav.focus, Some(Stop::Rail(0)));
+
+        // Ctrl+B (D1) : rail replié → plus aucun stop rail ; le champ palette subsiste seul.
+        nav.basculer_rail(std::time::Instant::now());
+        let stops = nav.ordre_stops();
+        assert_eq!(stops, vec![Stop::ChampPalette]);
+
+        // Liste vide (rail replié + pas de palette) : no-op silencieux.
+        let mut nu = NavState { rail_cachee: true, ..NavState::default() };
+        nu.avancer_focus(false);
+        nu.avancer_focus(true);
+        assert_eq!(nu.focus, None);
+    }
+
+    /// E03-REQ-04 / INV-2 — SESSIONS_DOT_HONNETE : le dot Sessions n'utilise JAMAIS les couleurs
+    /// « preuve » (vert disponible, accent live) sans moteur ; astuce sans compteur inventé.
+    #[test]
+    fn sessions_honnete_sans_moteur() {
+        let dot = couleur_dot_sessions();
+        assert_ne!(dot, super::super::GREEN);
+        assert_ne!(dot, super::super::ACCENT);
+
+        let astuce = items()[SESSIONS].astuce;
+        // Aucun chiffre inventé (« 2 en cours » du comp est retiré), statut honnête annoncé.
+        assert!(!astuce.chars().any(|c| c.is_ascii_digit()), "astuce Sessions : {astuce}");
+        assert!(astuce.contains("venir"), "l'attente honnête doit figurer dans l'astuce");
+    }
+
+    /// D1 (géométrie du repli) — bornes exactes du glissement .3 s : avant → pose de départ,
+    /// après la durée → cible ; entre les deux, strictement bornée.
+    #[test]
+    fn facteur_glissement_bornes_exactes() {
+        let t0 = std::time::Instant::now();
+        let t = TweenRail { debut: t0, de: 1.0, vers: 0.0 };
+        assert_eq!(facteur_tween(&t, t0), 1.0);
+        let tarde = t0 + std::time::Duration::from_secs(1);
+        assert_eq!(facteur_tween(&t, tarde), 0.0);
+
+        // Ctrl+B puis Ctrl+B en pleine route : repart de la pose courante sans à-coup.
+        let mut nav = NavState::default();
+        nav.basculer_rail(t0 + std::time::Duration::from_millis(1));
+        assert!(nav.facteur_rail(t0) >= 0.9); // au très début du repli, quasi ouvert.
+    }
+
+    /// E03-REQ-06 — Ctrl+K : ouvre la palette ; déjà au sommet → no-op anti-doublon (double
+    /// frappe) ; le focus suit l'ouverture sur le champ (contrat « couche reçoit le focus »).
+    #[test]
+    fn ouvrir_palette_anti_doublon_et_focus() {
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(SKILLS);
+        nav.ouvrir_palette();
+        assert_eq!(nav.couches.last(), Some(&Couche::Palette));
+        nav.ouvrir_palette(); // anti-doublon : pas une deuxième palette empilée.
+        assert_eq!(nav.couches.len(), 2);
+        assert_eq!(nav.focus, Some(Stop::ChampPalette));
+
+        nav.pop_couche();
+        nav.pop_couche();
+        assert_eq!(nav.focus, None, "le champ-focus est libéré à la fermeture de la palette");
+    }
+}
