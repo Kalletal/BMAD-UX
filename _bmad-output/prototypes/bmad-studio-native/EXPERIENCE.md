@@ -1,0 +1,74 @@
+---
+name: BMAStudio — v2 Rust natif
+status: final — validée par Gilles, 2026-12-16
+note: "v1 HTML/CSS supprimée le 2026-12-16 après validation de cette v2 (git 99a31d8) ; seuls DESIGN.md et ce spine pilotent désormais"
+sources:
+  - ux-quick-bmastudio-rust-native.md      # spec du run (cette EXPERIENCE gagne sur elle en conflit)
+  - ../../solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md   # contrat technique figé
+updated: 2026-12-18
+---
+
+# BMAStudio v2 — Experience Spine (rendu natif)
+
+Fenêtre desktop unique, UI dessinée par l'app Rust elle-même (egui/slint — moteur à trancher avec Winston). Tout ce qui est stack-agnostique est hérité de la v1 : **filesystem = base de données**, principe **zéro-token** (ping `/v1/models` gratuit ; aucune requête modèle implicite depuis les Réglages), voix française chaude et concise. Ce fichier ne décrit que le comportement ; les tokens visuels restent ceux du `DESIGN.md` v1 (`../bmad-studio/DESIGN.md`), transplantsés tels quels dans le moteur natif.
+
+## Information Architecture (inchangée + Réglages créé)
+
+| Surface | Reached from | Purpose |
+|---|---|---|
+| Dashboard | App open | Ribbon phases, hero prochaine action, table ronde, dock épics |
+| Skills & Workflows · Agents · Sprint · Sessions · Documents | Sidebar / palette | Identiques à la v1 |
+| **Panneau projet — ouvrir / clôturer** *(nouveau, validé Gilles 2026-12-18)* | Premier lancement sans root mémorisé → **bloquant** ; en session, bouton « Clôturer le projet » de la titlebar. Navigateur d'arborescence maison egui en panneau flottant au-dessus du cockpit — contrat complet dans la section dédiée ci-dessous |
+| **Réglages** *(nouveau)* | Icône en bas du rail — ouvre une **fenêtre flottante** au-dessus du cockpit (décision Gilles 2026-12-16 : jamais une page qui remplace la vue) Onglets : Serveur d'inférence · **Serveurs MCP** — contrat de surface défini dans [mcp-settings-spec.md](mcp-settings-spec.md) (stdio local, sélection d'outils par session persistée). Bandeau commun bas : « Recherche web des agents » = **switch simple**, moteur SearXNG sans clé, éteint par défaut (décision Gilles 2026-12-16 — un seul moteur sans clé ⇒ pas d'écran dédié). Esc referme |
+| Command palette `Ctrl+K` | Global | Fuzzy skills/agents ; Enter copie la commande |
+
+**Navigation = rail d'activités de 64 px** (décision Gilles 2026-12-16, remplace la sidebar liens-texte pleine hauteur jugée trop web) : icônes SVG + tooltips dessinés par l'app (jamais `title=` navigateur), indicateur actif accent en pastille sous l'icône, dot live sur Sessions, Réglages ancré en bas. Les vues de liste (Skills, Documents) ouvrent un **panneau flottant au-dessus du cockpit** plutôt qu'une page complète — la table ronde reste le fond permanent.
+
+## Comportements liés au rendu natif (le cœur de la v2)
+
+| Élément | Comportement contractuel |
+|---|---|
+| Chrome fenêtre | Titlebar dessinée par l'app : mark + titre à gauche, boutons minimize/maximize/close à droite, zone drag centrale. Plein écran = titlebar masquée, alt+Enter pour basculer |
+| Barre de statut basse (26 px) | Gauche : dot watcher + fraîcheur des données ; droite : chips raccourcis `Ctrl K` · `Ctrl B`, puis `Esc`. Les raccourcis sont **toujours visibles** — idioome outil pro |
+| Icônes du rail | Tooltip dessiné par l'app au survol de chaque icône (nom + rôle) — une icône seule ne doit jamais être devinée ; les tooltips rail suivent la même règle 150 ms |
+| Dock épics | Languette verticale fixe à droite ; **survol → panel glisse** (.3s motion.slide), sortie de souris → refermeture + table recentrée (contrat v1). Touch : tap-to-pin |
+| Scrollbars | Overlay 8 px, rail transparent, thumb `line-dark` arrondi, jamais de scrollbar système. Au fullscreen, toute vue doit tenir sans scroll |
+| Tooltips / popups | Aucun tooltip natif-OS ni `title=` navigateur : popup custom 150 ms (rail d'activités inclus). Existant porteur : watcher mort → « Watcher inactif — données du {timestamp} » (règle v1 conservée) |
+| États cliquables | Tout élément cliquable a un état pressé (scale .98, ~60 ms) et un focus ring accent discret 2 px pour la navigation clavier complète de l'app |
+| Motion | Tween explicites 120–180 ms hors signature ; face-pop conservé (.58s overshoot scale 1.075 + settle .982/.1.012) ré-implémenté en tween natif — à valider sensoriellement sur le premier build |
+| Premier lancement | ~~Welcome surface « Aucun projet BMAD détecté ici »~~ **remplacée le 2026-12-18 par le panneau projet bloquant** (contrat ci-dessous) : tout dossier vaut root, aucune détection n'est faite — pas de welcome, pas de coquille vide |
+
+## Panneau projet — ouvrir / clôturer (contrat validé Gilles 2026-12-17→18)
+
+Comp de référence : [mockups/modal-ouverture-projet.html](mockups/modal-ouverture-projet.html). Décisions verrouillées consignées dans la note John [`handoff-sally-projet-ouvert.md`](handoff-sally-projet-ouvert.md) — elle amorce la future story n°2 de `epic-premier-skill-disque` (Sofia).
+
+**Modèle.** Projet unique à la fois ; root mémorisé persisté dans `~/.config/…` — **jamais dans le repo du projet ouvert** (décision Gilles 2026-12-19, en phase avec le non-goal programme « écriture hors racine projet »). **Tout dossier vaut root**, y compris vide — zéro validation « install BMad obligatoire » ; la création de l'arborescence par les agents est un chantier séparé (« Créer le projet ici » ne fait que marquer l'intention).
+
+**Chrome titlebar.** En session : chip-info muet du projet courant + **bouton explicite « Clôturer le projet »** présent au repos (fond P2 rempli, liseré renforcé, semibold, icône sortie ; hover teinte rouge-foncé destructif). Au premier lancement : ni chip ni bouton — rien à clôturer.
+
+**Le panneau.** Flottant ~640 px au-dessus du cockpit atténué — jamais une page qui remplace la vue. **Zéro titre** (décision Gilles) : le breadcrumb est la première ligne ; fine barre d'outils portant un vrai bouton **« ＋ Nouveau dossier »** ; corps = arborescence moderne (variante retenue, liste-monter-into abandonnée) : chevrons SVG pivotants au dépliage (.16 s), guides d'indentation 1 px discrets, pastilles arrondies hover/sélection (fond accent translucide), icônes dossier en trait même famille que la chip, lignes compactes 32 px — dossiers seuls à l'écran. Pied : chemin mono FAINT + deux actions sur le dossier choisi — **« Créer le projet ici » en accent bleu** (geste principal) et « Ouvrir ce dossier » fantôme secondaire (charge la racine telle quelle).
+
+**Interaction.** Clic sur un nom = **sélectionne** le root sans naviguer ; triangles déplient/replient ; breadcrumb reflète et sélectionne les ancêtres ; clavier ↑↓ / Entrée valide / Échap annule. Dossier vide sélectionnable sans détour (tag discret « (vide) »). « Nouveau dossier » crée dans la sélection : champ en tête de liste, Entrée crée / Échap annule ; collision ou droits refusés = ligne d'erreur typée visible, panneau intact — jamais de dialog OS. Le mkdir est autorisé (décision Gilles 2026-12-19) : création de répertoire uniquement et à la demande explicite de l'utilisateur ; aucune autre écriture silencieuse.
+
+**Modes.** Premier lancement sans root mémorisé : **strictement bloquant** — pas de ✕ ni d'échapappement interne ; seule sortie le bouton fenêtre (quitte l'app) ; la validation converge toujours vers une ouverture puisque tout dossier vaut root. En session, « Clôturer le projet » ré-ouvre ce panneau et **efface immédiatement la mémoire du root** (« clôturer = on n'y revient plus », Gilles 2026-12-18) : au prochain lancement c'est de nouveau ce panneau ; dans la session courante, annuler (✕/Échap) laisse travailler sur le projet déjà chargé sans perte de contexte avant nouvelle confirmation.
+
+**Après validation d'un dossier.** Root sans `.agents/skills/` → le panneau se referme et c'est la cockpit qui affiche l'erreur déjà spécifiée en E02-REQ-05 (message visible, fenêtre intacte) — pas de double garde dans deux surfaces. Perf : rendu paresseux des lignes visibles uniquement, jamais l'arbre entier.
+
+## Réglages → Serveur d'inférence (contrat figé, transporté de la v1/brief)
+
+- Champs : URL (`http://localhost:1234/v1` pré-rempli), clé API optionnelle, timeout (30 s).
+- **Action unique** « Tester la connexion » → ping réel `GET /v1/models` côté Rust. La liste des modèles réellement chargés s'affiche dans la surface ; le modèle par défaut se choisit **uniquement** dans cette liste vérifiée — jamais de saisie libre.
+- Trois états uniques, dots réutilisés : `Test en cours` (accent pulsé, bouton désactivé) / `Connecté` (vert + latence) / `Injoignable` (rouge). Wording par cas d'échec : voir la spec du run « States and microcopy » — chaque erreur a un message chaud + bouton **Réessayer**, jamais d'impasse.
+- Zéro-token : ce flux ne déclenche aucune requête modèle.
+
+## Voix (héritée de la v1, inchangée)
+
+| Do | Don't |
+|---|---|
+| « Bonsoir, Gilles · 2 agents en cours de travail » | Jargon statut bar d'IDE |
+| « ▶ Continuer » verbe-first | « Submit » / « OK » |
+| Erreurs qui disent quoi faire (« vérifie que LM Studio tourne ») | Écrans vides sans issue |
+
+## Ce que la v2 refuse (vs v1)
+
+Chrome et scrollbars délégués au système · tooltips navigateur · raccourcis claviers cachés · HTML comme prototype de validation. L'interactif v2 se prototyppe **dans le moteur choisi**, pas en CSS.

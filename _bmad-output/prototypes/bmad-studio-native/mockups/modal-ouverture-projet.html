@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio — comp v2 : panneau projet (ouvrir / créer / nouveau dossier)</title>
+<style>
+  :root{
+    --bg:#0f1115; --soft:#14171d; --line:#2a2f3b; --p2:#20242e;
+    --text:#e8ebf0; --faint:#5f6878; --accent:#5aa2ff; --panel:#1a1e26;
+    --err-bg:#5a2b2b; --err-tx:#ffd9d9; --warn:#e5c07b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#090b0e;color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:28px;display:flex;flex-direction:column;align-items:center;gap:18px}
+  .note{max-width:760px;font-size:.8rem;color:var(--faint)}
+  .switch{display:flex;gap:8px}
+  .switch button{background:var(--p2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 14px;font-size:.8rem;cursor:pointer}
+  .switch button.on{border-color:var(--accent);color:var(--accent)}
+
+  /* ---- fenêtre (chrome app-drawn) ---- */
+  .window{width:920px;height:600px;background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+  .titlebar{height:40px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 10px;flex:none}
+  .mark{width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#8fc1ff,var(--accent) 60%,#2c5e9e);box-shadow:0 0 10px rgba(90,162,255,.45)}
+  .tb-title{font-size:.78rem;font-weight:600;letter-spacing:.02em}
+  .tb-sub{color:var(--faint);margin-right:auto;font-size:.7rem}
+
+  /* chip projet = information seulement ; caché au premier lancement (rien à afficher) */
+  .chip{display:none;align-items:center;gap:7px;border-radius:8px;padding:4px 10px;font-size:.75rem;color:var(--text)}
+  body.mode-cloturer .chip{display:flex}
+  .chip svg{flex:none}
+
+  /* bouton explicite « Clôturer le projet » — décision 4 ; visible en session seulement.
+     Volontairement présent au repos (décision Gilles 2026-12-18 : plus visible) :
+     fond P2 rempli, liseré renforcé, semibold + icône sortie ; rouge-foncé réservé au survol destructif. */
+  .tb-close{display:none;align-items:center;gap:7px;background:var(--p2);color:var(--text);border:1px solid var(--faint);border-radius:8px;padding:5px 13px;font-size:.73rem;font-weight:600;cursor:pointer}
+  body.mode-cloturer .tb-close{display:flex}
+  .tb-close svg{flex:none;color:var(--faint)}
+  .tb-close:hover{background:var(--err-bg);color:var(--err-tx);border-color:transparent}
+  .tb-close:hover svg{color:var(--err-tx)}
+  .winbtns{display:flex;gap:4px;margin-left:10px}
+  .winbtns span{width:30px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:.75rem}
+  .winbtns span:hover{background:var(--p2)}
+  .winbtns .x:hover{background:var(--err-bg);color:var(--err-tx)}
+
+  /* ---- cockpit en fond (contexte atténué) ---- */
+  .cockpit{flex:1;position:relative;display:flex;align-items:center;justify-content:center}
+  .table-ronde{width:340px;height:220px;border:1.5px dashed var(--line);border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:.72rem;text-align:center;padding:20px}
+  .statusbar{height:26px;background:var(--soft);border-top:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font-size:.68rem;color:var(--faint);gap:14px;flex:none}
+
+  /* ---- scrim + panneau flottant au-dessus du cockpit — SANS TITRE (décision Gilles 2026-12-18) ---- */
+  .scrim{position:absolute;inset:0;background:rgba(5,7,10,.55);opacity:0;pointer-events:none;transition:opacity .2s}
+  body.modal-open .scrim{opacity:1;pointer-events:auto}
+
+  .modal{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%) scale(.98);width:640px;max-width:calc(100% - 80px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 24px 70px rgba(0,0,0,.55);display:none;flex-direction:column;overflow:hidden}
+  body.modal-open .modal{display:flex}
+
+  /* ✕ de sortie : seulement en mode Clôturer (premier lancement = bloquant, aucune sortie interne) */
+  .m-x{position:absolute;top:6px;right:8px;background:none;border:none;color:var(--faint);font-size:.85rem;cursor:pointer;padding:4px 9px;border-radius:6px;display:none;z-index:2}
+  body.mode-cloturer .m-x{display:block}
+  .m-x:hover{background:var(--err-bg);color:var(--err-tx)}
+
+  /* breadcrumb — premier élément du panneau, il porte le contexte */
+  .crumbs{border-bottom:1px solid var(--line);padding:9px 42px 9px 14px;font-size:.76rem;display:flex;gap:6px;flex-wrap:wrap;color:var(--faint)}
+  .crumbs a{color:var(--accent);text-decoration:none}
+  .crumbs a:hover{text-decoration:underline}
+
+  /* barre d'outils sous le breadcrumb : le vrai bouton « Nouveau dossier » (décision Gilles 2026-12-18 :
+     pas une ligne de liste déguisée, un contrôle cliquable évident) */
+  .nav-toolbar{display:flex;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+  .btn-newdir{display:inline-flex;align-items:center;gap:7px;background:var(--p2);color:var(--text);border:1px solid var(--faint);border-radius:8px;padding:6px 13px;font-size:.74rem;font-weight:600;cursor:pointer}
+  .btn-newdir:hover{background:#2a303c;border-color:var(--accent)}
+  .btn-newdir .plus{color:var(--accent);font-size:.85rem;line-height:1}
+
+  /* variante arborescence — représentation moderne (demande Gilles 2026-12-18) :
+     chevrons SVG fins pivotant au dépliage, guides d'indentation discrets,
+     pastilles arrondies hover/sélection, icônes en trait, lignes compactes.
+     Sélecteurs composés pour l'emporter sur .row quel que soit l'ordre CSS (egui : tout est traçable). */
+  .row.t-row{height:32px;margin:1px 8px;border-radius:7px;gap:4px;padding-left:6px}
+  .row.t-row:hover{background:var(--p2)}
+  .row.t-row.sel,.row.t-row.sel:hover{background:rgba(90,162,255,.14);border-left:none}
+  .t-twist{width:20px;height:30px;display:flex;align-items:center;justify-content:center;color:var(--faint);flex:none;cursor:pointer;border-radius:5px}
+  .t-twist:hover{color:var(--text);background:rgba(232,235,240,.07)}
+  .t-twist svg{transition:transform .16s ease}
+  .t-twist.open svg{transform:rotate(90deg)}
+  .gd{width:16px;height:30px;position:relative;flex:none}
+  .gd::before{content:'';position:absolute;left:8px;top:-1px;bottom:-2px;width:1px;background:var(--line);opacity:.5}
+  .ico-dir,.ico-file{display:flex;align-items:center;flex:none;color:var(--faint)}
+  .t-row.sel .ico-dir{color:var(--accent)}
+  .row.t-row.file{color:#7d8698;cursor:default;font-size:.75rem}
+  .row.t-row.file:hover{background:transparent}
+
+  /* liste des dossiers — lignes 36 px, idiome catalogue */
+  .rows{height:256px;overflow-y:auto;padding:4px 0}
+  .rows::-webkit-scrollbar{width:8px}
+  .rows::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+  .row{height:36px;display:flex;align-items:center;gap:10px;padding:0 16px;font-size:.8rem;cursor:pointer;border-left:2px solid transparent}
+  .row:hover{background:var(--p2)}
+  .row.sel{border-left-color:var(--accent);background:var(--p2)}
+  .row .dir-ico{color:var(--faint);flex:none;width:15px;text-align:center}
+  .row.up{color:var(--faint)}
+  .row.error-row{background:transparent;cursor:default;color:var(--err-tx);font-size:.74rem}
+  .row.error-row .dir-ico{color:#c96a6a}
+
+  /* création de dossier en ligne (idiome egui : la ligne devient champ) */
+  .new-input{display:flex;align-items:center;gap:10px;height:36px;padding:0 16px;border-left:2px solid var(--accent);background:var(--p2)}
+  .new-input input{flex:1;background:transparent;border:none;outline:none;color:var(--text);font-size:.8rem}
+  .new-input .ok{color:var(--faint);font-size:.66rem}
+
+  /* pied : chemin + actions */
+  .m-foot{border-top:1px solid var(--line);background:var(--soft);padding:12px 14px;display:flex;align-items:center;gap:10px}
+  .path{font-family:ui-monospace,"JetBrains Mono",monospace;font-size:.7rem;color:var(--faint);margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:38%}
+  .btn-primary{background:var(--accent);color:#0c1524;border:none;border-radius:8px;padding:8px 16px;font-size:.78rem;font-weight:600;cursor:pointer}
+  .btn-primary:hover{filter:brightness(1.08)}
+  .btn-ghost{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 14px;font-size:.76rem;cursor:pointer}
+  .btn-ghost:hover{background:var(--p2);border-color:var(--faint)}
+
+  /* annotations de revue */
+  .annots{max-width:920px;width:100%;border:1px solid var(--line);border-radius:10px;padding:14px 18px;font-size:.76rem;color:var(--faint)}
+  .annots b{color:var(--text)}
+  .annots ul{margin:6px 0 0 18px}
+</style>
+</head>
+<body class="mode-premier modal-open">
+
+<p class="note"><b>Comp validé par Gilles le 2026-12-18 — panneau projet, variante retenue : arborescence moderne</b> (la variante liste-monter-into est retirée). Zéro titre ; breadcrumb = première ligne ; vrai bouton « ＋ Nouveau dossier » ; cible egui.</p>
+
+<div class="switch">
+  <button id="swPremier" class="on" onclick="setMode('premier')">1 — Premier lancement (bloquant, root mémorisé absent)</button>
+  <button id="swCloturer" onclick="setMode('cloturer')">2 — En session : chip → Clôturer</button>
+</div>
+
+<div class="window">
+  <!-- titlebar app-drawn -->
+  <div class="titlebar">
+    <span class="mark"></span>
+    <span class="tb-title">BMAStudio</span>
+    <span class="tb-sub" id="tbSub">BMad Method cockpit</span>
+    <!-- chip projet : information (projet courant) ; le déclencheur est le bouton explicite ci-dessous -->
+    <span class="chip">
+      <svg width="12" height="10" viewBox="0 0 12 10"><path d="M1 1.5A1.5 1.5 0 0 1 2.5 0h2.6l1.4 1.8h3A1.5 1.5 0 0 1 11 3.3v5.2A1.5 1.5 0 0 1 9.5 10h-7A1.5 1.5 0 0 1 1 8.5z" fill="#5f6878"/></svg>
+      <span id="chipName">BMAD-UX</span>
+    </span>
+    <button class="tb-close" onclick="openCloturer()"><svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M16 17l5-5-5-5M21 12H9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Clôturer le projet</button>
+    <div class="winbtns"><span>–</span><span>□</span><span class="x">✕</span></div>
+  </div>
+
+  <!-- cockpit atténué derrière -->
+  <div class="cockpit">
+    <div class="table-ronde" id="bgCockpit">cockpit — la table ronde reste le fond permanent,<br>le panneau flotte au-dessus, jamais une page qui remplace la vue</div>
+    <div class="scrim"></div>
+
+    <!-- panneau : pas de titre, ✕ seulement en mode Clôturer -->
+    <div class="modal">
+      <button class="m-x" onclick="closeModal()">✕</button>
+      <div class="crumbs" id="crumbs"></div>
+      <div class="nav-toolbar">
+        <button class="btn-newdir" onclick="startNew()"><span class="plus">＋</span>Nouveau dossier</button>
+
+      </div>
+      <div class="rows" id="rows"></div>
+      <div class="m-foot">
+        <span class="path" id="pathLbl"></span>
+        <button class="btn-ghost" onclick="ouvrir()">Ouvrir ce dossier</button>
+        <button class="btn-primary" onclick="creerProjet()">Créer le projet ici</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar"><span id="stProj">projet : BMAD-UX · watcher actif</span><span style="margin-left:auto">inférence : localhost:1234 — Qwen4 ✓</span></div>
+</div>
+
+<div class="annots">
+  <b>Contrats validés par Gilles le 2026-12-18 (design Sally) — répliqués dans EXPERIENCE.md « Panneau projet » :</b>
+  <ul>
+    <li><b>Zéro titre / zéro chrome de fenêtre dans le panneau</b> — le breadcrumb est la première ligne ; en premier lancement rien ne dit « ouvrir », tout dit « où votre projet vit ». En mode Clôturer, seul un discret ✕ apparaît (Échap pareil) : la session courante reprend sur le projet déjà chargé, mais le root mémorisé est effacé au clic — prochain lancement repassera ici.</li>
+    <li><b>« Clôturer le projet » est un bouton explicite de la titlebar</b>, visible en session seulement à côté du chip-info projet (décision 4 rétablie après revue comp — le chip muet ne suffisait pas) ; au premier lancement, ni chip ni bouton : rien à clôturer. <b>Présent au repos</b> (demande Gilles 2026-12-18 « plus visible ») : fond P2 rempli, liseré renforcé, semibold + icône sortie ; hover = teinte rouge-foncé destructif, l'icône suit la couleur du texte.</li>
+    <li><b>Premier lancement bloquant</b> : pas de ✕ ni d'Échap ; seule sortie = bouton fenêtre de la titlebar (quitte l'app). Tout dossier vaut root → le choix converge toujours vers une ouverture.</li>
+    <li><b>« ＋ Nouveau dossier » est un vrai bouton</b> dans la fine barre d'outils sous le breadcrumb (décision Gilles 2026-12-18 — pas une ligne de liste déguisée) : clic → la première position de la liste devient champ (nom pré-rempli), Entrée crée, Échap annule ; collision ou droits refusés = ligne d'erreur typée visible, panneau intact. Le nouveau dossier est sélectionné pour « Ouvrir / Créer le projet ici ».</li>
+    <li><b>Pied du panneau : deux actions sur le dossier choisi</b> — « Créer le projet ici » est l'<b>accent bleu</b>, geste principal (décision Gilles 2026-12-18) : il marque l'intention arborescence-à-établir pour les agents (chantier séparé, décision 2 de la note John) — cas « mettre à jour / ajouter des fonctionnalités à un ancien projet » ; « Ouvrir ce dossier » est le geste secondaire fantôme et charge la racine telle quelle.</li>
+    <li><b>Dossier vide</b> sélectionnable sans détour ; validation d'un root sans <code>.agents/skills/</code> → le panneau se referme, c'est la cockpit qui affiche l'erreur E02-REQ-05 — pas de double garde.</li>
+    <li><b>Variante retenue : arborescence</b> (verdict Gilles 2026-12-18 ; la liste-monter-into est abandonnée). Cliquer un nom <b>sélectionne</b> le root sans naviguer ; les fichiers gris n'étaient qu'un aidé d'évaluation de densité — dans le produit final, dossiers seulement. Perf egui : rendu paresseux des lignes visibles uniquement.</li>
+    <li><b>Représentation moderne de l'arborescence</b> (demande Gilles 2026-12-18) : chevrons SVG fins pivotant au dépliage (.16 s), guides d'indentation 1 px discrets par niveau, pastilles arrondies hover/sélection (fond accent translucide + icône dossier qui prend l'accent), icônes dossier/archives en trait même famille que la chip titlebar, lignes compactes 32 px. Tout est traçable en egui (PathShape/cercles arrondis/color-mix) — aucune brique web requise.</li>
+  </ul>
+</div>
+
+<script>
+// arborescence factice (chemins réels plausibles)
+const FS = { name:'gilles', children:{
+ 'Documents':{files:['notes.txt'],children:{'ProjetsAI':{children:{
+   'BMAD-UX':{files:['AGENTS.md','Cargo.toml']}, 'BMad-Spec-Kit-Desktop':{files:['CLAUDE.md']}, 'sandbox-vide':{} }}},
+  'Téléchargements':{}, 'Bureau':{} }} };
+
+let mode='premier';          // premier | cloturer
+let path=['gilles'];         // chemin courant dans FS
+let sel=null;                // dossier sélectionné (nom) ou null = courant
+let renaming=false;          // ligne « nouveau dossier » en cours d'édition ?
+let errLine=null;            // message d'erreur typé affiché une ligne
+
+let layout='tree';           // arborescence seule — variante validée Gilles 2026-12-18 (liste retirée du comp)
+const expanded={'Documents':true,'Documents/ProjetsAI':true};
+let curKey=null;             // dossier sélectionné en mode arborescence ('a/b' depuis gilles)
+
+function nodeAt(p){ let n=FS; for(let i=1;i<p.length;i++) n=n.children[p[i]]; return n; }
+
+function setMode(m){
+  mode=m; renaming=false; errLine=null; sel=null;
+  document.body.className='modal-open mode-'+m; // setMode ouvre toujours le panneau ; closeModal ne retire que modal-open
+  document.getElementById('swPremier').classList.toggle('on',m==='premier');
+  document.getElementById('swCloturer').classList.toggle('on',m==='cloturer');
+  path = m==='premier' ? ['gilles'] : ['gilles','Documents','ProjetsAI','BMAD-UX'];
+  render(); // la visibilité du panneau est pilotée par body.modal-open (classe posée ci-dessus)
+}
+function openCloturer(){ setMode('cloturer'); }
+// Échap/✕ : clôture seulement (premier lancement = bloquant). On garde la classe de mode :
+// la session continue, chip + bouton « Clôturer le projet » restent visibles dans la titlebar.
+function closeModal(){ document.body.classList.remove('modal-open'); }
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && document.body.classList.contains('modal-open') && mode==='cloturer' && !renaming) closeModal();
+});
+
+function viewPath(){ return (layout==='tree'&&curKey) ? ['gilles'].concat(curKey.split('/')) : path; }
+function shownStr(){ return curKey && layout==='tree' ? curKey
+  : sel ? path.concat([sel]).join('/') : path.join('/'); }
+
+// icônes SVG en trait — même famille que le mark et la chip de la titlebar
+const ICO_CHEV='<svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICO_DIR ='<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2.2 2.6H19A2 2 0 0 1 21 9.6V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="2"/></svg>';
+const ICO_FILE='<svg width="12" height="13" viewBox="0 0 24 24" fill="none"><path d="M6.5 3.5h7L18 8v12.5h-11.5z" stroke="currentColor" stroke-width="2"/><path d="M13.5 3.5V8H18" stroke="currentColor" stroke-width="2"/></svg>';
+
+function treeRows(node,prefix,depth){
+  let html='';
+  const kids=node.children||{};
+  for(const name of Object.keys(kids)){
+    const key=prefix? prefix+'/'+name : name;
+    const kid=kids[name];
+    const files=kid.files||[];
+    const subKeys=Object.keys(kid.children||{});
+    const hasSub=subKeys.length>0 || files.length>0;
+    const exp=!!expanded[key];
+    let guides=''; for(let g=0;g<depth;g++) guides+='<span class="gd"></span>';
+    html+='<div class="row t-row'+(curKey===key?' sel':'')+'" onclick="pickTree(\''+key+'\')">'
+        +guides
+        +(hasSub? '<span class="t-twist'+(exp?' open':'')+'" onclick="event.stopPropagation();toggleExp(\''+key+'\')">'+ICO_CHEV+'</span>'
+               : '<span class="t-twist"></span>')
+        +'<span class="ico-dir">'+ICO_DIR+'</span>'+name
+        +(subKeys.length===0?'<span style="margin-left:auto;font-size:.68rem;color:var(--faint);font-style:italic">(vide)</span>':'')+'</div>';
+    if(exp){
+      for(const f of files) html+='<div class="row t-row file">'+'<span class="gd"></span>'.repeat(depth+1)+'<span class="t-twist"></span><span class="ico-file" style="margin-right:6px">'+ICO_FILE+'</span>'+f+'</div>';
+      if(subKeys.length) html+=treeRows(kid,key,depth+1);
+    }
+  }
+  return html;
+}
+
+function render(){
+  const vp=viewPath();
+  // breadcrumb — premier élément du panneau ; en arborescence il reflète la sélection courante
+  document.getElementById('crumbs').innerHTML =
+    vp.map((s,i)=> i===vp.length-1 ? '<span>'+s+'</span>' : '<a onclick="jump('+i+')">'+s+'</a>').join('<span>›</span>');
+
+  let html='';
+  if(renaming){
+    // champ d'édition en tête (Entrée crée / Échap annule)
+    html+='<div class="new-input"><span style="color:var(--accent)">＋</span>'
+        +'<input id="newName" value="nouveau-dossier" onkeydown="keyNew(event)" autofocus> '
+        +'<span class="ok">Entrée : créer · Échap : annuler</span></div>';
+  }
+  if(errLine) html+='<div class="row error-row"><span class="dir-ico">!</span>'+errLine+'</div>';
+
+  if(layout==='tree'){
+    html+=treeRows(FS,'',0);
+  } else {
+    const n=nodeAt(path);
+    if(path.length>1) html+='<div class="row up" onmouseenter="sel=null;render()" onclick="up()"><span class="dir-ico">↑</span>..</div>';
+    const kids=n.children||{};
+    for(const name of Object.keys(kids)){
+      const empty=Object.keys(kids[name].children||{}).length===0 && !(kids[name].files&&kids[name].files.length);
+      html+='<div class="row'+(sel===name?' sel':'')+'" onmouseenter="pick(\''+name+'\')" onclick="enter(\''+name+'\')">'
+          +'<span class="dir-ico">▣</span>'+name+(empty?'<span style="margin-left:auto;font-size:.68rem;color:var(--faint);font-style:italic">(vide)</span>':'')+'</div>';
+    }
+  }
+  document.getElementById('rows').innerHTML=html;
+
+  document.getElementById('pathLbl').textContent='~/'+shownStr()+'   (root)';
+  if(renaming){ const i=document.getElementById('newName'); i.focus(); i.select(); }
+}
+function setLayout(l){
+  layout=l; renaming=false; errLine=null;
+  document.getElementById('swList').classList.toggle('on',l==='list');
+  document.getElementById('swTree').classList.toggle('on',l==='tree');
+  render();
+}
+function pick(name){ sel=name; curKey=null; errLine=null; render(); }
+function toggleExp(key){ expanded[key]=!expanded[key]; render(); }
+function pickTree(key){ curKey=key; sel=null; errLine=null; render(); }
+function jump(i){ const vp=viewPath().slice(0,i+1); if(layout==='tree'){ path=vp.slice(0,Math.max(vp.length- (curKey? vp.length: 1),1)); curKey = i===0 ? null : vp.slice(1).join('/'); } else { path=vp; } sel=null; errLine=null; render(); }
+function up(){ if(path.length>1){path.pop();sel=null;errLine=null;render();} }
+function enter(name){ path.push(name); sel=null; errLine=null; render(); }
+
+// création de répertoire en ligne — écriture disque côté egui (bénédiction Winston requise : hors racine projet)
+function startNew(){ renaming=true; errLine=null; render(); }
+function keyNew(e){
+  if(e.key==='Escape'){ renaming=false; render(); return; }
+  if(e.key!=='Enter') return;
+  const name=e.target.value.trim();
+  // cible = le dossier SÉLECTIONNÉ en arborescence, sinon le niveau breadcrumb courant
+  const base=(layout==='tree'&&curKey) ? ['gilles'].concat(curKey.split('/')) : path;
+  const node=nodeAt(base);
+  if(!node.children) node.children={}; // dossier sans sous-dossier dans le jeu de démo
+  const kids=node.children;
+  if(!name){ errLine='Nom de dossier vide.'; renaming=false; render(); return; }
+  if(kids[name]){ errLine='« '+name+' » existe déjà dans ce dossier.'; renaming=false; render(); return; }
+  kids[name]={}; sel=name; renaming=false; errLine=null;
+  // mode arborescence : déplier les ancêtres réels du nouveau dossier (clés sans préfixe 'gilles') et le sélectionner
+  let k=''; for(const s of base.slice(1)){ k = k ? k+'/'+s : s; expanded[k]=true; }
+  if(layout==='tree') curKey=base.slice(1).concat([name]).join('/');
+  render();
+}
+
+function ouvrir(){ alert('Root retenu : ~/'+shownStr()+'\n\n(dans l\'app : le cockpit recharge la racine sur place, mono-fenêtre)'); }
+function creerProjet(){ alert('Intention « créer l\'arborescence du projet ici » marquée pour ~/'+shownStr()+'\n\n(scaffolding par les agents : chantier séparé — décision 2 de la note John)'); }
+
+setMode('premier');
+</script>
+</body>
+</html>
