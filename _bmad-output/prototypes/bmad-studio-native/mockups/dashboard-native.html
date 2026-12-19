@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio v2 · Table ronde — comp interactif natif</title>
+<!-- Comp hi-fi INTERACTIF de direction visuelle v2 (cible : rendu Rust natif). Idiomes desktop : titlebar app-drawn,
+     keycaps visibles, scrollbars fines, focus rings, états pressés. Tokens = DESIGN.md v1. Comportements contractuels
+     repris d'EXPERIENCE.md : tuile → face-pop profil (jamais d'invocation directe), Parler → chat EN REMPLACEMENT du
+     profil, palette Ctrl+K qui copie la commande, Esc ferme la couche du dessus. Tokens EXPERIENCE v2 gagnent en conflit. -->
+<style>
+:root{
+  --bg:#0F1115;--soft:#14171D;--panel:#1A1E26;--p2:#20242E;--line:#2A2F3B;
+  --text:#E8EBF0;--muted:#9AA3B2;--faint:#5F6878;
+  --accent:#5AA2FF;--deep:#3D7FE8;--glow:#6ED4F5;--softacc:rgba(90,162,255,.13);
+  --green:#7ECF8E;--blue:#6DB3F2;--purple:#B98CF0;--amber:#E5C07B;--red:#E07A7A;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:'Inter','Segoe UI',Roboto,sans-serif;font-size:.84rem;line-height:1.5;user-select:none}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px;border:2px solid var(--bg)}
+
+.titlebar{height:40px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 8px 0 16px;position:relative;z-index:30}
+.logo-mark{width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,var(--deep),var(--glow));box-shadow:0 0 14px rgba(90,162,255,.45);flex-shrink:0}
+.tb-name{margin-left:10px;font-weight:800;font-size:.85rem;letter-spacing:.01em}
+.tb-sub{color:var(--faint);font-size:.72rem;margin-left:6px}
+.wctl{margin-left:auto;display:flex;gap:2px;z-index:1}
+.wbtn{width:42px;height:28px;border-radius:7px;background:none;border:none;color:var(--faint);cursor:pointer;display:grid;place-items:center;transition:.12s}
+.wbtn:hover{background:var(--p2);color:var(--text)}
+.wbtn.close:hover{background:#5a2b2b;color:#ffd9d9}
+.wbtn svg{width:11px;height:11px;stroke:currentColor;stroke-width:1.4;fill:none}
+
+.app{display:grid;grid-template-columns:64px 1fr;height:calc(100% - 66px);transition:grid-template-columns .3s cubic-bezier(.4,0,.2,1)}
+.app.hidden-side{grid-template-columns:0 1fr}
+.micro{font-size:.63rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.key{font-family:inherit;background:linear-gradient(180deg,var(--p2),#1a1d25);border:1px solid var(--line);border-bottom:2.5px solid #23272f;border-radius:6px;padding:2.5px 7px;font-size:.64rem;color:var(--muted);font-weight:600}
+/* ---- rail d'activités : chrome d'instrument, pas menu de site ---- */
+.rail{background:var(--soft);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:5px}
+.app.hidden-side .rail > *{visibility:hidden}
+.ritem{position:relative;width:42px;height:42px;border-radius:11px;display:grid;place-items:center;color:var(--muted);cursor:pointer;text-decoration:none;transition:.13s;background:none;border:none}
+.ritem svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7;fill:none}
+.ritem:hover{background:var(--p2);color:var(--text)}
+.ritem.on{background:var(--softacc);color:var(--accent)}
+.ritem.on::after{content:'';position:absolute;bottom:-5px;left:50%;transform:translateX(-50%);width:14px;height:3px;border-radius:99px;background:linear-gradient(90deg,var(--deep),var(--glow))}
+.rspacer{flex:1}
+.ritem .rdot{position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 6px var(--accent)}
+/* tooltip custom dessiné par l'app — jamais title= du navigateur */
+[data-tip]{position:relative}
+[data-tip]:hover::before{content:attr(data-tip);position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);background:var(--p2);border:1px solid var(--line);color:var(--text);font-size:.68rem;font-weight:600;padding:5px 11px;border-radius:8px;white-space:nowrap;z-index:60;box-shadow:0 14px 30px rgba(0,0,0,.4);pointer-events:none}
+
+.main{overflow-y:auto;position:relative;background:radial-gradient(900px 420px at 75% -8%,rgba(90,162,255,.07),transparent 60%),var(--bg)}
+.topbar{display:flex;align-items:center;gap:16px;padding:20px 34px 8px}
+.hello{font-size:1.3rem;font-weight:800;letter-spacing:-.01em}
+.livedot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:pulse 1.6s infinite;margin-right:6px;vertical-align:2px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.hello-sub{color:var(--muted);font-size:.8rem;font-weight:400}
+.searchbox{margin-left:auto;display:flex;align-items:center;gap:9px;width:290px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;color:var(--faint);font-size:.76rem;cursor:text;transition:.15s}
+.searchbox:hover{border-color:#39404f;color:var(--muted)}
+.searchbox .key{margin-left:auto}
+
+.ribbon{display:flex;align-items:center;padding:14px 34px 6px;flex-wrap:wrap}
+.phase{display:flex;align-items:center;gap:7px;font-size:.72rem;color:var(--faint);white-space:nowrap;cursor:pointer;padding:3px 8px;border-radius:99px;transition:.13s}
+.phase:hover{background:var(--p2);color:var(--text)}
+.pdot{width:8px;height:8px;border-radius:50%;background:#333a47;flex-shrink:0}
+.phase.done .pdot{background:var(--green)}
+.phase.done{color:var(--muted)}
+.phase.now{color:var(--text);font-weight:700}
+.phase.now .pdot{background:var(--accent);box-shadow:0 0 10px var(--accent);animation:pulse 1.6s infinite}
+.pconn{flex:0 0 26px;height:1.5px;background:#2b3140;margin:0 4px;border-radius:2px}
+.pconn.done{background:linear-gradient(90deg,rgba(126,207,142,.7),#2b3140)}
+
+.heros{display:grid;grid-template-columns:1.15fr 1fr;gap:16px;padding:16px 34px 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:20px 22px;position:relative;overflow:hidden;transition:.16s}
+.hero-a{cursor:pointer}
+.hero-a:hover{transform:translateY(-2px);border-color:rgba(90,162,255,.5)}
+.hero-a::before{content:'';position:absolute;left:0;top:12%;bottom:12%;width:3px;background:linear-gradient(180deg,var(--deep),var(--glow));border-radius:0 3px 3px 0}
+.hero-a::after{content:'';position:absolute;right:-70px;top:-90px;width:260px;height:260px;background:radial-gradient(circle,rgba(110,212,245,.13),transparent 65%);pointer-events:none}
+.card h3{font-size:.98rem;font-weight:800;margin-top:6px;letter-spacing:-.01em}
+.card .sub{color:var(--muted);font-size:.78rem;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.actions{display:flex;align-items:center;gap:9px;margin-top:16px;flex-wrap:wrap}
+.btn-primary{background:linear-gradient(135deg,var(--deep),var(--accent));color:#F4FAFF;font-weight:700;font-size:.8rem;padding:9px 20px;border:none;border-radius:9px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 18px rgba(74,140,240,.35);transition:.14s}
+.btn-primary:hover{filter:brightness(1.08)}
+.btn-primary:active{transform:scale(.97)}
+.pillbtn{background:var(--p2);border:1px solid var(--line);color:var(--muted);font-size:.73rem;padding:6px 15px;border-radius:99px;cursor:pointer;transition:.14s}
+.pillbtn:hover{color:var(--text);border-color:#3a4250}
+.pillbtn:active{transform:scale(.97)}
+
+.track{height:6px;background:var(--p2);border-radius:99px;margin-top:14px;overflow:hidden;position:relative}
+.fill{height:100%;width:45%;border-radius:99px;background:linear-gradient(90deg,var(--deep),#6DB3F2);position:relative}
+.fill::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.28),transparent);animation:shimmer 2.4s infinite}
+@keyframes shimmer{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
+.sprint-meta{display:flex;gap:14px;margin-top:9px;color:var(--muted);font-size:.73rem}
+.sprint-meta b{color:var(--text)}
+
+.stage{position:relative;height:600px;margin:8px 24px 18px;border-radius:16px;overflow:hidden}
+.ringsvg{position:absolute;inset:0;width:100%;height:100%}
+.hub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:218px;height:218px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:radial-gradient(circle at 35% 30%,#222734,var(--panel) 70%);border:1px solid var(--line);box-shadow:0 0 60px rgba(90,162,255,.12),inset 0 0 40px rgba(0,0,0,.35);cursor:pointer}
+.hub .n{font-size:1.35rem;font-weight:800;letter-spacing:-.02em}
+.hub .d{color:var(--accent);font-weight:700;font-size:.68rem;text-align:center;padding:0 24px}
+.tile{position:absolute;width:182px;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:10px 12px;cursor:pointer;transition:border-color .16s,box-shadow .16s,transform .16s;transform:translate(-50%,-50%)}
+.tile:hover{transform:translate(-50%,calc(-50% - 3px));border-color:#465066}
+.tile.working{border-color:rgba(90,162,255,.6);box-shadow:0 0 22px rgba(90,162,255,.18)}
+.tile.ghost{background:transparent;border-style:dashed;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:14px}
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#14171D;font-size:.78rem;flex-shrink:0}
+.tile .row{display:flex;align-items:center;gap:10px}
+.tname{font-size:.96rem;font-weight:800;line-height:1.25} /* nom d'agent = plus grand texte de sa carte */
+.task{color:var(--muted);font-size:.7rem;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tstat{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:.64rem;color:var(--faint)}
+.pdotx{width:6px;height:6px;border-radius:50%}
+.tstat.work{color:var(--accent);font-weight:700}
+
+/* dock épics : languette fixe + panel qui glisse au survol (motion.slide v1, .3s) */
+.dockwrap{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:45;display:flex}
+.epictab{writing-mode:vertical-rl;background:var(--panel);border:1px solid var(--line);border-right:none;border-radius:12px 0 0 12px;padding:16px 8px;font-size:.64rem;letter-spacing:.22em;color:var(--muted);cursor:pointer;transition:.18s}
+.dockwrap:hover .epictab{color:var(--accent);padding-right:12px}
+.epicpanel{position:absolute;right:30px;top:50%;width:316px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:-30px 40px 70px rgba(0,0,0,.45);transform:translate(calc(100% + 46px),-50%);transition:transform .3s cubic-bezier(.4,0,.2,1)}
+.dockwrap:hover .epicpanel,.dockwrap.open .epicpanel{transform:translateY(-50%)}
+.epiccard{background:var(--p2);border:1px solid var(--line);border-radius:11px;padding:11px 13px;margin-top:9px;cursor:pointer;transition:.14s}
+.epiccard:hover{border-color:rgba(90,162,255,.45);transform:translateY(-1px)}
+.ecrow{display:flex;align-items:center;gap:8px}
+.ecname{font-size:.79rem;font-weight:700}
+.ecpill{margin-left:auto;font-size:.58rem;border-radius:99px;padding:2px 9px;font-weight:700}
+.eccap{color:var(--muted);font-size:.68rem;margin-top:4px}
+.etrack{height:4px;background:#181c23;border-radius:99px;margin-top:8px;overflow:hidden}
+.efill{height:100%;border-radius:99px}
+
+.statusbar{height:26px;background:var(--soft);border-top:1px solid var(--line);display:flex;align-items:center;padding:0 14px;gap:8px;font-size:.66rem;color:var(--muted)}
+.sdot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.statusbar .sp{flex:1}
+.comptag{color:#3d4552;letter-spacing:.1em;font-size:.6rem;text-transform:uppercase}
+
+/* ---- Réglages en fenêtre flottante au-dessus du cockpit (décision Gilles 2026-12-16) ---- */
+/* sélecteur combiné : bat la largeur de base .facepop (bug de cascade corrige 2026-12-16) */
+.facepop.regmodal{width:min(1560px,98vw);max-height:none;height:min(840px,90vh);padding:0;overflow:hidden;display:flex;flex-direction:column}
+.reghead{display:flex;align-items:center;gap:14px;padding:18px 26px;border-bottom:1px solid var(--line)}
+.reghead h2{font-size:1.05rem;font-weight:800}
+.reghead .fp-role{color:var(--muted);font-size:.7rem;margin-top:1px}
+.regtabs{display:flex;gap:9px;padding:14px 26px 0;flex-wrap:wrap}
+.regtab{padding:6.5px 16px;border-radius:99px;background:var(--panel);border:1px solid var(--line);color:var(--muted);font-size:.76rem;cursor:pointer;display:inline-flex;gap:8px;align-items:center;transition:.14s;font-family:inherit}
+.regtab:hover{border-color:#3a4250;color:var(--text)}
+.regtab.on{background:var(--softacc);color:var(--text);font-weight:700;border-color:rgba(90,162,255,.35)}
+.tagsoon{font-size:.58rem;background:var(--p2);border:1px solid var(--line);border-radius:99px;padding:1px 8px;color:var(--faint)}
+.regbody{display:grid;grid-template-columns:1.35fr 1fr;gap:0;overflow-y:auto}
+.regform{padding:20px 26px;border-right:1px solid var(--line)}
+.regright{padding:20px 24px;display:flex;flex-direction:column;gap:14px}
+.rfield{margin-top:15px}
+.rfield label,.rlab{display:block;font-size:.63rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-bottom:6px}
+.rfield input,.rfield select{width:100%;background:var(--soft);border:1px solid var(--line);border-radius:9px;color:var(--text);font:inherit;font-size:.82rem;padding:9.5px 13px;outline:none;transition:border-color .15s}
+.rfield input:focus,.rfield select:focus{border-color:rgba(90,162,255,.6);box-shadow:0 0 0 2.5px rgba(90,162,255,.14)}
+.rfield input::placeholder{color:#4a5260;font-style:italic}
+.rrowline{display:flex;gap:13px;align-items:flex-end}
+.rrowline .rfield:first-child{flex:1}
+.rto input{width:110px}
+.rtesterow{display:flex;align-items:center;gap:15px;margin-top:20px;flex-wrap:wrap}
+.rstatebox{display:flex;align-items:center;gap:10px}
+.rmsg{font-size:.79rem;color:#f0d8d8}
+.sdot.ok{background:var(--green);box-shadow:0 0 8px rgba(126,207,142,.8)}
+.sdot.err{background:var(--red);box-shadow:0 0 8px rgba(224,122,122,.7)}
+.sdot.busy{background:var(--accent);box-shadow:0 0 8px var(--accent);animation:pulse 1.1s infinite}
+.errpill{margin-left:auto;background:none;border:1px solid rgba(224,122,122,.5);color:#f0c9c9;font-size:.71rem;padding:6px 14px;border-radius:99px;cursor:pointer;white-space:nowrap;font-family:inherit;transition:.14s}
+.errpill:hover{background:rgba(224,122,122,.18)}
+.rhint{font-size:.68rem;color:var(--faint);font-style:italic;margin-top:7px}
+.spin{width:13px;height:13px;border-radius:50%;border:2px solid rgba(244,250,255,.35);border-top-color:#F4FAFF;animation:rot .7s linear infinite;display:inline-block}
+@keyframes rot{to{transform:rotate(360deg)}}
+.rstep{display:flex;gap:10px;align-items:flex-start}
+.rnum{width:21px;height:21px;border-radius:50%;background:var(--p2);border:1px solid var(--line);color:var(--accent);font-size:.66rem;font-weight:800;display:grid;place-items:center;flex-shrink:0;margin-top:1px}
+.rstep p,.lrow p{font-size:.73rem;color:var(--muted)}
+.lrow2{display:flex;gap:10px;align-items:flex-start}
+.lname2{font-size:.76rem;font-weight:700}
+/* onglet Serveurs MCP */
+.mcard{background:var(--p2);border:1px solid var(--line);border-radius:11px;padding:12px 14px;margin-top:10px}
+.mhead{display:flex;align-items:center;gap:9px}
+.mname{font-size:.83rem;font-weight:700}
+.mcmd{color:var(--faint);font-size:.65rem;margin-top:2px}
+.mpill{margin-left:auto;font-size:.58rem;border-radius:99px;padding:2px 10px;font-weight:700;background:rgba(126,207,142,.14);color:#7ECF8E}
+.mtools-lbl{font-size:.6rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:10px}
+.toolchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.toolchip{background:var(--softacc);border:1px solid rgba(90,162,255,.4);color:var(--text);font-size:.68rem;padding:3.5px 11px;border-radius:99px;cursor:pointer;font-family:inherit;transition:.12s}
+.toolchip:hover{transform:translateY(-1px)}
+.toolchip.off{background:transparent;color:#4a5260;border-color:var(--line);text-decoration:line-through;text-decoration-thickness:1px}
+.maddbtn{width:100%;margin-top:12px;background:none;border:1.5px dashed rgba(90,162,255,.4);color:var(--accent);font:inherit;font-size:.75rem;font-weight:700;padding:10px;border-radius:11px;cursor:pointer;transition:.14s}
+.maddbtn:hover{background:var(--softacc)}
+.mform{display:none;margin-top:10px;background:var(--p2);border:1px solid var(--line);border-radius:11px;padding:13px 14px}
+.mform.show{display:block}
+/* bandeau recherche web en TÊTE de la fenêtre (demande Gilles 2026-12-16) — switch agrandi, impossible à rater */
+.regweb{display:flex;align-items:center;gap:15px;padding:13px 26px;background:linear-gradient(90deg,rgba(90,162,255,.08),transparent 75%);border-bottom:1px solid var(--line)}
+.regweb .micro{color:var(--muted);font-size:.66rem}
+.switch{width:54px;height:29px;background:var(--p2);border:1.5px solid #3a4150;border-radius:99px;position:relative;cursor:pointer;transition:.18s;display:inline-block;flex-shrink:0}
+.switch input{display:none}
+.switch .knob{position:absolute;top:3px;left:4px;width:19.5px;height:19.5px;border-radius:50%;background:var(--faint);transition:.18s}
+.switch.on{background:linear-gradient(135deg,var(--deep),var(--accent));border-color:transparent;box-shadow:0 4px 16px rgba(74,140,240,.45)}
+.switch.on .knob{left:27.5px;background:#F4FAFF}
+
+/* ---- inviter un agent : bouton + popover + siège qui pousse la table ---- */
+.invitebtn{position:absolute;left:16px;bottom:20px;z-index:6;display:flex;align-items:center;gap:9px;background:var(--panel);border:1.5px dashed rgba(90,162,255,.45);color:var(--accent);font:inherit;font-size:.74rem;font-weight:700;padding:9px 16px;border-radius:99px;cursor:pointer;transition:.16s}
+.invitebtn:hover{background:var(--softacc);border-style:solid;transform:translateY(-2px)}
+.invitebtn:active{transform:scale(.97)}
+.invitebtn.full{color:var(--faint);border-color:var(--line);cursor:default}
+.invopop{position:absolute;left:16px;bottom:66px;z-index:8;width:250px;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:9px;display:none;box-shadow:0 30px 60px rgba(0,0,0,.45)}
+.invopop.show{display:block;animation:seatin .28s cubic-bezier(.22,1.4,.36,1)}
+.invopop .micro{padding:5px 9px 7px}
+.invitemp{display:flex;align-items:center;gap:10px;padding:8px 9px;border-radius:9px;cursor:pointer;transition:.12s;width:100%;background:none;border:none;color:var(--text);font:inherit;text-align:left}
+.invitemp:hover{background:var(--softacc)}
+.invitemp .role{color:var(--muted);font-size:.68rem;display:block}
+.invitemp .demo-tag{margin-left:auto;font-size:.56rem;color:#4a5260;letter-spacing:.1em;text-transform:uppercase;border:1px solid var(--line);border-radius:99px;padding:1px 7px}
+@keyframes seatin{0%{transform:translate(-50%,-50%) scale(.55);opacity:0}84%{transform:translate(-50%,-50%) scale(1.03)}100%{transform:translate(-50%,-50%) scale(1)}}
+.ringsvg ellipse{transition:rx .45s cubic-bezier(.4,0,.2,1),ry .45s cubic-bezier(.4,0,.2,1)}
+.tile.seatmove{transition:left .45s cubic-bezier(.4,0,.2,1),top .45s cubic-bezier(.4,0,.2,1),border-color .16s,box-shadow .16s}
+
+/* ---- overlays : face-pop profil / chat (remplacement) / palette / toast ---- */
+.ovl{position:fixed;inset:0;background:rgba(8,10,14,.55);backdrop-filter:blur(3px);z-index:70;display:none;align-items:center;justify-content:center}
+.ovl.show{display:flex}
+.facepop{width:min(560px,92vw);max-height:78vh;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:24px 26px;position:relative;overflow-y:auto;box-shadow:0 50px 100px rgba(0,0,0,.5),0 0 80px rgba(90,162,255,.07);animation:facepop .58s cubic-bezier(.22,1.45,.36,1)}
+@keyframes facepop{0%{transform:scale(.9) translateY(14px);opacity:0}84%{transform:scale(1.012);opacity:1}100%{transform:scale(1)}}
+.fp-head{display:flex;align-items:center;gap:14px}
+.av.big{width:52px;height:52px;font-size:1.3rem}
+.fp-name{font-size:1.2rem;font-weight:800;line-height:1.2} /* l'agent domine son profil */
+.fp-role{color:var(--muted);font-size:.76rem}
+.fp-pill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;background:var(--p2);border:1px solid var(--line);border-radius:99px;padding:4px 13px;font-size:.68rem;color:var(--muted)}
+.fp-bio{color:var(--muted);font-size:.8rem;margin-top:14px}
+.fp-micro{margin-top:16px}
+.chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+.chip{background:var(--p2);border:1px solid var(--line);border-radius:99px;padding:5px 13px;font-size:.7rem;color:var(--muted)}
+.fp-actions{display:flex;gap:10px;margin-top:20px}
+.xbtn{position:absolute;top:14px;right:16px;background:none;border:none;color:var(--faint);font-size:1rem;cursor:pointer;padding:6px 9px;border-radius:8px;line-height:1}
+.xbtn:hover{background:var(--p2);color:var(--text)}
+
+/* chat (remplace le profil, jamais empilé) */
+.chat-head{display:flex;align-items:center;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.bubbles{margin-top:16px;display:flex;flex-direction:column;gap:10px}
+.bub{max-width:86%;padding:10px 14px;font-size:.79rem;line-height:1.5;border-radius:13px}
+.bub.me{align-self:flex-end;background:linear-gradient(135deg,rgba(61,127,232,.28),rgba(90,162,255,.12));border:1px solid rgba(90,162,255,.4)}
+.bub.ai{align-self:flex-start;background:var(--p2);border:1px solid var(--line);color:var(--muted)}
+.optcards{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.optcard{text-align:left;background:var(--p2);border:1px solid var(--line);border-radius:11px;padding:10px 14px;cursor:pointer;color:var(--text);font:inherit;transition:.13s;width:100%}
+.optcard:hover{border-color:rgba(90,162,255,.5);transform:translateY(-1px)}
+.optcard b{display:block;font-size:.8rem}
+.optcard span{color:var(--muted);font-size:.71rem}
+.typing{align-self:flex-start;background:var(--p2);border:1px solid var(--line);border-radius:13px;padding:10px 16px;display:none}
+.typing.show{display:block}
+.typing i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--faint);margin-right:4px;animation:blip 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+@keyframes blip{0%,60%,100%{opacity:.25}30%{opacity:1}}
+
+/* palette */
+.palette{width:min(620px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 50px 100px rgba(0,0,0,.5);overflow:hidden;align-self:flex-start;margin-top:14vh}
+.palette input{width:100%;background:none;border:none;border-bottom:1px solid var(--line);color:var(--text);font:inherit;font-size:.92rem;padding:16px 20px;outline:none}
+.presets{display:flex;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.pgroup{max-height:340px;overflow-y:auto;padding:8px}
+.pgrp-lbl{font-size:.6rem;font-weight:700;letter-spacing:.14em;color:var(--faint);padding:8px 12px 4px;text-transform:uppercase}
+.pitem{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:9px;font-size:.83rem;cursor:pointer;color:var(--muted)}
+.pitem .tagk{margin-left:auto;font-size:.62rem;color:#454e5d}
+.pitem.sel,.pitem:hover{background:var(--softacc);color:var(--text)}
+
+.toast{position:fixed;bottom:38px;left:50%;transform:translateX(-50%) translateY(90px);background:var(--p2);border:1px solid var(--accent);color:var(--text);padding:11px 20px;border-radius:11px;font-size:.79rem;transition:.3s;z-index:90;box-shadow:0 50px 60px rgba(0,0,0,.4);max-width:80vw}
+.toast.show{transform:translateX(-50%) translateY(0)}
+
+.noanim *, .noanim *::before, .noanim *::after{animation:none!important;transition:none!important} /* QA captures */
+.compbar{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:99;background:rgba(15,17,21,.88);border:1px solid var(--line);backdrop-filter:blur(6px);border-radius:99px;padding:4px;display:flex;gap:3px;opacity:.25;transition:.2s}
+.compbar:hover{opacity:1}
+.compbar a{color:var(--muted);font-size:.64rem;text-decoration:none;padding:4px 12px;border-radius:99px}
+.compbar a.on{background:var(--softacc);color:var(--text);font-weight:700}
+</style>
+</head>
+<body>
+
+<div class="compbar"><a href="#" class="on">Comp v2 · Table ronde</a><a href="#" onclick="openReg();return false">Réglages — fenêtre flottante</a></div>
+
+<header class="titlebar">
+  <span class="logo-mark"></span>
+  <span class="tb-name">BMAStudio</span>
+  <span class="tb-sub">BMad Method cockpit · BMAD-UX</span>
+  <div class="wctl">
+    <button class="wbtn" title="Réduire"><svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6"/></svg></button>
+    <button class="wbtn" title="Agrandir"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5"/></svg></button>
+    <button class="wbtn close" title="Fermer"><svg viewBox="0 0 12 12"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg></button>
+  </div>
+</header>
+
+<div class="app" id="app">
+  <!-- rail d'activités : chrome d'instrument — tooltips au survol de chaque icône ; les vues s'ouvrent en surfaces flottantes, jamais en pages -->
+  <aside class="rail" id="rail">
+    <a class="ritem on" data-tip="Table ronde"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.4"/><circle cx="3" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/><circle cx="8" cy="3" r="1.5"/><circle cx="8" cy="13" r="1.5"/></svg></a>
+    <a class="ritem" data-tip="Skills & Workflows · Ctrl K pour filtrer" onclick="openPalette()"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><path d="M9 11.5h5M11.5 9v5"/></svg></a>
+    <a class="ritem" data-tip="Agents · roster complet" onclick="openPalette('agents')"><svg viewBox="0 0 16 16"><circle cx="5.5" cy="5.5" r="2.3"/><path d="M1.8 13c.4-2.5 2-3.8 3.7-3.8S9 10.5 9.4 13"/><circle cx="11.5" cy="6" r="1.8"/></svg></a>
+    <a class="ritem" data-tip="Sprint · Epics — kanban à venir dans ce comp" onclick="toast('Kanban Sprint · Epics — écran à venir dans ce comp')"><svg viewBox="0 0 16 16"><rect x="1.5" y="2" width="3.4" height="9" rx="1"/><rect x="6.3" y="2" width="3.4" height="12" rx="1"/><rect x="11.1" y="2" width="3.4" height="7" rx="1"/></svg></a>
+    <a class="ritem" data-tip="Sessions · 2 en cours — écran à venir" onclick="toast('Sessions — écran à venir dans ce comp')"><span class="rdot"></span><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.4"/></svg></a>
+    <a class="ritem" data-tip="Documents — écran à venir dans ce comp" onclick="toast('Documents — écran à venir dans ce comp')"><svg viewBox="0 0 16 16"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5V5.8z"/><path d="M9 1.8V6h4"/></svg></a>
+    <span class="rspacer"></span>
+    <a class="ritem" data-tip="Réglages · fenêtre flottante — serveurs MCP & recherche web bientôt" onclick="openReg()"><svg viewBox="0 0 16 16"><path d="M2 5h7M13 5h1M2 8h1M7 8h7M2 11h4M10 11h4"/><circle cx="11" cy="5" r="1.8"/><circle cx="5" cy="8" r="1.8"/><circle cx="8" cy="11" r="1.8"/></svg></a>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="topbar">
+      <div>
+        <span class="hello">Bonsoir, Gilles</span><br>
+        <span class="hello-sub"><span class="livedot"></span><b id="workCount">3</b> agents en cours de travail · Sprint 1 à 45 %</span>
+      </div>
+      <div class="searchbox" onclick="openPalette()"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#5F6878" stroke-width="1.8"><circle cx="7" cy="7" r="4.5"/><line x1="10.5" y1="10.5" x2="14" y2="14"/></svg>Rechercher skills, agents…<span class="key">Ctrl K</span></div>
+    </div>
+
+    <div class="ribbon" id="ribbon"></div>
+
+    <section class="heros">
+      <div class="card hero-a" onclick="launch('Continuer la story 3.2 — Watcher live')">
+        <div class="micro">Prochaine action · state machine</div>
+        <h3>Story 3.2 — Watcher live sur _bmad-output</h3>
+        <div class="sub">Sofia a découpé l'épic « Sessions » — la suite est prête.</div>
+        <div class="actions">
+          <button class="btn-primary" onclick="event.stopPropagation();launch('Continuer la story 3.2 — Watcher live')"><svg width="10" height="10" viewBox="0 0 10 10"><polygon points="2,1 9,5 2,9" fill="#F4FAFF"/></svg>Continuer</button>
+          <button class="pillbtn" onclick="event.stopPropagation();copyCmd('bmad-build story-3.2-watcher-live','Commande copiée')">Copier la commande</button>
+          <button class="pillbtn" onclick="event.stopPropagation();toast('Story 3.2 — prévisualisationDocuments : à venir dans ce comp')">Voir la story</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="micro">Sprint courant · 45 %</div>
+        <h3>Sprint 1 — 7 / 16 stories</h3>
+        <div class="track"><div class="fill"></div></div>
+        <div class="sprint-meta"><span><b>2</b> en review</span><span><b>5</b> à faire</span><span>QA free ✓</span></div>
+        <div class="actions" style="margin-top:12px"><button class="pillbtn" onclick="toast('Kanban Sprint · Epics — écran à venir dans ce comp')">Ouvrir le kanban</button></div>
+      </div>
+    </section>
+
+    <!-- table ronde : ellipse large, 12 emplacements (capacité max DESIGN.md avant repli en rangées) -->
+    <section class="stage" id="stage">
+      <svg class="ringsvg" viewBox="0 0 1200 600" preserveAspectRatio="none">
+        <defs><radialGradient id="hglow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#5AA2FF" stop-opacity=".14"/><stop offset="1" stop-color="#5AA2FF" stop-opacity="0"/></radialGradient></defs>
+        <ellipse cx="600" cy="300" rx="590" ry="350" fill="none" stroke="#232937" stroke-dasharray="4 6"/>
+        <ellipse cx="600" cy="300" rx="330" ry="195" fill="url(#hglow)"/>
+      </svg>
+      <div class="hub" onclick="openPalette('agents')"><span class="n">Table ronde</span><span class="d" id="hubStat">● — travaillent · — à la table</span></div>
+    </section>
+
+
+  </main>
+</div>
+
+<!-- dock épics : languette + panel au survol -->
+<div class="dockwrap" id="dock">
+  <aside class="epicpanel">
+    <span class="micro">Épics · Sprint 1</span>
+    <div style="color:var(--faint);font-size:.62rem;margin-top:3px">Le dock se referme quand la souris quitte le panneau.</div>
+    <div class="epiccard" onclick="toast('Kanban épic « Sessions » — écran à venir dans ce comp')">
+      <div class="ecrow"><span class="ecname">Sessions</span><span class="ecpill" style="background:rgba(109,179,242,.16);color:#6DB3F2">Review · 2/9</span></div>
+      <div class="eccap">Le pont agent↔skill — découpage de Sofia</div>
+      <div class="etrack"><div class="efill" style="width:45%;background:#6DB3F2"></div></div>
+    </div>
+    <div class="epiccard" onclick="toast('Kanban épic « Watcher » — écran à venir dans ce comp')">
+      <div class="ecrow"><span class="ecname">Watcher filesystem</span><span class="ecpill" style="background:var(--softacc);color:#5AA2FF">En cours · 4/7</span></div>
+      <div class="eccap">Recompute live sans toast spam — équipe Amelia</div>
+      <div class="etrack"><div class="efill" style="width:57%;background:linear-gradient(90deg,var(--deep),var(--accent))"></div></div>
+    </div>
+    <div class="epiccard" onclick="toast('Kanban épic « Identité BMAStudio » — écran à venir dans ce comp')">
+      <div class="ecrow"><span class="ecname">Identité BMAStudio</span><span class="ecpill" style="background:rgba(126,207,142,.15);color:#7ECF8E">À faire · 0/3</span></div>
+      <div class="eccap">Kit logo + BRAND.md — équipe Clio</div>
+      <div class="etrack"><div class="efill" style="width:2%"></div></div>
+    </div>
+  </aside>
+  <button class="epictab" id="epicTab">É P I C S · 3</button>
+</div>
+
+<footer class="statusbar">
+  <span class="sdot"></span>Watcher actif — données à l'instant
+  <span class="sp"></span>
+  <span><span class="key">Ctrl K</span>&nbsp;palette · <span class="key">Esc</span>&nbsp;fermer la couche du dessus</span>&nbsp;
+  <span class="comptag">comp interactif v2 · cible : moteur Rust natif (Winston)</span>
+</footer>
+
+<!-- profil / chat -->
+<div class="ovl" id="ovl" onclick="if(event.target===this)closeTop()">
+  <div class="facepop" id="facepop"></div>
+</div>
+<!-- palette -->
+<div class="ovl" id="palOvl" style="align-items:flex-start" onclick="if(event.target===this)closePalette()">
+  <div class="palette">
+    <input id="palIn" placeholder="Chercher un skill ou un agent… (les fautes de frappe sont tolérées)" oninput="renderPal(this.value)">
+    <div class="presets" id="palPresets"></div>
+    <div class="pgroup" id="palList"></div>
+  </div>
+</div>
+<!-- Réglages : fenêtre flottante, jamais une page qui remplace le cockpit -->
+<div class="ovl" id="regOvl" onclick="if(event.target===this)closeReg()">
+  <div class="facepop regmodal">
+    <div class="reghead">
+      <span>
+        <h2>Réglages</h2>
+        <div class="fp-role">paramètre courant : Serveur d'inférence · la fenêtre flotte au-dessus du cockpit, Esc pour refermer</div>
+      </span>
+      <button class="xbtn" style="position:static;margin-left:auto" onclick="closeReg()">✕</button>
+    </div>
+
+    <!-- recherche web : en tête, visible sur les deux onglets (demande Gilles 2026-12-16) -->
+    <div class="regweb">
+      <span class="micro" style="font-weight:800;color:var(--text)">Recherche web des agents</span>
+      <span class="switch" id="webSwitch" onclick="toggleWeb()"><input type="checkbox"><span class="knob"></span></span>
+      <span id="webState" style="font-size:.7rem;color:var(--muted)">Éteint — zéro recherche émise, le modèle joue sans web.</span>
+      <span style="font-size:.64rem;color:var(--faint);margin-left:auto">Moteur libre compatible SearXNG · aucune clé API requise</span>
+    </div>
+    <div class="regtabs">
+      <button class="regtab on" id="tabSrv" onclick="showRegPane('srv')">Serveur d'inférence</button>
+      <button class="regtab" id="tabMcp" onclick="showRegPane('mcp')">Serveurs MCP<span class="tagsoon" style="display:none"></span></button>
+    </div>
+    <div class="regbody" id="paneSrv">
+      <section class="regform">
+        <p style="color:var(--muted);font-size:.75rem;margin-top:14px">LM Studio sert Qwen4 depuis le PC fixe de Gilles, joint en accès distant. Teste la connexion avant de lancer les agents.</p>
+        <div class="rfield"><label for="murl">URL de base du serveur</label><input id="murl" value="http://localhost:1234/v1" spellcheck="false"></div>
+        <div class="rrowline">
+          <div class="rfield"><label for="mkey">Clé API (optionnelle)</label><input id="mkey" placeholder="Aucune clé requise en local — laisse vide"></div>
+          <div class="rfield rto"><label for="mto">Timeout (s)</label><input id="mto" value="30"></div>
+        </div>
+        <div class="rtesterow">
+          <button class="btn-primary" id="mBtn" onclick="runTestM()">Tester la connexion</button>
+          <div class="rstatebox"><span class="sdot ok" id="mDot"></span><span><span style="font-size:.81rem;font-weight:700" id="mMain">Connecté — serveur joignable</span><div style="font-size:.69rem;color:var(--muted)" id="mSub">ping GET /v1/models · 42 ms · 2 modèles chargés</div></span></div>
+        </div>
+        <div class="errbox" id="mErr" style="display:none;margin-top:14px;background:rgba(224,122,122,.09);border:1px solid rgba(224,122,122,.35);border-radius:11px;padding:12px 15px;align-items:flex-start">
+          <p class="rmsg" id="mErrMsg"></p><button class="errpill" onclick="runTestM()">↻ Réessayer</button>
+        </div>
+        <div class="rfield" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+          <label>Modèle par défaut pour l'app <span id="mVerif" style="display:inline-flex;align-items:center;gap:5px;font-size:.64rem;color:#7ECF8E;text-transform:none;letter-spacing:0;margin-left:8px"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#7ECF8E" stroke-width="2"><path d="M2 6.5l3 3 5-7"/></svg>vérifié par le ping</span></label>
+          <select id="msel"><option>qwen4-q4_k_m — chargé sur GPU</option><option>qwen4-coder-8b — chargé CPU</option></select>
+          <div class="rhint">Liste issue de GET /v1/models — jamais de saisie libre d'un nom de modèle.</div>
+        </div>
+      </section>
+      <aside class="regright">
+        <span class="micro" style="margin-top:2px">Ce que fait le test</span>
+        <div class="rstep"><span class="rnum">1</span><p>Un seul ping côté Rust — <b>GET /v1/models</b>, gratuit (principe zéro-token).</p></div>
+        <div class="rstep"><span class="rnum">2</span><p>Les modèles réellement chargés reviennent et remplissent la liste.</p></div>
+        <div class="rstep"><span class="rnum">3</span><p>Ton choix est persisté ; les dots « en cours » du dashboard s'appuient sur ce socle.</p></div>
+        <span class="micro" style="margin-top:10px">Les trois états — pas un quatrième</span>
+        <div class="lrow2"><span class="sdot ok"></span><span><div class="lname2">Connecté</div><p>Modèles chargés listés dans la surface.</p></span></div>
+        <div class="lrow2"><span class="sdot err"></span><span><div class="lname2">Injoignable</div><p>« LM Studio semble éteint » + Réessayer. Jamais d'impasse.</p></span></div>
+        <div class="lrow2"><span class="sdot busy" style="animation:pulse 1.4s infinite"></span><span><div class="lname2">Test en cours</div><p>Bouton désactivé, spinner natif.</p></span></div>
+      </aside>
+    </div>
+
+    <!-- onglet Serveurs MCP — cadré (demande Gilles 2026-12-16) : serveurs + sélection d'outils PAR SESSION -->
+    <div class="regbody" id="paneMcp" style="display:none">
+      <section class="regform">
+        <p style="color:var(--muted);font-size:.75rem;margin-top:14px">Chaque serveur MCP connecté expose des outils aux sessions. Coche uniquement ceux utile à la session — jamais tout-en-un.</p>
+        <div id="mcpList">
+          <div class="mcard">
+            <div class="mhead"><span class="sdot ok"></span><span><div class="mname">basic-memory</div></span><span class="mpill">Actif</span></div>
+            <div class="mcmd">uvx basic-memory · stdio · 4 outils découverts</div>
+            <div class="mtools-lbl">Outils exposés à la session en cours</div>
+            <div class="toolchips"><button class="toolchip" onclick="this.classList.toggle('off')">search_notes ✓</button><button class="toolchip" onclick="this.classList.toggle('off')">remember ✓</button><button class="toolchip off" onclick="this.classList.toggle('off')">write_note</button><button class="toolchip off" onclick="this.classList.toggle('off')">delete_memory</button></div>
+          </div>
+          <div class="mcard">
+            <div class="mhead"><span class="sdot ok"></span><span><div class="mname">computer-use-linux</div></span><span class="mpill">Actif</span></div>
+            <div class="mcmd">automation bureau · 5 outils découverts</div>
+            <div class="mtools-lbl">Outils exposés à la session en cours</div>
+            <div class="toolchips"><button class="toolchip" onclick="this.classList.toggle('off')">screenshot ✓</button><button class="toolchip" onclick="this.classList.toggle('off')">click ✓</button><button class="toolchip off" onclick="this.classList.toggle('off')">type_text</button></div>
+          </div>
+        </div>
+        <button class="maddbtn" onclick="document.getElementById('mform').classList.toggle('show')">+ Ajouter un serveur MCP…</button>
+        <div class="mform" id="mform">
+          <div class="rfield" style="margin-top:0"><label>Nom du serveur</label><input placeholder="filesystem"></div>
+          <div class="rfield"><label>Commande de lancement (stdio)</label><input placeholder="npx -y @modelcontextprotocol/server-filesystem ~/Documents/ProjetsAI"></div>
+          <button class="btn-primary" style="font-size:.75rem;padding:8px 16px" onclick="mcpAdd()">Connecter</button>
+        </div>
+      </section>
+      <aside class="regright">
+        <span class="micro" style="margin-top:2px">À quoi ça sert</span>
+        <p style="font-size:.73rem;color:var(--muted)">Un serveur MCP donne des mains aux agents : mémoire persistante, contrôle du bureau, accès fichiers… Le cockpit liste ce qui est installé sur ta machine et teste chaque connexion.</p>
+        <span class="micro" style="margin-top:8px">La sélection est PAR SESSION</span>
+        <p style="font-size:.73rem;color:var(--muted)">Chaque session ne charge que les outils cochés — moins de bruit pour le modèle, surface d'action réduite. Ta sélection par défaut se persiste.</p>
+      </aside>
+    </div>
+
+  </div>
+</div>
+
+<div class="toast" id="toastEl"></div>
+
+<script>
+/* ---- données : roster réel du repo (.agents/skills) + slots libres, capacité 12 (DESIGN.md) ---- */
+const AGENTS=[
+ {n:'Mary',   c:'#B98CF0', t:'Marché & concurrents',        w:false, role:'Business Analyst', bio:'Recherches de marché, analyse concurrentielle et stratégique — elle tranche « pourquoi le faire ». 2 sessions cette semaine.', skills:['deep-recon','market research','PRD input']},
+ {n:'John',   c:'#E5C07B', t:'PRD cockpit — relecture',     w:true,  role:'Product Manager',  bio:'En relecture du PRD du cockpit : pitch, prototype plan et launch plan. Session en cours depuis 12 min.', skills:['prd','pitch','prototype-plan']},
+ {n:'Winston',c:'#5AA2FF', t:'Arbitrage rendu natif egui/slint', w:true, role:'System Architect', bio:'Active sur l\u2019arbitrage du moteur de rendu v2 (egui vs slint) et la solution design BMAStudio.', skills:['solution-design','architecture','ADR']},
+ {n:'Sofia',  c:'#7ECF8E', t:'Stories prêtes à découper',   w:false, role:'Product Owner',    bio:'A découpé l\u2019épic « Sessions » — stories vérifiées et prêtes. Board à jour il y a 4 min.', skills:['story-slicing','epic-split','board-run']},
+ {n:'Sally',  c:'#6ED4F5', t:'Écran Réglages — comp v2',    w:true,  role:'UX Designer',      bio:'En train de designer l\u2019écran Réglages → Serveur d\u2019inférence (comps validés ce soir).', skills:['ux-quick','design-direction','ui-audit']},
+ {n:'Amelia', c:'#9AA3B2', t:'Watcher filesystem live',     w:false, role:'Developer',        bio:'Implémente le watcher _bmad-output : recompute silencieux + toast si la story change sous les yeux.', skills:['bmad-build','code-review']},
+ {n:'Clio',   c:'#F0A6C8', t:'Direction créative — marque', w:false, role:'Creative Director',bio:'Affine le kit de marque BMAStudio : voice bible, palette cockpit, anti-slop.', skills:['brand-identity','voice-bible']},
+ {n:'Nadia',  c:'#C9A2FF', t:'Kit fondateur prêt à relire', w:false, role:'Founder Advisor',  bio:'Lean canvas et unit economics BMAStudio en relecture — rien n\u2019attend ce soir.', skills:['lean-canvas','pitch-rehearsal']},
+ {n:'Smithy', c:'#D98E5F', t:'Nouveau skill « ingest »',    w:false, role:'Toolsmith',        bio:'Construit le skill bmad-ingest : transcript → note citable pour les agents.', skills:['build-skill','skill-eval']}
+];
+/* candidats d'invitation — noms de DÉMO pour le comp ; le roster officiel v7 = les 9 au-dessus */
+const CANDIDATES=[{n:'Quinn',c:'#7BD9CF',role:'QA Engineer (démo)'},{n:'Rita',c:'#E88EA6',role:'Data Analyst (démo)'},{n:'Leo',c:'#A9C47F',role:'Growth / Marketing (démo)'}];
+const MAX_SEATS=12; /* DESIGN.md : au-delà, la table se replie en rangées */
+
+/* ---- ribbon phases (cliquables → palette pré-filtrée) ---- */
+const PHASES=[['Cadrage','done'],['Planification','done'],['Solution','now'],['Implémentation','todo'],['QA','todo'],['Rétro','todo']];
+document.getElementById('ribbon').innerHTML=PHASES.map((p,i)=>{
+  const seg=`<span class="phase ${p[1]}" onclick="openPalette('${p[0]}')"><span class="pdot"></span>${p[0]}</span>`;
+  return (i?`<span class="pconn${PHASES[i-1][1]==='done'?' done':''}"></span>`:'')+seg;
+}).join('');
+
+/* ---- table ronde : 9 sièges réels, zéro carte vide — le bouton-invite agrandit l'ellipse ---- */
+const stage=document.getElementById('stage');
+const rings=[...document.querySelectorAll('.ringsvg ellipse')];
+const seats=[]; /* {a, el} — sièges occupés uniquement */
+let invited=0;
+
+function makeTile(a){
+  const el=document.createElement('div');
+  el.className='tile'+(a.w?' working':'');
+  el.innerHTML=`<div class="row"><span class="av" style="background:${a.c};box-shadow:0 0 0 2px ${a.c}33">${a.n[0]}</span><div class="tname">${a.n}</div></div>
+    <div class="task">${esc(a.t)}</div>
+    <div class="tstat${a.w?' work':''}"><span class="pdotx" style="${a.w?`background:var(--accent);box-shadow:0 0 6px var(--accent)`:'background:#3d4552'}"></span>${a.w?'En cours':'Dispo'}</div>`;
+  el.onclick=()=>openProfile(a);
+  stage.appendChild(el);
+  return el;
+}
+function ellipse(n){ /* l'ellipse grandit d'elle-même à chaque siège ajouté — jamais un pie-chart */
+  return { rx:Math.min(26.5+n*.88,44), ry:Math.min(23.5+n*1.02,41) }; // resserrée (décision Gilles 2026-12-16)
+}
+function layout(newEl){
+  const n=seats.length,{rx,ry}=ellipse(n);
+  rings[0].setAttribute('rx',(rx+7)*12); rings[0].setAttribute('ry',(ry+8)*6);   /* anneau = centre des tuiles + marge */
+  rings[1].setAttribute('rx',Math.max(rx-8,20)*12); rings[1].setAttribute('ry',Math.max(ry-7,14)*6);
+  seats.forEach((s,i)=>{
+    const ang=-Math.PI/2+i*2*Math.PI/n;
+    if(s.el!==newEl)s.el.classList.add('seatmove');
+    s.el.style.left=(50+rx*Math.cos(ang))+'%'; s.el.style.top=(50+ry*Math.sin(ang))+'%';
+  });
+  updateHub();
+}
+function updateHub(){
+  const work=seats.filter(s=>s.a.w).length;
+  document.getElementById('workCount').textContent=work;
+  document.getElementById('hubStat').textContent=`● ${work} travaillent · ${seats.length} à la table${seats.length>=MAX_SEATS?' — complète':''}`;
+}
+AGENTS.forEach(a=>seats.push({a,el:makeTile(a)}));
+layout();
+
+/* bouton d'invitation (bas-gauche) + popover de candidats */
+const invBtn=document.createElement('button'); invBtn.className='invitebtn'; stage.appendChild(invBtn);
+const invPop=document.createElement('div'); invPop.className='invopop'; stage.appendChild(invPop);
+function refreshInvite(){
+  const n=seats.length;
+  if(n>=MAX_SEATS){ invBtn.classList.add('full'); invBtn.innerHTML=`<span style="font-size:1rem">—</span> Table complète · ${n}/${MAX_SEATS}`; return }
+  invBtn.classList.remove('full');
+  invBtn.innerHTML='<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7" cy="7" r="6"/><line x1="7" y1="4.2" x2="7" y2="9.8"/><line x1="4.2" y1="7" x2="9.8" y2="7"/></svg>Inviter un agent · '+n+'/'+MAX_SEATS;
+}
+function renderInvPop(){
+  const remaining=CANDIDATES.filter(c=>!seats.some(s=>s.a.n===c.n));
+  invPop.innerHTML='<div class="micro">Candidats au siège</div>'+(remaining.length? remaining.map((c,i)=>
+    `<button class="invitemp" onclick='invite(${i})'><span class="av" style="background:${c.c};width:26px;height:26px;font-size:.7rem">${c.n[0]}</span><span>${c.n}<span class="role">${esc(c.role)}</span></span><span class="demo-tag">démo</span></button>`).join('')
+    : '<div style="padding:8px 12px;font-size:.7rem;color:#4a5260">Tous les candidats de ce comp sont à la table.</div>');
+}
+function invite(i){
+  const c=CANDIDATES.filter(x=>!seats.some(s=>s.a.n===x.n))[i]; if(!c)return;
+  invPop.classList.remove('show');
+  c.t='Vient d’arriver à la table';
+  c.bio=c.bio||(c.n+' a été invité·e à la table — sa fiche se complétera après sa première session.');
+  c.skills=c.skills||['à découvrir'];
+  seats.push({a:c,el:null}); seats[seats.length-1].el=makeTile(c);
+  layout(seats[seats.length-1].el); refreshInvite();
+  toast(`${c.n} a rejoint la table — l'ellipse s'agrandit tout seul`);
+}
+invBtn.onclick=e=>{ e.stopPropagation(); if(invBtn.classList.contains('full'))return; renderInvPop(); invPop.classList.toggle('show'); };
+document.addEventListener('click',e=>{ if(!invPop.contains(e.target)&&!invBtn.contains(e.target))invPop.classList.remove('show') });
+refreshInvite();
+
+/* ---- profil face-pop (radius 20 = « chose qui vient vers toi ») puis chat EN REMPLACEMENT ---- */
+const ovl=document.getElementById('ovl'), fp=document.getElementById('facepop');
+function openProfile(a){
+  fp.innerHTML=`<button class="xbtn" onclick="closeTop()">✕</button>
+    <div class="fp-head">
+      <span class="av big" style="background:${a.c};box-shadow:0 0 0 3px ${a.c}44,0 0 26px ${a.c}55">${a.n[0]}</span>
+      <span><div class="fp-name">${a.n}</div><div class="fp-role">${esc(a.role)}</div></span>
+      <span class="fp-pill"><span class="pdotx" style="${a.w?`background:var(--accent);box-shadow:0 0 6px var(--accent)`:'background:#3d4552'}"></span>${a.w?'⚡ En cours':'● Dispo'}</span>
+    </div>
+    <p class="fp-bio">${esc(a.bio)}</p>
+    <div class="fp-micro micro">Skills habituels</div>
+    <div class="chips">${a.skills.map(s=>`<span class="chip">${s}</span>`).join('')}</div>
+    <div class="fp-actions">
+      <button class="btn-primary" onclick='openChat(${JSON.stringify(a).replace(/'/g,"&#39;")})'>💬 Parler à ${a.n}</button>
+      <button class="pillbtn" onclick="toast('Roster complet : vue Agents — écran à venir dans ce comp')">Voir sa session</button>
+    </div>`;
+  ovl.classList.add('show');
+}
+function openChat(a){ // remplacement, pas d'overlay sur overlay (contrat EXPERIENCE)
+  fp.innerHTML=`<button class="xbtn" onclick="closeTop()">✕</button>
+    <div class="chat-head">
+      <span class="av" style="background:${a.c};box-shadow:0 0 0 2px ${a.c}33">${a.n[0]}</span>
+      <div><div style="font-weight:800;font-size:.95rem">💬 ${a.n}</div><div class="fp-role" style="color:${a.c};font-size:.68rem">${esc(a.role)} · la session apparaîtra dans Sessions</div></div>
+    </div>
+    <div class="bubbles" id="bubbles">
+      <div class="bub ai">Bonsoir Gilles 👋 — je suis au point sur « ${esc(a.t.toLowerCase())} ». Tu veux me lancer là-dessus ?</div>
+      <div class="optcards">
+        <button class="optcard" onclick='sendOpt(this,"▶ Lance le skill habituel","${a.skills[0]}")'><b>▶ Lancer ton skill habituel</b><span>${esc(a.skills[0])} — la commande sera copiée et exécutée.</span></button>
+        <button class="optcard" onclick='sendOpt(this,"Où en es-tu exactement ?","statut")'><b>Où en es-tu exactement ?</b><span>Je résume ma progression et mes blocages.</span></button>
+        <button class="optcard" onclick='toast("Autre chose à la table — hors périmètre de ce comp")'><b>Faire autre chose…</b><span>Ouvre la palette pré-filtrée sur tes skills.</span></button>
+      </div>
+      <div class="typing" id="typ"><i></i><i></i><i></i></div>
+    </div>`;
+}
+function sendOpt(btn,label,cmd){
+  const b=document.getElementById('bubbles'), t=document.getElementById('typ');
+  btn.parentElement.querySelectorAll('.optcard').forEach(o=>o.style.display='none');
+  const me=document.createElement('div'); me.className='bub me'; me.textContent=label; b.insertBefore(me,t);
+  t.classList.add('show');
+  setTimeout(()=>{t.classList.remove('show');
+    const ai=document.createElement('div'); ai.className='bub ai';
+    ai.innerHTML=`C'est parti — commande <code style="color:var(--accent)">${esc(cmd==='statut'?'statut session':cmd)}</code> copiée. La session tournera dans <b>Sessions</b>, mon dot passera en pulsation.`;
+    b.insertBefore(ai,t); copyCmd(cmd==='statut'?'session-status':cmd,'Commande copiée');
+  },1400);
+}
+
+/* ---- palette Ctrl+K : fuzzy simple, Enter copie la commande ---- */
+const SKILLS=[['bmad-build','implémenter une story end-to-end'],['bmad-review','revue multi-lentilles d\u2019un diff'],
+ ['bmad-deep-recon','recherche décisionnelle'],['bmad-brainstorming','session d\u2019idées'],
+ ['bmad-agent-pm (John)','PRD, requirements, pitch'],['bmad-agent-architect (Winston)','architecture & ADRs'],
+ ['ux-quick','spec UX mono-flux'],['design-direction','direction visuelle à partir de comps'],
+ ['ui-audit','audit d\u2019un UI existant'],['brand-identity','kit logo + BRAND.md']];
+const palOvl=document.getElementById('palOvl'), palIn=document.getElementById('palIn');
+let sel=0,cur=[];
+function openPalette(preset){
+  document.getElementById('palPresets').innerHTML=['Cadrage','Solution','Implémentation','agents'].map(p=>
+    `<span class="chip" style="cursor:pointer;font-size:.66rem" onclick='palIn.value="${p}";renderPal("${p}")'>${p}</span>`).join('');
+  palOvl.classList.add('show'); palIn.value = preset==='agents'?'':''; renderPal(palIn.value); setTimeout(()=>palIn.focus(),30);
+}
+function closePalette(){palOvl.classList.remove('show')}
+function fuzzy(q,s){ q=q.toLowerCase(); s=s.toLowerCase(); if(s.includes(q))return true; // typo-tolérant léger : sous-séquence
+  let i=0; for(const ch of s){ if(ch===q[i])i++ } return i>=q.length&&q.length>2; }
+function renderPal(q){
+  const list=document.getElementById('palList'); cur=[];
+  const ag=AGENTS.filter(a=>fuzzy(q,a.n+' '+a.role)).map(a=>({l:`Parler à ${a.n}`,k:a.role,t:'agent',cmd:`parler:${a.n}`}));
+  const sk=SKILLS.filter(s=>fuzzy(q,s[0]+' '+s[1])).map(s=>({l:s[0],k:s[1],t:'skill',cmd:'bmad '+s[0].split(' ')[0]}));
+  cur=[...sk,...ag]; sel=Math.min(sel,Math.max(cur.length-1,0));
+  list.innerHTML=cur.map((r,i)=>`<div class="pitem${i===sel?' sel':''}" onmouseenter="sel=${i};renderSel()" onclick='pick(${i})'>
+      <span>${esc(r.l)}</span><span style="font-size:.68rem;color:#4a5260">${esc(r.k)}</span><span class="tagk">↵</span></div>`).join('')
+    || '<div class="pitem" style="cursor:default">Aucun résultat — essayez « revue » ou un nom d\u2019agent.</div>';
+}
+function renderSel(){document.querySelectorAll('.pitem').forEach((e,i)=>e.classList.toggle('sel',i===sel))}
+function pick(i){const r=cur[i]; if(!r)return; closePalette(); copyCmd(r.cmd,`Commande copiée : ${r.l}`)}
+function launch(l){copyCmd('bmad-build story-3.2-watcher-live','▶ '+l+' — commande copiée')}
+
+/* ---- utilitaires ---- */
+function closeTop(){ ovl.classList.remove('show') }
+let toastT;
+function toast(msg){const t=document.getElementById('toastEl'); t.textContent=msg; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),2600)}
+function copyCmd(cmd,msg){ if(navigator.clipboard)navigator.clipboard.writeText(cmd).catch(()=>{}); toast(msg+'  ·  « '+cmd+' »') }
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey&&e.key.toLowerCase()==='b'){e.preventDefault();document.getElementById('app').classList.toggle('hidden-side');return}
+  if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();openPalette();return}
+  if(e.key==='Escape'){ if(palOvl.classList.contains('show'))closePalette(); else if(regOvl.classList.contains('show'))closeReg(); else if(ovl.classList.contains('show'))ovl.classList.remove('show') }
+  if(palOvl.classList.contains('show')){
+    if(e.key==='ArrowDown'){e.preventDefault();sel=Math.min(sel+1,cur.length-1);renderSel()}
+    if(e.key==='ArrowUp'){e.preventDefault();sel=Math.max(sel-1,0);renderSel()}
+    if(e.key==='Enter')pick(sel);
+  }
+});
+
+/* ---- Réglages : onglets, recherche web (fournisseur), ajout serveur MCP ---- */
+function showRegPane(p){
+  document.getElementById('paneSrv').style.display = p==='srv'?'grid':'none';
+  document.getElementById('paneMcp').style.display = p==='mcp'?'grid':'none';
+  document.getElementById('tabSrv').classList.toggle('on',p==='srv');
+  document.getElementById('tabMcp').classList.toggle('on',p==='mcp');
+  document.querySelector('.reghead .fp-role').textContent = p==='srv'
+    ? "paramètre courant : Serveur d'inférence · la fenêtre flotte au-dessus du cockpit, Esc pour refermer"
+    : 'paramètre courant : Serveurs MCP · sélection des outils par session';
+}
+let webOn=false;
+function toggleWeb(){
+  webOn=!webOn;
+  document.getElementById('webSwitch').classList.toggle('on',webOn);
+  document.getElementById('webState').textContent = webOn ? 'Activé — les agents peuvent chercher sur le web (SearXNG, sans clé).' : 'Éteint — zéro recherche émise, le modèle joue sans web.';
+}
+function mcpAdd(){
+  const nameEl=document.querySelector('#mform input'); const nm=(nameEl.value||'filesystem').trim();
+  document.getElementById('mcpList').insertAdjacentHTML('beforeend',
+    `<div class="mcard"><div class="mhead"><span class="sdot ok"></span><span><div class="mname">${nm.replace(/</g,'&lt;')}</div></span><span class="mpill">Actif</span></div>
+     <div class="mcmd">connecté à l'instant · 4 outils découverts</div>
+     <div class="mtools-lbl">Outils exposés à la session en cours</div>
+     <div class="toolchips"><button class="toolchip" onclick="this.classList.toggle('off')">list_dir ✓</button><button class="toolchip" onclick="this.classList.toggle('off')">read_file ✓</button><button class="toolchip off" onclick="this.classList.toggle('off')">write_file</button></div></div>`);
+  nameEl.value=''; document.getElementById('mform').classList.remove('show');
+  toast(`Serveur « ${nm} » connecté — coche les outils utiles à la session`);
+}
+
+/* ---- Réglages : fenêtre flottante au-dessus du cockpit ---- */
+const regOvl=document.getElementById('regOvl');
+function openReg(){ regOvl.classList.add('show') }
+function closeReg(){ regOvl.classList.remove('show') }
+const MCASES=[{mode:'ok'},{mode:'err-off',msg:"LM Studio semble éteint — vérifie qu'il tourne sur le PC fixe, puis réessaie."},{mode:'err-timeout',msg:"Pas de réponse en 30 s — est-ce que l'accès distant au PC fixe est bien actif ?"}];
+const MFORCED=new URLSearchParams(location.search).get('regl'); /* ok | err-off | err-timeout */
+function runTestM(){
+  const btn=document.getElementById('mBtn'),dot=document.getElementById('mDot'),errb=document.getElementById('mErr');
+  document.getElementById('msel').parentElement.style.opacity=.45;
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span>Test en cours…';
+  dot.className='sdot busy';document.getElementById('mMain').textContent='Test en cours…';document.getElementById('mSub').textContent='ping GET /v1/models en attente';errb.style.display='none';
+  const c=MFORCED?MCASES.find(x=>x.mode===MFORCED):null;
+  if(c){ applyCaseM(c); return }
+  setTimeout(()=>applyCaseM(MCASES[0]),1300);
+}
+function applyCaseM(c){
+  const btn=document.getElementById('mBtn');document.getElementById('msel').parentElement.style.opacity=1;btn.disabled=false;btn.textContent='Tester la connexion';
+  if(!c||c.mode==='ok'){ document.getElementById('mDot').className='sdot ok';
+    document.getElementById('mMain').textContent='Connecté — serveur joignable';
+    document.getElementById('mSub').textContent=`ping GET /v1/models · ${30+Math.floor(Math.random()*40)} ms · 2 modèles chargés`;
+    document.getElementById('mErr').style.display='none';document.getElementById('mVerif').style.visibility='visible';
+  }else{ const errb=document.getElementById('mErr');
+    document.getElementById('mDot').className='sdot err';
+    document.getElementById('mMain').textContent='Injoignable';
+    document.getElementById('mSub').textContent='dernier ping échoué · aucune requête modèle émise (zéro-token)';
+    document.getElementById('mErrMsg').textContent=c.msg;errb.style.display='flex';document.getElementById('mVerif').style.visibility='hidden';
+  }
+}
+document.getElementById('epicTab').onclick=()=>toast('Au survol de la languette, le dock glisse — même courbe .3s que la sidebar v1');
+
+/* démo QA : ?demo=profile|chat ouvre directement la couche voulue pour les captures */
+const demo=new URLSearchParams(location.search).get('demo');
+if(demo){ document.body.classList.add('noanim');
+  if(demo==='profile'||demo==='chat'){ openProfile(AGENTS[2]); if(demo==='chat')openChat(AGENTS[2]) }
+  if(demo==='palette'){ closeTop(); openPalette() }
+  if(demo==='invited'){ invite(0); invite(0) }
+  if(demo==='full'){ invite(0); invite(0); invite(0) }
+  if(demo==='regl'||MFORCED){ openReg(); applyCaseM(MCASES.find(x=>x.mode===(demo==='regl'?'ok':MFORCED))||MCASES[0]) }
+  if(demo==='regmcp'){ openReg(); showRegPane('mcp') }
+  if(demo==='dock'){ document.getElementById('dock').classList.add('open') } }
+</script>
+</body>
+</html>
