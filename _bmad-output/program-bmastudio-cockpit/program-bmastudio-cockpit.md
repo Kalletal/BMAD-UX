@@ -61,7 +61,7 @@ Repris verbatim du doc v2.0.0 ; EXPERIENCE.md v2 gagne en conflit surface (doc C
 
 ## Done when
 
-- [ ] INIT-01 : un skill affiché depuis le vrai disque dans une fenêtre egui ; idiomes chrome P1 fonctionnels ; Gilles valide la sensation du face-pop sur build réel (échec → repli slint avant toute vue).
+- [x] INIT-01 : un skill affiché depuis le vrai disque dans une fenêtre egui ; idiomes chrome P1 fonctionnels ; Gilles valide la sensation du face-pop sur build réel (échec → repli slint avant toute vue) — clos 2026-12-19 : initiative-first-live-skill done, preuves evidence-e02-req01/05/06 + gate P1 passé (pas de repli slint).
 - [ ] INIT-02 : 5 vues live + dégradation watcher visible dans la barre de statut ; navigation clavier complète (Ctrl+K, Ctrl+B, Esc, focus ring).
 - [ ] INIT-03 : conversation fluide dans la fenêtre contre LM Studio, annulation fonctionnelle ; gate capacité passé avant configuration du modèle.
 - [ ] INIT-04 : un skill exécute ses scripts et écrit ses artefacts dans `_bmad-output/`, vus live par le watch.

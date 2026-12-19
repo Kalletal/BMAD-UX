@@ -12,6 +12,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # gagne en conflit surface
 companions: []
 after: []
+status: done
 risk: high   # sensation du face-pop non prouvée — échec = repli slint avant les vues
 ---
 
@@ -33,3 +34,4 @@ Gilles voit son premier skill lu depuis le vrai disque dans une fenêtre Rust na
 ## Notes
 
 - Open question: gate sensoriel fin P1 — si la sensation du face-pop échoue en tween immediate-mode, bascule slint avant d'engager les vues (Gilles + Winston + Sally).
+- Decision: 2026-12-19 — l'open question ci-dessus est résolue par le succès : gate sensoriel passé sur build réel (story 1.1, HITL Gilles), aucun repli slint n'a eu lieu. Clôture de l'initiative confirmée par Gilles contre les preuves d'implémentation : Outcome atteint — premier skill lu du vrai disque affiché dans la fenêtre native au chrome validé (epics idiomes P1 et disque→écran clos, E02-REQ-01..06 revus) ; Done when programme INIT-01 coché le même jour.
