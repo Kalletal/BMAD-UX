@@ -4,6 +4,9 @@
 //! le chrome est dessiné par l'app (titlebar app-drawn dans ce slice).
 //! E02-REQ-05 : catalogue écran — la liste affiche le scan réel du `.agents/skills/` du projet
 //! ouvert (lecture directe du disque au démarrage, INV-3), plus de lignes placeholder.
+//! E02-REQ-06 : rendu au style transplanté verrouillé à l'échelle du contexte egui — un VISUALS
+//! UNIQUE nourri exclusivement des tokens DESIGN.md (`transplanted_visuals`, posé une fois au
+//! démarrage dans la closure `run_native`) ; frameless, aucun chrome web (renderer wgpu natif).
 
 use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 // E02-REQ-05 : surface publique de bmad-core consommée telle quelle (parser/scan figés REQ-03/04).
@@ -94,6 +97,47 @@ const FP_HIDDEN: FacePopPose = FacePopPose {
     opacity: 0.0,
 };
 
+/// Le style/Visuals eframe UNIQUE du cockpit — E02-REQ-06 (OQ1 slice 6, tranché Gilles
+/// 2026-12-19) : chaque champ posé ici est nourri EXCLUSIVEMENT des tokens transplantés
+/// DESIGN.md ci-dessus (mapping champ par champ documenté en place). Le verrou couvre le texte
+/// rendu par défaut (override_text_color), les liens, la sélection, les warnings et les fonds
+/// fenêtre/panneau/en retrait ; il ne prétend PAS couvrir les champs non posés — états de
+/// `widgets`, strokes — qui restent au défaut epaint pour l'instant.
+///
+/// Les états de `widgets` restent volontairement au défaut : aucun widget egui n'est rendu au
+/// style par défaut aujourd'hui (tout est peint à la main), et mapper les quatre états sans le
+/// premier widget consommateur serait de la structure spéculative — ce sera fait au slice qui
+/// introduira le premier widget native-views.
+fn transplanted_visuals() -> egui::Visuals {
+    let mut visuals = egui::Visuals::dark();
+
+    // --bg (#0F1115) : l'encre bleue la plus sombre — fond fenêtre ET sol le plus en retrait
+    // (extreme_bg, ex. fonds d'édition), mappés séparément pour exhaustivité.
+    visuals.window_fill = BG_DARK;
+    visuals.extreme_bg_color = BG_DARK;
+    // Règle DESIGN.md « panels always sit one step lighter » : --panel est littéralement
+    // panel-dark (#1A1E26). SOFT reste au fond titlebar dessiné par l'app — ce n'est pas un
+    // panneau egui, il ne se mappe pas ici.
+    visuals.panel_fill = PANEL;
+    // FAINT n'est PAS mappé (revue slice 6 F1) : son unique consommateur egui conceivable
+    // (rails inactifs de widgets) n'existe pas tant que les états `widgets` restent au défaut —
+    // même arbitrage spéculatif que ci-dessous, consigné dans le plan.
+    // --text : tout texte rendu SANS couleur explicite passe en TEXT ; un RichText/.color
+    // explicite garde toujours la priorité (sémantique egui 0.31 vérifiée à la revue slice 6).
+    visuals.override_text_color = Some(TEXT);
+    // --accent : cool blue = « live / actionable » (lien cliquable). Pas d'ambre décoratif.
+    visuals.hyperlink_color = ACCENT;
+    // --yellow-risk (#E5C07B) : le signal « à risque » vit dans les données, jamais la marque
+    // (convention DESIGN.md — même arbitrage OQ2 slice 5 pour la ligne d'erreur du catalogue).
+    visuals.warn_fg_color = RISK;
+    // --accent-soft : `rgba(90,162,255,.13)` de DESIGN.md, dérivé EXCLUSIVEMENT de --accent
+    // (mêmes RGB, alpha .13 × 255 ≈ 33) — la sélection de texte hérite donc du token accent.
+    visuals.selection.bg_fill =
+        Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 33);
+
+    visuals
+}
+
 fn main() -> eframe::Result {
     // E02-REQ-05 : racine du « projet ouvert » — premier argument CLI optionnel avec repli sur
     // le cwd (OQ1, tranché Gilles 2026-12-19) ; `PathBuf` vide résout en répertoire courant.
@@ -118,6 +162,10 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native("BMAStudio", options, Box::new(|cc| {
+        // E02-REQ-06 : LE style/Visuals unique du cockpit, posé UNE fois au démarrage et nourri
+        // exclusivement des tokens DESIGN.md — cf. `transplanted_visuals`. Aucun rendu écran ne
+        // change (tout est peint à la main depuis les mêmes tokens) ; c'est le verrou structurel.
+        cc.egui_ctx.set_visuals(transplanted_visuals());
         // Les petits cercles pleins passent sinon par le chemin « prerasterized discs »
         // d'epaint (quad texturé) qui rendait notre mark en CARRÉ au lieu d'un rond
         // (vérifié sur captures — constat visuel E01-REQ-02). Géométrie réelle à la place.

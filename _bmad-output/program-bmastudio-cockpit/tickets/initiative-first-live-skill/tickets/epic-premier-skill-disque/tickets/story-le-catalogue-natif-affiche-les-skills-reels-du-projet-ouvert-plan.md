@@ -1,16 +1,16 @@
 ---
-title: 'Catalogue écran depuis le vrai disque — slice E02-REQ-05'
+title: 'Catalogue écran depuis le vrai disque — slice E02-REQ-06 (preuve de style)'
 type: feature
 ticket: 1
 created: '2026-12-17'
 status: built
-baseline_revision: 6c65c9dad32d40b723d1344c9579da418b21095b
+baseline_revision: 79db2ad9157a6d7160b64867f04cd29db1fe3984
 route: full
 route_source: auto
 risk: medium
 review: quick
 review_source: pinned
-lenses_ran: ["quick", "quick-slice5"]
+lenses_ran: ["quick", "quick-slice5", "quick-slice6"]
 review_loop_iteration: 1
 context:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md
@@ -31,6 +31,10 @@ context:
 
 Decision: OQ1 tranché par Gilles : option (b), argument CLI optionnel avec repli sur le cwd — la question est fermée, ne pas re-demander au build.
 Decision: OQ2 tranché par Gilles : option (b), ligne d'erreur visible portant la cause typée ; composition avec les tokens DESIGN.md existants (aucun token erreur dédié) — la question est fermée, ne pas re-demander au build.
+
+**Décision OQ du slice E02-REQ-06 (Gilles, 2026-12-19) :**
+
+Decision: OQ1 tranché par Gilles : option B — preuve contractuelle PUIS Visuals centralisé ; `transplanted_visuals()` unique nourri exclusivement du bloc const tokens DESIGN.md, appliqué une fois dans la closure run_native (`cc.egui_ctx.set_visuals`), rendu écran attendu pixel-identique prouvé par diff avant/après — la question est fermée, ne pas re-demander au build.
 </frozen-after-approval>
 
 ## Tasks & Acceptance
@@ -155,6 +159,42 @@ Never : pas de fraîcheur live (watcher notify + recompute vN = non-goal epic, D
 - E02-REQ-05: WHEN l'app démarre sur la racine du projet ouvert, THEN le catalogue natif egui liste les skills réels du disque avec leur nom résolu (INV-3).
 - Garde-fils hors REQ (non contractuel) : `cargo test --workspace` vert ; passe visuelle AGENTS.md — build réel lancé sur ce repo, décompte visible à l'écran == `ls .agents/skills | wc -l`, captures au repos dans un dossier evidence de ce slice.
 
+**Slice 6 — plan & execution (E02-REQ-06, rendu au style transplanté — preuve contractuelle) :**
+
+Traces : **E02-REQ-06** + GUARD chrome P1 inchangé (story couvre les REQ 01..06 ; ce run ne construit que la preuve contractuelle E02-REQ-06, dernier slice du plan).
+
+Boundaries & Constraints (figées à l'approbation ; OQ1 tranchée option B — cf. décisions dans le bloc figé) :
+
+Always : source unique de style = les tokens transplantés `DESIGN.md` consommés depuis le bloc const de `bmad-ui/src/main.rs` ; fenêtre frameless (`with_decorations(false)`), zéro WebView/crate web dans l'arbre ni le lock (décision solution design v2.0.0 « rendu natif sans WebView shippée ») ; passe visuelle AGENTS.md obligatoire — builds réels via computer-use-linux, captures au repos et échantillonnage pixel des couleurs contre les hex `DESIGN.md` (`#0F1115`, `#E8EBF0`, `#2A2F3B`, …).
+
+Never : ne PAS toucher `bmad-core` (parser/scan figés REQ-03/04), les tests existants, le corpus épinglé 31 ; ne pas modifier la géométrie ni les valeurs des tokens du chrome validé P1/REQ-05 ; zéro nouvelle dépendance ; aucun chrome OS ou web ajouté.
+
+**I/O & Edge-Case Matrix :**
+
+| ID | Scénario | Entrée / État | Sortie attendue | Gestion d'erreur |
+|----|----------|---------------|------------------|-------------------|
+| E02-REQ-06 | HAPPY_PATH — rendu du catalogue au style transplanté (build réel sur ce repo) | app lancée sur la racine, fenêtre 1280×800 ouverte | échantillonnage PIL des captures == hex DESIGN.md transposés (fond `#0F1115`, texte `#E8EBF0`, séparateurs/ligne `#2A2F3B`) ±AA ; chrome P1 visible et conforme | aucune — preuve par capture + pixels |
+| E02-REQ-06 | GUARD — aucun chrome web/OS | fenêtre frameless, dépendances cargo auditées (grep `webview`/`tauri` dans lock et manifests) | zéro crate web ; cadre dessiné par l'app uniquement (`with_decorations(false)` conservé) | finding si détection |
+| E02-REQ-06 | GUARD — non-régression du rendu validé (hors REQ, sous option B) | diff pixels capture avant/après le changement | rendu écran inchangé (tout est peint à la main depuis les tokens ; `set_visuals` ne doit rien changer visuellement) — toute différence = finding | stop & triage |
+| E02-REQ-06 | GARDE-FOUILS hors REQ (non contractuel) | `cargo test --workspace`, `cargo build` racine, lock | SUCCESS ; lock inchangé (aucune nouvelle crate) | échec = blocant |
+
+**Execution (conditionné à OQ1 — tranchée avant d'exécuter) :**
+
+Sous **option A (preuve seule)** : aucune ligne de code — inspection du code (source unique de style : bloc const tokens ; grep des widgets egui au rendu par défaut) + passe visuelle builds réels et vérification pixels.
+
+- [x] Inspection `bmad-ui/src/main.rs` -- constater et consigner : tokens consumed depuis le bloc const unique (l. 14–30, mappés 1/1 aux hex DESIGN.md), zéro widget egui rendu au style par défaut (`ui.label` du titlebar porte sa couleur explicite via RichText) — trace écrite de la preuve « style unique nourri des tokens » -- E02-REQ-06
+- [x] Passe visuelle AGENTS.md -- builds réels lancés et capturés via computer-use-linux dans `_bmad-output/program-bmastudio-cockpit/evidence-e02-req06-style-transplante/` ; échantillonnage PIL des pixels contre les hex DESIGN.md ; audit frameless + absence crate web consigné -- E02-REQ-06
+
+Sous **option B (preuve + Visuals centralisé)** : l'inspection et la passe visuelle ci-dessus, PLUS :
+
+- [x] `bmad-ui/src/main.rs` -- une fonction unique `transplanted_visuals()` construisant un `egui::Visuals` nourri EXCLUSIVEMENT du bloc const tokens existants (mappage livré : window_fill/extreme_bg = BG_DARK, panel_fill = PANEL, override_text_color = TEXT, hyperlink/selection = ACCENT/-accent-soft, warning = RISK ; FAINT et les états widgets non mappés — arbitrages consignés en notes d'implémentation, revue slice 6 F1/F2), appliquée UNE fois dans la closure `run_native` avant création de l'app — le « style/Visuals eframe unique » devient littéral et aucun widget egui futur ne peut fuiter en gris par défaut -- E02-REQ-06
+- [x] Preuve pixel avant/après du rendu écran inchangé (capture repos vs capture après patch) dans le dossier evidence du slice -- GUARD
+
+**Acceptance Criteria:**
+
+- E02-REQ-06: WHEN le catalogue s'affiche, THEN il utilise le style/Visuals eframe unique nourri des tokens `DESIGN.md`, sans aucun chrome web.
+- Garde-fils hors REQ (non contractuel) : `cargo test --workspace` SUCCESS ; lock racine inchangé ; captures au repos dans un dossier evidence de ce slice ; chrome P1 inchangé à la passe visuelle.
+
 ## Code Map
 
 - `bmad-core/src/lib.rs` -- coquille actuelle : doc de module + rien d'autre, zéro dépendance ; seul point de re-export public du crate.
@@ -181,6 +221,16 @@ Never : pas de fraîcheur live (watcher notify + recompute vN = non-goal epic, D
 - Effectif démo attendu (constat du jour, PAS à épingler en dur) : 31 skills dans `.agents/skills/` de ce repo — même effectif que le corpus fixtures ; la passe visuelle compare l'écran au `ls` réel, pas à un nombre figé.
 - Scrollbar overlay pilotée par `content_h = caption + ROWS·row_h` (~l. 291) : remplacer ce calcul par la hauteur de la vraie liste sans toucher la logique du thumb (`SB_THUMB_MIN_LEN` garantit déjà la saisissabilité même si la liste est courte — à 31 lignes × 36 px le contenu dépasse encore la vue ~730 px).
 - Tokens hérités du shell existant (rien à définir) : `BG_DARK/SOFT/LINE/P2/TEXT/FAINT/ACCENT/PANEL` ; une couleur dédiée ligne d'erreur n'existe pas dans les tokens DESIGN.md transposés — la ligne Err doit se composer avec les tokens existants (arbitrage OQ2).
+
+**Code Map Slice 6 (E02-REQ-06) :**
+
+- `bmad-ui/src/main.rs` l. 14–30 — bloc const des tokens transplantés, mappé 1/1 aux hex `DESIGN.md` vérifié contre le doc : BG_DARK `#0F1115`=bg-dark, SOFT `#14171D`=bg-soft-dark, LINE `#2A2F3B`=line-dark, P2 `#20242E`=panel-2-dark, TEXT `#E8EBF0`=text-dark, FAINT `#5F6878`=faint-dark, ACCENT `#5AA2FF`=accent, PANEL `#1A1E26`=panel-dark, RISK `#E5C07B`=yellow-risk. C'est la SEULE source de couleur du rendu — c'est ce que « style transplanté » veut dire dans le code.
+- Deux couleurs hors DESIGN.md assumées et documentées au slice 1 : CLOSE_HOVER_BG/TEXT (hover `.wbtn.close:hover` du comp) — pas un finding, provenance comp consignée en commentaire.
+- Constat grep (2026-12-19) : AUCUN widget egui rendu au style par défaut aujourd'hui — `CentralPanel` avec Frame custom, tout le reste peint à la main ; seul `ui.label` du titlebar porte RichText `.color(TEXT)` explicite. Le gris egui par défaut ne peut donc pas fuiter SUR L'ÉCRAN actuel (constat = preuve option A) ; l'option B verrouille ce constat pour les widgets futurs.
+- Closure `run_native` (`main.rs:120`) : point d'application unique du Visuals sous option B (`cc.egui_ctx.set_visuals(...)` avant `Box::new(BmaStudioApp::new(catalog))`).
+- Audit « pas de chrome web » : aucun `webview`/`tauri` dans les manifests ni le lock racine (renderer = wgpu natif) ; fenêtre frameless via `with_decorations(false)` — re-vérifier à la passe visuelle, ne pas s'en tenir au grep.
+- Baseline du run : `79db2ad` (HEAD slice 5, déjà revu quick-slice5) — l'arbre est propre ; sous option A le diff de revue sera vide côté code (preuve = evidence + notes).
+- Dossier evidence modèle à suivre : `_bmad-output/program-bmastudio-cockpit/evidence-e02-req05-disque-ecran/` (captures numérotées, nommage français).
 
 ## Implementation Notes
 
@@ -249,6 +299,24 @@ Oneshot : plan court par design du run ; les décisions d'implémentation viendr
 Append-only; vide jusqu'au premier loopback de review.
 
 - 2026-12-19 — reprise du plan pour le slice E02-REQ-05 : `baseline_revision` repositionnée sur 6c65c9d (HEAD au lancement du nouveau périmètre, même convention que la slice 4) ; OQ1/OQ2 tranchées par Gilles repris dans le bloc figé en tant que décisions, section Open Questions supprimée. Code Map slice 5 revérifié contre l'arbre : exports `scan_skills_dir`/`EntryScan`/`Skill` présents (`bmad-core/src/lib.rs:19`), liste démo dans `draw_demo_surface` (ROWS=48, `content_h = caption + ROWS·row_h`), aucun argument CLI lu aujourd'hui ; effectif réel du repo constaté à 31 skills.
+- 2026-12-19 — reprise du plan pour le slice E02-REQ-06 : `baseline_revision` repositionnée sur 79db2ad (HEAD au lancement du nouveau périmètre, même convention que les slices 4 et 5) ; status repassé en draft tant qu'OQ1 n'est pas tranchée. Constats d'investigation consignés dans le Code Map slice 6 (tokens mappés 1/1 aux hex DESIGN.md ; zéro widget egui au style par défaut aujourd'hui).
+
+- Slice 6 (E02-REQ-06), 2026-12-19 : OQ1 tranchée Gilles → option B.
+  - Arbre livré : `transplanted_visuals()` ajoutée dans `bmad-ui/src/main.rs` (+38 lignes, un seul fichier) et posée UNE fois via `cc.egui_ctx.set_visuals(...)` en tête de la closure `run_native`. Mapping champ par champ documenté en place ; zéro nouvelle dépendance (lock inchangé — vérifié `git diff Cargo.lock` vide).
+  - **Écart mineur Assumé vs lettre du plan** : le texte d'execution listait « panel_fill = SOFT » ; livré `panel_fill = PANEL` — la règle DESIGN.md « panels always sit one step lighter » et le token littéralement nommé `panel-dark` (#1A1E26) commandent ce mappage ; SOFT est le fond titlebar dessiné par l'app, pas un panneau egui. Le bloc figé n'impose aucun mapping champ-par-champ (seulement « exclusivement les tokens »), donc pas de renégociation.
+  - **États `widgets` laissés au défaut, délibérément** : aucun widget egui rendu au style par défaut aujourd'hui ; mapper noninteractive/inactive/hovered/active sans consommateur serait spéculatif — consigné dans la doc de la fonction, à faire au premier slice native-views qui introduira un widget. Le verrou couvre déjà texte (override_text_color), liens, fenêtre, panneaux, warnings et sélection.
+  - Preuves pixels : md5 avant-patch == après-patch (`8abbb31a…`) ET **== la capture evidence REQ-05 validée visuellement** (`evidence-e02-req05-disque-ecran/01-repose-catalogue-reel.png`, même md5) — non-régression au plus haut niveau (identité binaire). Échantillonnage : bg `#0F1115` 928 670 px, soft `#14171D` 48 083 px, line `#2A2F3B` 29 913 px, panel `#1A1E26` 3 301 px — tous exactement les hex DESIGN.md ; texte/glyphes en AA (cluster le plus clair `(213,216,221)` dans un crop de ligne, atténuation normale de gamma sur tracés fins — identité avec la capture REQ-05 validée à l'œil par Gilles).
+  - Audit « pas de chrome web » : `grep -i "webview|tauri|wry|servo"` vide sur `Cargo.toml`, manifests de crates et `Cargo.lock` ; fenêtre frameless (`with_decorations(false)`) visible sur captures.
+
+- Vérification plan exécutée (2026-12-19) :
+  - `cargo build --manifest-path Cargo.toml` SUCCESS à la racine ; `cargo test --workspace` SUCCESS — non-régression REQ-02/03/04/05 intacte (corpus 2, parse_skill 8, scan_isolation 3, read_real_project 1).
+  - `cargo clippy -p bmad-ui --all-targets` : 6 warnings RESTANTS = exactement les 6 préexistants de la baseline REQ-05 (needless_borrow face-pop ×5 + deref immédiat titlebar) — zéro warning introduit par ce run.
+  - Passe visuelle AGENTS.md (obligatoire, code rendu touché) : builds réels lancés depuis le workspace racine et capturés via computer-use-linux dans `evidence-e02-req06-style-transplante/` — `00-repose-avant-patch.png` (baseline 79db2ad) puis `01-repose-apres-patch.png` ; diff PIL : bbox None, md5 identiques avant/après ET égaux à la capture REQ-05 validée. Gestes non rejoués (chip/tooltip/drag) : le code rendu est inchangé par construction (seul `set_visuals` ajouté, preuve pixel d'identité) — équivalence binaire couvre l'ensemble du contrat de rendu ; dit explicitement conformément à la règle.
+  - Post-triage revue slice 6 (2026-12-19), après les findings F1–F4 :
+    - F2 patché en code : docstring de `transplanted_visuals()` reformulée — le verrou est décrit exactement pour sa couverture réelle (texte par défaut, liens, sélection, warnings, fonds fenêtre/panneau/en retrait) et renonce à la promesse « jamais du gris d'epaint » pour les champs non posés ; sémantique TEXT précèdent-explicite documentée (vérifiée relectrice contre widget_text.rs egui 0.31.1). Rebuild + `cargo test --workspace` re-joués SUCCESS après patch.
+    - F1/F4 patchés aux texte/notes : item d'execution option B réaligné sur le mappage livré (plus de mention fantôme « faint_bg_fill ») ; en-tête Slice 6 sans renvoi mort vers une section Open Questions supprimée ; commentaire inline dans la fonction consignant le non-mappage FAINT et son arbitrage.
+    - F3 complété en evidence : captures après-patch des DEUX états de preuve REQ-05 ajoutées — `02-projet-corrompu-isolation-apres-patch.png` (alpha Ok, beta en ligne d'erreur cause typée ambre visible à l'écran, gamma Ok malgré l'Err précédent) et `03-racine-sans-skills-apres-patch.png` (**md5 identique au bit près** à la capture REQ-05 validée, `4a8294d6…`). La comparaison corrompu vs référence du 17 diverge uniquement dans une zone de tooltip : le pointeur de la session était posé sur la ligne alpha au moment de la capture → popup custom « Skill sain de fixture d'isolation — quote simple avec escape '.' » (description résolue, idiom E01-REQ-05 intact post-patch) ; la ligne ambre beta est présente dans les DEUX captures. Aucune régression de style sur ces états.
+    - Matrix audit : les lignes HAPPY_PATH/GUARD du slice 6 sont des contrats d'écran — couvertes par captures + audits PIL/md5 (sorties consignées ci-dessus et en triage) ; la ligne GARDE-FOUILS est couverte par `cargo test --workspace` / build / lock, tous rejoués verts. Aucune régression Rust unitaire n'est requise par ces lignes.
 
 ## Review Triage Log
 
@@ -297,6 +365,15 @@ Verdicts : 0 high / 1 medium patché (F1) / 1 low patché-par-finalisation (F2) 
 
 Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit explicitement (règle AGENTS).
 
+### Slice E02-REQ-06 : passe « quick » (lens unique, sous-session b3759faf du projet BMAD-UX-revue-e02req05 ; modèle Qwen4 35B A3B — même niveau que la session)
+
+- **F1 item d'execution coché [x] mentionnant un mappage `faint_bg_fill` jamais livré, sans note d'écart (contrairement au panel_assumé documenté)** — `low`, vrai : vérifié grep du corps de fonction (champs posés = window_fill, extreme_bg_color, panel_fill, override_text_color, hyperlink_color, warn_fg_color, selection.bg_fill ; FAINT non consommé). Route **patch** par correction documentaire (précédent F1/F5 slice 5) : item réaligné sur le mappage livré, commentaire inline dans la fonction consignant le non-mappage FAINT et son arbitrage spéculatif, note d'implémentation ajoutée.
+- **F2 la docstring annonce « jamais du gris par défaut d'epaint » au-delà de sa couverture réelle (états `widgets` laissés au défaut → fonds gris survivraient à un futur widget)** — `low`, vrai : vérifié contre egui 0.31.1 (`Visuals::dark()` conserve les fills widgets par défaut ; seul le texte est verrou globalement). Promesse sur-annoncée dans du code ajouté par ce changement. Route **patch**, appliqué en code : docstring reformulée pour décrire exactement la couverture livrée et renoncer à la promesse non tenue ; re-test SUCCESS après patch.
+- **F3 la preuve d'identité pixel ne couvre que l'état repose tout-Ok — pas de capture après-patch des états corrompu/RootErr utilisés comme preuve écran au slice 5** — `low`, vrai au moment de la revue (la relectrice confirme elle-même inspection + disclosures : aucun chemin de régression démontré). Route **patch** par compléments d'evidence : captures 02 (corrompu) et 03 (/tmp RootErr) après patch — 03 **identique md5** à la référence REQ-05 ; divergence 02 expliquée zone par zone = tooltip de survol due au pointeur, ligne ambre beta présente des deux côtés (détail en note post-triage). GUARD désormais couvert sur les trois états d'écran contractuels.
+- **F4 texte de plan périmé dans le contenu ajouté par ce diff : renvoi mort « voir Open Questions OQ1 » + liste de champs divergente du code livré** — `low`, vrai. Route **patch** : en-tête et item réalignés (même correction que F1, même édition).
+
+Verdicts : 0 high / 4 low patchés (F2 en code ; F1/F3/F4 aux notes, texte de plan et evidence) ; aucun deferred ajouté pour ce slice. Points vérifiés sans finding par la relectrice : tokens mappés 1/1 aux hex DESIGN.md (α accent-soft = 33 conforme), zéro crate web manifests+lock, lock inchangé, bmad-core/tests/corpus intouchés, `set_visuals` posé une fois avant création de l'app (décision figée OQ1 respectée), frameless conservé, md5 des captures vérifiés sur disque.
+
 ## Verification
 
 **Commands:**
@@ -326,3 +403,9 @@ Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit ex
 - `cargo test --workspace` -- expected: SUCCESS, non-régression des tests REQ-02/03/04 inchangés
 - `cargo build --manifest-path Cargo.toml` -- expected: SUCCESS ; seule évolution du lock = liaison bmad-ui → bmad-core (aucune crate externe)
 - Passe visuelle AGENTS.md : **s'applique à ce slice** — premier slice avec code de rendu. Lancer le build réel sur la racine de ce repo, vérifier fenêtre + liste des skills réels (décompte == `ls .agents/skills`), captures dans `_bmad-output/program-bmastudio-cockpit/evidence-e02-req05-disque-ecran/` ; chrome comparé au repos P1 (inchangé attendu)
+
+**Slice 6 (E02-REQ-06) :**
+- `cargo test --workspace` -- expected: SUCCESS, non-régression des tests REQ-02/03/04/05 inchangés
+- `cargo build --manifest-path Cargo.toml` -- expected: SUCCESS ; lock racine inchangé (`git diff Cargo.lock` vide)
+- `cargo clippy -p bmad-ui --all-targets` -- expected : uniquement les 6 warnings préexistants de la baseline REQ-05, zéro nouveau
+- Passe visuelle AGENTS.md : **s'applique à ce slice** — captures avant/après patch dans `_bmad-output/program-bmastudio-cockpit/evidence-e02-req06-style-transplante/` ; diff pixels attendu NIL (rendu inchangé, identité même avec la capture REQ-05 validée) ; échantillonnage PIL des hex DESIGN.md ; audit frameless + zéro crate web consigné
