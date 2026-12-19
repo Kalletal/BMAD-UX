@@ -10,7 +10,7 @@ fonctionnelle du rendu réel, via le serveur MCP **computer-use-linux**.
 Concrètement, lors d'une revue (`bmad-build`/`bmad-build-auto`, `bmad-code-review`, passe
 manuelle) portant sur du code qui affiche ou anime de l'interface :
 
-1. **Lancer le build concerné** (ex. `cargo run --manifest-path bma-studio/Cargo.toml`) en
+1. **Lancer le build concerné** (ex. `cargo run --manifest-path Cargo.toml`, workspace racine) en
    gardant la fenêtre ouverte pendant la vérification.
 2. **Vérifier l'affichage** — `list_windows` + `screenshot` sur la fenêtre cible ; comparer
    au contrat visuel du ticket (tokens DESIGN.md, comps mockups) : couleurs, dimensions,
