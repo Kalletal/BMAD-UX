@@ -1,0 +1,2 @@
+[bmad-watch] v1 — snapshot initial au démarrage (/tmp/bmad-demo-projet/.agents/skills)
+[bmad-watch] v2 — 3 event(s) consolidé(s), recompute complet livré

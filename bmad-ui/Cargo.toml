@@ -18,5 +18,8 @@ egui = "0.31"
 # Liaison autorisée bmad-ui → bmad-core — jamais l'inverse (règle dure solution design :
 # aucune dépendance UI dans bmad-core).
 bmad-core = { path = "../bmad-core" }
+# Chaîne vivante E03-REQ-01 : watcher notify + snapshots vN par channel mpsc interne
+# (solution design « flux lecture live » — canaux internes au process, jamais de diffs).
+bmad-watch = { path = "../bmad-watch" }
 
 # Le profil release du workspace vit dans le Cargo.toml racine.

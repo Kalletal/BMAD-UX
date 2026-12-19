@@ -5,6 +5,10 @@ edition = "2021"
 
 # Watcher notify + debounce du cockpit BMAStudio : recomput complet en snapshots vN,
 # jamais de diffs incrémentaux (solution design). Livré par l'initiative native-views
-# (Decision 2026-12-16) — coquille ici, aucune logique métier.
+# (E03-REQ-01) — crate général : le recompute est une closure fournie par l'app.
 
 [dependencies]
+notify = "9.0.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

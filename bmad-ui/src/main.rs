@@ -141,14 +141,34 @@ fn transplanted_visuals() -> egui::Visuals {
 fn main() -> eframe::Result {
     // E02-REQ-05 : racine du « projet ouvert » — premier argument CLI optionnel avec repli sur
     // le cwd (OQ1, tranché Gilles 2026-12-19) ; `PathBuf` vide résout en répertoire courant.
-    // Scan UNIQUEMENT au démarrage, en lecture directe du disque (INV-3 — jamais de store ni
-    // de fraîcheur live : le watcher est une initiative ultérieure). L'échec IO racine vit dans
-    // l'état de l'app ; aucune panic sur un projet ouvert illisible.
+    // Premier scan en lecture directe du disque (INV-3 — jamais de store interne) pour un paint
+    // immédiat ; depuis E03-REQ-01 le watcher tenu par bmad-watch reprend la main en live.
+    // L'échec IO racine vit dans l'état de l'app ; aucune panic sur un projet ouvert illisible.
     let root = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_default());
-    let catalog = match bmad_core::scan_skills_dir(root.join(".agents").join("skills")) {
+    let skills_dir = root.join(".agents").join("skills");
+    let catalog = match bmad_core::scan_skills_dir(skills_dir.clone()) {
         Ok(entries) => Catalog::Entries(entries),
         Err(err) => Catalog::RootErr(err),
     };
+
+    // E03-REQ-01 : chaîne vivante — le MÊME scan est recomputé en entier à chaque rafale
+    // consolidée (notify + quiétude DEBOUNCE 300 ms) et livré en snapshot vN par channel
+    // mpsc interne. Lecture directe du disque à chaque prise, jamais de diffs ni d'état
+    // recopié (INV-3). Le scan ci-dessus ne sert plus qu'au premier paint immédiat ; la
+    // dégradation visible (barre de statut) est le slice E03-REQ-03 — ici l'inactivité
+    // n'est signalée que par le log explicite posé dans bmad-watch.
+    let watch_rx = bmad_watch::spawn(skills_dir.clone(), bmad_watch::DEBOUNCE, move || {
+        match bmad_core::scan_skills_dir(&skills_dir) {
+            Ok(entries) => Catalog::Entries(entries),
+            Err(err) => Catalog::RootErr(err),
+        }
+    });
+
+    // File des snapshots reçus, remplie par le thread de réveil (ci-dessous dans la closure
+    // run_native, où le egui::Context existe) et vidée par update(). Le channel mpsc n'est pas
+    // un event egui : sans ce pompage, aucune frame ne suivrait un event disque en veille.
+    let pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
@@ -170,7 +190,27 @@ fn main() -> eframe::Result {
         // d'epaint (quad texturé) qui rendait notre mark en CARRÉ au lieu d'un rond
         // (vérifié sur captures — constat visuel E01-REQ-02). Géométrie réelle à la place.
         cc.egui_ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
-        Ok(Box::new(BmaStudioApp::new(catalog)))
+
+        // Thread de réveil (E03-REQ-01) : bloque sur le channel des snapshots ; chaque vN reçu
+        // est mis en file et armé un repaint IMMÉDIAT — la latence disque→écran ne dépend donc
+        // que du polling + debounce côté bmad-watch, jamais d'un event souris. egui::Context est
+        // Clone+Send : c'est le mécanisme officiel de wake-up inter-threads d'egui.
+        if let Some(rx) = watch_rx {
+            let ctx_wake = cc.egui_ctx.clone();
+            let pending_wake = std::sync::Arc::clone(&pending_snapshots);
+            std::thread::spawn(move || {
+                // Itération bloquante : se termine seule si le thread watcher meurt (sender mort).
+                for snapshot in rx.iter() {
+                    pending_wake
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(snapshot);
+                    ctx_wake.request_repaint();
+                }
+            });
+        }
+
+        Ok(Box::new(BmaStudioApp::new(catalog, pending_snapshots)))
     }))
 }
 
@@ -199,13 +239,23 @@ struct BmaStudioApp {
     scroll_offset: f32,
     tip: TipState,
     facepop: FacePopState,
-    /// Scan réel du `.agents/skills/` au démarrage (E02-REQ-05) — lecture directe du disque.
+    /// Scan réel du `.agents/skills/` au démarrage (E02-REQ-05) — lecture directe du disque ;
+    /// remplacé depuis E03-REQ-01 par le dernier snapshot vN reçu du watcher.
     catalog: Catalog,
+    /// E03-REQ-01 : snapshots vN reçus du thread de réveil (vide si la surveillance n'a pas
+    /// pu être armée — racine absente ; log explicite côté bmad-watch, l'app continue).
+    pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>>,
+    /// Dernière version consommée : le seul état intermédiaire admis est « remplacer par un
+    /// vN plus récent » — jamais de rattrapage par delta (idempotence structurelle, INV-3).
+    catalog_version: u64,
 }
 
 impl BmaStudioApp {
-    fn new(catalog: Catalog) -> Self {
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog }
+    fn new(
+        catalog: Catalog,
+        pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>>,
+    ) -> Self {
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0 }
     }
 }
 
@@ -230,13 +280,30 @@ struct FacePopPose {
 
 impl eframe::App for BmaStudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // E03-REQ-01 : chaque snapshot vN déposé en file par le thread de réveil remplace
+        // l'état affiché en entier (remplacement idempotent par version plus récente — la
+        // prochaine rafale répare tout event perdu). Le repaint est armé par le thread lui-même
+        // à la réception : cette frame consomme la file.
+        let received = self
+            .pending_snapshots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect::<Vec<_>>();
+        for snapshot in received {
+            if snapshot.version > self.catalog_version {
+                self.catalog = snapshot.state;
+                self.catalog_version = snapshot.version;
+            }
+        }
+
         draw_titlebar(ctx);
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop, catalog } = self;
+                let Self { scroll_offset, tip, facepop, catalog, .. } = self;
                 draw_catalog_surface(ui, rect, scroll_offset, tip, facepop, catalog);
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
