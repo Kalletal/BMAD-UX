@@ -48,3 +48,4 @@ Verify: éditer un tickets.toml de ce repo pendant que l'app tourne et voir Spri
 ## Notes
 
 - Decision: 2026-12-19 — raffinée au complet dans la session PO ; découpe approuvé Gilles. Pré-requis hors story : confirmation thème (dark-first retenu, OQ light à clore avant ce slice).
+- Decision: 2026-12-20 — pré-requis closé : Gilles confirme **dark-only**, light abandonné. Cette story peut partir sans condition ; tokens DESIGN.md transposés suffisent.
