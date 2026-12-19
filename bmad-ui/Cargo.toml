@@ -14,5 +14,9 @@ eframe = {
   features = ["wgpu", "x11", "wayland"]
 }
 egui = "0.31"
+# Catalogue écran depuis le vrai disque : parser/scan purs (INV-3, lecture directe std::fs).
+# Liaison autorisée bmad-ui → bmad-core — jamais l'inverse (règle dure solution design :
+# aucune dépendance UI dans bmad-core).
+bmad-core = { path = "../bmad-core" }
 
 # Le profil release du workspace vit dans le Cargo.toml racine.

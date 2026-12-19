@@ -2,8 +2,12 @@
 //!
 //! E01-REQ-01 : fenêtre unique, sans décoration du gestionnaire de fenêtres ;
 //! le chrome est dessiné par l'app (titlebar app-drawn dans ce slice).
+//! E02-REQ-05 : catalogue écran — la liste affiche le scan réel du `.agents/skills/` du projet
+//! ouvert (lecture directe du disque au démarrage, INV-3), plus de lignes placeholder.
 
 use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
+// E02-REQ-05 : surface publique de bmad-core consommée telle quelle (parser/scan figés REQ-03/04).
+use bmad_core::{EntryScan, ParseError};
 
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
@@ -15,6 +19,12 @@ const TEXT: Color32 = Color32::from_rgb(0xe8, 0xeb, 0xf0); // --text
 const FAINT: Color32 = Color32::from_rgb(0x5f, 0x68, 0x78); // --faint (icônes au repos)
 const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa2, 0xff); // --accent (halo du mark)
 const PANEL: Color32 = Color32::from_rgb(0x1a, 0x1e, 0x26); // --panel (fond du panneau face-pop)
+// Cause typée de la ligne d'erreur du catalogue (E02-REQ-05) : aucun token erreur dédié dans
+// DESIGN.md — composition avec les tokens existants (OQ2, tranché Gilles 2026-12-19). Le statut
+// « à risque » (data display) porte le signal ; la convention DESIGN.md garde le rouge au
+// destructif et les statuts aux données.
+const RISK: Color32 = Color32::from_rgb(0xe5, 0xc0, 0x7b); // --yellow-risk
+
 // Hover du bouton close : `.wbtn.close:hover` du comp.
 const CLOSE_HOVER_BG: Color32 = Color32::from_rgb(0x5a, 0x2b, 0x2b);
 const CLOSE_HOVER_TEXT: Color32 = Color32::from_rgb(0xff, 0xd9, 0xd9);
@@ -85,6 +95,17 @@ const FP_HIDDEN: FacePopPose = FacePopPose {
 };
 
 fn main() -> eframe::Result {
+    // E02-REQ-05 : racine du « projet ouvert » — premier argument CLI optionnel avec repli sur
+    // le cwd (OQ1, tranché Gilles 2026-12-19) ; `PathBuf` vide résout en répertoire courant.
+    // Scan UNIQUEMENT au démarrage, en lecture directe du disque (INV-3 — jamais de store ni
+    // de fraîcheur live : le watcher est une initiative ultérieure). L'échec IO racine vit dans
+    // l'état de l'app ; aucune panic sur un projet ouvert illisible.
+    let root = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_default());
+    let catalog = match bmad_core::scan_skills_dir(root.join(".agents").join("skills")) {
+        Ok(entries) => Catalog::Entries(entries),
+        Err(err) => Catalog::RootErr(err),
+    };
+
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
         .with_title("BMAStudio")
@@ -101,7 +122,7 @@ fn main() -> eframe::Result {
         // d'epaint (quad texturé) qui rendait notre mark en CARRÉ au lieu d'un rond
         // (vérifié sur captures — constat visuel E01-REQ-02). Géométrie réelle à la place.
         cc.egui_ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
-        Ok(Box::<BmaStudioApp>::default())
+        Ok(Box::new(BmaStudioApp::new(catalog)))
     }))
 }
 
@@ -118,13 +139,26 @@ impl Default for TipState {
     }
 }
 
-/// Placeholder neutre : fond sombre, aucune logique métier (non-goal epic).
-#[derive(Default)]
+/// Résultat du scan `.agents/skills/` fait au démarrage (E02-REQ-05) : une entrée par artefact
+/// lu du disque, ou l'échec IO racine du parcours — porté dans l'état de l'app, jamais paniqué.
+enum Catalog {
+    Entries(Vec<EntryScan>),
+    RootErr(ParseError),
+}
+
 struct BmaStudioApp {
-    /// Offset vertical de la liste démo (points), clampé [0, contenu−vue] à chaque frame.
+    /// Offset vertical de la liste du catalogue (points), clampé [0, contenu−vue] à chaque frame.
     scroll_offset: f32,
     tip: TipState,
     facepop: FacePopState,
+    /// Scan réel du `.agents/skills/` au démarrage (E02-REQ-05) — lecture directe du disque.
+    catalog: Catalog,
+}
+
+impl BmaStudioApp {
+    fn new(catalog: Catalog) -> Self {
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog }
+    }
 }
 
 /// État du panneau face-pop (E01-REQ-06) : None = retiré de l'écran ; sinon horodatage
@@ -154,8 +188,8 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop } = self;
-                draw_demo_surface(ui, rect, scroll_offset, tip, facepop);
+                let Self { scroll_offset, tip, facepop, catalog } = self;
+                draw_catalog_surface(ui, rect, scroll_offset, tip, facepop, catalog);
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
                 // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
@@ -166,23 +200,29 @@ impl eframe::App for BmaStudioApp {
     }
 }
 
-/// Surface démo scrollable + scrollbar overlay dessinée par l'app (contrat UX :
+/// Surface du catalogue scrollable + scrollbar overlay dessinée par l'app (contrat UX :
 /// 8 px, rail transparent, thumb pilule `--line`, jamais de barre système — rendu
-/// wgpu/egui intégral). Liste volontairement longue pour dépasser la vue ;
-/// aucune logique métier derrière (non-goal epic).
-fn draw_demo_surface(
+/// wgpu/egui intégral). Contenu depuis E02-REQ-05 : le scan réel du `.agents/skills/`
+/// du projet ouvert — une ligne par entrée, nom résolu en TEXT au style de ligne P1.
+fn draw_catalog_surface(
     ui: &mut egui::Ui,
     rect: Rect,
     offset: &mut f32,
     tip: &mut TipState,
     facepop: &mut FacePopState,
+    catalog: &Catalog,
 ) {
     let p = ui.pixels_per_point();
 
-    const ROWS: usize = 48;
-    let row_h = 36.0 * p;
-    let caption_h = 72.0 * p;
-    let content_h = caption_h + (ROWS as f32) * row_h;
+    // Hauteur de ligne réemployée telle quelle du style validé au gate P1.
+    const ROW_H: f32 = 36.0;
+    let row_h = ROW_H * p;
+    // Une ligne par entrée du scan réel — le décompte vient du disque, jamais épinglé ici.
+    let n_rows = match catalog {
+        Catalog::Entries(entries) => entries.len(),
+        Catalog::RootErr(_) => 0,
+    };
+    let content_h = (n_rows as f32) * row_h;
     let view_h = rect.height();
 
     // La molette ne scrolle que pointeur posé sur la surface ; le drag du thumb porte son propre delta.
@@ -207,57 +247,92 @@ fn draw_demo_surface(
     {
         let clipped = ui.painter().with_clip_rect(rect);
 
-        // Caption de démo (scrolle avec la liste) ; ignorée une fois entièrement
-        // sortie par le haut de la surface.
-        let y0 = rect.top() - *offset;
-        if y0 + caption_h > rect.top() {
-            clipped.text(
-                pos2(rect.left() + 16.0 * p, y0 + 24.0 * p),
-                egui::Align2::LEFT_CENTER,
-                "Démo du shell P1",
-                egui::FontId::new(15.0, egui::FontFamily::Proportional),
-                TEXT,
-            );
-            clipped.text(
-                pos2(rect.left() + 16.0 * p, y0 + 46.0 * p),
-                egui::Align2::LEFT_CENTER,
-                "Liste scrollable — la scrollbar est dessinée par l'app",
-                egui::FontId::new(12.0, egui::FontFamily::Proportional),
-                FAINT,
-            );
-        }
+        match catalog {
+            Catalog::RootErr(err) => {
+                // E02-REQ-05 ERROR_CASE : racine illisible ou `.agents/skills/` absent —
+                // message explicite dans la zone de contenu ; chrome intact, aucune panic.
+                // Même politique de troncature que les lignes d'artefacts (revue slice 5) :
+                // jamais de coupe silencieuse au clip-rect sans « … » indicateur.
+                clipped.text(
+                    pos2(rect.left() + 16.0 * p, rect.top() + 24.0 * p),
+                    egui::Align2::LEFT_CENTER,
+                    tronquer(&format!("Catalogue indisponible — {err}"), MAX_CAUSE_CHARS),
+                    egui::FontId::new(13.5, egui::FontFamily::Proportional),
+                    TEXT,
+                );
+            }
+            Catalog::Entries(entries) => {
+                // Lignes visibles uniquement : bornes calculées depuis l'offset courant.
+                let first = ((*offset / row_h).floor().max(0.0)) as usize;
+                let last = (((*offset + view_h) / row_h).ceil()).min(n_rows as f32) as usize;
+                // Itération par référence sur la fenêtre visible (pas d'indexation redondante).
+                for (i, entry) in entries.iter().enumerate().skip(first).take(last - first) {
+                    let y_top = rect.top() + (i as f32) * row_h - *offset;
 
-        // Lignes visibles uniquement : bornes calculées depuis l'offset courant.
-        let first = (((*offset - caption_h) / row_h).floor().max(0.0)) as usize;
-        let last = (((( *offset + view_h - caption_h) / row_h).ceil()).min(ROWS as f32)) as usize;
-        for i in first..last {
-            let y_top = rect.top() + caption_h + (i as f32) * row_h - *offset;
-            clipped.text(
-                pos2(rect.left() + 16.0 * p, y_top + row_h / 2.0),
-                egui::Align2::LEFT_CENTER,
-                format!("Entrée de démo {:02} / {:02}", i + 1, ROWS),
-                egui::FontId::new(13.5, egui::FontFamily::Proportional),
-                TEXT,
-            );
-            // Séparateur discret en token --line (même bordure que la titlebar).
-            clipped.line_segment(
-                [pos2(rect.left() + 16.0 * p, y_top + row_h), pos2(rect.right(), y_top + row_h)],
-                Stroke::new(p, LINE),
-            );
+                    match &entry.result {
+                        // Nom résolu du skill, style de ligne P1 réemployé tel quel.
+                        Ok(skill) => {
+                            clipped.text(
+                                pos2(rect.left() + 16.0 * p, y_top + row_h / 2.0),
+                                egui::Align2::LEFT_CENTER,
+                                skill.name.as_str(),
+                                egui::FontId::new(13.5, egui::FontFamily::Proportional),
+                                TEXT,
+                            );
+                        }
+                        // OQ2 (tranché Gilles 2026-12-19) : ligne d'erreur VISIBLE portant
+                        // la cause typée — l'isolation par artefact de REQ-04 reste observable
+                        // à l'écran ; aucun skill cassé ne disparaît en silence. Composition
+                        // avec les tokens existants : nom du dossier en TEXT, cause en statut
+                        // « à risque » (const RISK). Pas de déclencheur tooltip sur ces lignes :
+                        // la cause est déjà affichée dans la ligne.
+                        Err(err) => {
+                            let y_mid = y_top + row_h / 2.0;
+                            let x_curs = rect.left() + 16.0 * p;
+                            let font = egui::FontId::new(13.5, egui::FontFamily::Proportional);
+                            let nom_galley = ui.ctx().fonts(|f| {
+                                f.layout_no_wrap(label_dossier(&entry.path), font.clone(), TEXT)
+                            });
+                            let nom_w = nom_galley.size().x;
+                            clipped.galley(
+                                pos2(x_curs, y_mid - nom_galley.size().y * 0.5),
+                                nom_galley,
+                                TEXT,
+                            );
+                            let cause_galley = ui.ctx().fonts(|f| {
+                                f.layout_no_wrap(tronquer(&format!(" — {err}"), MAX_CAUSE_CHARS), font, RISK)
+                            });
+                            clipped.galley(
+                                pos2(x_curs + nom_w, y_mid - cause_galley.size().y * 0.5),
+                                cause_galley,
+                                RISK,
+                            );
+                        }
+                    }
 
-            // E01-REQ-05 : déclencheur du tooltip — rect de survol propre à chaque
-            // ligne (peinture et interaction séparées ; la liste reste 100 % app-drawn).
-            // La fente de la scrollbar est exclue pour que le survol/drag du thumb ne
-            // lève pas de popup par-dessus le geste.
-            let trigger = Rect::from_min_max(
-                pos2(rect.left(), y_top),
-                pos2(rect.right() - SB_SLOT * p, y_top + row_h),
-            )
-            .intersect(rect);
-            if trigger.is_positive() {
-                let resp = ui.interact(trigger, Id::new(("demo_row", i)), Sense::hover());
-                if resp.hovered() {
-                    hovered_now = Some(i);
+                    // Séparateur discret en token --line (même bordure que la titlebar).
+                    clipped.line_segment(
+                        [pos2(rect.left() + 16.0 * p, y_top + row_h), pos2(rect.right(), y_top + row_h)],
+                        Stroke::new(p, LINE),
+                    );
+
+                    // E01-REQ-05 : déclencheur du tooltip — rect de survol propre à chaque
+                    // ligne (peinture et interaction séparées ; la liste reste 100 % app-drawn).
+                    // La fente de la scrollbar est exclue pour que le survol/drag du thumb ne
+                    // lève pas de popup par-dessus le geste.
+                    if entry.result.is_ok() {
+                        let trigger = Rect::from_min_max(
+                            pos2(rect.left(), y_top),
+                            pos2(rect.right() - SB_SLOT * p, y_top + row_h),
+                        )
+                        .intersect(rect);
+                        if trigger.is_positive() {
+                            let resp = ui.interact(trigger, Id::new(("skill_row", i)), Sense::hover());
+                            if resp.hovered() {
+                                hovered_now = Some(i);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -383,19 +458,54 @@ fn draw_demo_surface(
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(
                 ((TOOLTIP_DELAY_S - elapsed) * 1000.0) as u64 + 8,
             ));
-        } else {
+        } else if let Catalog::Entries(entries) = catalog {
             // Rect écran courant de la ligne déclencheur (dépend du scroll).
-            let y_top = rect.top() + caption_h + (idx as f32) * row_h - *offset;
+            let y_top = rect.top() + (idx as f32) * row_h - *offset;
             let anchor = Rect::from_min_max(
                 pos2(rect.left(), y_top),
                 pos2(rect.right() - SB_SLOT * p, y_top + row_h),
             );
             if anchor.intersect(rect).is_positive() {
-                draw_demo_tooltip(ui, anchor, rect, &format!("Entrée {:02} / {} — tooltip custom ~150 ms", idx + 1, ROWS));
+                // E02-REQ-05 : la `description` résolue du skill survolé (frontmatter résolu
+                // visible à l'écran) — idiome tooltip réutilisé tel quel, une seule ligne bornée.
+                let texte = entries
+                    .get(idx)
+                    .and_then(|e| e.result.as_ref().ok())
+                    .map(|skill| tronquer(&skill.description, MAX_TIP_CHARS))
+                    .unwrap_or_default();
+                draw_tooltip_custom(ui, anchor, rect, &texte);
             }
         }
     }
 }
+
+/// Nom du dossier d'un skill à partir de son chemin `SKILL.md` — sert aux lignes d'erreur
+/// (OQ2), où le nom résolu n'existe pas : c'est l'identifiant disquaire le plus proche.
+fn label_dossier(chemin_skill: &std::path::Path) -> String {
+    chemin_skill
+        .parent()
+        .and_then(|d| d.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "(artefact sans dossier)".to_owned())
+}
+
+/// Tronque `s` à `max` caractères avec « … » quand il dépasse — lignes du catalogue et
+/// tooltips tiennent sur une seule ligne (le popup custom ne retourne pas à la ligne).
+fn tronquer(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    let tete: String = s.chars().take(max).collect();
+    format!("{tete}…")
+}
+
+/// Cause typée d'un artefact — et message racine « Catalogue indisponible » — bornées pour une
+/// ligne du catalogue (les messages IO portent un chemin + l'erreur d'origine ; la surface
+/// rognerait de toute façon, tronquer rend coupé net avec indicateur).
+const MAX_CAUSE_CHARS: usize = 140;
+/// Description bornée pour le tooltip : la fenêtre courante (~1264 pt de surface) absorbe
+/// largement cette ligne à 11 px ; au-delà, troncature plutôt que débordement sous la fente.
+const MAX_TIP_CHARS: usize = 170;
 
 /// Popup du tooltip custom (E01-REQ-05), tokens du comp `[data-tip]:hover::before`
 /// (`dashboard-native.html`) : fond `--p2`, bordure 1 px `--line`, texte `--text`,
@@ -407,7 +517,7 @@ fn draw_demo_surface(
 /// OS natif ». Écart acté : le comp impose `font-weight:600` ; egui n'a pas de graisse
 /// par FontId et aucune police semibold n'est embarquée ici — rendu au poids régulier,
 /// exact aux vues (finding F2 slice 5, différé).
-fn draw_demo_tooltip(ui: &egui::Ui, anchor: Rect, bounds: Rect, text: &str) {
+fn draw_tooltip_custom(ui: &egui::Ui, anchor: Rect, bounds: Rect, text: &str) {
     let p = ui.pixels_per_point();
     let galley = ui.ctx().fonts(|f| {
         f.layout_no_wrap(

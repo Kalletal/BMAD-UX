@@ -3,15 +3,15 @@ title: 'Catalogue écran depuis le vrai disque — slice E02-REQ-05'
 type: feature
 ticket: 1
 created: '2026-12-17'
-status: in-progress
+status: built
 baseline_revision: 6c65c9dad32d40b723d1344c9579da418b21095b
 route: full
 route_source: auto
 risk: medium
 review: quick
 review_source: pinned
-lenses_ran: ["quick"]
-review_loop_iteration: 0
+lenses_ran: ["quick", "quick-slice5"]
+review_loop_iteration: 1
 context:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md
   - _bmad-output/prototypes/bmad-studio/DESIGN.md
@@ -145,10 +145,10 @@ Never : pas de fraîcheur live (watcher notify + recompute vN = non-goal epic, D
 
 **Execution:**
 
-- [ ] `bmad-ui/Cargo.toml` -- ajouter `[dependencies] bmad-core = { path = "../bmad-core" }` ; le Cargo.lock racine gagne l'entrée de liaison workspace-member (aucune crate externe, `bmad-core/Cargo.toml` inchangé sans dépendance) -- E02-REQ-05
-- [ ] `bmad-ui/src/main.rs` -- résolution du root « projet ouvert » au démarrage : premier argument CLI optionnel (`std::env::args().nth(1)`), sinon le cwd — arbitrage OQ1 ; appel unique `scan_skills_dir(root/.agents/skills)` dans `main()` avant `run_native`, résultat stocké dans l'état de `BmaStudioApp` (l'erreur IO racine est portée dans l'état, jamais paniquée) -- E02-REQ-05
-- [ ] `bmad-ui/src/main.rs` -- remplacer la liste démo (`caption « Démo du shell P1 »` + 48 lignes placeholder) par le catalogue réel : une ligne de 36 px avec séparateur `--line` par entrée, nom résolu en TEXT ; survol ≥ 150 ms → tooltip custom affichant la description résolue ; entrée Err dessinée comme ligne d'erreur visible à la cause typée (OQ2) -- E02-REQ-05
-- [ ] `bmad-ui/src/main.rs` -- conserver intacts : titlebar, scrollbar overlay (`content_h` désormais porté par la vraie liste ; thumb min déjà borné), chip face-pop et panneau, boutons fenêtre ; clamp du scroll sur la nouvelle hauteur de contenu -- E02-REQ-05
+- [x] `bmad-ui/Cargo.toml` -- ajouter `[dependencies] bmad-core = { path = "../bmad-core" }` ; le Cargo.lock racine gagne l'entrée de liaison workspace-member (aucune crate externe, `bmad-core/Cargo.toml` inchangé sans dépendance) -- E02-REQ-05
+- [x] `bmad-ui/src/main.rs` -- résolution du root « projet ouvert » au démarrage : premier argument CLI optionnel (`std::env::args().nth(1)`), sinon le cwd — arbitrage OQ1 ; appel unique `scan_skills_dir(root/.agents/skills)` dans `main()` avant `run_native`, résultat stocké dans l'état de `BmaStudioApp` (l'erreur IO racine est portée dans l'état, jamais paniquée) -- E02-REQ-05
+- [x] `bmad-ui/src/main.rs` -- remplacer la liste démo (`caption « Démo du shell P1 »` + 48 lignes placeholder) par le catalogue réel : une ligne de 36 px avec séparateur `--line` par entrée, nom résolu en TEXT ; survol ≥ 150 ms → tooltip custom affichant la description résolue ; entrée Err dessinée comme ligne d'erreur visible à la cause typée (OQ2) -- E02-REQ-05
+- [x] `bmad-ui/src/main.rs` -- conserver intacts : titlebar, scrollbar overlay (`content_h` désormais porté par la vraie liste ; thumb min déjà borné), chip face-pop et panneau, boutons fenêtre ; clamp du scroll sur la nouvelle hauteur de contenu -- E02-REQ-05
 
 **Acceptance Criteria:**
 
@@ -230,6 +230,20 @@ Oneshot : plan court par design du run ; les décisions d'implémentation viendr
   - Post-patch revue F1 (2026-12-17) : échecs de métadonnées d'entrées (`file_type`, stat du SKILL.md hors NotFound) désormais remontés en `Err(Io)` racine au lieu d'être avalés ; re-test complet SUCCESS après patch, clippy 0 warning.
   - Passe visuelle AGENTS.md : **non applicable** — aucun code de rendu touché par ce slice (crate lib pure std + fixtures + tests) ; dit explicitement, la règle impose de le dire plutôt que de l'omettre en silence.
 
+- Slice 5 (E02-REQ-05), 2026-12-19 :
+  - Arbre livré : liaison `bmad-ui → bmad-core` dans `bmad-ui/Cargo.toml` (lock racine : seule évolution = l'arête `"bmad-core"` ajoutée à `bmad-ui`, zéro crate externe) ; `main()` scanne une fois au démarrage et porte le résultat dans un nouvel état `Catalog { Entries | RootErr }` sur `BmaStudioApp` (plus de `Default` — constructeur explicite recevant le scan déplacé par la closure `run_native`) ; liste démo remplacée par le catalogue réel dans `draw_catalog_surface` (ex-`draw_demo_surface`).
+  - OQ2 porté à l'écran : ligne d'erreur = nom du dossier en TEXT + cause typée (`ParseError: Display`, français, troncature à 140 caractères SEPAREUR INCLUS — la cause affichée max ~137 + « … » ; le budget inclut le séparateur « — », revue slice 5 F5) en token `--yellow-risk` (`const RISK`) — aucun token erreur dédié n'existant dans DESIGN.md transposés (décision Gilles « composition avec les tokens existants ») ; le rouge reste au destructif et l'ambre au statut data. Les lignes Err n'ont pas de déclencheur tooltip : la cause est déjà affichée dans la ligne.
+  - Tooltip = description résolue (`Skill.description`), troncature à 170 caractères (« … ») — le popup custom ne retourne pas à la ligne ; idiome E01-REQ-05 réutilisé tel quel (fonction `draw_demo_tooltip` renommée `draw_tooltip_custom`, corps inchangé).
+  - RootErr : message « Catalogue indisponible — {cause} » dans la zone de contenu, zéro ligne, chrome et chip opérationnels ; scroll clampé sur `content_h = n_rows·row_h` (décompte vient du disque, jamais épinglé) ; caption « Démo du shell P1 » supprimée avec les 48 lignes placeholder.
+  - Identifiants internes de widgets conformes au code livré (revue slice 5 F1) : seul l'id de ligne a été renommé (`demo_row` → `skill_row`) ; `demo_surface` et `demo_scrollbar_thumb` sont CONSERVÉS tels quels — clés runtime sans effet visuel, chrome inchangé.
+
+- Vérification plan exécutée (2026-12-19) :
+  - `cargo build --manifest-path Cargo.toml` SUCCESS à la racine ; `cargo test --workspace` SUCCESS — non-régression REQ-02/03/04 intacte (`corpus_fixtures.rs` 2, `parse_skill_corpus.rs` 8, `scan_isolation.rs` 3, `read_real_project.rs` 1) ; lock racine : seule l'arête bmad-ui→bmad-core.
+  - `cargo clippy -p bmad-ui --all-targets` : 6 warnings RESTANTS, tous préexistants à la baseline vérifiés au même comptage sur HEAD (needless_borrow face-pop ×5 + deref immédiat titlebar) — hors périmètre du slice, non touchés ; le seul warning introduit par ce run (needle-range sur `&entries[i]`) corrigé par itération `.iter().enumerate()`.
+  - Passe visuelle AGENTS.md (s'applique à ce slice, premier avec code de rendu) : builds réels lancés et capturés via computer-use-linux dans `_bmad-output/program-bmastudio-cockpit/evidence-e02-req05-disque-ecran/` — `01-repose-catalogue-reel.png` (repo ouvert sur cwd : lignes 36 px de noms résolus, chrome P1 inchangé, puce + thumb présents vérifiés au pixel) ; `02-fond-liste.png` / `03-tooltip-description-resolue.png` (scroll molette jusqu'au bas puis survol immobile ≥ 150 ms : popup custom affichant la description résolue) ; `04-projet-corrompu-isolation.png` (argument CLI sur `bmad-core/tests/fixtures/bmad-projet-corrompu` : alpha Ok, beta en ligne d'erreur cause typée ambre — pixels #E5C07B confirmés ±AA — gamma Ok malgré l'Err précédent : isolation REQ-04 observable à l'écran, OQ2-b prouvé) ; `05-racine-sans-skills.png` (`/tmp` en argument : « Catalogue indisponible — lecture impossible de /tmp/.agents/skills : … » visible, fenêtre intacte).
+  - Décompte écran == disque : les 31 dossiers de `.agents/skills/` portent chacun un SKILL.md (bouche shell) et le scan premier niveau ne retient que ceux-là → `entries.len()` = 31 affiché une ligne par entrée ; première ligne du repo = `bmad`, dernière = `bmod-toolsmith` (ordre trié).
+  - Limite d'outillage consignée : les clics press/release injectés via le portail n'ont pas atteint l'app sur cette session (diagnostic : minimize non plus, alors que hover et scroll passent) — la fermeture par bouton fenêtre n'a donc pas été rejouée au geste ; le chrome est inchangé par ce slice (code titlebar/boutons intact dans le diff) et sa validité remonte au gate sensoriel P1. Dit explicitement conformément à la règle AGENTS.md.
+
 ## Plan Change Log
 
 Append-only; vide jusqu'au premier loopback de review.
@@ -261,6 +275,18 @@ Passe visuelle AGENTS.md : non applicable — aucun code de rendu touché par ce
 Verdicts : 0 high / 1 medium patché (F1) / rien d'autre ; aucun deferred ajouté pour ce slice. Points vérifiés sans problème par la relectrice : diff == disque sur les 4 chemins, épinglage v7.2.1 confirmé dans bmod.toml, escape `''` vérifié à la main contre bmad-agent-dev.
 
 Passe visuelle AGENTS.md : non applicable — crate lib pure sans rendu ; dit explicitement (règle AGENTS).
+
+### Slice E02-REQ-05 : passe « quick » (lens unique, sous-session 733ecb85 du projet BMAD-UX-revue-e02req05 ; modèle Qwen4 35B A3B — même niveau que la session)
+
+- **F1 note d'implémentation claiming des renommages d'id widgets non livrés** (`demo_surface`/`demo_scrollbar_thumb` conservés dans le code, seuls les ids de ligne renommes) — `low`, vrai (vérifié grep main.rs:232/425). Route **patch** par correction de ma propre note (entrée du log écrite pendant ce run, avant commit) : la note décrit désormais fidèlement l'arbre livré. Aucun renommage de code : les ids conservés sont des clés runtime sans effet ; renommer le thumb/surface n'apporte rien au chrome GUARD.
+- **F2 message racine « Catalogue indisponible » non borné alors que les causes d'artefacts passent par `tronquer`** — `low`, vrai (main.rs, branche RootErr : format! nu, coupe silencieuse possible au clip-rect sans indicateur ; capture 05 montre un court message qui tient, mais un chemin racine long couperait). Route **patch**, appliqué : message enveloppé dans `tronquer(…, MAX_CAUSE_CHARS)` + doc de la constante élargie. Re-test complet SUCCESS après patch.
+- **F3 `.agents/skills/` existant mais vide → zone de contenu blanche sans message** — `low`, vrai dans le code (`Ok(vec![])` → n_rows=0, aucun affichage) mais état pathologique : Gilles 2026-12-19 « Comment il ne pourrait y avoir aucun skill ? » — un vrai projet BMad porte toujours des skills ; le cas réaliste (dossier sans `.agents/skills/`) est déjà couvert par le message racine. Route **clos** : blanc consigné comme état légitime (l'app liste ce qui est sur le disque — zéro skill, zéro ligne), aucune UI ajoutée.
+- **F4 dossier evidence `evidence-e02-req05-disque-ecran/` non suivi, risque d'oubli au commit** (piège F2 du slice 1) — vrai (status `??`, tous les dossiers evidence antérieurs sont suivis). Résolu par finalisation : `git add` explicite des captures avec le commit feat de ce run.
+- **F5 budget de troncature inclut le séparateur « — »** (cause affichée ~137 + « … » vs note « borné à 140 ») — `low`, vrai. Route **patch** par correction documentaire : la note d'implémentation précise désormais que le budget inclut le séparateur ; comportement écran inchangé.
+
+Verdicts : 0 high / 3 low patchés (F1/F2/F5 — F2 en code, F1/F5 aux notes) / 1 résolution au commit (F4) / 1 clos par décision Gilles (F3). Rien ajouté à deferred-work.md pour ce slice.
+
+Points vérifiés sans finding par le relecteur : surface publique bmad-core consommée telle quelle, zéro-dépendance préservée, INV-3 respectée (scan direct unique), OQ1/OQ2 conformes aux décisions figées, math du scroll/thumb sûre à la division (`overflow > 0.5`, `travel.max(1.0)`), décompte écran == disque confirmé sur les 31 dossiers.
 
 ### Slice E02-REQ-04 : passe « quick » (lens unique, sous-session bf9446b7 du projet BMAD-UX ; modèle Qwen4 35B A3B — même niveau que la session)
 
