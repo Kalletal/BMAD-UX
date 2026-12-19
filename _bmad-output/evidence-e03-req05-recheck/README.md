@@ -29,6 +29,24 @@ machine, dans cette session :
 Capture d'appoint hors séquence : run initial Tab ×2 → focus ring 2 px accent visible autour de
 l'icône Skills (preuve E03-REQ-06 en direct, ceinture et bretelles pour la mécanique de pile).
 
+## E03-REQ-06 (NAV_100_CLAVIER) — même séance, captures `r06-*`
+
+Re-joué aux vraies frappes sur build réel (même instance relancée, pid 2008531) :
+
+| Fichier | Geste réel | Contrat couvert | Résultat observé |
+|---|---|---|---|
+| `r06-01-ring-premier-stop.png` | **Tab** (depuis aucun focus interne) | Ring suit le premier stop — « Tab sans focus → premier stop » | Focus ring 2 px accent autour de Table ronde (icône 1) |
+| `r06-02-shifttab-recule-vers-reglages.png` | **Shift+Tab** ×1 | Cycles en boucle dans les deux sens ; Réglages ancré en bas reste un stop | Ring recule et WRAP sur Réglages (gear, bas du rail) |
+| `r06-03-ctrl-b-rail-replie-D1.png` | **Ctrl+B** (+ attente 0,6 s > tween .3 s) | D1 « hidden-side » : repli du rail, catalogue recentré | Colonne 64 px disparue, catalogue pleine largeur, statut barre intacte |
+| `r06-04-ctrl-b-rail-deplie-restaure.png` | **Tab** sur rail replié (no-op attendu) puis **Ctrl+B** | Stops recalculés sur la cible quand le rail est replié ; re-dépli réutilise le même chemin ; aucun raccourci hors pile applicable ne casse rien (l'app survit, catalogue intact) | Rail restauré à l'identique, ring TOUJOURS sur Réglages — cycle repris sans état fantôme |
+
+Complétés par la passe REQ-05 de la même journée : Ctrl+K ouvre la couche placeholder palette ;
+le champ de la palette porte son propre focus ring accent quand le cycle l'y amène (captures 02 :
+ring visible autour du champ dans la pile) ; anti-doublon Ctrl+K et empilement couverts par tests
+(`ouvrir_palette_anti_doublon_et_focus`). Seule la validation « Tab×N jusqu'au wrap avant » n'a pas
+de capture dédiée ici — couverte unitairement (`ordre_focus_et_cycles_complets`), le wrap arrière
+étant prouvé en direct (r06-02).
+
 ## Finding daté — instabilité du chemin d'entrée portal/Wayland (non imputable au code livré)
 
 Pendant cette séance, la séquence `Return` (inerte) → Tab → Tab → **Enter** sur le stop rail
