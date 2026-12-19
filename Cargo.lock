@@ -186,6 +186,7 @@ dependencies = [
  "bmad-watch",
  "eframe",
  "egui",
+ "libc",
 ]
 
 [[package]]

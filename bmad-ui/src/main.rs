@@ -22,6 +22,9 @@ const TEXT: Color32 = Color32::from_rgb(0xe8, 0xeb, 0xf0); // --text
 const FAINT: Color32 = Color32::from_rgb(0x5f, 0x68, 0x78); // --faint (icônes au repos)
 const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa2, 0xff); // --accent (halo du mark)
 const PANEL: Color32 = Color32::from_rgb(0x1a, 0x1e, 0x26); // --panel (fond du panneau face-pop)
+// Slice E03-REQ-03 — tokens de la barre de statut basse, transplantés tels quels.
+const GREEN: Color32 = Color32::from_rgb(0x7e, 0xcf, 0x8e); // --green (comp `.sdot` sain : « available »)
+const MUTED: Color32 = Color32::from_rgb(0x9a, 0xa3, 0xb2); // --muted (texte statusbar + chips `.key`)
 // Cause typée de la ligne d'erreur du catalogue (E02-REQ-05) : aucun token erreur dédié dans
 // DESIGN.md — composition avec les tokens existants (OQ2, tranché Gilles 2026-12-19). Le statut
 // « à risque » (data display) porte le signal ; la convention DESIGN.md garde le rouge au
@@ -42,6 +45,10 @@ const SB_THUMB_MIN_LEN: f32 = 32.0;
 
 /// Hauteur contractuelle de la titlebar (comp : `.titlebar{height:40px}`).
 const TITLEBAR_HEIGHT: f32 = 40.0;
+
+/// Hauteur contractuelle de la barre de statut basse — EXPERIENCE.md v2 et comp
+/// `.statusbar{height:26px}` (slice E03-REQ-03).
+const STATUSBAR_HEIGHT: f32 = 26.0;
 
 /// Délai de survol avant affichage du tooltip custom (EXPERIENCE.md : « popup custom
 /// 150 ms » — le comp CSS affiche son `::before` sans délai ; le contrat UX tranche
@@ -146,6 +153,10 @@ fn main() -> eframe::Result {
     // L'échec IO racine vit dans l'état de l'app ; aucune panic sur un projet ouvert illisible.
     let root = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_default());
     let skills_dir = root.join(".agents").join("skills");
+    // Slice E03-REQ-03 : l'instant de CE scan est la fraîcheur des données affichées tant
+    // qu'aucun snapshot n'a été appliqué — et CELLE du cas watcher jamais armé (la chaîne
+    // littérale « Watcher inactif — données du {t} » porte alors cet horodatage).
+    let boot_taken_at = std::time::SystemTime::now();
     let catalog = match bmad_core::scan_skills_dir(skills_dir.clone()) {
         Ok(entries) => Catalog::Entries(entries),
         Err(err) => Catalog::RootErr(err),
@@ -155,14 +166,18 @@ fn main() -> eframe::Result {
     // consolidée (notify + quiétude DEBOUNCE 300 ms) et livré en snapshot vN par channel
     // mpsc interne. Lecture directe du disque à chaque prise, jamais de diffs ni d'état
     // recopié (INV-3). Le scan ci-dessus ne sert plus qu'au premier paint immédiat ; la
-    // dégradation visible (barre de statut) est le slice E03-REQ-03 — ici l'inactivité
-    // n'est signalée que par le log explicite posé dans bmad-watch.
+    // dégradation visible (barre de statut) est livrée par le slice E03-REQ-03 ci-dessous :
+    // `watcher_armed` porte ici l'inactivité à l'écran.
     let watch_rx = bmad_watch::spawn(skills_dir.clone(), bmad_watch::DEBOUNCE, move || {
         match bmad_core::scan_skills_dir(&skills_dir) {
             Ok(entries) => Catalog::Entries(entries),
             Err(err) => Catalog::RootErr(err),
         }
     });
+
+    // Slice E03-REQ-03 : la surveillance a-t-elle pu être armée ? `None` = racine absente
+    // ou illisible au spawn — la barre de statut bascule en ambre honnête (INV-2).
+    let watcher_armed = watch_rx.is_some();
 
     // File des snapshots reçus, remplie par le thread de réveil (ci-dessous dans la closure
     // run_native, où le egui::Context existe) et vidée par update(). Le channel mpsc n'est pas
@@ -210,7 +225,12 @@ fn main() -> eframe::Result {
             });
         }
 
-        Ok(Box::new(BmaStudioApp::new(catalog, pending_snapshots)))
+        Ok(Box::new(BmaStudioApp::new(
+            catalog,
+            pending_snapshots,
+            watcher_armed,
+            boot_taken_at,
+        )))
     }))
 }
 
@@ -248,14 +268,22 @@ struct BmaStudioApp {
     /// Dernière version consommée : le seul état intermédiaire admis est « remplacer par un
     /// vN plus récent » — jamais de rattrapage par delta (idempotence structurelle, INV-3).
     catalog_version: u64,
+    /// Slice E03-REQ-03 — la surveillance a-t-elle pu être armée au spawn ? `false` = le
+    /// catalogue reste figé sur son scan de boot : dot ambre « Watcher inactif » à l'écran (INV-2).
+    watcher_armed: bool,
+    /// Slice E03-REQ-03 — instant de PRISE des données affichées (la fraîcheur horodatée fait
+    /// foi) : scan de boot tant qu'aucun snapshot n'a été appliqué, puis `taken_at` du dernier vN.
+    data_taken_at: std::time::SystemTime,
 }
 
 impl BmaStudioApp {
     fn new(
         catalog: Catalog,
         pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>>,
+        watcher_armed: bool,
+        boot_taken_at: std::time::SystemTime,
     ) -> Self {
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0 }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at }
     }
 }
 
@@ -294,10 +322,18 @@ impl eframe::App for BmaStudioApp {
             if snapshot.version > self.catalog_version {
                 self.catalog = snapshot.state;
                 self.catalog_version = snapshot.version;
+                // Slice E03-REQ-03 — la fraîcheur affichée est celle du snapshot APPLIQUÉ :
+                // elle avance à chaque rafale live (l'AC exige l'horodatage des données
+                // réellement affichées, jamais un horloge murale déconnectée).
+                self.data_taken_at = snapshot.taken_at;
             }
         }
 
         draw_titlebar(ctx);
+
+        // Slice E03-REQ-03 — barre de statut basse 26 px : dot watcher + fraîcheur à gauche,
+        // chips raccourcis à droite (toujours visibles, câblage clavier = story S2).
+        draw_status_bar(ctx, self.watcher_armed, &self.catalog, self.data_taken_at);
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_DARK))
@@ -1029,6 +1065,165 @@ fn draw_facepop_overlay(ui: &mut egui::Ui, screen: Rect, state: &mut FacePopStat
     }
 }
 
+// --- Slice E03-REQ-03 — barre de statut basse 26 px : fraîcheur + dégradation honnêtes -------
+// Contrat EXPERIENCE.md v2 : « Gauche : dot watcher + fraîcheur des données ; droite : chips
+// raccourcis Ctrl K · Ctrl B, puis Esc — toujours visibles ». INV-2 : jamais de faux vert — un
+// dot « actif » exige la preuve d'une surveillance réellement armée qui délivre les snapshots.
+
+/// État du watcher tel que la barre de statut le rend — décision OQ1-b (Gilles 2026-12-19) :
+/// chaque cause de dégradation porte son PROPRE libellé ; « inactif » ne désigne QUE la
+/// surveillance réellement morte ou jamais armée, jamais des données partiellement illisibles.
+#[derive(Debug, PartialEq)]
+enum StatutBarre {
+    /// Watcher armé et données entièrement lisibles — seul cas du dot vert (preuve = snapshots vN).
+    Actif,
+    /// Surveillance jamais armée au spawn (`bmad_watch::spawn` → `None`) : chaîne littérale EARS.
+    Inactif,
+    /// Racine morte en vol : le dernier snapshot porte un échec de parcours complet.
+    ProjetIllisible,
+    /// Watcher vivant mais ≥ 1 artefact illisible dans l'état affiché (nb porté pour le libellé).
+    ArtefactsIllisibles(usize),
+}
+
+/// Dérive le statut affiché de l'état courant — fonction pure, testée sur les lignes EARS-03
+/// de la matrice slice 3. Priorité : l'inactivité de la surveillance prime (si elle n'est pas
+/// armée, il n'y a jamais eu de snapshot — l'état du catalogue, fût-il sain, ne prouve rien).
+fn statut_barre(watcher_armed: bool, catalog: &Catalog) -> StatutBarre {
+    if !watcher_armed {
+        return StatutBarre::Inactif;
+    }
+    match catalog {
+        Catalog::RootErr(_) => StatutBarre::ProjetIllisible,
+        Catalog::Entries(entries) => {
+            let n = entries.iter().filter(|e| e.result.is_err()).count();
+            if n == 0 { StatutBarre::Actif } else { StatutBarre::ArtefactsIllisibles(n) }
+        }
+    }
+}
+
+/// Libellé de fraîcheur — `heure` est déjà formatée par [`heure_locale`]. Chaînes figées par la
+/// décision OQ1-b : les cas dégradés ne disent JAMAIS « inactif » tant que la surveillance vit.
+fn libelle_statut(statut: &StatutBarre, heure: &str) -> String {
+    match statut {
+        StatutBarre::Actif => format!("Watcher actif — données du {heure}"),
+        StatutBarre::Inactif => format!("Watcher inactif — données du {heure}"),
+        StatutBarre::ProjetIllisible => format!("Projet illisible — données du {heure}"),
+        // Singulier contractuel (« 1 artefact illisible — … », figure OQ1-b) ; pluriel francisé.
+        StatutBarre::ArtefactsIllisibles(1) => format!("1 artefact illisible — données du {heure}"),
+        StatutBarre::ArtefactsIllisibles(n) => {
+            format!("{n} artefacts illisibles — données du {heure}")
+        }
+    }
+}
+
+/// `SystemTime` → « HH:MM:SS » en heure LOCALE (cockpit français : UTC affiché tel quel serait
+/// trompeur ; choix acté au Design Notes). `libc::localtime_r` — crate déjà dans l'arbre
+/// verrouillé, pas de chrono/jiff embarqué pour trois champs.
+fn heure_locale(t: std::time::SystemTime) -> String {
+    let secs = match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs(),
+        // Avant 1970 : le format ne porte pas de date, la précision n'a pas d'enjeu ici.
+        Err(e) => e.duration().as_secs(),
+    };
+    let tt = secs as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY : `tt` est un nombre de secondes valide, `tm` tampon zeroed initialisé par le contrat C.
+    if unsafe { libc::localtime_r(&tt, &mut tm) }.is_null() {
+        return "--:--:--".to_owned();
+    }
+    format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
+/// Barre de statut basse (E03-REQ-03) : un seul `TopBottomPanel::bottom` rendu depuis `update()`
+/// — le CentralPanel prend le restant automatiquement, zéro changement dans le code scroll.
+fn draw_status_bar(
+    ctx: &egui::Context,
+    watcher_armed: bool,
+    catalog: &Catalog,
+    data_taken_at: std::time::SystemTime,
+) {
+    let statut = statut_barre(watcher_armed, catalog);
+    // Dot vert UNIQUEMENT sur preuve (INV-2) ; toute dégradation en ambre `--yellow-risk`.
+    let dot_color = match statut {
+        StatutBarre::Actif => GREEN,
+        _ => RISK,
+    };
+    let texte = libelle_statut(&statut, &heure_locale(data_taken_at));
+
+    egui::TopBottomPanel::bottom("statusbar")
+        .exact_height(STATUSBAR_HEIGHT)
+        .show_separator_line(false) // bordure haute tracée à la main en token --line (comp : `border-top`)
+        .frame(
+            egui::Frame::new()
+                .fill(SOFT)
+                .inner_margin(egui::Margin { left: 14, right: 14, ..egui::Margin::ZERO }), // comp : `.statusbar{padding:0 14px}`
+        )
+        .show(ctx, |ui| {
+            let p = ui.pixels_per_point();
+
+            // Bordure haute pleine largeur (comp : `border-top:1px solid var(--line)`) — même
+            // pattern que la bordure basse titlebar ; fenêtre frameless => screen_rect = viewport.
+            let screen = ctx.screen_rect();
+            let y_top_barre = screen.max.y - STATUSBAR_HEIGHT;
+            ui.painter().line_segment(
+                [egui::pos2(screen.min.x, y_top_barre), egui::pos2(screen.max.x, y_top_barre)],
+                Stroke::new(p, LINE),
+            );
+
+            // Une rangée horizontale à centrage vertical (même piège/layout que la titlebar :
+            // éléments de gauche d'abord, puis enfant RTL collé au bord droit).
+            ui.horizontal_centered(|ui| {
+                // Dot watcher 7 px plein (comp : `.sdot{width/height:7px;border-radius:50%}`).
+                let (dot_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(7.0 * p, 7.0 * p), egui::Sense::hover());
+                ui.painter()
+                    .circle_filled(dot_rect.center(), dot_rect.width() / 2.0, dot_color);
+                ui.add_space(8.0 * p); // comp : `.statusbar{gap:8px}`
+
+                // Fraîcheur horodatée des données affichées (l'AC EARS-03 l'exige en toutes
+                // circonstances — le libellé porte la cause de dégradation s'il y a lieu).
+                ui.label(egui::RichText::new(texte).color(MUTED).size(10.5));
+
+                // Chips raccourcis `.key` à droite — TOUJOURS visibles (contrat « idioome outil
+                // pro ») mais INERTES : câblage clavier = story S2 / E03-REQ-06, rien n'est
+                // branché ici. Push en RTL : Esc d'abord (donc le plus à droite — EXPERIENCE :
+                // « Ctrl K · Ctrl B, puis Esc »), puis Ctrl B, puis Ctrl K.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0 * p;
+                    draw_key_chip(ui, "Esc");
+                    draw_key_chip(ui, "Ctrl B");
+                    draw_key_chip(ui, "Ctrl K");
+                });
+            });
+        });
+}
+
+/// Chip raccourci clavier (comp `.key`) : pilule fond P2 + bordure LINE radius 6, texte MUTED.
+/// Le gradient `p2→#1a1d25` du comp est aplati sur son fond moyen — approximation documentée
+/// comme le halo du mark et l'ombre du tooltip (egui n'a pas de flou/gradient CSS direct ici).
+fn draw_key_chip(ui: &mut egui::Ui, label: &str) {
+    let p = ui.pixels_per_point();
+    let galley = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            label.to_owned(),
+            egui::FontId::new(10.0, egui::FontFamily::Proportional),
+            MUTED,
+        )
+    });
+    // comp : `.key{padding:2.5px 7px}` — rayon 6 (`border-radius:6px`).
+    let size = egui::vec2(galley.size().x + 14.0 * p, galley.size().y + 5.0 * p);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let radius = CornerRadius::same((6.0 * p).round() as u8);
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, P2);
+    painter.rect_stroke(rect, radius, Stroke::new(p, LINE), egui::StrokeKind::Middle);
+    painter.galley(
+        rect.center() - galley.size() * 0.5,
+        galley,
+        MUTED,
+    );
+}
+
 /// Titlebar app-drawn (E01-REQ-02/03) : mark + titre à gauche, minimize/maximize/
 /// close à droite ; chaque bouton accomplit son action OS réelle via ViewportCommand,
 /// et la zone centrale déplace la fenêtre via StartDrag.
@@ -1242,6 +1437,84 @@ fn draw_window_icon(
                 [center + egui::vec2(-d, d), center + egui::vec2(d, -d)],
                 stroke,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_statut_barre {
+    use super::*;
+
+    fn artefact_ok() -> EntryScan {
+        EntryScan {
+            path: std::path::PathBuf::from("skill-a/SKILL.md"),
+            result: Ok(bmad_core::Skill { name: "a".into(), description: "A".into() }),
+        }
+    }
+
+    fn artefact_casse() -> EntryScan {
+        EntryScan {
+            path: std::path::PathBuf::from("skill-b/SKILL.md"),
+            result: Err(bmad_core::ParseError::OuvreuseAbsente),
+        }
+    }
+
+    /// EARS-03 / FRAÎCHEUR_NOMINALE : watcher armé + données entièrement lisibles → statut sain
+    /// (seul cas du dot vert, INV-2 par preuve — la fraîcheur horodatée fait foi).
+    #[test]
+    fn arme_donnees_saines_donne_statut_actif() {
+        let catalog = Catalog::Entries(vec![artefact_ok(), artefact_ok()]);
+        assert_eq!(statut_barre(true, &catalog), StatutBarre::Actif);
+    }
+
+    /// EARS-03 / WATCHER_INACTIF : spawn → None. Priorité à l'inactivité même sur un catalogue
+    /// sain au boot : sans surveillance armée il n'y a jamais eu de snapshot — rien ne prouve
+    /// « actif » (INV-2, aucun faux vert).
+    #[test]
+    fn watcher_jamais_arme_donne_inactif_meme_sur_catalogue_sain() {
+        let catalog = Catalog::Entries(vec![artefact_ok()]);
+        assert_eq!(statut_barre(false, &catalog), StatutBarre::Inactif);
+        // Chaîne littérale EARS figée par la décision OQ1-b.
+        assert_eq!(libelle_statut(&StatutBarre::Inactif, "09:07:05"),
+                   "Watcher inactif — données du 09:07:05");
+    }
+
+    /// EARS-03 / ERREUR_ISOLÉE (décision OQ1-b) : watcher VIVANT avec ≥ 1 artefact illisible →
+    /// ambre porteur du compte, jamais le mot « inactif » ; singulier contractuel à 1.
+    #[test]
+    fn erreurs_isolees_sur_watcher_vivant_jamais_le_mot_inactif() {
+        let un = Catalog::Entries(vec![artefact_ok(), artefact_casse()]);
+        assert_eq!(statut_barre(true, &un), StatutBarre::ArtefactsIllisibles(1));
+        assert_eq!(libelle_statut(&StatutBarre::ArtefactsIllisibles(1), "09:07:05"),
+                   "1 artefact illisible — données du 09:07:05");
+
+        let deux = Catalog::Entries(vec![artefact_casse(), artefact_casse()]);
+        assert_eq!(statut_barre(true, &deux), StatutBarre::ArtefactsIllisibles(2));
+        let texte = libelle_statut(&StatutBarre::ArtefactsIllisibles(2), "09:07:05");
+        assert_eq!(texte, "2 artefacts illisibles — données du 09:07:05");
+        assert!(!texte.to_lowercase().contains("inactif"));
+    }
+
+    /// Racine morte en vol (snapshot RootErr) : statut propre « Projet illisible » — là non plus,
+    /// jamais « inactif » (la surveillance est vivante, c'est le parcours disque qui échoue).
+    #[test]
+    fn root_err_live_est_projet_illisible_pas_inactif() {
+        let catalog = Catalog::RootErr(bmad_core::ParseError::OuvreuseAbsente);
+        assert_eq!(statut_barre(true, &catalog), StatutBarre::ProjetIllisible);
+        let texte = libelle_statut(&StatutBarre::ProjetIllisible, "09:07:05");
+        assert_eq!(texte, "Projet illisible — données du 09:07:05");
+    }
+
+    /// Horodatage local : forme « HH:MM:SS » garantie quel que soit le fuseau de la machine.
+    #[test]
+    fn heure_locale_forme_hh_mm_ss() {
+        let h = heure_locale(std::time::SystemTime::UNIX_EPOCH);
+        assert_eq!(h.len(), 8, "forme HH:MM:SS attendue, reçu : {h}");
+        let cs: Vec<char> = h.chars().collect();
+        assert_eq!(&cs[2..3], &[':']);
+        assert_eq!(&cs[5..6], &[':']);
+        for c in cs.iter().filter(|c| **c != ':') {
+            assert!(c.is_ascii_digit(), "chiffre attendu, reçu : {h}");
         }
     }
 }

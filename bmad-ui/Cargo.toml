@@ -21,5 +21,8 @@ bmad-core = { path = "../bmad-core" }
 # Chaîne vivante E03-REQ-01 : watcher notify + snapshots vN par channel mpsc interne
 # (solution design « flux lecture live » — canaux internes au process, jamais de diffs).
 bmad-watch = { path = "../bmad-watch" }
+# Slice E03-REQ-03 : `localtime_r` pour l'horodatage local de la barre de statut — déjà présent
+# dans l'arbre verrouillé (winit/x11), zéro coût de compilation ; pas chrono/jiff.
+libc = "0.2"
 
 # Le profil release du workspace vit dans le Cargo.toml racine.

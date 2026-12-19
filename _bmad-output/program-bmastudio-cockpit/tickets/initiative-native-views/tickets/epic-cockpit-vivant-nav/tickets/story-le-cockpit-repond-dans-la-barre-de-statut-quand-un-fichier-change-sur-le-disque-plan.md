@@ -1,20 +1,21 @@
 ---
-title: 'Le cockpit répond dans la barre de statut quand un fichier change sur le disque — slice E03-REQ-02 (réparation après event perdu)'
+title: 'Le cockpit répond dans la barre de statut quand un fichier change sur le disque — slice E03-REQ-03 (fraîcheur + dégradation visibles)'
 type: feature
 ticket: 1
 created: '2026-12-19'
 status: built
-baseline_revision: 7b065bb3883ab5f7b5e3469a02efc0b2a155c602
+baseline_revision: b3c2c8a
 route: full
 route_source: auto
 risk: medium
 review: quick
 review_source: pinned
-lenses_ran: [quick, quick-slice-req02]
+lenses_ran: [quick, quick-slice-req02, quick-slice-req03]
 review_loop_iteration: 0
 context:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # flux lecture live + table des crates (bmad-watch)
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # barre de statut 26 px contractuelle
+  - _bmad-output/prototypes/bmad-studio-native/mockups/dashboard-native.html              # comp `.statusbar`/.sdot/.key — tokens exacts
   - _bmad-output/prototypes/bmad-studio/DESIGN.md                                         # tokens transplantés (--line, RISK…)
 ---
 
@@ -47,6 +48,16 @@ horodatage}`) livrés par channel mpsc interne — jamais de diffs, lecture dire
 | E03-REQ-01 | ERREUR_RACINE (slice 1) | `.agents/skills/` absent ou illisible au spawn du watcher | Le watcher ne plante pas ni ne panique ; le catalogue de démarrage existant reste affiché inchangé ; log explicite sur stderr — la dégradation visible est E03-REQ-03, jamais silencieuse côté logs | RootErr portée dans l'état (déjà modélisé), aucune perte d'affichage |
 | E03-REQ-01 | BOOTSTRAP | Spawn du watcher avant tout event | Un snapshot vN émis au démarrage : le recompute complet initial répare un éventuel état périmé (pas de file à rejouer) | — |
 
+**Slice E03-REQ-03 — périmètre ajouté 2026-12-19 (demande explicite Gilles, « continue sur E03-REQ-03 »).**
+La barre de statut basse 26 px est livrée dans ce slice : à gauche le dot watcher + la fraîcheur horodatée des données affichées ; à droite les chips raccourcis `Ctrl K` · `Ctrl B`, puis `Esc`, TOUJOURS visibles mais non câblés (câblage = story S2 / E03-REQ-06 — contrat EXPERIENCE.md « idioome outil pro »). Dégradation honnête (INV-2) : dot ambre (`--yellow-risk`) + horodatage des données affichées dès que la chaîne casse — watcher jamais armé au démarrage, racine morte, ou erreur isolée dans les données. **Décision OQ1 (Gilles, 2026-12-19) : option (b)** — differentiation honnête. Chaînes figées du slice : watcher jamais armé / surveillance réellement morte → « Watcher inactif — données du {HH:MM:SS} » (littéral EARS) ; watcher vivant mais ≥ 1 artefact illisible dans l'état affiché → dot ambre + « {n} artefact(s) illisible(s) — données du {HH:MM:SS} » (singulier : « 1 artefact illisible — … »), jamais le mot « inactif » ; snapshot RootErr live (racine morte en vol) → « Projet illisible — données du {HH:MM:SS} ». Un faux statut est interdit dans tous les cas (INV-2).
+
+| ID | Scenario | Input / State | Expected Output / Behavior | Error Handling |
+|----|----------|--------------|---------------------------|----------------|
+| E03-REQ-03 | FRAÎCHEUR_NOMINALE (slice 3) | App lancée, watcher armé, tout va bien ; puis rafale live appliquée | Barre de statut basse 26 px : dot vert (`--green`, comp `.sdot`) + horodatage des données affichées qui AVANCE au chaque snapshot vN appliqué (« données du {heure} » — jamais un libellé sans preuve) | — |
+| E03-REQ-03 / INV-2 | WATCHER_INACTIF (slice 3) | `.agents/skills/` absent ou illisible au démarrage → `spawn` retourne None | Dot ambre + « Watcher inactif — données du {timestamp} » (chaîne littérale EARS) ; l'horodatage porte l'instant du scan de boot dont les données affichées proviennent — aucun faux vert possible | Le catalogue affiche déjà « Catalogue indisponible » (E02-REQ-05) : chrome intact, aucune panic |
+| E03-REQ-03 / INV-2 | ERREUR_ISOLÉE_DANS LES DONNÉES (slice 3) | Snapshot vN appliqué dont l'état porte des entrées en erreur de parse, ou RootErr live | Dot ambre + horodatage toujours affiché ; wording différencié honnête (décision OQ1-b ci-dessus) : « {n} artefact(s) illisible(s) — données du {t} » / « Projet illisible — … » — jamais le mot « inactif » sur watcher vivant | La ligne d'erreur typée par artefact reste affichée (OQ2 slice 5 inchangé) |
+| E03-REQ-04..06 | OUT_OF_SCOPE_RAILS_CHIPS | Rail 64 px, câblage clavier Ctrl+K/Ctrl+B/Esc, focus ring | Non touchés par ce slice — chips dessinées mais inertes ; rail hors périmètre (S2) | — |
+
 </frozen-after-approval>
 
 ## Code Map
@@ -77,7 +88,19 @@ horodatage}`) livrés par channel mpsc interne — jamais de diffs, lecture dire
 - E03-REQ-02: WHEN le snapshot vN suivant arrive, THEN il remplace l'état affiché — prouvé par test consumer : après rafales non consommées puis drain tardif, l'affichage porte l'état COMPLET du dernier vN (relu du disque à la prise), sans rattrapage par diffs ni replay de file.
 - E03-REQ-02: IF un event est perdu ou la surveillance interrompue, THEN le recompute complet suivant répare l'affichage sur la vérité disque courante — prouvé par test chaos : éditions effectuées pendant l'arrêt du watcher sont présentes dès le BOOTSTRAP du watcher relancé ; et démontré sur build réel (captures avant/après consignées, règle AGENTS.md).
 
+**Slice E03-REQ-03 — Fraîcheur et dégradation visibles (Execution):**
+- [x] `bmad-ui/src/main.rs` -- état de fraîcheur : capturer l'instant du scan de boot (`SystemTime`) ; stocker côté app « watcher armé » (le `Option<Receiver>` de `spawn`) + le dernier horodatage appliqué (mis à jour au drain quand un vN remplace le catalogue) — la donnée affichée porte toujours un horodatage honnête, même avant le premier snapshot.
+- [x] `bmad-ui/src/main.rs` -- barre de statut basse 26 px (`TopBottomPanel::bottom`, frame SOFT + bordure haute `--line` tracée à la main comme la titlebar) : à gauche dot 7 px (vert `--green #7ECF8E` sain / ambre `RISK #E5C07B` dégradé) + texte fraîcheur en MUTED (`--muted #9AA3B2`, ~10.5 pt) ; dégradation = chaînes de la décision OQ1-b (inactif littéral EARS / artefacts illisibles / projet illisible) ; à droite chips `.key` (fond P2, bordure LINE, radius 6, texte MUTED) `Ctrl K` · `Ctrl B`, puis `Esc` — dessinées, inertes (S2).
+- [x] `bmad-ui/src/main.rs` -- formatage horodatage local HH:MM:SS de l'instant des données (mécanisme au Design Notes ; pas de dépendance nouvelle si possible).
+- [x] Vérification visuelle AGENTS.md sur build réel : capture barre verte + fraîcheur qui avance après édition disque, puis scénario dégradation (root jetable sans `.agents/skills/` → ambre littéral EARS) — captures avant/après consignées dans `_bmad-output/evidence-e03-req03-barre-statut-fraicheur/` — DONE 2026-12-19 : 4 captures (nominal vert, live après édition, erreur isolée ambre OQ1-b, watcher inactif littéral) + README protocole + logs watch.
+
+**Acceptance Criteria (slice E03-REQ-03):**
+- E03-REQ-03: WHEN des données sont affichées, THEN la barre de statut 26 px porte leur horodatage — l'horodatage affiché est celui du snapshot vN appliqué et avance à chaque rafale live (démo build réel < 1 s après édition).
+- E03-REQ-03: IF le watcher est inactif (racine absente au démarrage), THEN dot ambre + « Watcher inactif — données du {timestamp} » avec l'horodatage des données réellement affichées (INV-2, aucun faux vert) ; erreur isolée dans les données → dot ambre + horodatage avec wording différencié honnête (décision OQ1-b figée ci-dessus), jamais « inactif » sur watcher vivant.
+
 ## Implementation Notes
+
+- 2026-12-19 — slice E03-REQ-03 implémentée dans `bmad-ui/src/main.rs` (+ `libc = "0.2"` direct, déjà verrouillé). État : `watcher_armed` (depuis `Option<Receiver>` de spawn) + `data_taken_at` (scan de boot puis `taken_at` du snapshot APPLIQUÉ au drain — la fraîcheur affichée est celle des données réellement à l'écran) ; logique PURE `statut_barre`/`libelle_statut` testée sur les 4 états OQ1-b + forme HH:MM:SS (5 tests unitaires `bmad-ui`, verts) ; rendu `draw_status_bar` (comp `.statusbar` : SOFT, bordure LINE haute tracée à la main depuis screen_rect — fenêtre frameless ; motif titlebar) + chips `.key` dessinées inertes. Zéro warning clippy nouveau (les 6 existants = code P1 hors périmètre). Vérification visuelle AGENTS.md sur builds réels avec roots jetables `/tmp/bmad-demo-req03{,-absent}` : les trois états prouvés à l'écran — vert « Watcher actif — données du … » dont la fraîcheur avance en live (17:56:44 → 17:57:03 sur rafale v2), ambre « 1 artefact illisible — … » (jamais « inactif » sur watcher vivant, ligne d'erreur typée conservée), ambre littéral EARS « Watcher inactif — données du … » sur racine absente ; preuves + README dans `_bmad-output/evidence-e03-req03-barre-statut-fraicheur/`.
 
 - 2026-12-19 — slice E03-REQ-02 implémentée. Zéro code de production touché (constat du plan confirmé) : la réparation repose déjà sur l'architecture sans file ni diffs. Deux tests chaos dédiés ajoutés à `bmad-watch` :
   - INTERRUPTION/relance : Receiver dropé → éditions disque pendant l'arrêt → re-spawn, le BOOTSTRAP v1 de la nouvelle série délivre l'état COMPLET relu du disque (les séries de versions repartent à v1 par cycle — l'idempotence porte sur le contenu intégral, pas un compteur global ; documenté dans le test).
@@ -105,15 +128,26 @@ horodatage}`) livrés par channel mpsc interne — jamais de diffs, lecture dire
 
 Passe quick slice E03-REQ-02 (2026-12-19) : EN SESSION ce harnais n'a pas de sous-agent relecteur indépendant (même limitation que la passe REQ-01 consignée ci-dessus). Relecture à œil neuf du diff `/tmp/bmad-e03req02-change.diff` contre les contrats figés et l'AC slice. **Aucun finding** — rien de high/medium/low à logger. Vérifications sans finding : (a) isolation des séries entre cycles d'interruption (channels + compteurs séparés, le thread de la série 1 meurt au send échoué sans impact sur rx2) ; (b) marge temporelle du test drain (quiétude 850 ms > budget détection+délivrance ~550 ms, même style que la suite existante, 5/5 verts avec marge réelle 2,75 s) ; (c) preuve visuelle concordante capture↔logs↔tests (3 lignes attendues = 3 capturées, v1 bootstrap après interruption, v2 live sans relance) ; (d) drain `update()` inchangé et conforme (`version >` + état entier) — la ligne « revue du code » de la matrice story est satisfaite.
 
+Passe quick slice E03-REQ-03 (2026-12-19) : EN SESSION ce harnais n'a pas de sous-agent relecteur indépendant (même limitation que les passes REQ-01/02). Relecture à œil neuf du diff `/tmp/bmad-e03req03-review.diff` contre les contrats figés (comp `.statusbar` du mockup, EXPERIENCE.md, décision OQ1-b) et l'AC slice. **Aucun finding** — rien de high/medium/low à logger. Vérifications sans finding : (a) fraîcheur = `taken_at` du snapshot APPLIQUÉ uniquement (`version >` + même bloc que le remplacement catalogue — pas d'horloge déconnectée, INV-2/INV-3 respectées ; prouvé en live 17:56:44 → 17:57:03) ; (b) priorité Inactif sur données saines : sans surveillance armée il n'y a jamais eu de snapshot — aucun faux vert possible quel que soit le catalogue boot (test dédié + capture 04) ; (c) wording OQ1-b exact aux trois cas figés, « inactif » absent des chemins dégradés vivant (tests dédiés + captures 03/04) ; (d) chips inertes : `Sense::hover()` seul, aucun câblage clavier introduit — E03-REQ-06 intact pour S2 ; ordre visuel `Ctrl K` · `Ctrl B`, puis `Esc` conforme EXPERIENCE (captures) ; (e) layout : panneau bottom enregistré avant CentralPanel → surface catalogue redimensionnée sans toucher au code scroll (captures 01–04, rows identiques + seul l'ajout live attendu) ; bordure haute tracée depuis screen_rect (fenêtre frameless mono-viewport — le motif titlebar utilisait available_rect appelé en premier, non réutilisable ici, écart documenté) ; (f) `heure_locale` : buffer tm zeroed conforme au contrat C, garde sur retour nul, forme HH:MM:SS testée indépendamment du fuseau ; libc déjà verrouillé — zéro nouvelle compilation.
+
 ## Design Notes
 
 - `spawn` prend une closure de recompute (pas d'appel direct à bmad-core) : `bmad-watch` reste général (« recomput du modèle d'app », contrat solution design) et les tests pilotent le compteur d'appels sans I/O ; c'est `bmad-ui` qui passe `scan_skills_dir`.
 - Debounce par fenêtre de quiétude (recv_timeout réarmé à chaque event), pas par minuterie fixe : garantit « un seul recompute après ~300 ms » même sur rafales continues, et le snapshot initial au spawn répare tout état périmé sans file.
 - Le scan de démarrage existant reste tel quel (premier paint immédiat) ; les snapshots arrivent ensuite par remplacement — découper ces deux sources d'état ne se justifie pas avant la barre de statut (REQ-03).
 
+Slice E03-REQ-03 :
+
+- Dot VERT quand sain : le comp `.sdot` du mockup porte `var(--green)` et DESIGN.md mappe green = « done / available » ; un watcher armé qui délivre des snapshots a sa preuve — INV-2 satisfaite. Libellé sain : « Watcher actif — données du {HH:MM:SS} » (comp v1 + horodatage exigé par l'AC).
+- Horodatage local HH:MM:SS sans chrono/jiff : `SystemTime` → epoch secondes, puis `libc::localtime_r` (dépendance directe `libc`, déjà dans Cargo.lock via winit/x11 — zéro coût de compilation) ; ~20 lignes formatées à la main. Alternative écartée : UTC affiché tel quel (trompeur en cockpit FR).
+- Géométrie comp `.statusbar` : 26 px exacts, padding horizontal 14 px, gap 8 px, fond SOFT, bordure haute 1 px LINE tracée à la main depuis `ui.ctx().available_rect()` (même pattern que la titlebar) ; texte ~10.5 pt MUTED (#9AA3B2 — nouveau token transposé) ; dot disque plein 7 px (`circle_filled`). Chips `.key` : pilule radius 6, fond P2 (gradient p2→#1a1d25 du comp aplati — approximation documentée comme le halo/ombre), stroke LINE, texte MUTED ~9.5 pt ; ordre `Ctrl K`, `Ctrl B`, puis `Esc`.
+- Erreur isolée = dégradation : `entries.iter().any(|e| e.result.is_err())` sur l'état affiché + `Catalog::RootErr` → ambre ; le retour au vert ne vient que d'un snapshot meilleur (réparation REQ-02, pas de timer).
+- Un seul `TopBottomPanel::bottom("statusbar")`, rendu depuis `update()` juste après la titlebar : le CentralPanel prend le restant automatiquement — aucun changement dans le code scroll/catalogue.
+
 ## Verification
 
 **Commands:**
+- `cargo test -p bmad-ui -p bmad-watch` -- expected: SUCCESS — suite bmad-watch 5/5 (REQ-01/02 inchangés) + 5 tests unitaires statut/fraîcheur du slice 3. ✓ re-passé le 2026-12-19 : **tous verts**.
 - `cargo test -p bmad-watch` -- expected: SUCCESS — tests debounce/rafale/vN/racine-absente verts + 2 tests chaos REQ-02. ✓ re-passé le 2026-12-19 (slice E03-REQ-02) : **5/5 verts**, suite workspace entière verte.
 - `cargo build --workspace` -- expected: SUCCESS, zéro warning nouveau dans les crates touchées. ✓ (les 6 warnings clippy existants sont du code P1 hors périmètre).
 

@@ -1,0 +1,1 @@
+[bmad-watch] surveillance impossible sur /tmp/bmad-demo-req03-absent/.agents/skills (No path was found. about ["/tmp/bmad-demo-req03-absent/.agents/skills"]) — le catalogue reste figé sur son état de démarrage
