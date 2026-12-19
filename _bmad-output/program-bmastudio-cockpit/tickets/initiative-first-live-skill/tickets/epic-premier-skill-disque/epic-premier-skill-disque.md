@@ -11,6 +11,7 @@ sources:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P1 (fixtures, parser skills + vue catalogue bout en bout), table des crates bmad-core / bmad-watch, risque « dérive du format BMad »
 companions: []
 after: [epic-native-idiomes-p1]
+status: done
 refined: true
 risk: medium   # parsers défensifs sur corpus fixtures ; ~1 semaine (chiffrage Sofia)
 ---
@@ -54,9 +55,9 @@ Pas d'OKR en source ; critère de sortie P1 : « un skill affiché depuis le vra
 
 ## Done when
 
-- [ ] Un skill du vrai projet BMAD s'affiche dans la fenêtre egui avec titre et contenu frontmatter résolus — lu depuis le disque réel (INV-3).
-- [ ] Le parser passe ses tests de régression sur le corpus fixtures, y compris un artefact malformé isolé en `Result` d'erreur (parsing défensif par artefact, pas d'effondrement total).
-- [ ] Les trois autres crates (`bmad-watch`, `bmad-engine`, shell) sont présents et compilent sans logique métier embarquée.
+- [x] Un skill du vrai projet BMAD s'affiche dans la fenêtre egui avec titre et contenu frontmatter résolus — lu depuis le disque réel (INV-3). Passé : slice E02-REQ-05 (commit 79db2ad) + passe visuelle AGENTS.md, evidence-e02-req05-disque-ecran ; style prouvé au slice E02-REQ-06 (commit d2e012b), evidence-e02-req06-style-transplante.
+- [x] Le parser passe ses tests de régression sur le corpus fixtures, y compris un artefact malformé isolé en `Result` d'erreur (parsing défensif par artefact, pas d'effondrement total). Passé : slices E02-REQ-03/04 — parse_skill_corpus.rs + scan_isolation.rs verts au plan, revues quick close sans finding ouvert.
+- [x] Les trois autres crates (`bmad-watch`, `bmad-engine`, shell) sont présents et compilent sans logique métier embarquée. Passé : slice E02-REQ-01 (workspace 4 crates) ; bmad-watch/bmad-engine restent des coquilles <6 lignes sans dépendance, vérifié à la clôture.
 
 ## Boundaries
 
@@ -74,3 +75,5 @@ Pas d'OKR en source ; critère de sortie P1 : « un skill affiché depuis le vra
 - Decision: 2026-12-16 — `bmad-watch` (notify + debounce + recompute vN) bascule dans l'initiative-native-views où sa dégradation visible est un exit P2 ; cette initiative ne prouve que disque→écran. Approuvé par Gilles.
 - Decision: 2026-12-16 — même convention EARS française que l'epic sibling `epic-native-idiomes-p1` (voir sa Notes) : écart « shall » du lint advisory assumé, validation utilisateur sur le texte.
 - Decision: 2026-12-16 — chiffrage affiné de l'initiative : idiomes ~1 semaine (acté) + disque→écran ~1 semaine (Sofia) ≈ 2 semaines au total, cohérent avec le re-chiffrage programme.
+- Decision: 2026-12-19 — rétro de l'epic différée à demande de Gilles (« dans un premier temps » : cloture avant retro) ; la proposition bmad-retrospective reste valable si elle est voulue plus tard, sans bloquer la clôture.
+- Clôture vérifiée par Sofia le 2026-12-19 contre les preuves d'implémentation (pas les statuts enfants), confirmation utilisateur : Done when ci-dessus coché avec ses preuves ; E02-REQ-01..06 tous livrés et revus (story catalogue done, commits 79db2ad + d2e012b) ; INV-3 satisfaite par construction (std::fs direct, zéro store interne) ; aucun OKR en source, critère P1 « skill affiché depuis le vrai disque, testé sur fixtures » atteint.
