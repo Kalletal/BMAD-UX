@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio — Vue Documents · drill-down (comp Sally 2026-12-20, brouillon pour validation Gilles)</title>
+<style>
+:root{
+  --bg:#0F1115;--soft:#14171D;--panel:#1A1E26;--p2:#20242E;--line:#2A2F3B;
+  --text:#E8EBF0;--muted:#9AA3B2;--faint:#5F6878;
+  --accent:#5AA2FF;--deep:#3D7FE8;--glow:#6ED4F5;--softacc:rgba(90,162,255,.13);
+  --green:#7ECF8E;--blue:#6DB3F2;--purple:#B98CF0;--amber:#E5C07B;--red:#E07A7A;
+  /* MÊME courbe que le rail D1 et le drill-down Sprint — un seul langage de mouvement. */
+  --slide:.3s cubic-bezier(.4,0,.2,1);
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:'Inter','Segoe UI',Roboto,sans-serif;font-size:.84rem;line-height:1.5;user-select:none}
+
+/* ---- cockpit dessous (contexte : jamais remplacé) ---- */
+.titlebar{height:40px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 8px 0 16px}
+.logo-mark{width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,var(--deep),var(--glow));box-shadow:0 0 14px rgba(90,162,255,.45)}
+.tb-name{margin-left:10px;font-weight:800;font-size:.85rem}
+.tb-sub{color:var(--faint);font-size:.72rem;margin-left:6px}
+.shell{display:flex;height:calc(100% - 40px)}
+.rail{width:64px;background:var(--soft);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:5px}
+.ritem{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;color:var(--muted)}
+.ritem svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7;fill:none}
+.ritem.on{background:var(--softacc);color:var(--accent)}
+.cockpit{flex:1;padding:26px 30px;color:var(--faint)}
+.catline{height:34px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;font-size:.78rem}
+.dotlive{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 6px var(--accent)}
+
+/* ---- backdrop `.ovl` + panneau flottant (mêmes dimensions que le comp Sprint validé) ---- */
+.ovl{position:fixed;inset:0;background:rgba(8,10,14,.55);display:grid;place-items:center;z-index:20}
+.panneau{width:min(680px,92vw);height:min(540px,86vh);background:var(--panel);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(0,0,0,.55);overflow:hidden}
+
+/* ---- en-tête : pastille + fil d'ariane (idiom Sprint) + toggle de comp UNIQUEMENT ---- */
+.ph{display:flex;align-items:center;gap:10px;padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+.pastille{width:11px;height:11px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(90,162,255,.6);flex-shrink:0}
+.fil{display:flex;align-items:center;gap:7px;font-size:.8rem;min-width:0;overflow:hidden}
+.fil button{background:none;border:none;color:var(--muted);font:inherit;font-weight:600;cursor:pointer;padding:2px 4px;border-radius:6px;white-space:nowrap}
+.fil button:hover{color:var(--text);background:var(--p2)}
+.fil .actuel{color:var(--text);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 4px}
+.fil .sep{color:var(--faint)}
+.togglecomp{margin-left:auto;display:flex;background:var(--p2);border-radius:99px;border:1px solid var(--line);flex-shrink:0}
+.togglecomp button{background:none;border:none;color:var(--muted);font:inherit;font-size:.64rem;font-weight:700;padding:3px 10px;border-radius:99px;cursor:pointer;white-space:nowrap}
+.togglecomp button.on{background:var(--softacc);color:var(--accent)}
+
+/* ---- zone de pages : MÊME glissement que le drill-down Sprint validé ---- */
+.pages{position:relative;flex:1;overflow:hidden}
+.page{position:absolute;inset:0;padding:14px 20px;overflow-y:auto;transition:transform var(--slide),opacity var(--slide);will-change:transform,opacity}
+.page.entre-droite{transform:translateX(60%);opacity:0}
+.page.sorte-gauche{transform:translateX(-30%) ;opacity:0;pointer-events:none}
+.page.courante{transform:none;opacity:1}
+.page.entre-gauche{transform:translateX(-60%);opacity:0}
+.page.sorte-droite{transform:translateX(30%);opacity:0;pointer-events:none}
+
+/* ---- lignes : dossiers (glissent) puis fichiers (leaf) ---- */
+.ligne{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;cursor:pointer;border-bottom:1px solid transparent}
+.ligne:hover{background:var(--p2)}
+.glyphe{width:18px;height:18px;flex-shrink:0;color:var(--faint);display:grid;place-items:center}
+.glyphe svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.6;fill:none}
+.titre{font-weight:600;font-size:.85rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ligne.fichier .titre{color:var(--muted);font-weight:500}
+.compte{margin-left:auto;color:var(--faint);font-size:.72rem;white-space:nowrap;flex-shrink:0}
+.chev{color:var(--faint);flex-shrink:0;font-size:.85rem}
+.ligne:hover .chev,.ligne.dossier:hover .titre{color:var(--accent)}
+/* fichier : au survol l'action promise apparaît — honnête avant le clic, jamais après */
+.ouvre{display:none;margin-left:auto;color:var(--faint);font-size:.72rem;white-space:nowrap;flex-shrink:0}
+.ligne.fichier:hover .ouvre{display:inline}
+.chipext{font-size:.63rem;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(95,104,120,.16);color:var(--faint);flex-shrink:0}
+
+/* ---- page d'apercu (mode B du comp) : lecture seule, brut du fichier ---- */
+.apercu{height:100%;display:flex;flex-direction:column;gap:8px}
+.apercu .meta{color:var(--faint);font-size:.68rem;display:flex;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.apercu pre{flex:1;overflow:auto;background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:12px 14px;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:.7rem;line-height:1.55;color:var(--muted);white-space:pre-wrap}
+.apercu .retour{color:var(--accent);font-weight:700;background:none;border:none;font:inherit;font-size:.72rem;cursor:pointer;text-align:left;padding:0;width:max-content}
+
+/* ---- états honnêtes ---- */
+.vide{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px;color:var(--faint);text-align:center;padding:20px}
+.vide .gros{font-size:.9rem;font-weight:650;color:var(--muted)}
+
+.pied{padding:10px 20px;color:var(--faint);font-size:.7rem;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:14px}
+.note{position:fixed;left:14px;bottom:12px;z-index:40;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 13px;font-size:.7rem;color:var(--muted);max-width:56vw}
+.note b{color:var(--text)}
+</style>
+</head>
+<body>
+
+<!-- cockpit dessous (contexte : jamais remplacé) -->
+<div class="titlebar"><div class="logo-mark"></div><span class="tb-name">BMAStudio</span><span class="tb-sub">BMAD-UX · watcher live · 16:02</span></div>
+<div class="shell">
+  <div class="rail">
+    <div class="ritem"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.4" r="2.6"/><path d="M3 13c.7-2.6 2.7-4 5-4s4.3 1.4 5 4"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><rect x="1.8" y="2.4" width="3.4" height="9" rx="1"/><rect x="6.6" y="2.4" width="3.4" height="12" rx="1"/><rect x="11.4" y="2.4" width="3.4" height="7" rx="1"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M8 5v3l2 2"/></svg></div>
+    <div class="ritem on"><svg viewBox="0 0 16 16"><path d="M9 1.8H4.5L3 3.3v9.4L4.5 14.2h7L13 12.7V5.8L9 1.8zM9 1.8V6h4"/></svg></div>
+  </div>
+  <div class="cockpit">
+    <div class="catline"><span class="dotlive"></span>bmad-agent-dev — développeuse</div>
+    <div class="catline"><span class="dotlive"></span>bmad-agent-po — Sofia, product owner</div>
+    <div class="catline"><span class="dotlive"></span>bmad-build — construire une story de bout en bout</div>
+  </div>
+</div>
+
+<!-- panneau flottant au-dessus -->
+<div class="ovl">
+  <div class="panneau">
+    <div class="ph">
+      <span class="pastille"></span>
+      <nav class="fil" id="fil"></nav>
+      <!-- OUTIL DE COMP UNIQUEMENT — pas dans le produit : sert à trancher le geste fichier -->
+      <div class="togglecomp" title="Outil de validation du comp — hors contrat produit">
+        <button id="t-ouvre" class="on" onclick="changerMode('ouvre')">clic fichier : ouvrir ↗</button>
+        <button id="t-apercu" onclick="changerMode('apercu')">clic fichier : aperçu en place</button>
+      </div>
+    </div>
+
+    <div class="pages" id="pages">
+      <!-- PAGE 0 : racine `_bmad-output/` ; pages enfants générées en JS -->
+      <section class="page courante" data-page="racine"><div id="listeRacine"></div></section>
+    </div>
+
+    <div class="pied">
+      <span>Échap referme · clic sur le fil d'ariane pour remonter</span>
+      <span id="compteur">—</span>
+    </div>
+  </div>
+</div>
+
+<div class="note"><b>Documents — drill-down (comp Sally, brouillon).</b> Même langage que le Sprint validé : clic sur un dossier → glissement vers la gauche ; fil d'ariane pour remonter. <b>Bascule en haut à droite = outil de comp</b> pour trancher ton geste fichier : « ouvrir ↗ » (app par défaut, contrat P2 actuel) vs « aperçu en place » (glisse vers une page lecture seule — avancerait une parcelle du P4). Essaie <b>evidence-e04-req02</b> (fichiers), puis descends dans <b>program-bmastudio-cockpit</b>, et bascule le toggle dans la profondeur.</div>
+
+<script>
+"use strict";
+// ---- données réelles de `_bmad-output/` au moment du comp (relevé disque 2026-12-20) ----
+function dossier(nom, nCompte, enfants){ return { nom:nom, type:"dir", nCompte:(nCompte==null? null : nCompte), enfants:enfants||[] }; }
+function fichier(nom){ var ext=(nom.split('.').pop()||'').toLowerCase(); return { nom:nom, type:"file", ext:ext }; }
+
+var RACINE = dossier("_bmad-output", null, [
+  dossier("evidence-e03-req01-watch-vivant", null, [ fichier("README.md"),fichier("apres-final.png"),fichier("avant-final.png"),fichier("log-rafaele-live.txt") ]),
+  dossier("evidence-e03-req02-reparation-evenements-perdus", null, [
+    fichier("README.md"),fichier("cycle1-alpha-seul.png"),fichier("cycle2-repare-alpha-beta.png"),
+    fichier("cycle3-live-gamma-sans-relance.png"),fichier("log-cycle1.txt"),fichier("log-cycle2.txt")]),
+  dossier("evidence-e03-req03-barre-statut-fraicheur", null, [
+    fichier("01-nominal-green.png"),fichier("02-nominal-live-apres-edition.png"),fichier("03-erreur-isolee-ambre.png"),
+    fichier("04-watcher-inactif-literal.png"),fichier("README.md"),fichier("log-nominal-live.txt"),fichier("log-watcher-inactif.txt")]),
+  dossier("evidence-e03-req04-rail-nav-clavier", null, [
+    fichier("01-rail-nominal.png"),fichier("02-icone-skills-couche-placeholder.png"),
+    fichier("06-focus-ring-rail-skills.png"),fichier("README.md")]),
+  dossier("evidence-e03-req05-recheck", null, [
+    fichier("01-couche-agents-via-enter.png"),fichier("02-pile-deux-couches.png"),
+    fichier("r06-04-ctrl-b-rail-deplie-restaure.png"),fichier("README.md")]),
+  dossier("evidence-e04-req02", null, [
+    fichier("01-cockpit-repos-avant-ouverture-sprint.png"),
+    fichier("02-panneau-sprint-page-initiatives-reelles.png"),
+    fichier("03-edition-live-refletée-sans-redemarrer.png"),
+    fichier("04-echap-femme-le-panneau-sprint.png")]),
+  dossier("program-bmastudio-cockpit", null, [
+    dossier("tickets", null, [
+      dossier("initiative-native-views", null, [
+        dossier("tickets", null, [
+          dossier("epic-cockpit-vivant-nav"),
+          dossier("epic-panneaux-vues", null, [
+            fichier("epic-panneaux-vues.md"),
+            dossier("tickets", null, [
+              fichier("story-documents-et-sessions-honnetes-en-panneaux-flottants-plan.md"),
+              fichier("story-les-tickets-reels-du-repo-dans-un-panneau-flottant-sprint-kanban-arbre-plan.md"),
+              fichier("tickets.toml")])]),
+          dossier("epic-reglages-inference"), // volontairement sans enfants → état vide honnête à l'écran
+        ]),
+      ]),
+    ]),
+    fichier("deferred-work.md"),
+    fichier("program-bmastudio-cockpit.md"),
+  ]),
+  dossier("prototypes", null, [
+    dossier("bmad-studio-native", null, [
+      fichier("EXPERIENCE.md"),
+      fichier("mcp-settings-spec.md"),
+      dossier("mockups", null, [
+        fichier("sprint-panel-drilldown.html"),
+        fichier("documents-panel-drilldown.html")]),
+    ]),
+  ]),
+  dossier("solution-design-bmastudio-cockpit", null, [
+    fichier("sally-brief-connexion-inference.md"),
+    fichier("solution-design-bmastudio-cockpit.md"),
+  ]),
+]);
+
+// ---- état du comp ----
+var MODE = "ouvre";                       // 'ouvre' (contrat P2) | 'apercu' (parcelle P4) — outil de validation
+var pagesEl = document.getElementById("pages");
+
+function compterDossier(dn){
+  if(dn.enfants && dn.enfants.length) return dn.enfants.length;
+  if(dn.nCompte != null) return dn.nCompte;
+  return null;
+}
+
+// ---- pages d'un dossier (glissent comme le Sprint) ----
+function pageIdDossier(chemin){ return "dir-" + chemin.join("/"); }
+
+function construirePageDossier(noeud, chemin){
+  var idSec = pageIdDossier(chemin);
+  var existante = obtenirPage(idSec);
+  if(existante && existante.parentNode) existante.parentNode.removeChild(existante); // reconstruit à neuf (le MODE peut avoir changé entre-temps ; jamais deux pages au même id)
+  var sec = document.createElement("section");
+  sec.className = "page";
+  sec.dataset.page = pageIdDossier(chemin);
+
+  if(!noeud.enfants || !noeud.enfants.length){
+    // état vide honnête : aucun contenu inventé (INV-3 du ticket) — même idiom que le Sprint.
+    var vide = document.createElement("div");
+    vide.className = "vide";
+    vide.innerHTML = '<span class="gros">Dossier vide</span><span>rien sur disque dans « ' + couper(noeud.nom,40) + ' » —<br>la vue reste honnêtement vide.</span>';
+    sec.appendChild(vide);
+    pagesEl.appendChild(sec); // la page doit être DANS #pages pour qu'ouvrirPage puisse glisser vers elle
+    return sec;
+  }
+
+  noeud.enfants.filter(function(e){ return e.type==="dir"; }).forEach(function(e){
+    var c = compterDossier(e);
+    var ligne = document.createElement("div");
+    ligne.className = "ligne dossier";
+    ligne.innerHTML = '<span class="glyphe"><svg viewBox="0 0 16 16"><path d="M2 4.5V12a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 14 12V6H8L6.5 4.5H2z"/></svg></span>' +
+      '<span class="titre"></span>' + (c!=null ? '<span class="compte">' + c + " élément" + (c>1?"s":"") + "</span>" : "") + '<span class="chev">›</span>';
+    ligne.querySelector(".titre").textContent = e.nom;
+    ligne.onclick = function(){ ouvrirPage(construirePageDossier(e, chemin.concat([e.nom]))); };
+    sec.appendChild(ligne);
+  });
+
+  noeud.enfants.filter(function(e){ return e.type==="file"; }).forEach(function(e){
+    var ligne = document.createElement("div");
+    ligne.className = "ligne fichier" + (MODE==="apercu" ? " mode-apercu" : "");
+    var action = MODE==="apercu" ? "voir le contenu ›" : "ouvrir avec l'app par défaut ↗";
+    ligne.innerHTML = '<span class="glyphe"><svg viewBox="0 0 16 16"><path d="M9 1.8H4.5L3 3.3v9.4L4.5 14.2h7L13 12.7V5.8L9 1.8zM9 1.8V6h4"/></svg></span>' +
+      '<span class="titre"></span><span class="chipext">' + e.ext + '</span><span class="ouvre">' + action + "</span>";
+    ligne.querySelector(".titre").textContent = e.nom;
+    ligne.onclick = function(){
+      if(MODE === "ouvre"){ flash(ligne, "ouvert ↗ — l'app par défaut a pris la main", "var(--green)"); }
+      else { ouvrirPage(pageApercu(e, chemin)); }
+    };
+    sec.appendChild(ligne);
+  });
+
+  pagesEl.appendChild(sec); // idem : sans ceci le clic dossier ne montrait plus que du vide
+  return sec;
+}
+
+function pageIdApercu(fichierObj, chemin){ return "apercu-" + chemin.concat([fichierObj.nom]).join("/"); }
+
+function pageApercu(fo, chemin){
+  var id = pageIdApercu(fo, chemin);
+  var existante = pagesEl.querySelector('[data-page="' + id + '"]');
+  if(existante) return existante;
+  var p = document.createElement("section");
+  p.className = "page";
+  p.dataset.page = id;
+  p.innerHTML = '<div class="apercu">' +
+    '<button class="retour" data-retour="' + pageIdDossier(chemin) + '">‹ revenir dans le dossier</button>' +
+    '<div class="meta"><span>' + fo.nom + '</span><span>lecture seule — relu du disque à chaque snapshot vN</span></div>' +
+    '<pre># ' + couper(fo.nom,50) + '\n\n(contenu BRUT tel quel — ce comp ne rend pas le markdown :\nmême en mode « aperçu en place », la preview reste P4 ;\nce qu\'on verrait ici serait du texte simple.)\n…</pre>' +
+    "</div>";
+  var bRetour = p.querySelector(".retour"); // data-retour vit sur le BOUTON, pas sur la section (bug : p.dataset.retour n'existe pas → on retombait toujours à la racine)
+  bRetour.onclick = function(){ retourVers(bRetour.getAttribute("data-retour")); };
+  pagesEl.appendChild(p);
+  return p;
+}
+
+// ---- navigation paginée : MÊME mécanisme que le comp Sprint validé ----
+function obtenirPage(idSection){ return pagesEl.querySelector('[data-page="' + idSection + '"]'); }
+
+function ouvrirPage(cible){
+  var courante = pagesEl.querySelector(".page.courante");
+  if(!courante || courante === cible) return;
+  cible.classList.remove("courante","sorte-gauche","entre-gauche","sorte-droite");
+  cible.style.transition = "";
+  cible.style.transform = "";
+  cible.style.opacity = "";
+  cible.classList.add("entre-droite");   // position de départ : à droite, invisible
+  void cible.offsetWidth;                // reflow figé avant le glissement
+  courante.style.transition = "transform var(--slide),opacity var(--slide)";
+  courante.classList.remove("courante");
+  courante.style.transform = "translateX(-30%)";
+  courante.style.opacity = "0";
+  cible.classList.remove("entre-droite");
+  cible.style.transform = "";
+  cible.style.opacity = "";
+  cible.classList.add("courante");       // la nouvelle glisse depuis la droite
+  majFil();
+}
+
+function retourVers(pageId){
+  var couranteEl = pagesEl.querySelector(".page.courante");
+  if(couranteEl && pageId === couranteEl.dataset.page) return;
+  var cible = obtenirPage(pageId);
+  if(!cible){ cible = obtenirPage("racine"); }
+  if(!cible || !couranteEl || cible === couranteEl) return;
+  cible.style.transition = "";
+  cible.style.transform = "";
+  cible.style.opacity = "";
+  cible.classList.remove("courante","entre-droite","sorte-gauche","sorte-droite");
+  cible.classList.add("entre-gauche");   // le retour entre par la gauche…
+  void cible.offsetWidth;
+  couranteEl.classList.remove("courante");
+  couranteEl.style.transform = "translateX(30%)"; // …et l'ancienne sort vers la droite.
+  couranteEl.style.opacity = "0";
+  cible.classList.remove("entre-gauche");
+  cible.style.transform = "";
+  cible.style.opacity = "";
+  cible.classList.add("courante");
+  majFil();
+}
+
+function allerChemin(coupe){
+  // remonte/descend le fil : la page du dossier est (re)construite à la demande si besoin.
+  if(!coupe.length){ retourVers("racine"); return; }
+  var noeud = RACINE;
+  for(var i=0;i<coupe.length;i++){
+    var suivi = null;
+    noeud.enfants.forEach(function(e){ if(e.nom === coupe[i] && e.type==="dir") suivi = e; });
+    if(!suivi) return; // chemin disparu du relevé → on reste où l'on est (comp)
+    noeud = suivi;
+  }
+  var existante = obtenirPage(pageIdDossier(coupe));
+  ouvrirPage(existante || construirePageDossier(noeud, coupe.slice()));
+}
+
+// ---- fil d'ariane reconstruit depuis la page courante ----
+function majFil(){
+  var fil = document.getElementById("fil");
+  fil.innerHTML = "";
+  var cEl = pagesEl.querySelector(".page.courante");
+  var segments = []; // segments de CHEMIN (dossiers, puis éventuellement le nom du fichier)
+  if(cEl && cEl.dataset.page !== "racine"){
+    var m = cEl.dataset.page.match(/^(dir|apercu)-(.+)$/);
+    if(m){ segments = m[2].split("/").filter(Boolean); }
+  }
+  var estApercu = !!(cEl && cEl.dataset.page.indexOf("apercu") === 0);
+
+  // règle unique : « _bmad-output » puis chaque segment ; tout sauf le DERNIER affiché est un bouton.
+  var affiches = ["_bmad-output"].concat(segments);
+  affiches.forEach(function(s, i){
+    if(i > 0){
+      var sp = document.createElement("span"); sp.className = "sep"; sp.textContent = "›"; fil.appendChild(sp);
+    }
+    var dernierAffiche = (i === affiches.length - 1);
+    if(dernierAffiche){
+      var cur = document.createElement("span");
+      cur.className = "actuel";
+      cur.textContent = couper(s, estApercu ? 46 : 30);
+      fil.appendChild(cur);
+      return;
+    }
+    var b = document.createElement("button");
+    b.textContent = s === "_bmad-output" ? "_bmad-output" : couper(s, 26);
+    if(i === 0){
+      b.onclick = function(){ retourVers("racine"); };
+    } else {
+      // segment de chemin ciblé par ce bouton = segments[0..i-2] (le « -1 » : affiches = racine + segments).
+      (function(coupe){ b.onclick = function(){ allerChemin(coupe); }; })(segments.slice(0, i - 1));
+    }
+    fil.appendChild(b);
+  });
+
+  var totalFichiers = 0;
+  (function compter(n){ n.enfants.forEach(function(e){ if(e.type==="file") totalFichiers++; else compter(e); }); })(RACINE);
+  document.getElementById("compteur").textContent = "relevé du comp : " + RACINE.enfants.length + " dossiers à la racine · " + totalFichiers + " fichiers en PROFONDEUR — produit : lecture directe à chaque vN";
+}
+
+// ---- mode clic fichier (OUTIL DE COMP) ----
+function changerMode(m){
+  MODE = m;
+  document.getElementById("t-ouvre").className = (m === "ouvre" ? "on" : "");
+  document.getElementById("t-apercu").className = (m === "apercu" ? "on" : "");
+}
+
+// ---- racine au chargement ----
+RACINE.enfants.filter(function(e){ return e.type==="dir"; }).forEach(function(e){
+  var c = compterDossier(e);
+  var ligne = document.createElement("div");
+  ligne.className = "ligne dossier";
+  ligne.innerHTML = '<span class="glyphe"><svg viewBox="0 0 16 16"><path d="M2 4.5V12a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 14 12V6H8L6.5 4.5H2z"/></svg></span><span class="titre"></span>' +
+    (c != null ? '<span class="compte">' + c + " élément" + (c>1?"s":"") + "</span>" : "") + '<span class="chev">›</span>';
+  ligne.querySelector(".titre").textContent = e.nom;
+  ligne.onclick = function(){ ouvrirPage(construirePageDossier(e, [e.nom])); };
+  document.getElementById("listeRacine").appendChild(ligne);
+});
+
+function flash(ligne, msg, couleur){
+  var cible = ligne.querySelector(".ouvre");
+  if(!cible) return;
+  cible.textContent = msg;
+  cible.style.color = couleur;
+  setTimeout(function(){ cible.textContent = MODE==="apercu" ? "voir le contenu ›" : "ouvrir avec l'app par défaut ↗"; cible.style.color = ""; }, 1500);
+}
+
+function couper(t, n){ n = n || 38; return t.length > n ? t.slice(0, n-1) + "…" : t; }
+
+majFil();
+</script>
+</body>
+</html>

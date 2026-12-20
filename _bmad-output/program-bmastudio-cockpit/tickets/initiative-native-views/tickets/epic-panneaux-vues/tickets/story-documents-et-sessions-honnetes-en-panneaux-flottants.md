@@ -16,11 +16,11 @@ risk: low
 
 ## Description
 
-Les deux dernières vues du décompte P2, sur la mécanique de panneaux posée par S1 : Documents liste `_bmad-output/` lu directement du disque — un fichier cliquable au minimum s'ouvre (la preview markdown reste P4) — et Sessions affiche « — » / offline avec le vocabulaire des dots de la plomberie E03, faute de moteur (`bmad-engine` coquille). Aucune mécanique nouvelle : c'est l'extension honnête du contrat aux deux surfaces restantes.
+Les deux dernières vues du décompte P2, sur la mécanique de panneaux posée par S1 : Documents rend `_bmad-output/` lu directement du disque en **drill-down paginé** (même glissement latéral que la vue Sprint validée, comp `documents-panel-drilldown.html` validé Gilles 2026-12-20) avec au clic fichier un **aperçu en place** en texte brut (la preview markdown reste P4 ; l'édition est hors périmètre), et Sessions affiche « — » / offline avec le vocabulaire des dots de la plomberie E03, faute de moteur (`bmad-engine` coquille). La mécanique de glissement n'est pas nouvelle : c'est celle du comp Sprint validé, étendue aux deux surfaces restantes.
 
 ## Requirements
 
-- **E04-REQ-03 — Documents en direct du disque :** WHEN la vue Documents s'affiche, THEN elle liste `_bmad-output/` lu directement du disque ; au minimum un fichier est cliquable pour l'ouvrir (preview markdown = P4).
+- **E04-REQ-03 — Documents en direct du disque :** WHEN la vue Documents s'affiche, THEN elle rend `_bmad-output/` lu directement du disque en drill-down paginé (répertoires → fichiers, glissement latéral, fil d'ariane pour remonter), et au clic sur un fichier glisse vers un aperçu en place du fichier (texte brut — preview markdown = P4, édition hors périmètre).
 - **E04-REQ-04 — Sessions honnêtement offline :** WHEN la vue Sessions s'affiche sans moteur (`bmad-engine` coquille), THEN elle montre « — » / offline avec le vocabulaire des dots de la plomberie E03 — aucun état inventé (INV-2).
 
 ## Invariants & Boundaries
@@ -32,11 +32,11 @@ Les deux dernières vues du décompte P2, sur la mécanique de panneaux posée p
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| [E04-REQ-03] | Ouverture de la vue Documents sur build réel (repo avec `_bmad-output/` peuplé) ; clic sur un fichier | Arborescence/liste fidèle au disque en direct ; le fichier cliqué s'ouvre (ouverture simple, pas de preview markdown) | Démo build réel + captures (AGENTS.md) |
+| [E04-REQ-03] | Ouverture de la vue Documents sur build réel (repo avec `_bmad-output/` peuplé) ; clic sur un répertoire puis sur un fichier | Drill-down fidèle au disque en direct, glissement latéral entre pages comme le Sprint validé ; clic fichier → page d'aperçu du texte brut + retour par le fil d'ariane (pas de preview markdown, pas d'app externe) | Démo build réel + captures (AGENTS.md) ; comparaison au comp `documents-panel-drilldown.html` |
 | [E04-REQ-03] | Ajout d'un dossier/fichier sous `_bmad-output/` sur disque entre deux snapshots | La vue reflète le changement au snapshot vN suivant, sans redémarrer l'app | Démo build réel : edit→écran |
 | [E04-REQ-04] | Ouverture de la vue Sessions moteur absent (`bmad-engine` coquille) | « — » / offline affiché avec les dots E03 ; aucun chiffre, aucune activité inventée (INV-2) | Démo build réel + capture (AGENTS.md), revue contre `bmad-engine` coquille |
 
-Verify: les deux vues s'ouvrent et se referment en panneaux au-dessus du catalogue permanent (Esc), Documents suit le disque en direct avec ouverture de fichier, Sessions reste honnêtement vide — captures par vue consignées dans le plan (`AGENTS.md`).
+Verify: les deux vues s'ouvrent et se referment en panneaux au-dessus du catalogue permanent (Esc), Documents drill-down suit le disque en direct avec aperçu de fichier en place, Sessions reste honnêtement vide — captures par vue consignées dans le plan (`AGENTS.md`).
 
 ## References
 
@@ -47,3 +47,4 @@ Verify: les deux vues s'ouvrent et se referment en panneaux au-dessus du catalog
 ## Notes
 
 - Decision: 2026-12-19 — raffinée au complet dans la session PO ; découpe S1/S2 approuvé Gilles. after = [1] : panneau, pile Esc et lane bmad-core hérités de S1.
+- Decision: 2026-12-20 — E04-REQ-03 retayé (ID conservé) : build `5aa39c5` livré avec liste plate + ouverture externe (contrat P2 initial), puis Gilles a demandé le drill-down glissant ; comp Sally validé à l'œil + geste fichier tranché = **« aperçu en place »** (texte brut). Le panneau Documents sera rebâti au comp validé dans un nouveau slice de cette story ; Sessions (E04-REQ-04) reste inchangé et déjà conforme.
