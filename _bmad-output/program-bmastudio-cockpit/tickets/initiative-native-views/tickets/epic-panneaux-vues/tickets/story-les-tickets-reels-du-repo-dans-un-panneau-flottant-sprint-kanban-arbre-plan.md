@@ -3,7 +3,7 @@ title: 'Les tickets réels du repo en vue Sprint drill-down paginée — slice r
 type: feature
 ticket: 1
 created: '2026-12-20'
-status: built
+status: done
 baseline_revision: 81768d1615ef391f8d3c4da6a052d33eb4622d7e
 route: full
 route_source: auto
