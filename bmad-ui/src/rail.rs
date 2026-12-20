@@ -618,12 +618,18 @@ pub fn dessiner_couches(
     // ni barre de statut — le comp `.ovl{inset:0}` couvre tout le viewport.
     let n = nav.couches.len();
 
-    // Les cartes s'interagissent AVANT le backdrop : egui résout `hits` par priorité de widget —
-    // une carte cliquée ne déclenche donc jamais la fermeture « clic hors panneau ».
+    // Ordre d'allocation = z-ordre pour egui : `find_closest_within` transe l'égalité de distance
+    // par « take the last one = the one on top » (egui 0.31, src/hit_test.rs ; le repli « thin hit »
+    // ne vise que ≤ 16 px). Donc : rects des cartes, PUIS backdrop plein écran, PUIS le contenu des
+    // panneaux peint ensuite (lignes/fil du Sprint) — un clic sur une ligne gagne donc toujours,
+    // et le backdrop bat en retour tout ce qui est dessous dans la pile. L'ancien code allouait le
+    // backdrop EN DERNIER : il avalait tous les clics sur le contenu depuis 0.31 (finding Gilles
+    // 2026-12-20 — lignes Sprint non cliquables), malgré ce commentaire qui supposait l'inverse.
     for (d, couche) in nav.couches.iter().enumerate() {
         let rect = geom_couche(screen, d, p, *couche);
         ui.interact(rect, Id::new(("couche_carte", d)), Sense::click());
     }
+    let clic_backdrop = ui.interact(screen, Id::new("couches_backdrop"), Sense::click()).clicked();
 
     {
         // Backdrop `.ovl` : rgba(8,10,14,.55) — même token que le face-pop E01 (précédent direct).
@@ -653,10 +659,10 @@ pub fn dessiner_couches(
     }
 
     // Clic hors de la carte du DESSUS referme le haut de pile (matrice gelée : « Esc ou clic
-    // backdrop ») — mécanisme du backdrop face-pop E01 réutilisé.
-    let top_rect = geom_couche(screen, n - 1, p, nav.couches[n - 1]);
-    let backdrop = ui.interact(screen, Id::new("couches_backdrop"), Sense::click());
-    if backdrop.clicked() {
+    // backdrop ») — mécanisme du backdrop face-pop E01 réutilisé ; réponse capturée plus haut car
+    // l'allocation du backdrop a remonté avant la peinture (voir commentaire d'ordre ci-dessus).
+    if clic_backdrop {
+        let top_rect = geom_couche(screen, n - 1, p, nav.couches[n - 1]);
         let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
             Some(pt) => !top_rect.contains(pt),
             None => false,
