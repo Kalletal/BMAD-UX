@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio — Vue Sprint · option A/B (comp Sally 2026-12-20)</title>
+<style>
+:root{
+  --bg:#0F1115;--soft:#14171D;--panel:#1A1E26;--p2:#20242E;--line:#2A2F3B;
+  --text:#E8EBF0;--muted:#9AA3B2;--faint:#5F6878;
+  --accent:#5AA2FF;--deep:#3D7FE8;--glow:#6ED4F5;--softacc:rgba(90,162,255,.13);
+  --green:#7ECF8E;--blue:#6DB3F2;--purple:#B98CF0;--amber:#E5C07B;--red:#E07A7A;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:'Inter','Segoe UI',Roboto,sans-serif;font-size:.84rem;line-height:1.5;user-select:none}
+
+/* ---- cockpit dessous (contexte, atténué) ---- */
+.titlebar{height:40px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 8px 0 16px}
+.logo-mark{width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,var(--deep),var(--glow));box-shadow:0 0 14px rgba(90,162,255,.45)}
+.tb-name{margin-left:10px;font-weight:800;font-size:.85rem}
+.tb-sub{color:var(--faint);font-size:.72rem;margin-left:6px}
+.shell{display:flex;height:calc(100% - 40px)}
+.rail{width:64px;background:var(--soft);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:5px}
+.ritem{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;color:var(--muted)}
+.ritem svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7;fill:none}
+.ritem.on{background:var(--softacc);color:var(--accent)}
+.cockpit{flex:1;padding:26px 30px;color:var(--faint)}
+.catline{height:34px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;font-size:.78rem}
+.dotlive{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 6px var(--accent)}
+
+/* ---- backdrop `.ovl` + panneau flottant ---- */
+.ovl{position:fixed;inset:0;background:rgba(8,10,14,.55);display:grid;place-items:center;z-index:20}
+.panneau{width:min(760px,92vw);height:min(560px,86vh);background:var(--panel);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(0,0,0,.55)}
+.ph{display:flex;align-items:center;gap:12px;padding:16px 20px 12px}
+.pastille{width:11px;height:11px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(90,162,255,.6)}
+.ptitre{font-weight:700;font-size:.95rem}
+.psub{color:var(--faint);font-size:.72rem;margin-left:auto}
+.seg{display:flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:3px;margin:0 20px 4px;width:max-content}
+.seg button{background:none;border:none;color:var(--muted);font:inherit;font-size:.75rem;font-weight:600;padding:5px 14px;border-radius:7px;cursor:pointer}
+.seg button.on{background:var(--p2);color:var(--text)}
+.pcorps{flex:1;overflow:auto;padding:12px 20px}
+.pied{padding:10px 20px;color:var(--faint);font-size:.7rem;border-top:1px solid var(--line);display:flex;justify-content:space-between}
+
+/* ---- chips d'état (vocabulaire board, couleur = donnée) ---- */
+.chip{font-size:.65rem;font-weight:700;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.c-done{background:rgba(126,207,142,.13);color:var(--green)}
+.c-prog{background:rgba(109,179,242,.13);color:var(--blue)}
+.c-rev{background:rgba(229,192,123,.13);color:var(--amber)}
+.c-back{background:rgba(95,104,120,.16);color:var(--muted)}
+
+/* ---- option A : arbre ---- */
+.init{margin-bottom:6px}
+.ihead{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer}
+.ihead:hover{background:var(--p2)}
+.caret{color:var(--faint);font-size:.7rem;width:10px}
+.ititre{font-weight:650;font-size:.84rem}
+.icount{margin-left:auto;color:var(--faint);font-size:.7rem}
+.ehead{display:flex;align-items:center;gap:9px;padding:5px 8px 5px 30px;border-radius:8px;cursor:pointer;color:var(--muted)}
+.ehead:hover{background:var(--p2);color:var(--text)}
+.eligne{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 52px;border-radius:8px}
+.eligne:hover{background:var(--p2)}
+.etypo{font-size:.63rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);width:44px}
+.etitle{color:var(--text);font-size:.8rem}
+.eligne .chip{margin-left:auto}
+
+/* ---- option B : kanban colonnes ---- */
+.cols{display:flex;gap:12px;height:100%}
+.col{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:11px;display:flex;flex-direction:column;min-width:0}
+.chead{padding:9px 12px;font-size:.7rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+.cbody{flex:1;padding:9px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+.vide{color:var(--faint);font-size:.7rem;text-align:center;padding:14px 6px;border:1px dashed var(--line);border-radius:8px}
+.carte{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px 11px;cursor:pointer}
+.carte:hover{border-color:#3A4150}
+.ctitre{font-size:.76rem;font-weight:600;line-height:1.35}
+.cmeta{color:var(--faint);font-size:.66rem;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.switcher{position:fixed;top:8px;right:14px;z-index:40;display:flex;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px;box-shadow:0 8px 22px rgba(0,0,0,.5)}
+.switcher button{background:none;border:none;color:var(--muted);font:inherit;font-size:.74rem;font-weight:600;padding:5px 13px;border-radius:7px;cursor:pointer}
+.switcher button.on{background:var(--softacc);color:var(--accent)}
+.note{position:fixed;left:14px;bottom:12px;z-index:40;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 13px;font-size:.7rem;color:var(--muted);max-width:46vw}
+.note b{color:var(--text)}
+</style>
+</head>
+<body>
+
+<div class="switcher">
+  <button id="btnA" class="on" onclick="setOpt('A')">A · Arbre</button>
+  <button id="btnB" onclick="setOpt('B')">B · Colonnes kanban</button>
+</div>
+
+<!-- cockpit dessous (contexte : jamais remplacé) -->
+<div class="titlebar"><div class="logo-mark"></div><span class="tb-name">BMAStudio</span><span class="tb-sub">BMAD-UX · watcher live · 00:14</span></div>
+<div class="shell">
+  <div class="rail">
+    <div class="ritem"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.4" r="2.6"/><path d="M3 13c.7-2.6 2.7-4 5-4s4.3 1.4 5 4"/></svg></div>
+    <div class="ritem on"><svg viewBox="0 0 16 16"><rect x="1.8" y="2.4" width="3.4" height="9" rx="1"/><rect x="6.6" y="2.4" width="3.4" height="12" rx="1"/><rect x="11.4" y="2.4" width="3.4" height="7" rx="1"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M8 5v3l2 2"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></svg></div>
+  </div>
+  <div class="cockpit">
+    <div class="catline"><span class="dotlive"></span>bmad-agent-dev — développeuse</div>
+    <div class="catline"><span class="dotlive"></span>bmad-agent-po — Sofia, product owner</div>
+    <div class="catline"><span class="dotlive"></span>bmad-build — construire une story de bout en bout</div>
+    <div class="catline"><span class="dotlive"></span>bmad-code-review — revue parallèle</div>
+  </div>
+</div>
+
+<!-- panneau flottant au-dessus -->
+<div class="ovl">
+  <div class="panneau">
+    <div class="ph"><span class="pastille"></span><span class="ptitre">Sprint · Epics</span><span class="psub">program-bmastudio-cockpit · relu du disque à chaque snapshot vN</span></div>
+
+    <!-- OPTION A : arbre -->
+    <div id="optA" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div class="seg"><button class="on">Arbre</button></div>
+      <div class="pcorps">
+        <div class="init">
+          <div class="ihead"><span class="caret">▾</span><span class="ititre">1 · Un premier skill vivant à l'écran dans une fenêtre egui</span><span class="icount">2/2 ✓</span></div>
+          <div class="ehead"><span class="caret">▾</span>Les idiomes natifs validés au gate sensoriel</div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">Les idiomes natifs jouent sur un comp vivant et passent le gate de Gilles</span><span class="chip c-done">Done</span></div>
+          <div class="ehead"><span class="caret">▾</span>Un skill du vrai disque à l'écran</div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">Le catalogue natif affiche les skills réels du projet ouvert</span><span class="chip c-done">Done</span></div>
+        </div>
+        <div class="init">
+          <div class="ihead"><span class="caret">▾</span><span class="ititre">2 · Le cockpit se pilote entièrement, souris et clavier</span><span class="icount">2/6 ✓</span></div>
+          <div class="ehead"><span class="caret">▾</span>Le cockpit respire et se pilote au clavier</div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">Le cockpit répond dans la barre de statut quand un fichier change sur le disque</span><span class="chip c-done">Done</span></div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">Tout piloter au clavier sans toucher une souris</span><span class="chip c-done">Done</span></div>
+          <div class="ehead"><span class="caret">▾</span>Les vues du projet en panneaux flottants</div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">Les tickets réels du repo dans un panneau flottant Sprint/Kanban + arbre</span><span class="chip c-back">Backlog</span></div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">Documents et Sessions honnêtes en panneaux flottants</span><span class="chip c-back">Backlog</span></div>
+          <div class="ehead"><span class="caret">▾</span>Réglages flottants au contrat inférence figé</div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">La fenêtre Réglages posée au contrat et persistante</span><span class="chip c-back">Backlog</span></div>
+          <div class="eligne"><span class="etypo">story</span><span class="etitle">Un test de connexion honnête en un clic</span><span class="chip c-back">Backlog</span></div>
+        </div>
+        <div class="init">
+          <div class="ihead"><span class="caret">▸</span><span class="ititre">3 · Gilles parle à son modèle local en streaming dans la fenêtre</span><span class="icount">à découper</span></div>
+        </div>
+        <div class="init">
+          <div class="ihead"><span class="caret">▸</span><span class="ititre">4 · Un skill BMad exécute ses scripts et écrit ses artefacts vus live</span><span class="icount">à découper</span></div>
+        </div>
+        <div class="init">
+          <div class="ihead"><span class="caret">▸</span><span class="ititre">5 · Les outils externes arrivent gategardés, jamais silencieusement</span><span class="icount">à découper</span></div>
+        </div>
+        <div class="init">
+          <div class="ihead"><span class="caret">▸</span><span class="ititre">6 · Plusieurs agents tournent réellement en parallèle, dots honnêtes</span><span class="icount">à découper</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- OPTION B : kanban -->
+    <div id="optB" style="display:none;flex-direction:column;flex:1;min-height:0">
+      <div class="seg"><button class="on">Kanban</button></div>
+      <div class="pcorps">
+        <div class="cols">
+          <div class="col">
+            <div class="chead"><span class="chip c-back">Backlog</span><span style="margin-left:auto;color:var(--faint)">4</span></div>
+            <div class="cbody">
+              <div class="carte"><div class="ctitre">Les tickets réels du repo dans un panneau flottant Sprint/Kanban + arbre</div><div class="cmeta">panneaux-vues · natif-views</div></div>
+              <div class="carte"><div class="ctitre">Documents et Sessions honnêtes en panneaux flottants</div><div class="cmeta">panneaux-vues · natif-views</div></div>
+              <div class="carte"><div class="ctitre">La fenêtre Réglages posée au contrat et persistante</div><div class="cmeta">reglages-inference · natif-views</div></div>
+              <div class="carte"><div class="ctitre">Un test de connexion honnête en un clic</div><div class="cmeta">reglages-inference · natif-views</div></div>
+            </div>
+          </div>
+          <div class="col">
+            <div class="chead"><span class="chip c-prog">En cours</span><span style="margin-left:auto;color:var(--faint)">0</span></div>
+            <div class="cbody"><div class="vide">aucun ticket<br>en cours</div></div>
+          </div>
+          <div class="col">
+            <div class="chead"><span class="chip c-rev">Revue</span><span style="margin-left:auto;color:var(--faint)">0</span></div>
+            <div class="cbody"><div class="vide">aucun ticket<br>en revue</div></div>
+          </div>
+          <div class="col">
+            <div class="chead"><span class="chip c-done">Done</span><span style="margin-left:auto;color:var(--faint)">4</span></div>
+            <div class="cbody">
+              <div class="carte"><div class="ctitre">Les idiomes natifs jouent sur un comp vivant et passent le gate de Gilles</div><div class="cmeta">idiomes-p1 · first-live-skill</div></div>
+              <div class="carte"><div class="ctitre">Le catalogue natif affiche les skills réels du projet ouvert</div><div class="cmeta">premier-skill-disque · first-live-skill</div></div>
+              <div class="carte"><div class="ctitre">Le cockpit répond dans la barre de statut quand un fichier change sur le disque</div><div class="cmeta">cockpit-vivant-nav · natif-views</div></div>
+              <div class="carte"><div class="ctitre">Tout piloter au clavier sans toucher une souris</div><div class="cmeta">cockpit-vivant-nav · natif-views</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pied"><span>Échap referme · clic hors panneau</span><span>8 tickets réels — lecture directe du disque (INV-3)</span></div>
+  </div>
+</div>
+
+<div class="note" id="noteA"><b>A — Arbre.</b> Le projet tel qu'il est Découpé : initiatives → epics → stories, état en chip. Dense à 8 tickets ; la structure reste visible quand le programme grandit.</div>
+<div class="note" id="noteB" style="display:none"><b>B — Kanban.</b> Où vit chaque ticket par état. Avec les données actuelles : deux colonnes pleines, deux vides, et toute la hiérarchie initiative/épic perdue (plus que le nom de l'épic en pied de carte).</div>
+
+<script>
+function setOpt(o){
+  document.getElementById('optA').style.display = o==='A'?'flex':'none';
+  document.getElementById('optB').style.display = o==='B'?'flex':'none';
+  document.getElementById('btnA').classList.toggle('on',o==='A');
+  document.getElementById('btnB').classList.toggle('on',o==='B');
+  document.getElementById('noteA').style.display = o==='A'?'block':'none';
+  document.getElementById('noteB').style.display = o==='B'?'block':'none';
+}
+addEventListener('keydown',e=>{ if(e.key==='a'||e.key==='A')setOpt('A'); if(e.key==='b'||e.key==='B')setOpt('B'); });
+</script>
+</body>
+</html>

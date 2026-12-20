@@ -42,14 +42,14 @@ Pas d'OKR en source ; critère P2 du doc : « 5 vues live » avec décompte vali
 ## Requirements
 
 - **E04-REQ-01 — Arbre de tickets typé depuis le disque :** WHEN le parseur `bmad-core` lit un `tickets.toml` réel du repo, THEN il rend un modèle typé de l'arbre epics/initiatives/stories avec statuts, en lecture directe du fichier (INV-3).
-- **E04-REQ-02 — Sprint/Kanban + ticket tree vivants :** WHEN les vues s'affichent, THEN elles rendent les tickets réels de ce repo depuis le snapshot vN courant et se mettent à jour à chaque nouveau snapshot sans redémarrer l'app.
+- **E04-REQ-02 — Vue Sprint drill-down paginée vivante :** WHEN la vue Sprint s'affiche, THEN elle rend l'arbre réel du repo page par page (initiatives → épics → stories, glissement latéral entre pages, contrat comp `sprint-panel-drilldown.html` validé Gilles 2026-12-20) depuis le snapshot vN courant, et se met à jour à chaque nouveau snapshot sans redémarrer l'app.
 - **E04-REQ-03 — Documents en direct du disque :** WHEN la vue Documents s'affiche, THEN elle liste `_bmad-output/` lu directement du disque ; au minimum un fichier est cliquable pour l'ouvrir (preview markdown = P4).
 - **E04-REQ-04 — Sessions honnêtement offline :** WHEN la vue Sessions s'affiche sans moteur (`bmad-engine` coquille), THEN elle montre « — » / offline avec le vocabulaire des dots de la plomberie E03 — aucun état inventé (INV-2).
 - **E04-REQ-05 — Panneaux flottants au-dessus du cockpit :** WHEN une vue s'ouvre ou se referme, THEN elle vit dans un panneau flottant au-dessus du catalogue permanent et ne remplace jamais la vue sous-jacente ; Esc referme la couche du dessus (pile E03).
 
 ## Done when
 
-- [ ] Sprint/Kanban + ticket tree rendus depuis les `tickets.toml` réels de ce repo, mis à jour à chaque snapshot vN sans redémarrer l'app.
+- [ ] Vue Sprint drill-down paginée (initiatives → épics → stories) rendue depuis les `tickets.toml` réels de ce repo, mise à jour à chaque snapshot vN sans redémarrer l'app.
 - [ ] Documents listant `_bmad-output/` en direct du disque ; cliquable au minimum pour ouvrir un fichier (preview = P4, ici simple ouverture).
 - [ ] Sessions affiché honnêtement vide/offline (« — ») avec le vocabulaire des dots de la plomberie P2.
 - [ ] Chaque vue ouvre et se referme en panneau flottant au-dessus du cockpit permanent ; Esc referme la couche du dessus (pile héritée de l'epic 1).
@@ -72,3 +72,4 @@ Pas d'OKR en source ; critère P2 du doc : « 5 vues live » avec décompte vali
 - Decision: 2026-12-19 — raffinage sans prd-epic : vues en lecture seule au contrat UX v2 figé (panneaux flottants, EXPERIENCE.md#Information Architecture), décompte des 5 vues validé Gilles (Decision initiative 2026-12-17) ; aucune question produit ouverte. IDs E04-REQ-* mintés ici (E01/E02 pris par P1).
 - Decision: 2026-12-19 — offres non sollicitées Sally / Winston passées : contrats surface et décision d'archi partagée (parseur dans bmad-core, INV-3) déjà réglés par le solution design v2.0.0 ; l'édition de tickets depuis l'app reste hors périmètre v2.x initial.
 - Decision: 2026-12-19 — découpe en 2 stories validée Gilles, conforme aux « deux stories prévues au raffinage » de la Description : S1 parseur + Sprint/Kanban/tree (EARS-01/02) avec le cycle de vie panneau posé (EARS-05, premier consumer), S2 Documents + Sessions honnêtes (EARS-03/04). Toutes les stories détaillées dès l'inception par défaut demandé Gilles.
+- Decision: 2026-12-20 — E04-REQ-02 retayé avec son ID conservé : **pas de tableau kanban dans ce produit** — le terme « Sprint/Kanban » du solution design P2 et du raffinage initial n'a jamais reçu de comp ; Sally a dessiné à la demande de Gilles la vue validée = **drill-down paginé** (liste d'initiatives → glissement vers les épics → glissement vers les stories, fil d'ariane pour remonter, page vide honnête si non découpé). Contrat : `_bmad-output/prototypes/bmad-studio-native/mockups/sprint-panel-drilldown.html` validé à l'œil par Gilles 2026-12-20. Slugs/fichiers gardant « kanban » = identifiants stables, non renommés (join des plans par id d'entrée).

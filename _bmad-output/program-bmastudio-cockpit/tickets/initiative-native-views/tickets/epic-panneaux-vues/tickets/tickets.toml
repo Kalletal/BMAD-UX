@@ -3,8 +3,8 @@
 [[entry]]
 id = 1
 type = "story"
-title = "Les tickets réels du repo dans un panneau flottant Sprint/Kanban + arbre"
-description = "Le parseur `tickets.toml` typé de `bmad-core` lit en direct les arbres réels du repo et rend Sprint/Kanban + ticket tree dans un panneau flottant au-dessus du catalogue permanent, mis à jour à chaque snapshot vN sans redémarrer."
+title = "Les tickets réels du repo en vue Sprint drill-down paginée dans un panneau flottant"
+description = "Le parseur `tickets.toml` typé de `bmad-core` lit en direct les arbres réels du repo et rend la vue Sprint drill-down paginée (initiatives → épics → stories, comp sprint-panel-drilldown.html validé 2026-12-20) dans un panneau flottant au-dessus du catalogue permanent, mis à jour à chaque snapshot vN sans redémarrer."
 verify = "Build réel sur ce repo : le vrai arbre d'epics/stories s'affiche en panneau ; éditer un tickets.toml sur disque → la vue suit au prochain snapshot ; Esc referme le panneau, le catalogue dessous intact — captures par étape consignées (AGENTS.md)."
 covers = ["E04-REQ-01", "E04-REQ-02", "E04-REQ-05"]
 okrs = []

@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio — Vue Sprint · option C drill-down (comp Sally 2026-12-20)</title>
+<style>
+:root{
+  --bg:#0F1115;--soft:#14171D;--panel:#1A1E26;--p2:#20242E;--line:#2A2F3B;
+  --text:#E8EBF0;--muted:#9AA3B2;--faint:#5F6878;
+  --accent:#5AA2FF;--deep:#3D7FE8;--glow:#6ED4F5;--softacc:rgba(90,162,255,.13);
+  --green:#7ECF8E;--blue:#6DB3F2;--purple:#B98CF0;--amber:#E5C07B;--red:#E07A7A;
+  /* même courbe que le glissement rail D1 du comp `.app` — réutilisée pour la pagination */
+  --slide:.3s cubic-bezier(.4,0,.2,1);
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:'Inter','Segoe UI',Roboto,sans-serif;font-size:.84rem;line-height:1.5;user-select:none}
+
+/* ---- cockpit dessous (contexte : jamais remplacé) ---- */
+.titlebar{height:40px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 8px 0 16px}
+.logo-mark{width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,var(--deep),var(--glow));box-shadow:0 0 14px rgba(90,162,255,.45)}
+.tb-name{margin-left:10px;font-weight:800;font-size:.85rem}
+.tb-sub{color:var(--faint);font-size:.72rem;margin-left:6px}
+.shell{display:flex;height:calc(100% - 40px)}
+.rail{width:64px;background:var(--soft);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:5px}
+.ritem{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;color:var(--muted)}
+.ritem svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7;fill:none}
+.ritem.on{background:var(--softacc);color:var(--accent)}
+.cockpit{flex:1;padding:26px 30px;color:var(--faint)}
+.catline{height:34px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;font-size:.78rem}
+.dotlive{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 6px var(--accent)}
+
+/* ---- backdrop `.ovl` + panneau flottant ---- */
+.ovl{position:fixed;inset:0;background:rgba(8,10,14,.55);display:grid;place-items:center;z-index:20}
+.panneau{width:min(680px,92vw);height:min(540px,86vh);background:var(--panel);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(0,0,0,.55);overflow:hidden}
+
+/* ---- en-tête : pastille + fil d'ariane ---- */
+.ph{display:flex;align-items:center;gap:10px;padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+.pastille{width:11px;height:11px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(90,162,255,.6);flex-shrink:0}
+.fil{display:flex;align-items:center;gap:7px;font-size:.8rem;min-width:0}
+.fil button{background:none;border:none;color:var(--muted);font:inherit;font-weight:600;cursor:pointer;padding:2px 4px;border-radius:6px;white-space:nowrap}
+.fil button:hover{color:var(--text);background:var(--p2)}
+.fil .actuel{color:var(--text);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fil .sep{color:var(--faint)}
+.psub{margin-left:auto;color:var(--faint);font-size:.68rem;flex-shrink:0}
+
+/* ---- zone de pages : glissement droite→gauche ---- */
+.pages{position:relative;flex:1;overflow:hidden}
+.page{position:absolute;inset:0;padding:14px 20px;overflow-y:auto;transition:transform var(--slide),opacity var(--slide);will-change:transform,opacity}
+.page.entre-droite{transform:translateX(60%);opacity:0}          /* position d'entrée (avant reflow) */
+.page.sorte-gauche{transform:translateX(-30%);opacity:0;pointer-events:none}
+.page.courante{transform:none;opacity:1}
+.page.entre-gauche{transform:translateX(-60%);opacity:0}          /* retour : entre par la gauche */
+.page.sorte-droite{transform:translateX(30%);opacity:0;pointer-events:none}
+
+/* ---- lignes de liste (même idiom que le catalogue P1) ---- */
+.ligne{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:10px;cursor:pointer;border-bottom:1px solid transparent}
+.ligne:hover{background:var(--p2)}
+.num{font-size:.68rem;font-weight:700;color:var(--faint);width:22px;text-align:right;flex-shrink:0}
+.titre{font-weight:650;font-size:.86rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.compte{margin-left:auto;color:var(--faint);font-size:.72rem;white-space:nowrap;flex-shrink:0}
+.compte.ok{color:var(--green)}
+.chev{color:var(--faint);flex-shrink:0;font-size:.85rem}
+.ligne:hover .chev,.ligne:hover .titre{color:var(--accent)}
+
+/* ---- chips d'état (vocabulaire board, couleur = donnée) ---- */
+.chip{font-size:.65rem;font-weight:700;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.c-done{background:rgba(126,207,142,.13);color:var(--green)}
+.c-prog{background:rgba(109,179,242,.13);color:var(--blue)}
+.c-rev{background:rgba(229,192,123,.13);color:var(--amber)}
+.c-back{background:rgba(95,104,120,.16);color:var(--muted)}
+.etypo{font-size:.63rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);width:44px;flex-shrink:0}
+
+/* ---- état vide honnête (initiative pas encore découpée) ---- */
+.vide{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px;color:var(--faint);text-align:center;padding:20px}
+.vide .gros{font-size:.9rem;font-weight:650;color:var(--muted)}
+
+.pied{padding:10px 20px;color:var(--faint);font-size:.7rem;border-top:1px solid var(--line);display:flex;justify-content:space-between}
+.note{position:fixed;left:14px;bottom:12px;z-index:40;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 13px;font-size:.7rem;color:var(--muted);max-width:52vw}
+.note b{color:var(--text)}
+</style>
+</head>
+<body>
+
+<!-- cockpit dessous (contexte : jamais remplacé) -->
+<div class="titlebar"><div class="logo-mark"></div><span class="tb-name">BMAStudio</span><span class="tb-sub">BMAD-UX · watcher live · 00:22</span></div>
+<div class="shell">
+  <div class="rail">
+    <div class="ritem"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><circle cx="8" cy="5.4" r="2.6"/><path d="M3 13c.7-2.6 2.7-4 5-4s4.3 1.4 5 4"/></svg></div>
+    <div class="ritem on"><svg viewBox="0 0 16 16"><rect x="1.8" y="2.4" width="3.4" height="9" rx="1"/><rect x="6.6" y="2.4" width="3.4" height="12" rx="1"/><rect x="11.4" y="2.4" width="3.4" height="7" rx="1"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M8 5v3l2 2"/></svg></div>
+    <div class="ritem"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></svg></div>
+  </div>
+  <div class="cockpit">
+    <div class="catline"><span class="dotlive"></span>bmad-agent-dev — développeuse</div>
+    <div class="catline"><span class="dotlive"></span>bmad-agent-po — Sofia, product owner</div>
+    <div class="catline"><span class="dotlive"></span>bmad-build — construire une story de bout en bout</div>
+    <div class="catline"><span class="dotlive"></span>bmad-code-review — revue parallèle</div>
+  </div>
+</div>
+
+<!-- panneau flottant au-dessus -->
+<div class="ovl">
+  <div class="panneau">
+    <div class="ph">
+      <span class="pastille"></span>
+      <nav class="fil" id="fil"></nav>
+      <span class="psub">relu du disque à chaque snapshot vN</span>
+    </div>
+
+    <div class="pages" id="pages">
+      <!-- PAGE 0 : initiatives -->
+      <section class="page courante" data-page="0">
+        <div id="listeInitiatives"></div>
+      </section>
+      <!-- PAGES niveau épics (une par initiative) et stories (une par epic) : générées en JS -->
+    </div>
+
+    <div class="pied"><span>Échap referme le panneau · clic sur le fil d'ariane pour remonter</span><span id="compteur">—</span></div>
+  </div>
+</div>
+
+<div class="note"><b>C — Drill-down paginé.</b> Clic sur une initiative → glissement vers la gauche ; encore un clic → les stories. Le fil d'ariane en haut remonte d'un niveau (ou deux). Essaie l'<b>initiative 3</b> : pas encore découpée → page vide honnête, jamais de zéro inventé.</div>
+
+<script>
+// ---- données réelles extraites des tickets.toml du repo (à l'instant du comp) ----
+const ARBRE = [
+ { id:1, titre:"Un premier skill vivant à l'écran dans une fenêtre egui", epics:[
+   { id:1, titre:"Les idiomes natifs validés au gate sensoriel", stories:[
+     { type:"story", titre:"Les idiomes natifs jouent sur un comp vivant et passent le gate de Gilles", etat:"Done" }]},
+   { id:2, titre:"Un skill du vrai disque à l'écran", stories:[
+     { type:"story", titre:"Le catalogue natif affiche les skills réels du projet ouvert", etat:"Done" }]}]},
+ { id:2, titre:"Le cockpit se pilote entièrement, souris et clavier", epics:[
+   { id:1, titre:"Le cockpit respire et se pilote au clavier", stories:[
+     { type:"story", titre:"Le cockpit répond dans la barre de statut quand un fichier change sur le disque", etat:"Done" },
+     { type:"story", titre:"Tout piloter au clavier sans toucher une souris", etat:"Done" }]},
+   { id:2, titre:"Les vues du projet en panneaux flottants", stories:[
+     { type:"story", titre:"Les tickets réels du repo dans un panneau flottant Sprint/Kanban + arbre", etat:"Backlog" },
+     { type:"story", titre:"Documents et Sessions honnêtes en panneaux flottants", etat:"Backlog" }]},
+   { id:3, titre:"Réglages flottants au contrat inférence figé", stories:[
+     { type:"story", titre:"La fenêtre Réglages posée au contrat et persistante", etat:"Backlog" },
+     { type:"story", titre:"Un test de connexion honnête en un clic", etat:"Backlog" }]}]},
+ { id:3, titre:"Gilles parle à son modèle local en streaming dans la fenêtre", epics:[]},
+ { id:4, titre:"Un skill BMad exécute ses scripts et écrit ses artefacts vus live", epics:[]},
+ { id:5, titre:"Les outils externes arrivent gategardés, jamais silencieusement", epics:[]},
+ { id:6, titre:"Plusieurs agents tournent réellement en parallèle, dots honnêtes", epics:[]}
+];
+
+const CLASSE = {"Done":"c-done","In Progress":"c-prog","Review":"c-rev","Backlog":"c-back"};
+const pagesEl = document.getElementById("pages");
+let courante = 0, pile = [];   // pile des page-ids visités (fil d'ariane)
+
+function compteInitiative(init){
+  const total = init.epics.reduce((n,e)=>n+e.stories.length,0);
+  if(!init.epics.length || !total) return null;
+  const finis = init.epics.reduce((n,e)=>n+e.stories.filter(s=>s.etat==="Done").length,0);
+  return {finis,total};
+}
+
+function ligneInitiative(init){
+  const c = compteInitiative(init);
+  const d = document.createElement("div");
+  d.className = "ligne";
+  d.innerHTML = `<span class="num">${init.id}</span><span class="titre"></span>` +
+    (c?`<span class="compte ${c.finis===c.total?'ok':''}">${c.finis}/${c.total} ✓</span>`:`<span class="compte">à découper</span>`) +
+    `<span class="chev">›</span>`;
+  d.querySelector(".titre").textContent = init.titre;
+  d.onclick = () => {
+    const sec = obtenirPage(epicId(init.id), () => pageEpics(init)); // la page est CRÉÉE avant le glissement
+    ouvrirPage(sec);
+  };
+  return d;
+}
+
+ARBRE.forEach(i=>document.getElementById("listeInitiatives").appendChild(ligneInitiative(i)));
+
+function epicId(initId){ return `epics-${initId}`; }
+function storyId(epicUid, e){ return `stories-${epicUid}-${e.id}`; }
+
+function pageEpics(init){
+  const sec = document.createElement("section");
+  sec.className = "page"; sec.dataset.page = epicId(init.id);
+  if(!init.epics.length){
+    sec.innerHTML = `<div class="vide"><span class="gros">Pas encore d'arborescence</span><span>cette initiative n'a pas d'épics sur disque —<br>Sofia la découpera quand son tour viendra.</span></div>`;
+    return sec;
+  }
+  init.epics.forEach(e=>{
+    const total = e.stories.length, finis = e.stories.filter(s=>s.etat==="Done").length;
+    const d = document.createElement("div");
+    d.className = "ligne";
+    d.innerHTML = `<span class="num">${e.id}</span><span class="titre"></span>` +
+      (total?`<span class="compte ${finis===total?'ok':''}">${finis}/${total} ✓</span>`:`<span class="compte">vide</span>`) +
+      `<span class="chev">›</span>`;
+    d.querySelector(".titre").textContent = e.titre;
+    d.onclick = () =>{
+      const sec = obtenirPage(storyId(init.id,e), () => pageStories(init, e));
+      ouvrirPage(sec);
+    };
+    sec.appendChild(d);
+  });
+  return sec;
+}
+
+function pageStories(init, e){
+  const sec = document.createElement("section");
+  sec.className = "page"; sec.dataset.page = storyId(init.id,e);
+  if(!e.stories.length){
+    sec.innerHTML = `<div class="vide"><span class="gros">Aucun ticket</span><span>cet epic n'a pas d'entrées sur disque.</span></div>`;
+    return sec;
+  }
+  e.stories.forEach(s=>{
+    const d = document.createElement("div");
+    d.className = "ligne";
+    d.innerHTML = `<span class="etypo"></span><span class="titre"></span><span style="margin-left:auto" class="chip ${CLASSE[s.etat]||'c-back'}"></span>`;
+    d.querySelector(".etypo").textContent = s.type;
+    d.querySelector(".titre").textContent = s.titre;
+    d.style.cursor = "default";
+    d.querySelector(".chip").textContent = s.etat;
+    sec.appendChild(d);
+  });
+  return sec;
+}
+
+// ---- navigation paginée : glissement droite→gauche à l'aller, inverse au retour ----
+function obtenirPage(idSection, creer){
+  let p = pagesEl.querySelector(`[data-page="${idSection}"]`);
+  if(!p && creer){ p = creer(); pagesEl.appendChild(p); }
+  return p;
+}
+
+function ouvrirPage(cible){
+  const cacher = {transform:"translateX(-30%)",opacity:0};
+  const courante = pagesEl.querySelector(".page.courante");
+  if(!courante || courante === cible) return;
+  cible.classList.remove("courante","sorte-gauche","entre-gauche","sorte-droite");
+  cible.style.transition = "";
+  cible.classList.add("entre-droite");           // position de départ : à droite, invisible
+  void cible.offsetWidth;                         // reflow : figer la position d'entrée
+  courante.style.transition = "transform var(--slide),opacity var(--slide)";
+  courante.classList.remove("courante");
+  Object.assign(courante.style, cacher);          // l'ancienne sort vers la gauche
+  cible.classList.remove("entre-droite");
+  cible.style.transform=""; cible.style.opacity="";
+  cible.classList.add("courante");                // la nouvelle glisse depuis la droite
+  majFil();
+}
+
+function retourVers(pageId){
+  const couranteEl = pagesEl.querySelector(".page.courante");
+  if(couranteEl && pageId === String(couranteEl.dataset.page)) return;
+  let cible = obtenirPage(String(pageId));
+  if(!cible) cible = pagesEl.querySelector('[data-page="0"]'); // initiatives toujours là
+  cible.style.transition = "";
+  cible.style.transform = ""; cible.style.opacity = "";   // effacer tout inline hérité d'une sortie précédente
+  cible.classList.remove("courante","entre-droite","sorte-gauche","sorte-droite");
+  cible.classList.add("entre-gauche");            // le retour entre par la gauche…
+  void cible.offsetWidth;
+  if(couranteEl){ couranteEl.classList.remove("courante"); Object.assign(couranteEl.style,{transform:`translateX(30%)`,opacity:0}); }
+  cible.classList.remove("entre-gauche");
+  cible.style.transform=""; cible.style.opacity="";
+  cible.classList.add("courante");                // …et l'ancienne sort vers la droite.
+  majFil();
+}
+
+function majFil(){
+  const fil = document.getElementById("fil");
+  fil.innerHTML = "";
+  const b0 = document.createElement("button");
+  b0.textContent = "Sprint · Epics";
+  b0.onclick = ()=>{ retourVers(0); pile=[]; majFil(); };
+  fil.appendChild(b0);
+  // reconstruit la pile selon le chemin courant (depuis les données)
+  const cEl = pagesEl.querySelector(".page.courante");
+  if(cEl && cEl.dataset.page !== "0"){
+    const m = cEl.dataset.page.match(/^stories-(\d+)-(\d+)$/);
+    if(m){
+      const init = ARBRE.find(i=>i.id==m[1]);
+      const epi = init.epics.find(e=>e.id==m[2]);
+      fil.appendChild(sep());
+      const b1 = document.createElement("button");
+      b1.textContent = `${init.id} · ${couper(init.titre)}`;
+      b1.onclick = ()=>{ retourVers(epicId(init.id)); };
+      fil.appendChild(b1);
+      fil.appendChild(sep());
+      const cur = document.createElement("span");
+      cur.className="actuel"; cur.textContent = couper(epi.titre, 42);
+      fil.appendChild(cur);
+    } else {
+      const m2 = cEl.dataset.page.match(/^epics-(\d+)$/);
+      if(m2){
+        const init = ARBRE.find(i=>i.id==m2[1]);
+        fil.appendChild(sep());
+        const cur = document.createElement("span");
+        cur.className="actuel"; cur.textContent = `${init.id} · ${couper(init.titre)}`;
+        fil.appendChild(cur);
+      }
+    }
+  }
+  const n = ARBRE.reduce((t,i)=>t+i.epics.reduce((s,e)=>s+e.stories.length,0),0);
+  document.getElementById("compteur").textContent = `${n} stories réelles — lecture directe du disque (INV-3)`;
+}
+
+function sep(){ const s=document.createElement("span"); s.className="sep"; s.textContent="›"; return s; }
+function couper(t,n=34){ return t.length>n ? t.slice(0,n-1)+"…" : t; }
+
+majFil();
+addEventListener("keydown", e=>{ if(e.key==="Escape"){ /* contrat E03 : ferme le panneau — hors comp */ } });
+</script>
+</body>
+</html>
