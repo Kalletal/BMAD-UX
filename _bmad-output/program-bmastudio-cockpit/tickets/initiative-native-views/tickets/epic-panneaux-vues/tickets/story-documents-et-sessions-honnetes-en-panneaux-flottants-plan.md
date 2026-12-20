@@ -3,7 +3,7 @@ title: 'Documents en drill-down paginé avec aperçu fichier en place — slice 
 type: feature
 ticket: 2
 created: '2026-12-20'
-status: built
+status: done
 baseline_revision: f64a69b4c63f21c5c1ae7aa45514fe406790093a
 route: full
 route_source: auto
