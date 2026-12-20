@@ -1,15 +1,20 @@
-//! bmad-ui — vue Documents en direct du disque (E04-REQ-03).
+//! bmad-ui — vue Documents en direct du disque, drill-down paginé (E04-REQ-03 re-tayé).
 //!
-//! Slice S2 de l'epic panneaux-vues : la couche Documents cesse d'être un placeholder et liste
-//! `_bmad-output/` lu DIRECTEMENT du disque — recompute pur `lister_documents` à chaque snapshot
-//! vN (INV-3, aucun store interne), troisième watcher dédié au même contrat que les arbres S1.
-//! Un fichier cliquable s'ouvre avec l'app par défaut (`xdg-open`, ouverture simple — la preview
-//! markdown reste P4) ; un échec de spawn est affiché honnêtement dans le panneau (INV-2).
+//! Slice de reconstruction 2026-12-20 : la couche Documents cesse d'être une liste plate avec
+//! ouverture externe et devient le drill-down glissant validé à l'œil par Gilles sur le comp
+//! `documents-panel-drilldown.html` — pages par répertoire, fil d'ariane pour remonter, clic
+//! fichier → **aperçu en place** du texte brut relu du disque (la preview markdown reste P4 ;
+//! aucune app externe n'est lancée). Le recompute pur `lister_documents` à chaque snapshot vN
+//! (INV-3) est conservé tel quel — seule la présentation change. L'aperçu est un CACHE D'AFFICHAGE :
+//! rechargé du disque à chaque vN strictement supérieur tant qu'il est actif, jamais une source.
 //!
-//! Même discipline que `tickets_view` : sémantique testable sans egui, peinture à la main depuis
-//! les tokens DESIGN.md transplantés, jamais de widget au défaut ni d'état inventé.
+//! Même discipline que `tickets_view` : sémantique testable sans egui (page + transit datés),
+//! copie assumée de la mécanique de glissement (`SLIDE_S`, tween `crate::css_bezier`) — politique
+//! du repo = « copie de discipline », seul le tween est factorisé à crate-level. Jamais d'état
+//! inventé : pages vides et chemins disparus sont des états nommés (INV-2).
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use bmad_core::TreeError;
 use egui::{pos2, vec2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
@@ -17,8 +22,7 @@ use egui::{pos2, vec2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 // --- Recompute disque (INV-3) : lu à chaque appel, jamais mis en cache -------------------------
 
 /// Une entrée de `_bmad-output/` — dossier OU fichier. `chemin_relatif` est le chemin depuis la
-/// racine `_bmad-output/` (séparateur `/`), utilisé comme cible d'ouverture et affiché en fil
-/// trail ; `profondeur` porte l'indentation de l'arborescence.
+/// racine `_bmad-output/` (séparateur `/`) ; `profondeur` sert au filtrage des enfants d'une page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LigneDoc {
     pub nom: String,
@@ -80,12 +84,7 @@ fn marcher(dir: &Path, prefixe_rel: PathBuf, profondeur: usize) -> Result<Vec<Li
     let mut lignes = Vec::new();
     for (nom, rel) in &dossiers {
         let chemin_relatif = rel.to_string_lossy().into_owned();
-        lignes.push(LigneDoc {
-            nom: nom.clone(),
-            chemin_relatif: chemin_relatif.clone(),
-            est_dossier: true,
-            profondeur,
-        });
+        lignes.push(LigneDoc { nom: nom.clone(), chemin_relatif, est_dossier: true, profondeur });
         // L'erreur d'un sous-dossier remonte typée avec son propre chemin (jamais muette).
         lignes.extend(marcher(&dir.join(nom), rel.clone(), profondeur + 1)?);
     }
@@ -100,48 +99,332 @@ fn marcher(dir: &Path, prefixe_rel: PathBuf, profondeur: usize) -> Result<Vec<Li
     Ok(lignes)
 }
 
-/// Cible absolue d'une ligne fichier (clic → ouverture). Pur : le spawn vit hors de la logique.
-pub fn chemin_absolu(racine_projet: &Path, ligne: &LigneDoc) -> PathBuf {
-    racine_projet.join("_bmad-output").join(&ligne.chemin_relatif)
+/// Cible absolue d'une entrée sous `_bmad-output/` — sert à la relecture de l'aperçu en place.
+/// Ce module ne lance AUCUN processus : plus aucune ouverture externe depuis le re-tayage 2026-12-20.
+pub fn chemin_absolu(racine_projet: &Path, chemin_relatif: &str) -> PathBuf {
+    racine_projet.join("_bmad-output").join(chemin_relatif)
 }
 
-/// Ouverture simple avec l'app par défaut du système (standard XDG desktop Linux). Zéro
-/// dépendance : la commande standard suffit — l'app reste strictement en lecture sur le disque.
-/// L'échec remonte comme message honnête affiché dans le panneau, jamais un faux succès (INV-2).
-pub fn ouvrir_fichier(chemin: &Path) -> Result<(), String> {
-    std::process::Command::new("xdg-open")
-        .arg(chemin)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Ouverture impossible ({chemin:?}) : {e}"))
+// --- Aperçu en place : chargement PUR du texte brut avec bornes honnêtes ------------------------
+
+/// Plafond d'affichage de l'aperçu (octets). Au-delà : troncature EXPLICITE — un fichier massif ne
+/// doit ni geler ni noyer le panneau, et la coupe est DITE à l'utilisateur (INV-2).
+pub const APERCU_OCTETS_MAX: usize = 256 * 1024;
+
+/// Corps d'un aperçu — toujours honnête sur ce qui a été réellement lu du disque.
+#[derive(Debug)]
+pub enum CorpsApercu {
+    /// Texte brut chargé (éventuellement tronqué / lossy — la `note` le dit explicitement).
+    Contenu { texte: String, note: Option<String> },
+    /// Le fichier n'est plus sur disque au moment de la lecture : état nommé, jamais un blanc muet.
+    Introuvable,
 }
 
-// --- État du panneau (scroll + erreur d'ouverture), testable sans egui --------------------------
+/// Cache d'affichage d'un aperçu actif (PAS une source — INV-3) : rechargé du disque à chaque vN
+/// strictement supérieur tant que sa page est courante. `vN` = version de snapshot au chargement.
+#[derive(Debug)]
+pub struct ApercuDoc {
+    pub nom: String,
+    /// Chemin relatif depuis `_bmad-output/` — sert à la relecture ET à l'état « introuvable ».
+    pub chemin_relatif: String,
+    pub corps: CorpsApercu,
+    vn: u64,
+}
 
+/// Chargement PUR du texte brut d'un fichier pour l'aperçu : lecture plafonnée (bornes +1 octet
+/// pour détecter la coupe SANS tout lire), rendu UTF-8 lossy UNIQUEMENT si le disque ne l'est pas
+/// (une ligne d'avertissement accompagne — jamais un remplacement silencieux), NotFound = état nommé.
+pub fn charger_apercu(chemin: &Path) -> CorpsApercu {
+    use std::io::Read;
+    let borne = APERCU_OCTETS_MAX as u64 + 1;
+    let mut brut: Vec<u8> = Vec::new();
+    match std::fs::File::open(chemin) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CorpsApercu::Introuvable,
+        Ok(mut f) => {
+            if let Err(e) = f.by_ref().take(borne).read_to_end(&mut brut) {
+                // Autre échec IO en cours de lecture (permission…) : message honnête sur contenu vide.
+                return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Lecture impossible : {e}")) };
+            }
+        }
+        Err(e) => return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Ouverture impossible : {e}")) },
+    }
+
+    let tronque = brut.len() as u64 > APERCU_OCTETS_MAX as u64;
+    if tronque {
+        brut.truncate(APERCU_OCTETS_MAX);
+        // Recul d'au plus 3 octets : ne jamais couper au milieu d'un caractère UTF-8 multi-octets.
+        while !brut.is_empty() && (brut[brut.len() - 1] & 0xC0) == 0x80 {
+            brut.pop();
+        }
+    }
+
+    let mut notes: Vec<String> = Vec::new();
+    let texte = match String::from_utf8(brut.clone()) {
+        Ok(t) => t,
+        Err(_) => {
+            notes.push("fichier non UTF-8 — rendu approximatif".to_owned());
+            String::from_utf8_lossy(&brut).into_owned()
+        }
+    };
+    if tronque {
+        notes.push(format!("… (tronqué pour l'affichage — {} Ko max)", APERCU_OCTETS_MAX / 1024));
+    }
+    CorpsApercu::Contenu { texte, note: (!notes.is_empty()).then(|| notes.join(" · ")) }
+}
+
+// --- Page & navigation : copie de la discipline tickets_view (politique « pas de composant partagé ») ---
+
+/// La page courante du panneau. Les chemins portent des NOMS (pas des index) — une édition sur
+/// disque ne peut pas décaler la vue vers un mauvais répertoire ; les pages disparues sont rendues
+/// honnêtement (« introuvable »), jamais re-ciblées en silence.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Page {
+    /// Un répertoire de `_bmad-output/` (chemin relatif ; vide = racine) — la page de départ
+    /// par défaut (`Default` implémenté à la main : `#[default]` exige une variante unitaire).
+    Dossier(Vec<String>),
+    /// L'aperçu d'un fichier — un cran plus « profond » que son dossier pour la règle des sens.
+    Fichier { dir: Vec<String>, nom: String },
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self::Dossier(Vec::new()) // le départ est toujours la racine (discipline EtatSprint).
+    }
+}
+
+impl Page {
+    fn pseudo_profondeur(&self) -> usize {
+        match self {
+            Page::Dossier(c) => c.len(),
+            Page::Fichier { dir, .. } => dir.len() + 1,
+        }
+    }
+
+    /// Chemin relatif affiché par les états dégradés (`a/b/` ; racine = `_bmad-output/`). Pur.
+    fn chemin_affiche(&self) -> String {
+        match self {
+            Page::Dossier(c) if c.is_empty() => "_bmad-output/".to_owned(),
+            Page::Dossier(c) => format!("{}/", c.join("/")),
+            Page::Fichier { dir, nom } => format!("{}{}", chemin_dir_rel(dir), nom),
+        }
+    }
+
+}
+
+/// Join « a/b/ » d'un chemin de dirs ("" à la racine). Pur.
+fn chemin_dir_rel(dir: &[String]) -> String {
+    if dir.is_empty() { String::new() } else { format!("{}/", dir.join("/")) }
+}
+
+/// Glissement des pages — la mécanique validée sur les DEUX comps : la page qui sort va vers la
+/// gauche à l'aller et vers la droite au retour ; la nouvelle entre en miroir. Même durée/curve que
+/// le rail D1 et le panneau Sprint (comp partagé).
+const SLIDE_S: f32 = 0.3;
+
+#[derive(Clone)]
+struct Transit {
+    depuis: Page,
+    debut: Instant,
+}
+
+/// État du panneau Documents — sémantique pure testable avec un `Instant` injecté ; la peinture
+/// n'échantillonne que des facteurs (discipline identique à `EtatSprint`, copie assumée).
 #[derive(Default)]
 pub struct EtatDocs {
-    /// Offset vertical de défilement (points écran), clampé [0, contenu−vue] à chaque frame.
+    /// Page courante du drill-down.
+    pub page: Page,
+    transit: Option<Transit>,
+    /// Offset vertical de défilement (points écran), borné PAR FRAME au contenu de la page active.
     pub scroll: f32,
-    /// Dernier échec d'ouverture affiché honnêtement dans le pied du panneau (`None` = aucun).
-    pub derniere_erreur_ouverture: Option<String>,
+    /// Cache d'affichage de l'aperçu actif — jamais une source de vérité (rechargé à chaque vN).
+    apercu: Option<ApercuDoc>,
 }
 
 impl EtatDocs {
+    /// Clic sur une ligne (ou segment du fil) : la nouvelle page devient courante. Un transit en
+    /// cours est redirigé sans à-coup depuis l'état courant (même règle que le re-toggle rail D1).
+    pub fn aller(&mut self, vers: Page, maintenant: Instant) {
+        if vers == self.page {
+            return;
+        }
+        // Le SENS du glissement (aller/retour) est dérivé des profondeurs aux deux extrémités —
+        // aucune donnée dupliquée à désynchroniser. Chaque page commence en haut de son scroll :
+        // un héritage de position serait trompeur sur un contenu différent.
+        self.transit = Some(Transit { depuis: std::mem::replace(&mut self.page, vers), debut: maintenant });
+        self.scroll = 0.0;
+    }
+
+    /// Page qui sort pendant un glissement (la peinture la recalcule depuis le listing frais).
+    pub fn page_de_depart(&self) -> Option<&Page> {
+        self.transit.as_ref().map(|t| &t.depuis)
+    }
+
+    /// Le glissement tourne-t-il encore ? (l'appelant arme le repaint — idiome immediate-mode.)
+    pub fn en_mouvement(&self, maintenant: Instant) -> bool {
+        self.transit
+            .as_ref()
+            .is_some_and(|t| maintenant.duration_since(t.debut).as_secs_f32() < SLIDE_S)
+    }
+
+    /// Progression du glissement [0..1] sur la courbe EXACTE des comps (`cubic-bezier(.4,0,.2,1)`
+    /// = `crate::css_bezier`). None = pas de transit.
+    pub fn progression(&self, maintenant: Instant) -> Option<f32> {
+        let t = self.transit.as_ref()?;
+        let u = (maintenant.duration_since(t.debut).as_secs_f32() / SLIDE_S).clamp(0.0, 1.0);
+        Some(crate::css_bezier(u, 0.4, 0.0, 0.2, 1.0))
+    }
+
+    /// Le transit a-t-il atteint sa durée ? La peinture nettoie alors l'état (fin du repaint).
+    pub fn nettoyer(&mut self, maintenant: Instant) {
+        if let Some(t) = &self.transit {
+            if maintenant.duration_since(t.debut).as_secs_f32() >= SLIDE_S {
+                self.transit = None;
+            }
+        }
+    }
+
     /// Molette : défilement borné exact (0 au premier écran, contenu−vue au dernier) — idempotent.
     pub fn defiler(&mut self, delta: f32, overflow: f32) {
         self.scroll = (self.scroll + delta).clamp(0.0, overflow);
     }
 
-    /// Remplace l'affichage d'erreur par la dernière tentative (succès = `None`).
-    pub fn noter_ouverture(&mut self, resultat: Result<(), String>) {
-        self.derniere_erreur_ouverture = resultat.err();
+    /// Ouvre l'aperçu d'un fichier : charge le texte brut DU DISQUE maintenant et pose la page.
+    /// `version_vn` horodate le cache pour la relecture au snapshot suivant (INV-3).
+    pub fn ouvrir_apercu(&mut self, chemin_relatif: &str, nom: &str, racine_projet: &Path, version_vn: u64) {
+        let corps = charger_apercu(&chemin_absolu(racine_projet, chemin_relatif));
+        self.apercu = Some(ApercuDoc { nom: nom.to_owned(), chemin_relatif: chemin_relatif.to_owned(), corps, vn: version_vn });
+        let dir: Vec<String> = Path::new(chemin_relatif)
+            .parent()
+            .map(|p| p.to_string_lossy().split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect())
+            .unwrap_or_default();
+        self.aller(Page::Fichier { dir, nom: nom.to_owned() }, Instant::now());
+    }
+
+    /// Relecture du cache d'aperçu quand un vN STRICTEMENT plus récent est arrivé et que la page
+    /// fichier reste courante (INV-3). Les autres pages ne sont jamais préchargées en cachette.
+    pub fn rafraichir_apercu_si_vn(&mut self, version_vn: u64, racine_projet: &Path) {
+        if !matches!(self.page, Page::Fichier { .. }) {
+            return;
+        }
+        if let Some(ap) = self.apercu.as_mut() {
+            if version_vn > ap.vn {
+                ap.corps = charger_apercu(&chemin_absolu(racine_projet, &ap.chemin_relatif));
+                ap.vn = version_vn;
+            }
+        }
+    }
+
+    /// Aperçu actif (peinture + tests) — lecture seule.
+    pub fn apercu(&self) -> Option<&ApercuDoc> {
+        self.apercu.as_ref()
+    }
+}
+
+// --- Pages rendues : projection PURE du listing vers la page courante ---------------------------
+
+/// Un enfant d'un dossier : sa ligne + le compte d'enfants DIRECTS si c'est un répertoire (sémantique
+/// comp `compterDossier` — JAMAIS récursif). Les fichiers portent `None`.
+pub struct Enfant<'a> {
+    pub ligne: &'a LigneDoc,
+    pub nb_directs: Option<usize>,
+}
+
+/// Ce que le corps d'une page affiche — toutes les dégradations sont NOMMÉES (INV-2) : jamais une
+/// page vide par accident, jamais un contenu réassigné à un autre chemin.
+pub enum PageRendu<'a> {
+    Dossier { enfants: Vec<Enfant<'a>> },
+    /// Le répertoire de la page n'est plus sur disque dans ce vN — l'état le dit avec son chemin.
+    Introuvable { chemin_affiche: String },
+    Vide { titre: &'static str, sous: String },
+}
+
+/// Parent d'une ligne (chemin du dossier qui la contient ; "" à la racine). Pur.
+fn parent_de(ligne: &LigneDoc) -> &str {
+    match ligne.chemin_relatif.rfind('/') {
+        Some(i) => &ligne.chemin_relatif[..i],
+        None => "",
+    }
+}
+
+/// Projection pure : la page `Dossier(c)` du listing frais → ses enfants directs dans l'ordre du
+/// listing (dossiers puis fichiers — déjà l'ordre de `lister_documents`). La page fichier n'a pas de
+/// rendu ici (c'est la peinture d'aperçu qui la porte). Répertoire disparu = état nommé.
+pub fn page_courante<'a>(lignes: &'a [LigneDoc], page: &Page) -> Option<PageRendu<'a>> {
+    let dir = match page {
+        Page::Dossier(c) => c,
+        Page::Fichier { .. } => return None,
+    };
+    // Un répertoire NON VIDE ET ABSENT du listing (supprimé entre deux vN) n'est pas un « vide » :
+    // c'est un état nommé distinct — jamais re-ciblé ni rendu comme s'il était vide (INV-2).
+    let prefixe = chemin_dir_rel(dir);
+    let existe = dir.is_empty() || lignes.iter().any(|l| l.est_dossier && l.chemin_relatif == prefixe.trim_end_matches('/'));
+
+    let enfants: Vec<Enfant> = lignes
+        .iter()
+        .filter(|l| parent_de(l) == prefixe.trim_end_matches('/'))
+        .map(|l| {
+            let nb = l.est_dossier.then(|| lignes.iter().filter(|x| parent_de(x) == l.chemin_relatif).count());
+            Enfant { ligne: l, nb_directs: nb }
+        })
+        .collect();
+
+    if enfants.is_empty() && !existe {
+        return Some(PageRendu::Introuvable { chemin_affiche: page.chemin_affiche() });
+    }
+    if enfants.is_empty() {
+        return Some(PageRendu::Vide {
+            titre: if dir.is_empty() { "Aucun document" } else { "Dossier vide" },
+            sous: format!("Rien sur disque dans « {} » — la vue reste honnêtement vide.", page.chemin_affiche()),
+        });
+    }
+    Some(PageRendu::Dossier { enfants })
+}
+
+/// Fil d'ariane dérivé de la page courante — tout sauf le DERNIER segment est cliquable (même règle
+/// que `segments_fil` du Sprint). Pur : se dérive de la page, jamais de l'état disque.
+pub fn segments_fil(page: &Page) -> Vec<(String, Option<Page>)> {
+    let mut segs = vec![("_bmad-output".to_owned(), Some(Page::Dossier(Vec::new())))];
+    match page {
+        Page::Dossier(c) => {
+            for (i, nom) in c.iter().enumerate() {
+                // Tout sauf le DERNIER est cliquable : on n'a rien à « aller » sur soi-même.
+                let cible = if i + 1 == c.len() { None } else { Some(Page::Dossier(c[..=i].to_vec())) };
+                segs.push((nom.clone(), cible));
+            }
+        }
+        Page::Fichier { dir, nom } => {
+            for (i, d) in dir.iter().enumerate() {
+                segs.push((d.clone(), Some(Page::Dossier(dir[..=i].to_vec()))));
+            }
+            // Le fichier courant est le dernier segment — non cliquable : on y EST déjà.
+            segs.push((nom.clone(), None));
+        }
+    }
+    segs
+}
+
+/// Hauteur de contenu d'une page en points écran (bornage du scroll PAR FRAME — revue quick S1,
+/// finding 2 : un vN qui rétracte le contenu ne laisse jamais un viewport vide). Pur.
+fn hauteur_page(lignes: &[LigneDoc], etat: &EtatDocs, p: f32) -> f32 {
+    let row_h = HAUTEUR_LIGNE * p;
+    match etat.page {
+        Page::Fichier { .. } => etat.apercu().map_or(0.0, |ap| match &ap.corps {
+            CorpsApercu::Contenu { texte, note } => {
+                (texte.lines().count() as f32 + if note.is_some() { 1.0 } else { 0.0 }) * LIGNE_APERCU_PTS * p + 64.0 * p
+            }
+            CorpsApercu::Introuvable => 0.0,
+        }),
+        Page::Dossier(_) => page_courante(lignes, &etat.page).map_or(0.0, |pr| match pr {
+            PageRendu::Dossier { enfants } => enfants.len() as f32 * row_h + 8.0 * p,
+            _ => 0.0,
+        }),
     }
 }
 
 // --- Peinture du panneau (idiomes tickets_view / carte E03) --------------------------------------
 
-const HAUTEUR_LIGNE: f32 = 30.0; // lignes compacts — le listing est dense, pas des cartes S1.
-const INDENT_PAS: f32 = 14.0;
+const HAUTEUR_LIGNE: f32 = 40.0; // lignes drill-down — densité des pages Sprint validées.
+const LIGNE_APERCU_PTS: f32 = 16.5; // hauteur d'une ligne de texte brut (monospace ~11 pts).
 
 /// Coupe à l'ellipsis (caractères) — même politique que la `couper` de tickets_view : les chemins
 /// longs ne débordent jamais du panneau sans indicateur « … ».
@@ -158,18 +441,62 @@ fn galley(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::syn
         .fonts(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Proportional), couleur))
 }
 
+/// Galley MONOSPACE pour le texte brut de l'aperçu — la distinction police EST le message : du
+/// texte tel que lu du disque, pas du contenu mis en forme (la preview markdown reste P4).
+fn galley_mono(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::sync::Arc<egui::Galley> {
+    ui.ctx()
+        .fonts(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Monospace), couleur))
+}
+
+/// Couleur de DONNÉE d'un token avec alpha — fondu croisé des deux pages pendant le glissement
+/// (même dérivation que `teinte` de tickets_view).
+fn teinte(couleur: Color32, alpha: f32) -> Color32 {
+    let a = ((couleur.a() as f32 / 255.0) * alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_unmultiplied(couleur.r(), couleur.g(), couleur.b(), a)
+}
+
+/// Fond de survol d'une ligne fichier : P2 teinté vers l'accent par mélange 60/40 opaque —
+/// dérivé EXCLUSIVEMENT des tokens existants (`--p2` + `--accent`, DESIGN.md ; jamais une couleur
+/// inventée, même discipline que le `--softacc` du rail).
+fn teinte_accent(base: Color32) -> Color32 {
+    let a = super::ACCENT;
+    // Le fond de survol fichier se teinte légèrement vers l'accent : mélange 60 % base + 40 % accent.
+    let melange = |c1: u8, c2: u8| ((c1 as f32 * 0.6 + c2 as f32 * 0.4).round()) as u8;
+    Color32::from_rgb(melange(base.r(), a.r()), melange(base.g(), a.g()), melange(base.b(), a.b()))
+}
+
+/// Un segment cliquable du fil d'ariane, collecté pendant la peinture de l'entrée puis résolu
+/// AVANT la peinture des pages (idiome E03 : les hits se résolvent par priorité de widget).
+struct HitFil {
+    rect: Rect,
+    cible: Page,
+}
+
+/// Thumb de scrollbar contractuel (comp : pilule LINE) — indication de position honnête, jamais une
+/// barre système. Le painter est passé en paramètre pour rester hors borrow d'`etat` ; `largeur`
+/// arrive prête du corps (points écran × pixels-per-point conventionnels).
+fn peindre_thumb(peintre: &mut egui::Painter, centre: egui::Pos2, longueur: f32, largeur: f32) {
+    let rect = Rect::from_center_size(centre, vec2(largeur, longueur));
+    peintre.rect_filled(rect, CornerRadius::same((largeur / 2.0).round().max(1.0) as u8), super::LINE);
+}
+
 /// Peint le panneau Documents COMPLET (chrome compris) dans `rect`. `interactive` = cette couche
 /// est AU-DESSUS de la pile : les couches dessous ne reçoivent AUCUN clic (même règle que S1 —
-/// une interaction invisible serait un faux geste).
+/// une navigation invisible serait un faux geste). `version_vn` horodate le snapshot affiché et
+/// déclenche la relecture du cache d'aperçu (INV-3).
 pub fn peindre_panneau(
     ui: &egui::Ui,
     rect: Rect,
     racine_projet: &Path,
     docs: &DocsDisque,
+    version_vn: u64,
     etat: &mut EtatDocs,
     interactive: bool,
 ) {
     let p = ui.pixels_per_point();
+
+    // Relecture honnête du cache d'aperçu si un vN plus récent est arrivé (INV-3).
+    etat.rafraichir_apercu_si_vn(version_vn, racine_projet);
 
     // Frame du panneau — même idiom que les cartes E03 / le panneau Sprint (radius 14, PANEL/LINE).
     let r = CornerRadius::same((14.0 * p).round() as u8);
@@ -177,20 +504,38 @@ pub fn peindre_panneau(
     ui.painter().rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
 
     let pad = 20.0 * p;
-    let entree_h = 46.0 * p; // même rangée pastille + titre que le panneau Sprint (idiome `.ph`).
-    let pied_h = 32.0 * p;
+    let entree_h = 46.0 * p; // rangée pastille + fil d'ariane (comp `.ph`).
+    let pied_h = 32.0 * p; // comp `.pied`
     let corps = Rect::from_min_max(
         pos2(rect.left(), rect.top() + entree_h),
         pos2(rect.right(), rect.bottom() - pied_h),
     );
 
-    // --- Entrée : pastille ACCENT + titre (contrat visuel partagé avec le panneau Sprint) --------
-    let titre_entree = "Documents · _bmad-output/";
+    // --- Entrée : pastille ACCENT + fil d'ariane dérivé de la page courante ----------------------
     let cy_entree = rect.top() + entree_h * 0.5;
     ui.painter().circle_filled(pos2(rect.left() + pad, cy_entree), 6.0 * p, super::ACCENT);
-    let g_titre = galley(ui, titre_entree, 14.0, super::TEXT);
-    ui.painter()
-        .galley(pos2(rect.left() + pad + 16.0 * p, cy_entree - g_titre.size().y * 0.5), g_titre, super::TEXT);
+
+    let mut hits_fil: Vec<HitFil> = Vec::new();
+    let mut x = rect.left() + pad + 16.0 * p;
+    for (i, (texte, cible)) in segments_fil(&etat.page).iter().enumerate() {
+        if i > 0 {
+            let g_sep = galley(ui, "›", 12.5, super::FAINT);
+            ui.painter().galley(pos2(x, cy_entree - g_sep.size().y * 0.5), g_sep.clone(), super::FAINT);
+            x += g_sep.size().x + 6.0 * p;
+        }
+        let courant = cible.is_none();
+        let couleur = if courant { super::TEXT } else { super::MUTED };
+        let affiche = if i == 0 { texte.clone() } else { couper(texte, 26) };
+        let g = galley(ui, &affiche, 13.0, couleur);
+        ui.painter().galley(pos2(x, cy_entree - g.size().y * 0.5), g.clone(), couleur);
+        if !courant {
+            hits_fil.push(HitFil {
+                rect: Rect::from_min_size(pos2(x - 3.0 * p, cy_entree - 11.0 * p), vec2(g.size().x + 6.0 * p, 22.0 * p)),
+                cible: cible.clone().unwrap_or_default(),
+            });
+        }
+        x += g.size().x + 6.0 * p;
+    }
 
     // Séparateur tête/corps en --line (même contrat que S1).
     ui.painter().line_segment(
@@ -198,7 +543,7 @@ pub fn peindre_panneau(
         Stroke::new(p, super::LINE),
     );
 
-    // --- Corps : cas dégradés centrés, sinon listing défilant -------------------------------------
+    // --- Corps : cas dégradés typés, sinon pages paginées ----------------------------------------
     match docs {
         DocsDisque::Erreur(err) => {
             // Cause typée RISK au centre avec son chemin — jamais de panic ni d'état inventé.
@@ -215,193 +560,311 @@ pub fn peindre_panneau(
                 super::RISK,
             );
         }
-        DocsDisque::Ok(lignes) if lignes.is_empty() => {
-            // État vide honnête — idiom comp `.vide` (même rendu que la page vide S1).
-            let g_t = galley(ui, "Aucun document", 14.0, super::MUTED);
-            ui.painter().galley(
-                pos2(corps.center().x - g_t.size().x * 0.5, corps.center().y - 22.0 * p),
-                g_t,
-                super::MUTED,
-            );
-            let g_s = galley(ui, "Rien sous _bmad-output/ — la vue reste honnêtement vide.", 11.5, super::FAINT);
-            ui.painter().galley(
-                pos2(corps.center().x - g_s.size().x * 0.5, corps.center().y + 4.0 * p),
-                g_s,
-                super::FAINT,
-            );
+        DocsDisque::Ok(lignes) => {
+            peindre_corps(ui, rect, corps, &hits_fil, racine_projet, lignes, version_vn, etat, interactive);
+
+            // Thumb contractuel au-dessus des pages (jamais rogné par le clip du corps).
+            let hauteur = hauteur_page(lignes, etat, p);
+            let overflow = (hauteur - corps.height()).max(0.0);
+            if overflow > 0.0 {
+                let ratio = corps.height() / hauteur;
+                let thumb_len = (corps.height() * ratio).max(24.0 * p);
+                let y_thumb = corps.top() + (etat.scroll / overflow) * (corps.height() - thumb_len);
+                peindre_thumb(&mut ui.painter().clone(), pos2(rect.right() - super::SB_SLOT * p * 0.5, y_thumb), thumb_len, 4.0 * p);
+            }
         }
-        DocsDisque::Ok(lignes) => peindre_listing(ui, rect, corps, racine_projet, lignes, etat, interactive),
     }
 
-    // --- Pied : compte honnête à gauche / erreur d'ouverture / aide Échap (idiomes S1 + carte E03).
+    // --- Pied : compte honnête à gauche / aide Échap à droite (idiomes S1 + carte E03) ------------
     let pied_cy = rect.bottom() - pied_h * 0.5;
-    let g_aide = galley(ui, "Échap referme · clic hors panneau", 10.5, super::FAINT);
-    ui.painter().galley(
-        pos2(rect.right() - pad - g_aide.size().x, pied_cy - g_aide.size().y * 0.5),
-        g_aide,
-        super::FAINT,
-    );
-    let compte = match docs {
-        DocsDisque::Ok(lignes) => {
-            let d = lignes.iter().filter(|l| l.est_dossier).count();
-            let f = lignes.len() - d;
-            Some(format!("{d} dossiers · {f} fichiers — lecture directe du disque"))
-        }
-        DocsDisque::Erreur(_) => None,
-    };
-    // Priorité ERREUR D'OUVERTURE (revue quick finding 1) : le dernier échec xdg-open remplace
-    // le compte tant qu'il n'a pas été surmonté — la matrice FICHIER_OUVERT_SIMPLEMENT exige un
-    // message honnête SUR UNE LISTE SAINNE ; l'ancien branchement (compte d'abord) rendait cet
-    // affichage inaccessible. Jamais un silence trompeur ni un faux succès.
-    if let Some(err) = &etat.derniere_erreur_ouverture {
-        let g_err = galley(ui, &couper(err, 64), 10.5, super::RISK);
-        ui.painter().galley(
-            pos2(rect.left() + pad, pied_cy - g_err.size().y * 0.5),
-            g_err,
-            super::RISK,
-        );
-    } else if let Some(c) = compte {
-        let g_compte = galley(ui, &c, 10.5, super::FAINT);
+    if let DocsDisque::Ok(lignes) = docs {
+        let d = lignes.iter().filter(|l| l.est_dossier).count();
+        let f = lignes.len() - d;
+        let g_compte = galley(ui, &format!("{d} dossiers · {f} fichiers — lecture directe du disque"), 10.5, super::FAINT);
         ui.painter().galley(
             pos2(rect.left() + pad, pied_cy - g_compte.size().y * 0.5),
             g_compte,
             super::FAINT,
         );
     }
+    let g_aide = galley(ui, "Échap referme · clic hors panneau", 10.5, super::FAINT);
+    ui.painter().galley(
+        pos2(rect.right() - pad - g_aide.size().x, pied_cy - g_aide.size().y * 0.5),
+        g_aide,
+        super::FAINT,
+    );
 }
 
-/// Listing défilant : molette bornée sous le pointeur posé (Ctrl/Cmd+molette = zoom, écarté —
-/// même filtrage que le catalogue), lignes peintes avec painter rogné au corps, thumb overlay 8 px.
-fn peindre_listing(
+/// Corps paginé : bornage du scroll PAR FRAME, interactions sur la page STABLE seulement (pas de
+/// geste pendant le glissement — pas de faux gesture en mouvement), puis peinture d'UNE page stable
+/// ou DEUX pages (mêmes décalages ±30/60 % et fondu croisé que les comps validés). L'action est
+/// appliquée APRÈS la peinture : aucune mutation pendant un emprunt.
+#[allow(clippy::too_many_arguments)] // panneau = chrome + corps + pages : les passes gardent leurs paramètres séparés pour rester hors borrow d'`etat`.
+fn peindre_corps(
     ui: &egui::Ui,
-    rect: Rect,
+    _rect: Rect,
     corps: Rect,
+    hits_fil: &[HitFil],
     racine_projet: &Path,
     lignes: &[LigneDoc],
+    version_vn: u64,
     etat: &mut EtatDocs,
     interactive: bool,
 ) {
     let p = ui.pixels_per_point();
-    let row_h = HAUTEUR_LIGNE * p;
-    let content_h = lignes.len() as f32 * row_h + 8.0 * p;
-    let view_h = corps.height();
-    let overflow = (content_h - view_h).max(0.0);
-    // Bornage PAR FRAME (revue quick finding 2) : un vN qui rétracte la liste sous le pointeur ne
-    // laisse plus jamais un viewport vide ni un thumb hors corps en attendant le prochain geste.
+    let maintenant = Instant::now();
+    etat.nettoyer(maintenant);
+
+    // Bornage PAR FRAME : un vN qui rétracte le contenu ne laisse jamais de viewport vide.
+    let hauteur = hauteur_page(lignes, etat, p);
+    let overflow = (hauteur - corps.height()).max(0.0);
     etat.scroll = etat.scroll.clamp(0.0, overflow);
 
-    // Passe d'interactions AVANT la peinture (idiome des cartes E03 : les hits se résolvent par
-    // priorité de widget — un clic sur une ligne ne déclenche jamais « hors panneau »). Seules les
-    // lignes FICHIER portent un sens de clic ; les dossiers suivent le survol seulement.
-    let y0 = corps.top() + 4.0 * p;
-    let premier = (etat.scroll / row_h).floor().max(0.0) as usize;
-    let dernier = (((etat.scroll + view_h) / row_h).ceil()).min(lignes.len() as f32) as usize;
-
-    #[derive(Clone, Copy)]
+    // --- Passe d'interactions AVANT la peinture (idiome E03 : les hits se résolvent par widget) --
+    #[derive(Clone)]
     enum Action {
-        Ouvrir(usize), // index dans `lignes` complet (stable sous le scroll)
+        Fil(Page),
+        Dossier(Page),
+        Apercu { rel: String, nom: String },
         Rien,
     }
     let mut action = Action::Rien;
+    let stable = !etat.en_mouvement(maintenant);
+
+    if interactive && stable {
+        for (k, hit) in hits_fil.iter().enumerate() {
+            let resp = ui.interact(hit.rect, Id::new(("docs_fil", k)), Sense::click() | Sense::hover());
+            if resp.clicked() {
+                action = Action::Fil(hit.cible.clone());
+            }
+        }
+    }
+
+    // Clics des lignes de la page courante (uniquement les pages Dossier portent des lignes ; les
+    // pages Fichier n'ont rien à cliquer en corps — le fil et Échap suffisent pour remonter).
     let mut survolee: Option<usize> = None;
-    for (i, ligne) in lignes.iter().enumerate().take(dernier).skip(premier) {
-        let ligne_rect = Rect::from_min_size(pos2(corps.left(), y0 + i as f32 * row_h - etat.scroll), vec2(corps.width() - super::SB_SLOT * p, row_h));
-        let sense = if !interactive {
-            Sense::empty()
-        } else if ligne.est_dossier {
-            Sense::hover()
-        } else {
-            Sense::click() | Sense::hover()
-        };
-        let resp = ui.interact(ligne_rect, Id::new(("docs_ligne", i)), sense);
-        if interactive && resp.hovered() {
-            survolee = Some(i);
-        }
-        if interactive && !ligne.est_dossier && resp.clicked() {
-            action = Action::Ouvrir(i);
+    if interactive {
+        let y0 = corps.top() + 4.0 * p;
+        let row_h = HAUTEUR_LIGNE * p;
+        if let Some(PageRendu::Dossier { enfants }) = page_courante(lignes, &etat.page) {
+                for (i, e) in enfants.iter().enumerate() {
+                    let ligne_rect = Rect::from_min_size(
+                        pos2(corps.left(), y0 + i as f32 * row_h - etat.scroll),
+                        vec2(corps.width() - super::SB_SLOT * p, row_h),
+                    );
+                    let sense = if stable { Sense::click() | Sense::hover() } else { Sense::empty() };
+                    let resp = ui.interact(ligne_rect, Id::new(("docs_ligne", i)), sense);
+                    if resp.hovered() && stable {
+                        survolee = Some(i);
+                    }
+                    if stable && resp.clicked() {
+                        let dir_courant: Vec<String> = match &etat.page { Page::Dossier(c) => c.clone(), _ => Vec::new() };
+                        if e.ligne.est_dossier {
+                            action = Action::Dossier(Page::Dossier([dir_courant, vec![e.ligne.nom.clone()]].concat()));
+                        } else {
+                            action = Action::Apercu { rel: format!("{}{}", chemin_dir_rel(&dir_courant), e.ligne.nom), nom: e.ligne.nom.clone() };
+                        }
+                    }
+                }
         }
     }
 
-    // Molette : pointeur posé sur le corps, zoom écarté (même filtrage que `draw_catalog_surface`).
-    let survol_corps = ui.interact(corps, Id::new("docs_corps"), Sense::hover()).hovered();
-    if interactive && survol_corps {
-        let zoom_mod = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
-        if !zoom_mod {
-            etat.defiler(-ui.input(|i| i.raw_scroll_delta.y), overflow);
+    // Molette : pointeur posé sur le corps, page stable (zoom écarté — même filtrage que le catalogue).
+    if interactive && stable && overflow > 0.0 {
+        let survol_corps = ui.interact(corps, Id::new("docs_corps"), Sense::hover()).hovered();
+        if survol_corps {
+            let zoom_mod = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            if !zoom_mod {
+                etat.defiler(-ui.input(|i| i.raw_scroll_delta.y), overflow);
+            }
         }
     }
 
-    // --- Peinture du listing : painter REMPLACÉ au corps (jamais with_clip_rect — discipline E01/E03).
+    // --- Peinture : une page stable, ou DEUX pages pendant le glissement -------------------------
+    let scroll = etat.scroll;
     {
         let mut peintre = ui.painter().clone();
-        peintre.set_clip_rect(corps);
-        for (i, ligne) in lignes.iter().enumerate().take(dernier).skip(premier) {
-            let y = pos2(0.0, y0 + i as f32 * row_h - etat.scroll);
-            let cy = y.y + row_h * 0.5;
-
-            if survolee == Some(i) {
-                peintre.rect_filled(
-                    Rect::from_min_size(pos2(corps.left(), y.y), vec2(corps.width() - super::SB_SLOT * p, row_h)),
-                    CornerRadius::same((8.0 * p).round() as u8),
-                    if ligne.est_dossier { super::P2 } else { teinte_accent(super::P2) },
+        peintre.set_clip_rect(corps); // set_clip_rect REMPLACE (with_clip_rect INTERSECTE — discipline E01/E03).
+        match etat.progression(maintenant) {
+            None => peindre_page(ui, &mut peintre, corps, lignes, etat.apercu(), &etat.page.clone(), scroll, 0.0, 1.0, survolee),
+            Some(e) => {
+                let depart = etat.page_de_depart().cloned().unwrap_or_default();
+                let retour = etat.page.pseudo_profondeur() < depart.pseudo_profondeur();
+                let signe = if retour { 1.0 } else { -1.0 };
+                // Sortie vers ∓30 % en se fanant, entrée en miroir depuis ±60 % — fondu croisé (comp `.page`).
+                peindre_page(ui, &mut peintre, corps, lignes, etat.apercu(), &depart, scroll, signe * e * corps.width() * 0.3, 1.0 - e, None);
+                peindre_page(
+                    ui,
+                    &mut peintre,
+                    corps,
+                    lignes,
+                    etat.apercu(),
+                    &etat.page.clone(),
+                    scroll,
+                    -signe * (1.0 - e) * corps.width() * 0.6,
+                    e,
+                    None,
                 );
             }
-
-            // Indentation + glyphe : cercle filaire FAINT pour un dossier, point plein MUTED
-            // pour un fichier — primitives géométriques de la famille tracé filaire app-drawn.
-            let x_glyphe = corps.left() + 14.0 * p + ligne.profondeur as f32 * INDENT_PAS * p;
-            if ligne.est_dossier {
-                peintre.circle_stroke(pos2(x_glyphe, cy), 3.6 * p, Stroke::new(p, super::FAINT));
-            } else {
-                peintre.circle_filled(pos2(x_glyphe, cy), 1.9 * p, super::MUTED);
-            }
-
-            // Nom + fil trail du dossier parent en FAINT (contexte d'emplacement sans doublon).
-            let x_texte = x_glyphe + 10.0 * p;
-            let couleur_nom = if survolee == Some(i) { super::ACCENT } else { super::TEXT };
-            let g_nom = galley(ui, &couper(&ligne.nom, 52), 12.5, couleur_nom);
-            peintre.galley(pos2(x_texte, cy - g_nom.size().y * 0.5), g_nom.clone(), couleur_nom);
-
-            // Trail : chemin parent tronqué à l'ellipsis — contexte, pas une arborescence dupliquée.
-            let parent = Path::new(&ligne.chemin_relatif).parent().map(|x| x.to_string_lossy().into_owned());
-            if let Some(parent) = parent.filter(|x| !x.is_empty()) {
-                let g_trail = galley(ui, &format!("  {}", couper(&format!("{parent}/"), 46)), 10.5, super::FAINT);
-                peintre.galley(pos2(x_texte + g_nom.size().x, cy - g_trail.size().y * 0.5), g_trail, super::FAINT);
-            }
         }
-    }
-
-    // Thumb overlay contractuel (comp scrollbar 8 px) : pilule LINE quand le contenu déborde —
-    // indication de position honnête, jamais une barre système.
-    if overflow > 0.0 {
-        let ratio = view_h / content_h;
-        let thumb_len = (view_h * ratio).max(super::SB_THUMB_MIN_LEN * p);
-        let y_thumb = corps.top() + (etat.scroll / overflow) * (view_h - thumb_len);
-        let x_slot = rect.right() - super::SB_SLOT * p;
-        peintre_visor(ui, pos2(x_slot + super::SB_SLOT * p * 0.5, y_thumb), thumb_len, 4.0 * p);
     }
 
     // --- Application de l'action APRÈS la peinture (aucune mutation pendant le borrow) -----------
-    if let Action::Ouvrir(i) = action {
-        let cible = chemin_absolu(racine_projet, &lignes[i]);
-        etat.noter_ouverture(ouvrir_fichier(&cible));
+    let apres = Instant::now();
+    let declenche = !matches!(action, Action::Rien);
+    match &action {
+        Action::Fil(cible) => etat.aller(cible.clone(), apres),
+        Action::Dossier(cible) => etat.aller(cible.clone(), apres),
+        Action::Apercu { rel, nom } => etat.ouvrir_apercu(rel, nom, racine_projet, version_vn),
+        Action::Rien => {}
+    }
+    if declenche || etat.en_mouvement(apres) {
+        ui.ctx().request_repaint(); // le tween tourne : redessiner chaque frame jusqu'au terme.
     }
 }
 
-/// Fond de survol d'une ligne fichier : P2 teinté vers l'accent par mélange 60/40 opaque —
-/// dérivé EXCLUSIVEMENT des tokens existants (`--p2` + `--accent`, DESIGN.md ; jamais une couleur
-/// inventée, même discipline que le `--softacc` du rail).
-fn teinte_accent(base: Color32) -> Color32 {
-    let a = super::ACCENT;
-    // Le fond de survol fichier se teinte légèrement vers l'accent : mélange 60 % base + 40 % accent.
-    let melange = |c1: u8, c2: u8| ((c1 as f32 * 0.6 + c2 as f32 * 0.4).round()) as u8;
-    Color32::from_rgb(melange(base.r(), a.r()), melange(base.g(), a.g()), melange(base.b(), a.b()))
+/// Peint une page (dossier OU aperçu) décalée de `dx` et fondue à `alpha`. `survolee = None`
+/// pendant un glissement — aucune surbrillance fantôme en mouvement. Toutes les dégradations sont
+/// des états peints nommés, jamais un blanc muet (INV-2).
+#[allow(clippy::too_many_arguments)] // panneau = chrome + corps + pages : les passes gardent leurs paramètres séparés pour rester hors borrow d'`etat`.
+fn peindre_page(
+    ui: &egui::Ui,
+    peintre: &mut egui::Painter,
+    zone: Rect,
+    lignes: &[LigneDoc],
+    ap: Option<&ApercuDoc>,
+    page: &Page,
+    scroll: f32,
+    dx: f32,
+    alpha: f32,
+    survolee: Option<usize>,
+) {
+    match page {
+        Page::Fichier { .. } => peindre_page_apercu(ui, peintre, zone, ap, dx, scroll, alpha),
+        Page::Dossier(_) => match page_courante(lignes, page) {
+            None => {} // théoriquement atteint jamais : Dossier renvoie toujours un rendu.
+            Some(PageRendu::Introuvable { chemin_affiche }) => etat_centre(
+                ui, peintre, zone, dx, alpha,
+                "Répertoire introuvable", super::TEXT,
+                &couper(&chemin_affiche, 80), super::FAINT,
+            ),
+            Some(PageRendu::Vide { titre, sous }) => etat_centre(
+                ui, peintre, zone, dx, alpha,
+                titre, super::MUTED,
+                &couper(&sous, 96), super::FAINT,
+            ),
+            Some(PageRendu::Dossier { enfants }) => peindre_rows(ui, peintre, zone, &enfants, scroll, dx, alpha, survolee),
+        },
+    }
 }
 
-/// Thumb de scrollbar : pilule LINE arrondie centrée sur `centre` (même token que le catalogue).
-fn peintre_visor(ui: &egui::Ui, centre: egui::Pos2, longueur: f32, largeur: f32) {
-    let rect = Rect::from_center_size(centre, vec2(largeur, longueur));
-    ui.painter().rect_filled(rect, CornerRadius::same((largeur / 2.0).round() as u8), super::LINE);
+/// État central deux lignes (vide honnête / introuvable) — idiom comp `.vide`, avec décalage et fondu.
+#[allow(clippy::too_many_arguments)] // panneau = chrome + corps + pages : les passes gardent leurs paramètres séparés pour rester hors borrow d'`etat`.
+fn etat_centre(
+    ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, dx: f32, alpha: f32,
+    titre: &str, couleur_titre: Color32, sous: &str, couleur_sous: Color32,
+) {
+    let p = ui.pixels_per_point();
+    let g_t = galley(ui, titre, 14.0, teinte(couleur_titre, alpha));
+    peintre.galley(pos2(zone.center().x - g_t.size().x * 0.5 + dx, zone.center().y - 22.0 * p), g_t, teinte(couleur_titre, alpha));
+    let g_s = galley(ui, sous, 11.5, teinte(couleur_sous, alpha));
+    peintre.galley(pos2(zone.center().x - g_s.size().x * 0.5 + dx, zone.center().y + 4.0 * p), g_s.clone(), teinte(couleur_sous, alpha));
+}
+
+/// Lignes d'un dossier : glyphe (cercle filaire = répertoire, point plein = fichier — primitives de
+/// la famille tracé filaire app-drawn déjà en place), nom, compte DIRECT « N élément(s) » + chevrons ›
+/// pour un répertoire, chip extension + geste « voir le contenu › » pour un fichier.
+#[allow(clippy::too_many_arguments)] // panneau = chrome + corps + pages : les passes gardent leurs paramètres séparés pour rester hors borrow d'`etat`.
+fn peindre_rows(
+    ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, enfants: &[Enfant], scroll: f32, dx: f32, alpha: f32, survolee: Option<usize>,
+) {
+    let p = ui.pixels_per_point();
+    let row_h = HAUTEUR_LIGNE * p;
+    for (i, e) in enfants.iter().enumerate() {
+        let y = zone.top() + 4.0 * p + i as f32 * row_h - scroll;
+        let cy = y + row_h * 0.5;
+        if survolee == Some(i) {
+            peintre.rect_filled(
+                Rect::from_min_size(pos2(zone.left(), y), vec2(zone.width() - super::SB_SLOT * p, row_h)),
+                CornerRadius::same((10.0 * p).round() as u8),
+                if e.ligne.est_dossier { teinte(super::P2, alpha) } else { teinte(teinte_accent(super::P2), alpha) },
+            );
+        }
+
+        let x = zone.left() + 16.0 * p + dx;
+        if e.ligne.est_dossier {
+            peintre.circle_stroke(pos2(x, cy), 3.8 * p, Stroke::new(p, teinte(super::FAINT, alpha)));
+        } else {
+            peintre.circle_filled(pos2(x, cy), 2.0 * p, teinte(super::MUTED, alpha));
+        }
+
+        let x_texte = x + 12.0 * p;
+        // Survol : dossier en ACCENT sur fond P2 ; fichier en TEXT — sa teinte de survol est PORTÉE par le fond.
+        let couleur_nom = if survolee == Some(i) && e.ligne.est_dossier { super::ACCENT } else { super::TEXT };
+        let g_nom = galley(ui, &couper(&e.ligne.nom, 46), 13.0, couleur_nom);
+        peintre.galley(pos2(x_texte, cy - g_nom.size().y * 0.5), g_nom.clone(), teinte(couleur_nom, alpha));
+
+        let x_droite = zone.right() - 18.0 * p + dx;
+        if e.ligne.est_dossier {
+            // Compte d'enfants DIRECTS (sémantique comp compterDossier) — jamais inventé : le listing frais le porte.
+            if let Some(nb) = e.nb_directs {
+                let libelle = format!("{nb} élément{}", if nb > 1 { "s" } else { "" });
+                let g_c = galley(ui, &libelle, 10.5, teinte(super::FAINT, alpha));
+                peintre.galley(pos2(x_droite - 16.0 * p - g_c.size().x, cy - g_c.size().y * 0.5), g_c.clone(), teinte(super::FAINT, alpha));
+            } else {
+                let g_c = galley(ui, "vide", 10.5, teinte(super::FAINT, alpha));
+                peintre.galley(pos2(x_droite - 16.0 * p - g_c.size().x, cy - g_c.size().y * 0.5), g_c.clone(), teinte(super::FAINT, alpha));
+            }
+        } else {
+            // Extension lisible du nom (comp `.chipext`) ; sans extension fiable → « FILE » honnête.
+            let libelle_ext = match e.ligne.nom.rsplit_once('.') {
+                Some((avant, ext)) if !avant.is_empty() && !ext.is_empty() && ext.len() <= 8 => ext.to_uppercase(),
+                _ => "FILE".to_owned(),
+            };
+            // Extension en MUTED à la droite de la ligne (comp `.chipext`) — sans boîte : l'API rect
+            // contouré de ce painter n'expose pas un remplissage transparent propre ici ; le texte seul
+            // porte l'information et reste fidèle aux tokens.
+            let g_e = galley_mono(ui, &libelle_ext, 9.5, teinte(super::MUTED, alpha));
+            peintre.galley(pos2(x_droite - 74.0 * p, cy - g_e.size().y * 0.5), g_e.clone(), teinte(super::MUTED, alpha));
+        }
+        let g_chev = galley(ui, "›", 14.0, teinte(super::FAINT, alpha));
+        peintre.galley(pos2(x_droite - g_chev.size().x * 0.5 + 6.0 * p, cy - g_chev.size().y * 0.5), g_chev.clone(), teinte(super::FAINT, alpha));
+    }
+}
+
+/// Page d'aperçu en place : nom + méta « relu du disque à chaque snapshot vN », note honnête
+/// éventuelle (troncature / lossy / lecture impossible), puis le TEXTE BRUT en monospace. L'état
+/// Introuvable est un état nommé centré — jamais un blanc muet (INV-2).
+fn peindre_page_apercu(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, ap: Option<&ApercuDoc>, dx: f32, scroll: f32, alpha: f32) {
+    let p = ui.pixels_per_point();
+    let Some(ap) = ap else { return };
+
+    if let CorpsApercu::Contenu { texte, note } = &ap.corps {
+        // En-tête fixe : nom + méta (le scroll ne porte que le corps du fichier — comme le comp).
+        let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, teinte(super::TEXT, alpha));
+        peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
+        let g_meta = galley(ui, "lecture seule — relu du disque à chaque snapshot vN", 10.5, teinte(super::FAINT, alpha));
+        peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p + g_nom.size().y + 3.0 * p), g_meta.clone(), teinte(super::FAINT, alpha));
+
+        let y_notes = zone.top() + 8.0 * p + g_nom.size().y + g_meta.size().y + 10.0 * p;
+        if let Some(n) = note {
+            let g_note = galley(ui, &couper(n, 84), 10.5, teinte(super::MUTED, alpha));
+            peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_notes - 14.0 * p * scroll.max(0.0)), g_note.clone(), teinte(super::MUTED, alpha));
+        }
+
+        // Corps défilant : une galley MONOSPACE par ligne du texte brut — tel que lu du disque.
+        let y_texte = zone.top() + 46.0 * p - scroll;
+        for (i, ligne) in texte.lines().enumerate() {
+            let g_l = galley_mono(ui, &couper(ligne, 84), 11.0, teinte(super::TEXT, alpha));
+            peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_texte + i as f32 * LIGNE_APERCU_PTS * p), g_l.clone(), teinte(super::TEXT, alpha));
+        }
+    } else {
+        etat_centre(
+            ui, peintre, zone, dx, alpha,
+            "Fichier introuvable", super::MUTED,
+            &format!("plus rien sur disque dans « {} » — relit à chaque snapshot vN", couper(&ap.chemin_relatif, 60)), super::FAINT,
+        );
+    }
 }
 
 // --- Tests unitaires : lignes PURES de la matrice gelée du plan ---------------------------------
@@ -443,46 +906,37 @@ mod tests {
         std::fs::write(t.0.join("_bmad-output/a.txt"), b"y").unwrap();
         std::fs::write(t.0.join("_bmad-output/alpha/gamma.md"), b"z").unwrap();
 
-        let DocsDisque::Ok(lignes) = lister_documents(&t.0) else {
-            panic!("listing attendu");
-        };
+        let DocsDisque::Ok(lignes) = lister_documents(&t.0) else { panic!("listing attendu") };
         // Niveau racine : dossiers (alpha) avant fichiers (a.txt, b.md), chacun trié ; puis le
         // contenu d'alpha depth-first AVANT les fichiers suivants de la racine.
-        let vues: Vec<(&str, bool, usize)> = lignes
-            .iter()
-            .map(|l| (l.chemin_relatif.as_str(), l.est_dossier, l.profondeur))
-            .collect();
+        let vues: Vec<(&str, bool, usize)> = lignes.iter().map(|l| (l.chemin_relatif.as_str(), l.est_dossier, l.profondeur)).collect();
         assert_eq!(
             vues,
-            vec![
-                ("alpha", true, 0),
-                ("alpha/sous", true, 1),
-                ("alpha/gamma.md", false, 1),
-                ("a.txt", false, 0),
-                ("b.md", false, 0),
-            ],
+            vec![("alpha", true, 0), ("alpha/sous", true, 1), ("alpha/gamma.md", false, 1), ("a.txt", false, 0), ("b.md", false, 0)],
         );
     }
 
-    /// DOSSIERS_LISTES_EN_DIRECT / erreur — racine absente : cause typée IO localisée à son
-    /// chemin exact (jamais panique, jamais de downgrade en « page vide ») ; même politique D4 S1.
+    /// DOSSIERS_LISTES_EN_DIRECT / erreur — racine absente : cause typée IO localisée à son chemin
+    /// exact (jamais panique, jamais de downgrade en « page vide ») ; même politique D4 S1.
     #[test]
     fn racine_absente_est_erreur_typee_localisee() {
         let t = TempDir::nouveau("absent"); // `_bmad-output/` n'y est PAS créé.
-        let DocsDisque::Erreur(TreeError::Io { path, source }) = lister_documents(&t.0) else {
-            panic!("erreur typée attendue");
-        };
+        let DocsDisque::Erreur(TreeError::Io { path, source }) = lister_documents(&t.0) else { panic!("erreur typée attendue") };
         assert_eq!(path, t.0.join("_bmad-output"));
         assert!(matches!(source.kind(), std::io::ErrorKind::NotFound));
     }
 
-    /// DOSSIERS_LISTES_EN_DIRECT — dossier vide : `Ok(vec![])` fidèle ; la peinture rend l'état
-    /// vide honnête (le chemin visuel est un galley centré, pas de contenu inventé).
+    /// DOSSIERS_LISTES_EN_DIRECT — dossier vide : `Ok(vec![])` fidèle ET la page racine rend l'état
+    /// nommé « Vide » (pas un blanc muet — INV-2).
     #[test]
     fn racine_vide_est_liste_vide_honnete() {
         let t = TempDir::nouveau("vide");
         std::fs::create_dir_all(t.0.join("_bmad-output")).unwrap();
-        assert!(matches!(lister_documents(&t.0), DocsDisque::Ok(ref l) if l.is_empty()));
+        let DocsDisque::Ok(lignes) = lister_documents(&t.0) else { panic!("listing vide attendu") };
+        match page_courante(&lignes, &Page::default()) {
+            Some(PageRendu::Vide { titre, .. }) => assert_eq!(titre, "Aucun document", "état Vide nommé — pas un blanc muet (INV-2)"),
+            _ => panic!("état Vide nommé attendu pour la racine vide"),
+        }
     }
 
     /// INV-3 / SNAPSHOT_DOC_VIVANT côté données — deux prises autour d'une édition sur disque :
@@ -518,36 +972,184 @@ mod tests {
         assert_eq!(etat.scroll, 0.0);
     }
 
-    /// FICHIER_OUVERT_SIMPLEMENT — cible du clic : un fichier porte son chemin ABSOLU ouvrable ;
-    /// le flag dossier (seule chose jamais cliquable) est exact sur chaque ligne listée.
+    /// Navigation E04-REQ-03 — aller/retour sur chemins nommés (pas d'index) : transit daté, sens
+    /// dérivé des profondeurs, redirection sans à-coup en plein glissement, scroll remis à zéro.
     #[test]
-    fn les_fichiers_portent_une_cible_absolute_ouvrable() {
-        let t = TempDir::nouveau("cible");
-        std::fs::create_dir_all(t.0.join("_bmad-output/docs")).unwrap();
-        std::fs::write(t.0.join("_bmad-output/docs/x.md"), b"z").unwrap();
+    fn navigation_chemin_aller_retour_et_sens() {
+        let mut etat = EtatDocs::default();
+        assert_eq!(etat.page, Page::Dossier(Vec::new())); // départ toujours racine (Default).
+
+        let t0 = Instant::now();
+        etat.scroll = 137.0;
+        etat.aller(Page::Dossier(vec!["a".into()]), t0);
+        assert_eq!(etat.page, Page::Dossier(vec!["a".into()]));
+        assert_eq!(etat.page_de_depart(), Some(&Page::default())); // la racine sort.
+        assert!(etat.en_mouvement(t0), "le transit tourne juste après l'aller");
+        let prog = etat.progression(t0).expect("progression présente en plein glissement");
+        assert!((0.0..=1.0).contains(&prog));
+        assert_eq!(etat.scroll, 0.0, "chaque page commence en haut — pas d'héritage de scroll trompeur");
+
+        // Redirection EN PLEIN glissement : le départ devient la page atteinte intermédiaire.
+        let t1 = t0 + std::time::Duration::from_millis(100);
+        etat.aller(Page::Dossier(vec!["a".into(), "b".into()]), t1);
+        assert_eq!(etat.page_de_depart(), Some(&Page::Dossier(vec!["a".into()])));
+
+        // Retour : la pseudo-profondeur diminue → sens « retour » (miroir à la peinture).
+        let fond = etat.page.pseudo_profondeur();
+        assert_eq!(fond, 2);
+        assert!(Page::default().pseudo_profondeur() < fond, "la racine est moins profonde — sens dérivé possible");
+
+        // Fin de glissement : nettoyer purge le transit à la durée du comp.
+        etat.nettoyer(t1 + std::time::Duration::from_millis((SLIDE_S * 1000.0) as u64));
+        assert!(etat.progression(t1).is_none(), "transit purgé après sa durée");
+
+        // Aller vers la page courante = no-op (jamais de transit fantôme sur soi-même).
+        etat.aller(Page::Dossier(vec!["a".into(), "b".into()]), t1);
+        assert!(etat.page_de_depart().is_none());
+    }
+
+    /// Fil d'ariane E04-REQ-03 — dérivé de la page seule : racine, profondeur, et page fichier où
+    /// le DERNIER segment (le nom du fichier) est non cliquable. Tous les cibles sont des Pages.
+    #[test]
+    fn segments_fil_racine_profondeur_et_fichier() {
+        let s = segments_fil(&Page::default());
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].0, "_bmad-output");
+
+        let s = segments_fil(&Page::Dossier(vec!["a".into(), "b".into()]));
+        assert_eq!(s.len(), 3);
+        assert_eq!(s.last().unwrap().1, None, "segment courant non cliquable (on y EST)");
+        assert_eq!(s[0].1, Some(Page::Dossier(Vec::new())), "la racine reste cliquable depuis la profondeur");
+        assert_eq!(s[1].1, Some(Page::Dossier(vec!["a".into()])));
+
+        let s = segments_fil(&Page::Fichier { dir: vec!["a".into()], nom: "x.md".into() });
+        assert_eq!(s.len(), 3);
+        assert_eq!(s.last().unwrap().0, "x.md");
+        assert_eq!(s.last().unwrap().1, None, "le fichier courant est le dernier segment, non cliquable");
+        // Clic sur « a » depuis l'aperçu = retour vers son dossier porteur.
+        assert_eq!(s[1].1, Some(Page::Dossier(vec!["a".into()])));
+    }
+
+    /// E04-REQ-03 / compte — les comptes de ligne sont des enfants DIRECTS (sémantique comp
+    /// `compterDossier`), JAMAIS récursifs ; la projection d'une page suit l'ordre du listing.
+    #[test]
+    fn page_courante_enfants_directs_compte_non_recursif() {
+        let t = TempDir::nouveau("directs");
+        std::fs::create_dir_all(t.0.join("_bmad-output/alpha/sous")).unwrap(); // `sous` est vide.
+        std::fs::write(t.0.join("_bmad-output/alpha/gamma.md"), b"z").unwrap();
         let DocsDisque::Ok(lignes) = lister_documents(&t.0) else { panic!("listing") };
 
-        for ligne in &lignes {
-            if !ligne.est_dossier {
-                let cible = chemin_absolu(&t.0, ligne);
-                assert!(cible.is_file(), "la cible d'ouverture existe sur disque : {cible:?}");
-            }
+        let Some(PageRendu::Dossier { enfants }) = page_courante(&lignes, &Page::Dossier(vec!["alpha".into()])) else {
+            panic!("page alpha attendue");
+        };
+        let noms: Vec<&str> = enfants.iter().map(|e| e.ligne.nom.as_str()).collect();
+        assert_eq!(noms, vec!["sous", "gamma.md"], "dossiers puis fichiers — ordre du listing");
+        assert_eq!(enfants[0].nb_directs, Some(0), "compte DIRECT de `sous` = 0 (récursif serait 1 : INTERDIT)");
+        assert_eq!(enfants[1].nb_directs, None, "un fichier ne porte pas de compte");
+
+        // La racine compte alpha avec ses 2 enfants directs.
+        let Some(PageRendu::Dossier { enfants: racine }) = page_courante(&lignes, &Page::default()) else { panic!("racine") };
+        assert_eq!(racine[0].nb_directs, Some(2));
+
+        // Page fichier : pas de projection corps (c'est la peinture d'aperçu qui la porte).
+        assert!(page_courante(&lignes, &Page::Fichier { dir: vec![], nom: "gamma.md".into() }).is_none());
+    }
+
+    /// E04-REQ-03 / degradation — le répertoire de la page n'est plus au vN courant : état nommé
+    /// « Introuvable » portant SON chemin, jamais re-ciblé ni rendu comme une page vide ordinaire.
+    #[test]
+    fn introuvable_quand_chemin_disparu_du_listing() {
+        let t = TempDir::nouveau("fantome");
+        std::fs::create_dir_all(t.0.join("_bmad-output/reste")).unwrap();
+        let DocsDisque::Ok(lignes) = lister_documents(&t.0) else { panic!("listing") };
+
+        match page_courante(&lignes, &Page::Dossier(vec!["fantome".into()])) {
+            Some(PageRendu::Introuvable { chemin_affiche }) => assert_eq!(chemin_affiche, "fantome/"),
+            _ => panic!("état Introuvable attendu pour un chemin disparu du vN courant"),
         }
     }
 
-    /// Ouverture HONNÊTE : un échec de spawn est porté par message dans l'état (jamais un faux
-    /// succès) ; un succès efface le message précédent. `ouvrir_fichier` sur une cible valide n'est
-    /// PAS exécuté ici (il lancerait xdg-open réel — vérifié à la main, contrainte consignée plan).
+    /// E04-REQ-03 / aperçu — texte brut chargé tel quel ; au-delà du plafond : coupe EXPLICITE avec
+    /// sa note (INV-2 — la limite est dite à l'utilisateur, jamais subie en silence).
     #[test]
-    fn echec_ouverture_est_note_honnetement() {
-        let mut etat = EtatDocs::default();
-        etat.noter_ouverture(Err("Ouverture impossible".to_owned()));
-        assert_eq!(etat.derniere_erreur_ouverture.as_deref(), Some("Ouverture impossible"));
-        etat.noter_ouverture(Ok(()));
-        assert!(etat.derniere_erreur_ouverture.is_none());
+    fn apercu_texte_brut_et_note_de_troncature() {
+        let t = TempDir::nouveau("apercu");
+        std::fs::create_dir_all(t.0.join("_bmad-output")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/petit.md"), b"# titre\nligne 2").unwrap();
+
+        match charger_apercu(&t.0.join("_bmad-output/petit.md")) {
+            CorpsApercu::Contenu { texte, note } => {
+                assert_eq!(texte, "# titre\nligne 2");
+                assert_eq!(note, None);
+            }
+            autre => panic!("contenu attendu : {autre:?}"),
+        }
+
+        let gros = vec![b'a'; APERCU_OCTETS_MAX + 4096];
+        std::fs::write(t.0.join("_bmad-output/gros.txt"), &gros).unwrap();
+        match charger_apercu(&t.0.join("_bmad-output/gros.txt")) {
+            CorpsApercu::Contenu { texte, note } => {
+                assert_eq!(texte.len(), APERCU_OCTETS_MAX, "troncé EXACTEMENT au plafond");
+                let n = note.expect("note de troncature attendue — INV-2 : la coupe est dite");
+                assert!(n.contains("tronqué"), "la note dit la troncature : {n}");
+            }
+            autre => panic!("contenu tronqué attendu : {autre:?}"),
+        }
     }
 
-    /// chemins de glyphe utilitaires — le trail parent d'un fichier racine est vide (pas de doublon).
+    /// E04-REQ-03 / aperçu — disque non UTF-8 : rendu lossy UNIQUEMENT accompagné d'une ligne
+    /// d'avertissement (jamais un remplacement silencieux — INV-2).
+    #[test]
+    fn apercu_utf8_invalide_est_lossy_avec_avertissement() {
+        let t = TempDir::nouveau("bin");
+        std::fs::create_dir_all(t.0.join("_bmad-output")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/casse.bin"), [0x61u8, 0xC3, 0x28]).unwrap(); // 0xC3 sans continuation : invalide.
+
+        match charger_apercu(&t.0.join("_bmad-output/casse.bin")) {
+            CorpsApercu::Contenu { texte, note } => {
+                assert!(texte.contains('\u{FFFD}'), "rendu lossy effectif");
+                let n = note.expect("avertissement attendu — le lossy est DIT");
+                assert!(n.contains("UTF-8"), "l'avertissement nomme la cause : {n}");
+            }
+            autre => panic!("contenu lossy attendu : {autre:?}"),
+        }
+    }
+
+    /// INV-3 / aperçu — le cache d'affichage suit les vN : rechargé quand un vN STRICTEMENT plus
+    /// récent arrive page fichier active ; no-op sinon ; fichier disparu = état nommé Introuvable.
+    #[test]
+    fn inv3_apercu_recharge_aux_versions_et_introuvable_honnete() {
+        let t = TempDir::nouveau("inv3-apercu");
+        std::fs::create_dir_all(t.0.join("_bmad-output/docs")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/x.md"), b"version 1").unwrap();
+
+        let mut etat = EtatDocs::default();
+        etat.ouvrir_apercu("docs/x.md", "x.md", &t.0, 1);
+        assert!(matches!(etat.page, Page::Fichier { .. }), "la page fichier est posée");
+        let CorpsApercu::Contenu { texte: ref txt1, .. } = etat.apercu().unwrap().corps else { panic!("v1") };
+        assert_eq!(txt1, "version 1");
+
+        // vN pas strictement supérieur : no-op — le cache n'est pas rechargé pour du vent.
+        std::fs::write(t.0.join("_bmad-output/docs/x.md"), b"version 2").unwrap();
+        etat.rafraichir_apercu_si_vn(1, &t.0);
+        let CorpsApercu::Contenu { texte: ref txt_galereux, .. } = etat.apercu().unwrap().corps else { panic!("toujours v1") };
+        assert_eq!(txt_galereux, "version 1");
+
+        // vN supérieur : relecture du disque — l'écran reflétera « version 2 » sans redémarrage.
+        etat.rafraichir_apercu_si_vn(2, &t.0);
+        let CorpsApercu::Contenu { texte: ref txt2, .. } = etat.apercu().unwrap().corps else { panic!("v2") };
+        assert_eq!(txt2, "version 2");
+
+        // Fichier disparu entre deux vN : état nommé « Introuvable » — jamais un blanc muet (INV-2).
+        std::fs::remove_file(t.0.join("_bmad-output/docs/x.md")).unwrap();
+        etat.rafraichir_apercu_si_vn(3, &t.0);
+        assert!(matches!(etat.apercu().unwrap().corps, CorpsApercu::Introuvable));
+
+        // Chargement pur d'un chemin absent : même état nommé.
+        assert!(matches!(charger_apercu(&t.0.join("_bmad-output/rien.md")), CorpsApercu::Introuvable));
+    }
+
+    /// chemins de glyphe utilitaires — le parent d'un fichier racine est vide (pas de doublon).
     #[test]
     fn trail_parent_absent_a_la_racine() {
         let racine = LigneDoc { nom: "a.md".into(), chemin_relatif: "a.md".into(), est_dossier: false, profondeur: 0 };

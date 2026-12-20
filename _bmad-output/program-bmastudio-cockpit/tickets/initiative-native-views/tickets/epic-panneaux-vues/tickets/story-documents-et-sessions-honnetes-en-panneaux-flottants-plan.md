@@ -1,13 +1,13 @@
 ---
-title: 'Documents et Sessions honnêtes en panneaux flottants (E04-REQ-03/04)'
+title: 'Documents en drill-down paginé avec aperçu fichier en place — slice rendu vivant (re-tayage E04-REQ-03)'
 type: feature
 ticket: 2
 created: '2026-12-20'
 status: built
-baseline_revision: bb223abce02e21e7b6ea55a9f09e86b661bc297f
+baseline_revision: f64a69b4c63f21c5c1ae7aa45514fe406790093a
 route: full
 route_source: auto
-risk: low
+risk: medium # relevé à low : le re-tayage retire l'app externe (xdg-open) et ajoute la lecture de fichiers arbitraires du disque dans l'UI — bornes honnêtes obligatoires ; UI locale en lecture seule donc impact métier modéré
 review: quick
 review_source: pinned
 lenses_ran:
@@ -15,104 +15,97 @@ lenses_ran:
 review_loop_iteration: 0
 context:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-native-views/tickets/epic-panneaux-vues/tickets/story-documents-et-sessions-honnetes-en-panneaux-flottants.md
-  - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md   # IA v2 : panneaux flottants AU-DESSUS du cockpit permanent, jamais une page qui remplace la vue
-  - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # Rollout P2 + flux lecture live (snapshots vN)
+  - _bmad-output/prototypes/bmad-studio-native/mockups/documents-panel-drilldown.html   # contrat validé Gilles 2026-12-20 (drill-down + toggle A/B → geste fichier = B aperçu en place)
+  - _bmad-output/prototypes/bmad-studio-native/mockups/sprint-panel-drilldown.html      # mécanique de glissement à répliquer (comp Sprint validé)
+  - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                             # IA v2 : panneaux flottants au-dessus du cockpit permanent
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
 
 ## Intent
 
-**Traces:** E04-REQ-03, E04-REQ-04 / INV-2. Mécanique de panneau posée par S1 (E04-REQ-01/02) réutilisée telle quelle ; les finitions « cycle de vie panneau » E04-REQ-05 restent au slice ultérieur sans régression.
+**Traces:** E04-REQ-03, E04-REQ-04 / INV-2 (+ règle disque INV-3). Renégociation humaine 2026-12-20 : le contrat initial (liste plate + ouverture via app par défaut) est remplacé par le comp validé à l'œil.
 
-**Problem:** Les couches Documents et Sessions du rail sont des placeholders « écran à venir ». Rien ne lit `_bmad-output/` en direct pour la vue Documents, et Sessions n'a aucun affichage honnête « — » / offline au vocabulaire des dots E03 faute de moteur (`bmad-engine` coquille).
+**Problem:** Le build `5aa39c5` livre la vue Documents comme une liste plate avec `xdg-open` au clic fichier. Gilles a demandé — après coup et pour cette seule surface — la même mécanique de drill-down glissant que la vue Sprint validée, et le geste « ouvrir avec l'app par défaut » est écarté : clic fichier = aperçu en place.
 
-**Approach:** Étendre l'extension S1 aux deux surfaces restantes sans mécanique nouvelle : un troisième watcher sur `_bmad-output/` recompute la liste Documents à chaque rafale (miroir exact du chemin Arbres, INV-3) ; le panneau Documents rend cette liste avec des fichiers cliquables ouverts via l'app par défaut ; le panneau Sessions est statique et honnête (« — », dot FAINT E03, INV-2).
+**Approach:** Reconstruire le panneau Documents sur les mêmes fondations que S1 (recalcul disque à chaque snapshot vN inchangé) mais avec navigation paginée : pages par répertoire + fil d'ariane, glissement latéral 0,3 s cubic-bezier(.4,0,.2,1), clic fichier → page d'aperçu du texte brut relu du disque. Sessions (E04-REQ-04) inchangé — non-régression uniquement.
 
 ## Boundaries & Constraints
 
-**Always:** INV-2 — jamais de faux vert : Sessions sans preuve de moteur reste « — » / offline avec les dots E03 (`couleur_dot_sessions`), aucun état inventé ; INV-3 — recompute complet du disque à chaque snapshot vN, zéro cache intermédiaire ; primitives overlay/pile Esc d'E03 réutilisées (le panneau ne remplace JAMAIS la vue dessous) ; rendu peint à la main depuis les tokens DESIGN.md transplantés, dark-only.
+**Always:** jamais de faux vert ni d'état inventé (INV-2 : pages vides honnêtes, pas de contenu fantôme) ; le disque est la base — listing et aperçu relus directement du disque à chaque snapshot vN (INV-3), aucun cache comme source de vérité ; Esc/pile E03 et panneau flottant au-dessus du catalogue inchangés.
 
-**Never:** modifier `bmad-core`, `bmad-watch` ou le chemin Sprint S1 (consommation pure) ; pas de preview markdown ni palette sur données réelles (= P4) ; aucune écriture disque depuis l'app (lecture seule) ; pas d'édition de tickets ; pas de nouvelle dépendance dans aucun crate ; E04-REQ-05 (cycle de vie panneau) hors périmètre mais non à régresser.
+**Never:** preview markdown, édition de fichiers ou palette (« plus tard », hors périmètre — Gilles 2026-12-20) ; aucune écriture sur disque depuis l'app ; pas d'extraction en composant partagé avec tickets_view (politique du repo = « copie de discipline », seul `css_bezier` est factorisé à crate-level) ; ne pas renommer la story ni le plan (identifiants stables).
 
 ## I/O & Edge-Case Matrix
 
 | ID | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |----|----------|--------------|---------------------------|----------------|
-| E04-REQ-03 | DOSSIERS_LISTES_EN_DIRECT | App sur ce repo ; ouvrir la couche Documents depuis le rail | Panneau flottant AU-DESSUS du catalogue intact : liste de `_bmad-output/` lue en direct (dossiers + fichiers, chemins relatifs), parcourable — fidèle au disque (`find _bmad-output`) | Racine absente ou illisible → erreur typée avec son chemin peinte dans le panneau, jamais de panic ni d'état inventé (même politique D4 S1) |
-| E04-REQ-03 / INV-2 | FICHIER_OUVERT_SIMPLEMENT | Clic sur une ligne fichier du panneau Documents | Le fichier s'ouvre avec l'app par défaut du système (ouverture simple, PAS de preview markdown = P4) ; le catalogue dessous reste intact | Échec du spawn d'ouverture → message honnête dans le panneau, jamais un silence trompeur ni un faux succès |
-| INV-3 / D3-S1 | SNAPSHOT_DOC_VIVANT | App tourne, vue Documents ouverte ; ajout/retrait d'un fichier sous `_bmad-output/` sur disque | Au snapshot vN suivant (≤ ~600 ms) la liste reflète le changement sans redémarrer — captures avant/après consignées (AGENTS.md) | Event perdu → la rafale suivante répare (idempotence structurelle déjà prouvée E03-REQ-01) |
-| E04-REQ-04 / INV-2 | SESSIONS_HONNETES_OFFLINE | Moteur absent (`bmad-engine` coquille) ; ouvrir la couche Sessions | « — » / offline avec le vocabulaire des dots de la plomberie E03 (dot FAINT statique `couleur_dot_sessions`) — aucun chiffre, aucune activité inventée | Aucun : contenu statique par construction, rien à surveiller ni à inventorier |
-| E04-REQ-05 (non-régression) | ESC_ET_Z_ORDRE_INTACTS | Panneau Documents ou Sessions ouvert, empilé sur d'autres couches ; clics Sprint en dessous de pile | Échap referme la couche du dessus quelle que soit sa nature ; clics hors panneau referment ; les clics des lignes Sprint (fix z-ordre `bb223ab`) fonctionnent toujours — ordre d'allocation backdrop/cartes/contenu préservé | Pile vide = no-op silencieux (comportement existant) |
+| E04-REQ-03 | Drill-down nominal | Racine `_bmad-output` ; clic sur un répertoire | Page du répertoire (fils directs, dossier → compte d'enfants directs + chevrons ›, fichier → chip ext) glisse depuis la droite ; fil d'ariane grandit d'un segment | — |
+| E04-REQ-03 | Remonter | Clic sur un segment du fil ou retour niveau supérieur | Glissement entrant par la gauche vers la page cible (miroir des sens de tickets_view) | Segment introuvable après édition disque → repli honnête « introuvable » comme `segments_fil` |
+| E04-REQ-03 | Aperçu en place | Clic sur un fichier (texte UTF-8 lisible) | Glisse vers la page d'aperçu : nom + méta (« lecture seule — relu du disque à chaque snapshot vN »), texte brut ; retour par le fil d'ariane | Fichier > 256 KiB → affichage tronqué avec ligne explicite « … (tronqué pour l'affichage) » ; UTF-8 invalide → rendu lossy + une ligne d'avertissement honnête |
+| INV-3 | Aperçu ouvert pendant édition | Preview active ; le fichier ou son dossier change sur disque entre deux snapshots | Relecture du fichier à la vN suivante (contenu ou état d'erreur), sans redémarrer l'app | Fichier disparu → page remplace l'aperçu par l'état honnête « introuvable » avec chemin |
+| E04-REQ-03 | Dossier vide / racine absente | Répertoire sans enfants ; `_bmad-output` absent au boot | Page vide honnête (« Dossier vide — rien sur disque », idiom comp) | Racine absente → erreur typée `TreeError` avec chemin, comme aujourd'hui (`racine_absente_est_erreur_typee_localisee`) |
+| E04-REQ-04 | Non-régression Sessions | Vue Sessions ouverte sans moteur | « — » / offline, dots E03, aucun état inventé (inchangé par ce slice) | — |
 
 </frozen-after-approval>
 
 ## Code Map
 
-- `bmad-ui/src/tickets_view.rs` -- LE gabarit à dupliquer pour les deux nouvelles vues : frame panneau 14 px PANEL/LINE, entrée avec pastille ACCENT + titre (~L422+), helpers réutilisables (`super::tronquer`, tokens racine). S1 closé : fichier NON touché, consommation de ses constantes (`PANNEAU_W/H`) seulement.
-- `bmad-ui/src/rail.rs` -- points de branchement : `items()` (astuce DOCUMENTS/SESSIONS à retiraquer, plus « écran à venir »), `geom_couche` (~L518 : dispatcher SPRINT déjà en place → ajouter les deux nouvelles géométries panneau), `dessiner_couches` (~L540 : dispatch de peinture + ordre d'allocation z-ordre documenté à PRÉSERVER). `couleur_dot_sessions()` (~L296) = vocabulaire dot honnête réutilisé tel quel pour le panneau Sessions.
-- `bmad-ui/src/main.rs` -- câblage miroir du chemin Arbres : spawn watchers au boot (~L181/L204), champs d'état sur `BmaStudioApp` (`arbres/pending_arbres/arbres_version` ~L327-336 → dupliquer pour Documents), pompage de file dans `update()` (~L395-408), appel `dessiner_couches` avec la vue construite (~L476-478).
-- `bmad-watch/src/lib.rs` -- réutilisé TEL QUEL : `spawn(dir, DEBOUNCE 300 ms, recompute) -> Option<Receiver<Snapshot<T>>>`, v1 immédiat. Aucune modification attendue (règle Never S1).
-- `bmad-core` -- NON touché : aucune API de listing générique n'est requise ; le scan `_bmad-output/` est spécifique à cette vue et vit dans bmad-ui comme la logique de projection S1.
+- `bmad-ui/src/documents_view.rs` -- cible du rebuild : `lister_documents()`/`marcher()` (:47/:57), `DocsDisque::Ok/Erreur(TreeError)` (:36-44) conservés ; `peindre_panneau` (:164), listing + clics (~:275-385) à remplacer ; `ouvrir_fichier` xdg-open (:111-116) et `Action::Ouvrir`/`noter_ouverture` (:136, ~:250) sortent du contrat → supprimés.
+- `bmad-ui/src/tickets_view.rs` -- modèle à répliquer par copie de discipline : `EtatSprint::aller` (:248), sens par profondeur (:217), `Transit{depuis,debut}` (:231), tween échantillonné `SLIDE_S=0.3` via `css_bezier(.4,0,.2,1)` (:272), rendu deux pages ±décalage + fondu (`peindre_panneau`:540-557), fil d'ariane (`segments_fil`:353, rendu :443-517, `Action::Fil`:597), page vide `LignePeinte::Vide` (:347).
+- `bmad-ui/src/main.rs` -- `css_bezier` partagé (:1014) ; champ `docs: DocsDisque` + `docs_version` (:376-381) et drain `pending_docs` (:461-472) inchangés (INV-3) ; spawn watcher :226.
+- `bmad-ui/src/rail.rs` -- appel `peindre_panneau` pour la couche DOCUMENTS (~:716, bloc 666-739) : signature à préserver si possible.
+- Comp de référence (comportement à l'œil) : `_bmad-output/prototypes/bmad-studio-native/mockups/documents-panel-drilldown.html`.
 
 ## Tasks & Acceptance
 
 **Execution:**
-- [x] `bmad-ui/src/documents_view.rs` (nouveau) -- module dédié : `lister_documents(root)` pur et typé (marche récursive depth-first de `_bmad-output/`, dossiers + fichiers, chemins relatifs triés ; erreur IO localisée avec chemin), état scroll du panneau, ouverture d'un fichier (`std::process::Command` xdg-open, spawn détaché), peinture du panneau aux idiomes tickets_view (frame 14 px, pastille+titre, lignes dossier/fichier, défilement molette borné).
-- [x] `bmad-ui/src/documents_view.rs` -- tests unitaires purs : fidélité du listing sur un répertoire temporaire (ordre dossiers+fichiers), racine absente → erreur typée localisée (jamais panique), dossier vide → état vide honnête, bornes du scroll.
-- [x] `bmad-ui/src/main.rs` -- câblage Documents miroir exact du chemin Arbres : scan boot direct + troisième `bmad_watch::spawn(root/_bmad-output)` recompute = listing complet ; file pending + comparaison de version dans `update()` ; thread de réveil identique ; état passé à `dessiner_couches`.
-- [x] `bmad-ui/src/rail.rs` -- branchement des couches DOCUMENTS/SESSIONS sur les panneaux réels : géométries dédié, dispatch de peinture (Sessions = panneau statique honnête peint avec `couleur_dot_sessions`, « — » / offline), astuces rail retayées ; ordre d'allocation z-ordre et pile Esc inchangés.
+- [x] `bmad-ui/src/documents_view.rs` -- reconstruire l'état de navigation (chemin courant `Vec<String>` + un seul transit daté, sens par profondeur, tween `css_bezier`) et le rendu paginé (pages dossiers/aperçu + fil d'ariane cliquable) par copie de la discipline `tickets_view.rs` -- c'est le cœur du re-tayage.
+- [x] `bmad-ui/src/documents_view.rs` -- supprimer xdg-open (`ouvrir_fichier`, `Action::Ouvrir`) ; ajouter l'aperçu texte brut relu du disque avec bornes 256 KiB + avertissement UTF-8 lossy honnêtes, rechargé à chaque vN si actif -- geste fichier B validé Gilles.
+- [x] `bmad-ui/src/documents_view.rs` (mod tests) -- remplacer `les_fichiers_portent_une_cible_absolute_ouvrable` et `echec_ouverture_est_note_honnetement` par les cas de la matrice ; ajouter tests nav (sens aller/retour, bornes de progression — mirror des noms tickets_view), vide honnête, troncature/binaire -- couvrir chaque ligne de la matrice.
+- [x] `bmad-ui/src/rail.rs`, `bmad-ui/src/main.rs` -- préserver le câblage existant (couche DOCUMENTS, watcher vN) ; ne toucher que si une signature change -- non-régression E04-REQ-04/05. (signature élargie de `docs_version`, seul changement)
 
 **Acceptance Criteria:**
-- E04-REQ-03: WHEN la vue Documents s'affiche, THEN elle liste `_bmad-output/` lu directement du disque (fidèle à `find`) et un fichier cliqué s'ouvre avec l'app par défaut — preview markdown absente (= P4).
-- INV-3: WHEN des fichiers sont ajoutés ou retirés sous `_bmad-output/` app ouverte, THEN au snapshot vN suivant la vue reflète le changement sans redémarrer (démo edit→écran, captures AGENTS.md).
-- E04-REQ-04: WHEN la couche Sessions s'ouvre moteur absent, THEN elle montre « — » / offline au vocabulaire des dots E03 — INV-2 par construction, zéro état inventé.
+- E04-REQ-03: WHEN la vue Documents s'affiche sur build réel, THEN elle rend `_bmad-output/` page par page en drill-down glissant conforme au comp validé, et le clic fichier glisse vers l'aperçu texte brut avec retour par le fil d'ariane.
+- E04-REQ-03: WHEN un fichier ou dossier de `_bmad-output/` change sur disque entre deux snapshots vN (preview ouverte comprise), THEN la vue reflète le changement sans redémarrer l'app, et ne présente jamais d'état inventé pour du contenu absent/disparu.
 
 ## Implementation Notes
 
-<!-- Append-only ; vide à la planification. -->
-
-2026-12-20 (Amélia) — implémentation terminée, tests verts.
-- **Livré :** nouveau `bmad-ui/src/documents_view.rs` (~559 l. : `lister_documents` recompute INV-3 depth-first déterministe dossiers-triés-puis-fichiers, symlinks jamais suivis, erreur typée localisée ; `EtatDocs` scroll borné + erreur d'ouverture honnête ; ouverture xdg-open zero-dépendance ; peinture panneau idiomes S1) ; `main.rs` (mod + scan boot + 3e watcher `_bmad-output/` + pompage vN dans `update()` + champ `racine_projet`) ; `rail.rs` (`geom_couche` gabarit commun Sprint/Documents/Sessions, dispatch DOCUMENTS → panneau listing, SESSIONS → panneau statique honnête avec `couleur_dot_sessions`, astuces rail retayées). Aucune modif `bmad-core`/`bmad-watch`/`tickets_view.rs`, aucune nouvelle dépendance. Ordre d'allocation z-ordre S1 (`bb223ab`) INTACT (rects → backdrop → contenus).
-- **Vérifs :** `cargo test -p bmad-ui` = 30/30 verts (dont suites rail/tickets_view intactes + 8 nouveaux tests purs documents_view) ; `cargo clippy --workspace --all-targets -- -D warnings` propre.
-- **Audit matrice — chaque ligne couverte par test exécuté et passé :** DOSSIERS_LISTES_EN_DIRECT → `listing_fidele_chemins_profondeur_et_ordre`, `racine_absente_est_erreur_typee_localisee`, `racine_vide_est_liste_vide_honnete` ; FICHIER_OUVERT_SIMPLEMENT (partie testable) → `les_fichiers_portent_une_cible_absolute_ouvrable`, `echec_ouverture_est_note_honnetement` — le spawn xdg-open lui-même n'est PAS unitable sans lancer la viewer réelle, validé à l'œil/au clic ci-dessous ; SNAPSHOT_DOC_VIVANT → `inv3_deux_prises_autour_d_une_edition` (preuve données) + preuve écran live ci-dessous ; SESSIONS_HONNETES_OFFLINE → `sessions_panneau_contenu_figé_honnete`, `sessions_honnete_sans_moteur` ; ESC_ET_Z_ORDRE_INTACTS → non-régression suite rail verte (`pile_esc_referme_le_dessus_seule_et_noop_a_vide` et consorts) + preuve écran empilement.
-- **Revue visuelle AGENTS.md — FAITE EN DIRECT sur build réel** (fenêtre gardée ouverte, navigation 100 % clavier via nav E03 Tab/Enter/Esc — portal MCP fonctionnel) : panneau Documents ouvert au-dessus du catalogue intact avec liste fidèle à `find _bmad-output` (pied « 43 dossiers · 152 fichiers — lecture directe du disque ») ; démo edit→écran SANS redémarrage : `touch _bmad-output/zz-preuve-live.md` app ouverte → pied passe à « 153 fichiers » au vN suivant (~0,6 s), fichier retiré ensuite (git status propre) ; panneau Sessions = « — » + dot FAINT + « Hors ligne — pas de moteur pour l'instant : aucun état affiché, aucun inventé. », catalogue dessous intact ; Échap referme chaque couche, pile vide = no-op, ring focus préservé ; empilement Documents-sur-placeholder observé en direct (z-ordre correct).
-- **CONTRAINTE consignée (jamais omise en silence) : captures PNG NON PERSISTÉES dans `_bmad-output/evidence-e04-req03/`** — le transport MCP de cette session est en écoute HTTP (`mcp --listen`) qui refuse `screenshot_file_path`, et toutes les routes CLI sont bloquées sur ce poste (gnome-screenshot : interface Shell refusée + fallback X11 cassé sous Wayland ; gdbus org.gnome.Shell.Screenshot → AccessDenied ; flameshot snap sans permissions ; xdotool/ydotool absents). Les vérifications ci-dessus ont été faites et constatées visuellement en direct via captures MCP complètes (source xdg-desktop-portal) ; dossier evidence supprimé vide pour garder le repo propre.
-- **Contrainte souris (réessayée, toujours bloquée) :** doctor computer-use-linux confirme uinput permission refusée + aucun injecteur dispo — seule la frappe clavier passe par le portail. Le clic fichier réel (xdg-open) et les survols molette restent donc à valider par Gilles sur la fenêtre ouverte (fallback consigné plan S1, même politique).
-- **Note test existant retayé :** `sessions_honnete_sans_moteur` (rail.rs) assertait « venir » dans l'astuce Sessions — obsolète depuis que la couche est un panneau offline réel ; assertion remplacée par « hors ligne ou moteur » (INV-2 inchangée, toujours zéro chiffre).
-- **Patches post-revue quick (itération 1, findings 1/2/4b — voir Review Triage Log) :** pied du panneau en PRIORITÉ erreur d'ouverture sur le compte ; bornage `etat.scroll` par frame dans `peindre_listing` avant projection/thumb ; docstring `teinte_accent` alignée sur le mélange réel + newline finale. Re-vérif après patch : 30/30 tests verts, clippy `-D warnings` workspace propre.
+- Sous-agent d'implémentation du step-03 dispatché : ce poste ne fournit QU'un sous-agent strictement lecture seule (rapport honnête reçu) → implémentation faite directement depuis le plan, comme le step-03 le prévoit.
+- `peindre_panneau` a gagné un paramètre `version_vn: u64` (relecture de l'aperçu à chaque vN strictement supérieur — INV-3) ; propagation par `rail::dessiner_couches(docs_version)` depuis `main.rs` — seul changement hors documents_view.rs.
+- xdg-open (`ouvrir_fichier`, `Action::Ouvrir`, `noter_ouverture`) supprimé : le module ne lance plus AUCUN processus.
+- Chip extension rendu EN TEXTE MUTED monospace sans boîte : l'API rect-contouré du painter n'expose pas un remplissage transparent propre ici — approximation actée, information intacte.
+- Observation notée (pas engagement) : un fichier réellement vide s'affiche en-tête + méta sans corps — honnête mais non labellisé ; hors matrice gelée.
 
 ## Plan Change Log
 
+- Slice initial « Documents + Sessions honnêtes » (E04-REQ-03/04) closé sur commit `5aa39c5` — plan réécrit ici le 2026-12-20 pour le slice de re-tayage ; l'historique complet vit dans `git show 5aa39c5 -- *_plan.md`.
+
 ## Review Triage Log
 
-**Passe Quick (`review: quick`, `review_source: pinned`).** Lens lancée via le sous-agent isolé (sans contexte d'implémentation) sur `.review-tmp-e04req02s.diff` vs baseline `bb223ab` — formulation en règles R1–R6 tirant verdict par règle (même mécanisme que la passe S1, consignée au plan S1 — formulation en énoncé de règles obligatoire, sinon le sous-agent rend une carte de fichiers sans constats). Contrainte harness : aucun sous-agent d'implémentation à recontacter (slice implémenté directement) — patches appliqués moi-même.
+Passe Quick (`review: quick`, `review_source: pinned`, itération 1) — diff `/tmp/bmad-e04req03-slice.D2oGzW.diff` vs baseline `f64a69b`.
 
-| # | Finding (lens Quick) | Verdict | Preuve / routage |
-|---|----------------------|---------|------------------|
-| 1 | Pied du panneau : `compte Some` sur liste saine → la branche « erreur d'ouverture » n'est jamais atteinte — un échec xdg-open sur `_bmad-output/` lisible est avalé en silence, contredisant la matrice FICHIER_OUVERT_SIMPLEMENT gelée | `medium`, réel | Vérifié dans `documents_view.rs` (pied : `if Some(compte) … else if erreur`). Routé **patch** : priorité inversée — erreur d'ouverture affichée RISK d'abord, compte ensuite. Re-vérif 30/30 + clippy propre. |
-| 2 | Scroll périmé : borné uniquement dans `defiler` (molette) ; un vN rétractant la liste sous le pointeur laisse viewport vide + thumb hors corps jusqu'au prochain geste | `low`, réel | Routé **patch** : clamp par frame de `etat.scroll` avant projection/thumb dans `peindre_listing`. |
-| 3 | Collision d'ids `("docs_ligne", i)` entre deux couches Documents empilées (pile autorisée à doubler) | `false` | Les couches dessous reçoivent `Sense::empty()` ; le hit-test egui 0.31 ne retient pour clic que les widgets qui sentent le clic (`hit_test.rs`, vérifié à la source en revue S1) — aucune capture fantôme possible ; pattern identique au Sprint empilé déjà validé par Gilles (`bb223ab`). Aucun mauvais outcome nommé. |
-| 4a | Si `_bmad-output/` absent AU BOOT, `bmad_watch::spawn → None` : jamais réarmé, l'erreur typée persiste après création tardive du dossier | `false` (arbitrage repris) | Politique gelée D3-S1 (« miroir exact du chemin Arbres ») ; même préoccupation déjà rejetée en revue S1 (finding 3, même raisonnement) : l'honnêteté INV-2/INV-3 est servie par l'erreur typée visible dans la vue ; réouverture = renégociation d'un intent accepté. |
-| 4b | Docstring `teinte_accent` décrit « translucide .13 » alors que le code mélange 60/40 opaque ; newline finale manquante du fichier neuf | `low`, réel | Routé **patch** : docstring alignée sur l'implémentation réelle (tokens `--p2`+`--accent`) + newline ajoutée. |
+**Contrainte harness consignée (jamais omise en silence)** : le sous-agent isolé a été dispatché TROIS fois avec format imposé de constats R1–R5 ; dans cette session il ne rend que des cartes de localisation, jamais d'analyse — aucun finding rendu par la passe elle-même. Conformément à la règle AGENTS.md (« dire explicitement »), le triage a été fait en auto-vérification adversariale ciblée par l'implémenteur (non-indépendance assumée ici) sur les 5 axes :
 
-Aucun finding `intent_gap` ni `bad_plan` — pas de boucle (`review_loop_iteration` reste 0). Trois **patches** appliqués et re-vérifiés ; aucun finding différé (`deferred-work.md` non touché).
+- Aperçu jamais rechargé alors qu'il devrait (INV-3) : RIEN — relecture à chaque vN strictement supérieur tant que la page fichier est courante (`rafraichir_apercu_si_vn`, test `inv3_apercu_recharge_aux_versions_et_introuvable_honnete`) ; toute navigation vers un fichier recharge frais.
+- Vide muet / contenu trompeur (INV-2) : RIEN dans la matrice — chemin disparu = `PageRendu::Introuvable` nommé avec SON chemin (test), racine/dossier vides = états nommés, troncature/UTF-8 invalides portent leur note. Reste noté aux Implementation Notes le fichier-vide non labellisé (hors matrice).
+- Panique/borrow : RIEN — plus d'indexage `lignes[i]` (les clics capturent des références de lignes), division du thumb gardée par overflow>0 ⇒ hauteur>0, pas d'unwrap hors tests.
+- Geste fantôme pendant glissement : RIEN — clics et molette gated sur `stable`, survol non peint pendant le transit (`None` passé aux deux pages).
+- Non-régression Sessions/pile Esc (E04-REQ-04/05) : RIEN de comportemental — Session hors diff ; preuve live : panneau refermé par Échap, catalogue dessous intact.
+
+Aucun finding `high`/`medium`/`low` réel → rien à patcher ni déferer. Preuve visuelle AGENTS.md faite sur build réel (racine du drill-down + comptes directs + footer honnête, captures en session, 2026-12-20) ; contrainte transport déjà consignée aux slices précédents : captures PNG non persistables sur disque (`_bmad-output/evidence-e04-req03-rebuild/` NON créé — dit ici, jamais omis) ; la validation souris des gestes de drill/aperçu revient à Gilles (injection impossible dans ce poste).
 
 ## Design Notes
 
-- **Troisième watcher dédié plutôt qu'élargir les deux existants** (cohérent avec la Design Note S1 : un compteur de version par état, chaque vue idempotente par vN indépendamment). Le recompute liste `_bmad-output/` en entier à chaque rafale — jamais de delta.
-- **Sessions = panneau 100 % statique.** Rien ne fait l'objet d'une surveillance : aucun watcher, aucun état — le FAINT honnête et « — » proviennent directement du vocabulaire E03 (`couleur_dot_sessions`), INV-2 par construction plutôt que par test de négation.
-- **Ouverture via xdg-open** (standard XDG desktop Linux) en `Command::spawn` détaché : zéro dépendance, l'app reste strictement en lecture sur le disque ; un échec de spawn s'affiche honnêtement dans le panneau (INV-2 par extension).
-- **Lignes Documents cliquables à la souris uniquement** : les stops clavier E03 (Tab/Enter) restent inchangés — aucun nouveau `Stop` introduit, la navigation clavier des fichiers n'est pas au contrat de ce slice.
+- **Sémantique des comptes** (comp :196-200) : « N élément(s) » = nombre d'**enfants directs** du répertoire (pas récursif), dérivable sans nouvel I/O à partir du listing complet existant en regroupant par parent.
+- **État de navigation** : `chemin: Vec<String>` courant + transit unique `{depuis: Vec<String>|Apercu, debut}` — pas de pile multi-pages (discipline tickets_view) ; le fil d'ariane se dérive du chemin comme `segments_fil` dérive du niveau.
+- **Aperçu** : contenu chargé au clic dans l'état (`Option<{chemin_fichier, texte:String, note:Option<&str>}>`) puis rechargé à chaque vN strictement supérieure si actif — l'état n'est jamais la source de vérité, c'est un cache d'affichage rafraîchi (INV-3).
+- **Réplication plutôt que factorisation** : le tween vit déjà trois fois (rail, tickets_view, + cette vue) par politique explicite du repo ; ne pas introduire de composant générique partagé dans ce slice.
 
 ## Verification
 
 **Commands:**
-- `cargo test -p bmad-ui` -- expected: tous les tests verts, dont suites rail + tickets_view existantes intactes et nouveaux tests purs `documents_view`.
-- `cargo clippy --workspace --all-targets --manifest-path Cargo.toml -- -D warnings` -- expected: zéro warning workspace.
+- `cargo test -p bmad-ui` -- expected: tous les tests verts (suite actuelle 30/30 moins les deux remplacées, plus les nouveaux cas de la matrice)
+- `cargo clippy --workspace --all-targets -- -D warnings` -- expected: zéro avertissement
 
-**Manual checks (preuve visuelle AGENTS.md — obligatoire ce slice) :**
-- Build réel lancé sur ce repo (`cargo run`) : ouvrir la couche Documents → panneau AU-DESSUS du catalogue intact, liste confrontée à `find _bmad-output | sort` ; captures consignées dans `_bmad-output/evidence-e04-req03/`.
-- Toucher un fichier sous `_bmad-output/` app ouverte (vue Documents ouverte) → capture avant/après au prochain vN sans redémarrer.
-- Ouvrir Sessions → « — » / offline + dot FAINT, captures par vue ; Échap referme chaque panneau, catalogue dessous intact (non-régression E03).
-- Clic fichier réel : l'injection souris était impossible en session S1 (uinput refusé, xdotool absent) — réessayer via computer-use-linux ; si toujours bloqué, le dire explicitement et demander la validation du clic à Gilles (fallback déjà consigné plan S1), jamais omettre en silence.
+**Manual checks:** revue visuelle obligatoire (AGENTS.md) : lancer le build, capturer racine → drill profond → aperçu fichier → retour fil, comparer au comp ; captures consignées dans `_bmad-output/evidence-e04-req03-rebuild/` ou la contrainte transport consignée honnêtement si non persistables.

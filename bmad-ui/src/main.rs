@@ -547,7 +547,9 @@ impl eframe::App for BmaStudioApp {
                 // Slice S2 (E04-REQ-03/04) : les couches Documents et Sessions peignent aussi leur
                 // contenu réel — le listing vit dans `docs` (dernier vN appliqué), la Session est un
                 // panneau statique dispatché par rail sans état supplémentaire.
-                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint), Some(etat_docs), docs, racine_projet);
+                // `docs_version` (slice re-tayage E04-REQ-03) : la version du dernier vN appliqué est
+                // propagée au panneau Documents pour la relecture honnête de l'aperçu en place.
+                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint), Some(etat_docs), docs, self.docs_version, racine_projet);
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
                 // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il

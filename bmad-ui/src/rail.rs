@@ -663,6 +663,7 @@ fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect) {
 /// couche en cascade — contractuel : les couches dessous et le catalogue restent VISIBLES intacts
 /// dessous ; la plus récente est dessinée en dernier (dessus de pile). Le catalogue n'est jamais
 /// modifié ni masqué définitivement : refermer la pile restitue exactement l'état dessous.
+#[allow(clippy::too_many_arguments)] // pile de couches multi-panneaux : les états par vue restent séparés (discipline E03).
 pub fn dessiner_couches(
     ui: &mut egui::Ui,
     screen: Rect,
@@ -670,6 +671,9 @@ pub fn dessiner_couches(
     mut sprint: Option<&mut super::tickets_view::VueSprint>,
     mut docs_etat: Option<&mut super::documents_view::EtatDocs>,
     docs_disque: &super::documents_view::DocsDisque,
+    // Version du dernier snapshot Documents appliqué (INV-3) — propagée au panneau pour la
+    // relecture honnête de l'aperçu en place à chaque vN strictement supérieur.
+    docs_version: u64,
     racine_projet: &std::path::Path,
 ) {
     if nav.couches.is_empty() {
@@ -730,6 +734,7 @@ pub fn dessiner_couches(
                             geom_couche(screen, d, p, *couche),
                             racine_projet,
                             docs_disque,
+                            docs_version,
                             etat,
                             d + 1 == n,
                         );
