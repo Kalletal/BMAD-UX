@@ -1,118 +1,128 @@
 ---
-title: 'Les tickets réels du repo dans un panneau flottant Sprint/Kanban + arbre — slice parseur bmad-core (E04-REQ-01)'
+title: 'Les tickets réels du repo en vue Sprint drill-down paginée — slice rendu vivant (E04-REQ-02)'
 type: feature
 ticket: 1
 created: '2026-12-20'
 status: built
-baseline_revision: a33e933dd30ddafdd0caaaf57a16a68e64371801
+baseline_revision: 81768d1615ef391f8d3c4da6a052d33eb4622d7e
 route: full
 route_source: auto
 risk: medium
 review: quick
 review_source: pinned
-lenses_ran: [quick]
-review_loop_iteration: 0
+lenses_ran:
+  - quick
+review_loop_iteration: 1
 context:
-  - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # table crates : bmad-core = modèles + parsers purs (Epic/Ticket typés), zéro dep UI, I/O lecture seule
-  - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # contrats surface panneaux flottants — concernés par les slices suivants de cette story, pas ce slice parseur
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-native-views/tickets/epic-panneaux-vues/tickets/story-les-tickets-reels-du-repo-dans-un-panneau-flottant-sprint-kanban-arbre.md   # story retayée 81768d1 : E04-REQ-02 = drill-down paginé, verification par case
+  - _bmad-output/prototypes/bmad-studio-native/mockups/sprint-panel-drilldown.html                              # LE contrat visuel validé à l'œil Gilles 2026-12-20 — pages, glissement .3 s, fil d'ariane, états vides honnêtes
+  - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # IA : panneau flottant AU-DESSUS du cockpit ; rail 64 px — le catalogue n'est jamais remplacé
+  - _bmad-output/prototypes/bmad-studio/DESIGN.md                                          # tokens transplantés déjà posés dans bmad-ui — tout rendu neuf puise dedans, dark-only confirmé 2026-12-20
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
 
 ## Intent
 
-**Traces:** E04-REQ-01 (slice courant ; E04-REQ-02 et E04-REQ-05 suivront en slices ultérieurs de cette story) / INV-3
+**Traces:** E04-REQ-02 retayé (slice courant ; le parseur E04-REQ-01 est closé sur `39389eb`, les finitions panneau E04-REQ-05 viendront en slice ultérieur) / INV-3. D2 du slice S1 (états dérivés Board {Backlog, InProgress, Review, Done, Dropped}) = chips d'état de ce rendu.
 
-**Problem:** Le cockpit affiche aujourd'hui les skills du repo mais aucun ticket : `tickets.toml` n'est
-parsé nulle part en Rust. Les vues Sprint/Kanban + arbre (slices suivants) ont besoin d'un modèle de l'arbre epics/initiatives/stories avec statuts exacts face à `tickets.py`, lu
-directement du disque à chaque fois (INV-3, jamais de store interne).
+**Problem:** Le rail ouvre « Sprint · Epics » sur un placeholder (« écran à venir »). Le parseur `ticket_tree` de S1 n'est consommé par aucune vue : rien ne lit les `tickets.toml` du repo en live, et aucun watcher ne surveille `_bmad-output/`.
 
-**Approach:** Nouveau module pur dans `bmad-core` : parseur du sous-ensemble TOML des `tickets.toml`
-(tableaux `[[initiative]]`/`[[epic]]`/`[[entry]]`, paires clé=valeur), join des fichiers plan
-(`ticket:` + `status:` en frontmatter) pour dériver les états façon `tickets.py` (`STATE_OF`), et
-fonction de chargement qui walk l'arborescence réelle du repo (`tickets/tickets.toml` → initiatives →
-epics → entries). Tests unitaires sur fixtures dédiées + relecture directe prouvée par revue.
+**Approach:** Dupliquer la plomberie snapshot vN existante (E03-REQ-01) pour l'arbre de tickets — premier scan direct au boot + `bmad_watch::spawn` sur `<root>/_bmad-output` qui RECOMPUTE le chargement complet à chaque rafale consolidée (INV-3, jamais de delta) ; l'app remplace son état arbre par le dernier vN appliqué. La couche SPRINT cesse d'être un placeholder et rend la vue validée **drill-down paginé** au comp `sprint-panel-drilldown.html` : page initiatives → glissement latéral vers les épics → glissement vers les stories, fil d'ariane pour remonter, pages vides honnêtes — mise à jour visible sans redémarrer quand un `tickets.toml` change sur disque (démo edit→écran, captures AGENTS.md).
 
 **Décisions (slice courant) :**
-- **D1 — Périmètre parseur seul.** Ce slice livre le modèle typé et sa lecture disque dans `bmad-core` ; aucun écran ne le consomme encore (rendu Sprint/Kanban = E04-REQ-02, panneau flottant = E04-REQ-05).
-- **D2 — États dérivés comme `tickets.py`, vocabulaire board.** Chaque entrée porte son statut plan brut (`Option<String>`) et son état dérivé `{Backlog, InProgress, Review, Done, Dropped}` selon la table STATE_OF (draft/ready-for-dev→Backlog, in-progress/blocked→InProgress, in-review/built→Review, done→Done, dropped→Dropped) ; sans plan ni statut → Backlog. Les états agrégés des conteneurs (comptes epic/initiative de `tickets.py status`) restent du consommateur — ce slice les laisse hors modèle.
-
-</frozen-after-approval>
+- **D3 — Deuxième watcher, même contrat.** Un second `bmad_watch::spawn` dédié aux tickets, racine `<root>/_bmad-output`, DEBOUNCE 300 ms ; recompute = découverte des dossiers `program-*` ayant un `tickets/` puis `load_ticket_tree` de chacun (aucun slug codé en dur). File + comparaison de version dans `update()`, miroir exact du chemin Catalog (remplacement idempotent par vN plus récent).
+- **D4 — Dégradation honnête.** `_bmad-output` absent, programme vide ou `TreeError` : la vue porte l'erreur typée avec son chemin — jamais un état inventé, jamais de panic ; initiative/épic sans arborescence sur disque = page vide honnête (« pas encore d'arborescence »), comme le comp.
+- **D5 — Contrat visuel gelé au comp validé (Gilles 2026-12-20).** Drill-down paginé : une page par niveau, glissement vers la gauche à l'aller et inverse au retour, même courbe .3 s `cubic-bezier(.4,0,.2,1)` que le rail D1 ; fil d'ariane en tête de panneau pour remonter (Échap reste contracté = fermer TOUT le panneau, jamais « retour ») ; lignes stories en lecture seule. PAS de tableau kanban — retayage E04-REQ-02 commit `81768d1`.
 
 ## Boundaries & Constraints
 
-**Always:** INV-3 — lecture directe du disque à chaque appel, zéro cache/store interne ; `bmad-core` sans aucune dépendance (parser TOML maison) ; modèles purs, aucun type ne dépend d'egui/eframe.
+**Always:** INV-3 — recompute complet à chaque snapshot/rafale, zéro cache intermédiaire ; les primitives overlay/pile Esc d'E03 sont réutilisées telles quelles (le panneau ne remplace JAMAIS la vue dessous) ; rendu peint à la main depuis les tokens DESIGN.md transplantés, dark-only.
 
-**Never:** toucher aux fixtures existantes (`tests/fixtures/bmad-project`, `bmad-projet-corrompu`) ni aux tests parser SKILL.md existants ; pas de rendu UI dans ce slice ; pas d'écriture disque ; pas d'édition de tickets depuis l'app (hors périmètre v2.x) ; ne pas réinventer la sémantique de `_bmad/method/scripts/tickets.py` — c'est la référence, on la suit, on ne la remplace pas.
+**Never:** modifier `bmad-core` (le parseur S1 est closé et testé — ce slice en est un consommateur pur) ; pas de nouvelle dépendance dans aucun crate ; pas d'édition de tickets depuis l'app ni d'interaction sur les lignes stories (hors périmètre v2.x initial) ; ne pas rouvrir la sémantique `STATE_OF`/join plans ; les finitions « cycle de vie panneau » propres à E04-REQ-05 restent au slice suivant — mais ce slice ne doit pas les régresser.
 
 ## I/O & Edge-Case Matrix
 
 | ID | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |----|----------|--------------|---------------------------|----------------|
-| E04-REQ-01 | PARSING_FIXTURE_COMPLET | Arbre fixture : 2 initiatives, epics et entries (story/spike/bug), accents/apostrophes dans les titres, commentaires `#` après valeurs, `covers = []`, booléens | Modèle typé complet : ids, types, titres exacts (y compris caractères non-ASCII), état par entrée | — |
-| E04-REQ-01 / D2 | JOIN_PLAN_STATUTS | Une entry avec plan `<slug>-plan.md` frontmatter `status: built`, une avec `in-progress`, une sans plan, un plan orphelin (ticket inconnu) | États dérivés exacts : built→Review, in-progress→InProgress, sans plan→Backlog ; le plan orphelin n'affecte aucune entrée | Plan illisible/malformé → erreur typée localisée (chemin), pas de panic |
-| INV-3 | LECTURE_DIRECTE_DISQUE | Appeler deux fois le chargement après avoir modifié un tickets.toml entre les deux | Deux modèles différents, chacun fidèle au disque à l'instant de l'appel ; aucune donnée conservée entre appels | Racine ou dossier absent → erreur typée `Io` avec chemin |
-| E04-REQ-01 | ARBRE_REEL_REPO | `load` du vrai `_bmad-output/program-bmastudio-cockpit/tickets` | Parse Ok sans erreur ; les 6 initiatives et le panneau-vues (entries couvrant E04-REQ-*) sont rendus ; statuts confrontés une fois à `tickets.py status` réel | Tout tickets.toml malformé du repo → erreur typée nommant le fichier |
+| E04-REQ-02 / D5 | PANNEAU_DRILLDOWN | App lancée sur ce repo ; ouvrir la couche Sprint depuis le rail | Panneau flottant au-dessus du catalogue (jamais à sa place) : page initiatives réelles avec compteurs ; clic initiative → glissement vers ses épics ; clic épic → glissement vers stories + chips d'état D2 ; fil d'ariane remonte d'un niveau — comptages confrontables à `tickets.py status` au même instant | Pages sans arborescence sur disque (initiatives 3-6 aujourd'hui) = page vide honnête, jamais de faux contenu |
+| E04-REQ-02 | SNAPSHOT_EDIT_VIVANT | App tourne ; éditer un `tickets.toml` (titre ou statut) sur disque ; vue Sprint ouverte même en drilledown | Au snapshot vN suivant (≤ ~600 ms), la page courante reflète l'édition sans redémarrer — captures avant/après consignées (AGENTS.md) | Event perdu → la rafale suivante répare (idempotence structurelle, déjà prouvée E03-REQ-01) |
+| INV-3 / D4 | ECHEC_LECTURE_TYPE | `_bmad-output` absent, illisible, ou `tickets.toml` malformé au recompute | La vue porte l'erreur typée `TreeError` avec son chemin ; le catalogue dessous reste intact et visible | Jamais de panic : erreur dans l'état, affichée — même politique que la ligne d'erreur du catalogue E02-REQ-05 |
+| E04-REQ-05 (non-régression) | ESC_EN_DRILLDOWN | Drill-down en cours page stories ; touche Échap | La couche entière se referme (pile E03 inchangée), quel que soit le niveau — pas de « retour arrière » détourné d'Échap | Pile vide = no-op silencieux (comportement existant préservé) |
+
+</frozen-after-approval>
 
 ## Code Map
 
-- `bmad-core/Cargo.toml` -- inchangable côté deps : `[dependencies]` vide, règle dure (commentaire « le parser arrive au slice suivant » = CE slice).
-- `bmad-core/src/lib.rs` -- déclarations de modules + re-exports ; ajouter `pub mod ticket_tree;` et ses re-export, doc commentaire à la manière des livraison E02.
-- `bmad-core/src/skill.rs` -- gabarit à suivre : modèle typé (`Skill`), erreurs typées (`ParseError` avec variantes localisées), lecteurs disque purs ; NE PAS modifier ce fichier ni ses tests.
-- `_bmad/method/scripts/tickets.py` -- référence de sémantique : `STATE_OF` (L61-71), `STATUSES` (L58), formes des tables `[[initiative]]/[[epic]]/[[entry]]`, join plan par frontmatter `ticket:`+`status:` (`join_plans` L428+, merge L380-426). Ne pas dupliquer tout tickets.py — uniquement la lecture et les états.
-- `_bmad-output/program-bmastudio-cockpit/tickets/**` -- arbre réel de test direct : `tickets/tickets.toml` ([[initiative]]), `<init>/tickets/tickets.toml` ([[epic]]), `<epic>/tickets/tickets.toml` ([[entry]]) + plans `-plan.md` coté entries.
-- `bmad-core/tests/parse_skill_corpus.rs`, `corpus_fixtures.rs`, `read_real_project.rs`, `scan_isolation.rs`, `fixtures/bmad-project/`, `fixtures/bmad-projet-corrompu/` -- existants, intouchés (règle story).
+- `bmad-ui/src/main.rs` -- LE gabarit à dupliquer : spawn watcher au boot (~L176), type d'état `Catalog`, champs `pending_snapshots/catalog_version/watcher_armed/data_taken_at` sur `BmaStudioApp` (~L262-285), pompage file par vN dans `update()` (~L317-337). NE PAS toucher au chemin Catalog existant ; le nouveau chemin vit à côté, même forme. Les tweens temporisés (rail D1, face-pop E01) montrent l'idiome animation immediate-mode avec `request_repaint` — le glissement des pages suit ce pattern, pas une API d'animation egui.
+- `bmad-ui/src/rail.rs` -- l'item rail SPRINT (~L57), la pile Esc (`Couche`, `ouvrir_couche/pop_couche`), et le rendu couches (`dessiner_couches/dessiner_carte`, `carte_geom`) : le CONTENU de la couche SPRINT devient réel ; les cartes placeholder 440×190 restent pour les autres vues — géométrie + contenu dédiés à Sprint. Tests NavState existants intacts.
+- `bmad-watch/src/lib.rs` -- réutilisé TEL QUEL (générique sur `T: Send`) : `Snapshot{version,taken_at,state}`, DEBOUNCE 300 ms, v1 immédiat au spawn, `None` si racine inarmable. Aucune modification attendue.
+- `bmad-core/src/ticket_tree.rs` + re-export `lib.rs` -- API consommée : `load_ticket_tree(program_tickets_dir) -> Result<TicketTree, TreeError>` ; `TicketTree/Initiative/Epic/TicketEntry{id,title,covers,plan_status,state}` ; `TicketState`. Fichier INTERDIT à modifier (S1 closé).
+- `_bmad-output/prototypes/bmad-studio-native/mockups/sprint-panel-drilldown.html` -- contrat visuel : structure des pages, compteurs « n/m ✓ », chips d'état par classe CSS (mêmes couleurs que les tokens bmad-ui), textes d'état vide exacts.
+- `_bmad/method/scripts/tickets.py` -- référence de confrontation une fois consignée (D2 déjà prouvée en S1).
 
 ## Tasks & Acceptance
 
-**Slice E04-REQ-01 — Arbre de tickets typé depuis le disque (Execution):**
-- [x] `bmad-core/src/ticket_tree.rs` -- modèle typé : `TicketTree { initiatives }`, nœuds initiative/epic (id, slug, title), entrées leaf (`kind: Story|Spike|Bug`, id, title, `plan_status: Option<String>`, `state: TicketState{Backlog,InProgress,Review,Done,Dropped}`, covers) ; erreurs typées `TreeError` (Io avec chemin, TomlMalforme avec fichier + ligne, etc.). Table STATE_OF fidèle à tickets.py L61-71.
-- [x] `bmad-core/src/ticket_tree.rs` -- parseur du sous-ensemble TOML des tickets.toml : tableaux `[[table]]`, clés scalaires (string entre guillemets doubles avec échappes minimales, entier, booléen, tableau de scalaires), commentaires `#` hors chaînes, valeurs inutiles sautées proprement (`after = [{...}]`, `references`) ; lignes inconnues ignorées, structure invalide → erreur typée.
-- [x] `bmad-core/src/ticket_tree.rs` -- `load_ticket_tree(program_tickets_dir: &Path) -> Result<TicketTree, TreeError>` : walk du layout réel (program→initiatives→epics→entries), join des plans `-plan.md` par frontmatter scalaire minimal (`ticket:` id, `status:`), état dérivé D2 ; lecture directe std::fs à chaque appel.
-- [x] `bmad-core/src/lib.rs` -- `pub mod ticket_tree;` + re-exports + doc commentaire de livraison (même style que skill).
-- [x] `bmad-core/tests/fixtures/ticket-tree-minimal/` -- nouvelle fixture dédiée : mini-arbre program/initiative/epic couvrant chaque ligne de la matrice I/O ci-dessus.
-- [x] `bmad-core/tests/parse_ticket_tree.rs` -- tests unitaires des lignes de la matrice : parsing fixture complet, join plans + états dérivés D2 (dont orphan et plan malformé), relecture directe (modification entre deux loads), erreurs typées localisées.
+**Slice E04-REQ-02 — Vue Sprint drill-down paginée vivante (Execution):**
+- [x] `bmad-ui/src/main.rs` -- état arbres : premier scan direct au boot + second `bmad_watch::spawn` sur `<root>/_bmad-output` (recompute = découverte `program-*` + `load_ticket_tree`) ; file pending + comparaison de version dans `update()` à côté du chemin Catalog — D3.
+- [x] `bmad-ui/src/tickets_view.rs` (nouveau) -- logique PURE testable sans egui : modèle de navigation par niveau (chemin initiative/épic courants, aller/retour), projection `TicketTree` → pages avec compteurs « n/m ✓ », détection des cas vides honnêtes ; le glissement lui-même est un tween horodaté comme rail D1.
+- [x] `bmad-ui/src/rail.rs` -- branchement de la couche SPRINT sur la vue réelle : panneau plus grand que les cartes placeholder, pages + fil d'ariane peints à la main aux tokens transplantés, transitions par frames (`request_repaint` tant que le tween tourne), clics des lignes via `interact`, corps d'erreur typée en cas d'échec — D4/D5 ; non-régression pile/Esc (matrice).
+- [x] `bmad-ui/src/tickets_view.rs` -- tests unitaires des lignes de matrice : mapping état→chip, chemin de navigation aller/retour, pages vides vs erreur, remplacement par snapshot plus récent.
 
 **Acceptance Criteria:**
-- E04-REQ-01: WHEN le parseur lit un tickets.toml réel du repo, THEN il rend un modèle typé de l'arbre initiatives/epics/stories avec statuts dérivés identiques à `tickets.py` (état par story vérifié sur fixture + confrontation manuelle une fois consignée).
-- INV-3: WHEN le chargement est appelé deux fois autour d'une édition disque, THEN chaque résultat reflète le disque de l'instant de l'appel sans état conservé.
+- E04-REQ-02: WHEN la vue Sprint s'affiche sur ce repo, THEN elle rend l'arbre réel page par page au contrat du comp (initiatives → épics → stories, glissements, fil d'ariane), depuis le dernier snapshot vN appliqué — comptages confrontés à `tickets.py status` une fois consignée.
+- E04-REQ-02: WHEN un `tickets.toml` est édité sur disque pendant que l'app tourne, THEN au snapshot vN suivant la vue courante reflète l'édition sans redémarrer — démo edit→écran captures avant/après (AGENTS.md).
+- INV-3: WHEN le recompute s'exécute à chaque rafale, THEN tout est relu du disque sans état conservé entre snapshots (structurel par construction ; prouvé par revue + double-load S1 côté core).
 
 ## Implementation Notes
 
-- 2026-12-20 — implémentée directement par Amélia (pas de sous-agent d'implémentation disponible dans la session) : `bmad-core/src/ticket_tree.rs` (modèle typé + parseur sous-ensemble TOML maison + loader INV-3), re-export `lib.rs`, commentaire Cargo à jour, fixture dédiée `tests/fixtures/ticket-tree-minimal/program-mini` (layout réel : initiatives SOUS le dossier `tickets/` racine, entrées sous `<epic>/tickets/`), suite `tests/parse_ticket_tree.rs` + 4 tests unitaires du sous-ensemble TOML dans le module.
-- Bug attrapé par les tests puis corrigé pendant l'implémentation : double-comptage de l'index après une continuation multi-lignes (`references = [` des tickets.toml réels faisait sauter la ligne suivante — `context = [`) ; invariant posé depuis : en multi-lignes, `i` est déjà positionné après la clôtureuse.
-- Layout réel confirmé contre les tests : dossier absent (initiative/epic sans `tickets/`) = nœud vide honnête, documenté doc du loader ; cas d'initiatives réelles à 0 epic couvert par fixture (`initiative-beta-vide`).
-- **Confrontation ponctuelle consignée (Verification)** — modèle Rust vs `tickets.py` sur le repo réel, même vocabulaire partout : first-live S1+S2 → Done/`done` ; cockpit-vivant-nav ×2 → Done/`done` ; panneaux-vues S1 → InProgress/`in-progress` (ce plan lui-même), S2 → Backlog/sans statut ; reglages-inference ×2 → Backlog/sans statut. Dump éphémère supprimé après usage.
-- `cargo test -p bmad-core` vert intégralement (4 unitaires TOML + 5 intégration parse_ticket_tree + suites skill existantes intouchées : corpus, parse_skill, scan_isolation, read_real) ; `cargo clippy -p bmad-core --all-targets -- -D warnings` propre.
-- Pas de preuve visuelle possible sur ce slice (parseur pur, rien à l'écran) — déjà acté dans Verification du plan approuvé ; elle revient aux slices E04-REQ-02/05.
+<!-- Append-only ; vide à la planification. -->
+
+2026-12-20 (Amélia) — implémentation terminée, tests verts.
+- **Livré :** nouveau `bmad-ui/src/tickets_view.rs` (~929 l. : `charger_arbres` recompute INV-3 sur `_bmad-output/program-*`, projections pures, `EtatSprint` nav testable sans egui, peinture du panneau au comp) ; `main.rs` (mod + scan boot + 2e watcher + drain vN dans `update()`) ; `rail.rs` (`geom_couche` panneau Sprint 680×540 clamp écran, dispatch couche SPRINT → `tickets_view::peindre_panneau`). Aucune modif `bmad-core`, aucune nouvelle dépendance.
+- **Vérifs :** `cargo test -p bmad-ui` = 20/20 verts (dont suite rail existante intacte) ; `cargo clippy --workspace --all-targets -- -D warnings` propre. Note : `cargo fmt --check` a un diff PRÉEXISTANT dans `bmad-core/src/lib.rs` — hors périmètre, non touché.
+- **Chasse aux lints :** le nouveau clippy 1.100 signale des lints sur du code PRÉEXISTANT ; corrections minimales uniquement où le workspace `-D warnings` exigeait (`&open`, `draw_window_icon(&…)`, cast test rail) — pas de refacto au passage.
+- **Audit matrice (étape 3), chaque ligne couverte par test exécuté :**
+  - PANNEAU_DRILLDOWN → `navigation_aller_retour_et_directions`, `projections_compteurs_vide_et_introuvables`, `progression_bornes_exactes`, `libelle_etat_vocabulaire_board_exact`, `charger_arbres_decouvre_ignore_le_bruit_et_porte_les_etats` ; rendu réel capturé `_bmad-output/evidence-e04-req02/01…/02…`. Comptages confrontés à `tickets.py status` (2026-12-20) : init 1 = total 2/done 2 ↔ panneau « 2/2 ✓ » ; init 2 = 6/2 ↔ « 2/6 ✓ » ; inits 3–6 = 0 ↔ « à découper » (pages vides honnêtes) ; pied du panneau « 8 stories réelles » ↔ total 8.
+  - SNAPSHOT_EDIT_VIVANT → `inv3_deux_prises_autour_d_une_edition` (données) + preuve écran `_bmad-output/evidence-e04-req02/03-edition-live-refletée-sans-redemarrer.png` : titre d'initiative 6 édité sur disque (`sed`) pendant que l'app tourne, reflété dans le panneau ouvert sans redémarrage ; **titre restauré immédiatement** après capture (diff tickets.toml vide vérifié).
+  - ECHEC_LECTURE_TYPE → `charger_arbres_absent_honnete` + `charger_arbres_erreur_typee_localisee`.
+  - ESC_EN_DRILLDOWN → non-régression : suite rail intacte (`pile_esc_referme_le_dessus_seule_et_noop_a_vide`) + preuve écran `_bmad-output/evidence-e04-req02/04-echap-femme-le-panneau-sprint.png` (Échap via portal MCP → panneau refermé, catalogue dessous intact).
+- **Patch post-revue quick (finding 1, médian — voir Review Triage Log) :** `ArbresDisque::Absent` supprimée ; `_bmad-output` absent remonte maintenant en `Erreur(TreeError::Io{path})` affiché comme cause typée à son chemin (conformité D4 frozen) ; test dédié mis à jour. Re-vérif : 20/20 tests, clippy propre.
+- **Contrainte consignée (AGENTS.md) :** l'injection de SOURIS est impossible dans cette session (doctor computer-use-linux : uinput permission refusé ; xdotool/ydotool absents — seul le clavier passe par le portail, déjà constaté E03 r05/r06). Les chemins cliquables drill-down (lignes initiatives/épics → glissements, chips, fil d'ariane) n'ont donc pas pu être parcourus par l'agent ; validation visuelle fonctionnelle complète demandée à Gilles sur la fenêtre ouverte (fallback consigné ici, jamais omis en silence). La logique de navigation aller/retour est couverte par tests purs côté `EtatSprint`.
 
 ## Plan Change Log
 
+2026-12-20 — re-planification du fichier canonique pour le slice E04-REQ-02 (convention repo : un plan par entrée, fait évoluer d'une tranche à l'autre — `tickets.py` refuse deux plans joignant la même entrée ; precedent idiomes P1). Le record S1 reste dans git (`39389eb`, fermeture `c6ae5dd`) et les sections append-only de ce fichier.
+2026-12-20 — plan réécrit sur le retayage E04-REQ-02 (`81768d1`) : OQ layout tranchée par Gilles au comp validé (D5 drill-down, kanban abandonné) ; OQ watcher racine close en D3 sans objection. Baseline reposée sur `81768d1`.
+
 ## Review Triage Log
 
-Passe quick exécutée EN SESSION (2026-12-20) — ce harnais n'a pas de sous-agent relecteur indépendant (même limitation que les passes E03 consignées sur le plan S2 du même epic). Relecture à œil neuf du diff `/tmp/bmad-e04req01-change.diff` contre la matrice gelée, la table STATE_OF de tickets.py et le contrat bmad-core du solution design.
+Record slice E04-REQ-01 (closé, quick acceptée Gilles 2026-12-20) — voir `git show c6ae5dd` ; rien diféré, aucun finding restant.
 
-| Finding | Verdict | Route | Evidence |
-|---|---|---|---|
-| `liste_chaines` rend `TomlMalforme { ligne: 0 }` quand un élément d'un tableau consommé n'est pas une chaîne — diagnostic sans ligne exploitable (les éléments d'une liste multi-lignes ne portent pas leur numero) | low | rejeté | Réel mais cosmétique : jamais déclenché par les tickets.toml du repo (covers/okrs/invariants = listes de chaînes ou vides), et le porter exigerait de threader la ligne jusque dans `parse_liste` — plus qu'une correction directe, donc rejet selon la règle low. |
-| Deux plans `-plan.md` nommant le même id d'entrée : le loader prend le premier nom trié là où tickets.py en fait une erreur dure | maybe-false (comportement réel, préjudice non démontré) | rejeté — limitation bornée documentée | Vérifié dans `lire_plans_du_dossier` (tri + premier gagne) ; les Design Notes gèlent le join minimal du slice et l'arbre réel ne porte aucun doublon (5 plans pour 8 entrées, tous uniques). Sera à revisitER si un consommateur board en ressent le besoin — pas un défaut d'aujourd'hui. |
+**Slice courant — passe Quick (`review: quick`, `review_source: pinned`, itération 1).** Lens lancée sur `.review-tmp-diff.patch` vs baseline `81768d1`. Contrainte harness consignée : le relecteur est un sous-agent isolé (sans contexte d'implémentation) sur le diff + plan ; la passe « quick » du workflow pinned est celle exécutée.
 
-Vérifications sans finding : (a) INV-3 tenue structurellement — `load_ticket_tree` et tout le chemin de parse sont des fonctions pures sans état global/static, relus au diff ; prouvée par test double-load autour d'une édition disque ; (b) zéro dépendance : `[dependencies]` inchangé, parseur 100 % std, aucun type UI (règle dure solution design L108) ; (c) aucune panique sur données corrompues : découpages de slices bornés par quotes ASCII (sûrs même avec du non-ASCII interne), toute structure invalide sort en `TreeError` — cas couverts par test (table mal close, plan non clôturé, statut inventé, racine absente) ; (d) fidelity STATE_OF prouvée ligne à ligne contre tickets.py L61-71 par test unitaire dédié + confrontation réelle consignée Implementation Notes (Done/InProgress/Backlog identiques aux 8 entrées du repo) ; (e) fixtures et tests skill existants intouchés au diff (règle Must-not-change de la story) ; (f) revue visuelle AGENTS.md : impossible sur ce slice par nature (parseur pur, aucune surface écran) — écart dit explicitement dans Verification approuvée et Implementation Notes, elle revient aux slices E04-REQ-02/05.
+| # | Finding (lens Quick) | Verdict | Preuve / routage |
+|---|----------------------|---------|------------------|
+| 1 | R3/ECHEC_LECTURE_TYPE : `_bmad-output` absent décodé en variante `Absent` → page vide honnête, au lieu de l'« erreur typée TreeError avec son chemin » exigé par D4 frozen et la matrice | `medium`, réel | Vérifié dans `tickets_view.rs` (variante `Absent`, branchement NotFound, ligne vide « _bmad-output absent… »). Routé **patch** : appliqué — NotFound → `ArbresDisque::Erreur(TreeError::Io{path,_})`, variante `Absent` supprimée ; test `charger_arbres_absent_honnete` remplacé par `charger_arbres_racine_absente_est_erreur_typee_localisee` (vérifie chemin + ErrorKind::NotFound). Re-vérif après patch : 20/20 tests verts, clippy `-D warnings` propre. |
+| 2 | R2 obs. : pas d'équivalent de `data_taken_at` côté arbres — le panneau Sprint ne porte pas d'horodatage de fraîcheur | `false` | Aucun exigent de matrice/frozen ne demande d'horodatage dans le panneau ; la barre de statut globale affiche déjà « Watcher actif — données du hh:mm:ss » (visible sur captures 03/04). Pas de mauvais outcome nommé. |
+| 3 | R2 obs. : pas d'indication « watcher inactif » équivalente si le spawn arbres renvoie None (racine non armable) | `false` | Aucun exigent D3/matrice ; bmad-watch log explicitement un échec d'armement ; et depuis le patch du finding 1, une racine absente/illisible est visible par l'erreur typée à son chemin dans la vue elle-même. Pas de mauvais outcome nommé. |
 
-**Clôture Gilles, 2026-12-20** — passe quick acceptée après relecture du diff en chat ; aucun finding restant, rien diféré. Slice E04-REQ-01 closé sur le commit `39389eb`.
-
-Audit matrice (étape 3) : chaque ligne gelée couverte par au moins un test EXÉCUTÉ et vert — PARSING_FIXTURE_COMPLET → `parsing_fixture_complet_rend_l_arbre_typed`, JOIN_PLAN_STATUTS/D2 (orphelin, plan built/in-progress, statut hors contrat) → `join_plans_donne_les_etats_deduits` + cas d'erreur dans `erreurs_typesees_localisees`, LECTURE_DIRECTE_DISQUE/INV-3 → `relecture_directe_depuis_le_disque` (+ racine absente), ARBRE_REEL_REPO → `arbre_de_tickets_reel_du_repo_parse_en_lecture_directe`. `cargo test -p bmad-core` : 20 tests verts au total, suites skill intactes.
+Aucun finding `intent_gap` ni `bad_plan` — pas de boucle. Un seul **patch** (finding 1), appliqué et re-vérifié ; aucun finding différé (`deferred-work.md` non touché).
 
 ## Design Notes
 
-- **Parser TOML maison, volontairement étroit.** Les tickets.toml du repo n'utilisent que : en-têtes `[[table]]`, scalaires (string double-quote, int, bool), tableaux de scalaires, valeurs inline complexes à ignorer (`after = [{ epic = 1, needs = "..." }]`). Le parseur tokenize ligne par ligne en respectant les chaînes (les `#` dans une chaîne restent littéraux) ; ce qu'il ne consomme pas est sauté sans erreur sémantique. Toute structure réellement invalide produit une `TreeError::TomlMalforme { file, line }`. Pas de tentative de conformité TOML générale — si un jour les tickets.toml dépassent le sous-ensemble (multi-lignes, triple-quotes), l'erreur typée le dira au lieu de mentir.
-- **Frontmatter plan = parse scalaire minimal**, même famille que `skill.rs` : seules les clés `ticket:` et `status:` comptent ; tout autre frontmatter est ignoré silencieusement (les plans portent beaucoup de champs hors contrat parser).
+- **Deuxième watcher plutôt qu'un watcher élargi.** La plomberie E03 surveille `<root>/.agents/skills` avec le scan skills en recompute ; y greffer l'arbre melange deux contrats de fraîcheur sur un compteur de version. Un second `spawn` garde chaque état idempotent par vN indépendamment.
+- **Découverte plutôt que slug codé en dur.** Le recompute liste `<root>/_bmad-output/program-*` ayant un `tickets/` et load chacun ; plusieurs programmes s'empilent sans concept UI supplémentaire (les initiatives sont déjà la racine d'affichage).
+- **Pages = logique pure + peinture immédiate.** La navigation drill-down (chemin courant, aller/retour, projection du modèle en pages) vit dans `tickets_view.rs` testable sans egui — même discipline que `NavState`. Le rendu suit l'idiome maison : lignes peintes à la main depuis les tokens, tween horodaté + `request_repaint` pendant la transition (.3 s courbe rail D1), jamais une pile de widgets au défaut.
+- **Échap reste « fermer le panneau ».** Le comp pose la remontée sur le fil d'ariane uniquement ; doubler Échap en « retour arrière » créerait une ambiguïté avec la pile E03 — arbitrage design consigné D5, non négociable côté ticket.
 
 ## Verification
 
 **Commands:**
-- `cargo test -p bmad-core` -- expected: tous les tests passent, dont les nouveaux `parse_ticket_tree` ET les tests skill existants intacts.
-- `cargo clippy -p bmad-core -- -D warnings` -- expected: zéro warning.
-- Confrontation une fois consignée dans Implementation Notes : sortie des états du modèle sur le repo réel vs `uv run _bmad/method/scripts/tickets.py --project-root . status` (même vocabulaire d'états par story).
+- `cargo test -p bmad-ui` -- expected: tous les tests verts, dont la suite rail existante intacts + nouveaux tests purs `tickets_view`.
+- `cargo clippy --all-targets -D warnings --manifest-path Cargo.toml` -- expected: zéro warning workspace.
 
-**Manual checks:** pas de surface visuelle dans ce slice — la preuve visuelle AGENTS.md revient aux slices E04-REQ-02/05 (rendu écran) ; l'INV-3 ici est prouvée par test + revue du code.
+**Manual checks (preuve visuelle AGENTS.md — obligatoire ce slice) :**
+- Build réel lancé sur ce repo (`cargo run`) : ouvrir la couche Sprint → panneau AU-DESSUS du catalogue intact ; naviguer initiatives → épic → stories avec captures par étape (contrat comp) ; captures consignées.
+- Éditer un `tickets.toml` sur disque app ouverte (idéalement en drilledown) → capture avant/après au prochain vN sans redémarrer (E04-REQ-02).
+- Initiative non découpée (ex. 3) → page vide honnête ; Échap depuis n'importe quelle page referme la couche, catalogue dessous intact (non-régression E03-REQ-05/06 + prep E04-REQ-05) ; captures.

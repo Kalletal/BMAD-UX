@@ -17,6 +17,11 @@ use bmad_core::{EntryScan, ParseError};
 // les panneaux et le rendu — dans la même famille visuelle app-drawn validée au gate P1.
 mod rail;
 
+// Slice E04-REQ-02 : vue Sprint drill-down paginée (comp sprint-panel-drilldown.html validé Gilles
+// 2026-12-20) + second watcher des arbres de tickets sur `_bmad-output/` — même discipline :
+// sémantique testable dans le module, shell câblé et branché sur la pile overlay E03.
+mod tickets_view;
+
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
 const BG_DARK: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15); // --bg
@@ -190,6 +195,22 @@ fn main() -> eframe::Result {
     let pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
+    // Slice E04-REQ-02 (D3) : MÊME contrat de fraîcheur pour l'arbre de tickets — premier scan
+    // direct au boot (premier paint immédiat), puis second watcher sur `<root>/_bmad-output`
+    // qui RECOMPUTE le chargement complet des programmes `program-*` à chaque rafale consolidée
+    // et le livre en snapshot vN. Lecture directe du disque à chaque prise, jamais de cache
+    // (INV-3) ; les deux watchers gardent leurs compteurs de version INDÉPENDANTS (Design Notes).
+    let arbres_boot = tickets_view::charger_arbres(&root);
+    let watch_tree_rx = {
+        let root_watch = root.clone();
+        bmad_watch::spawn(root.join("_bmad-output"), bmad_watch::DEBOUNCE, move || {
+            tickets_view::charger_arbres(&root_watch)
+        })
+    };
+    // File des snapshots arbres — même mécanique que ci-dessus, consommée par update().
+    let pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
         .with_title("BMAStudio")
@@ -230,11 +251,28 @@ fn main() -> eframe::Result {
             });
         }
 
+        // Slice E04-REQ-02 (D3) : même thread de réveil pour les snapshots arbres.
+        if let Some(rx) = watch_tree_rx {
+            let ctx_wake = cc.egui_ctx.clone();
+            let pending_wake = std::sync::Arc::clone(&pending_arbres);
+            std::thread::spawn(move || {
+                for snapshot in rx.iter() {
+                    pending_wake
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(snapshot);
+                    ctx_wake.request_repaint();
+                }
+            });
+        }
+
         Ok(Box::new(BmaStudioApp::new(
             catalog,
             pending_snapshots,
             watcher_armed,
             boot_taken_at,
+            arbres_boot,
+            pending_arbres,
         )))
     }))
 }
@@ -282,16 +320,29 @@ struct BmaStudioApp {
     /// E03-REQ-04..06 — état du chrome de navigation (rail, pile Esc, focus clavier) ; la
     /// sémantique vit dans `rail::NavState` (testée), le shell ne fait que câbler et peindre.
     nav: rail::NavState,
+    /// Slice E04-REQ-02 — arbre de tickets : dernier snapshot vN appliqué du second watcher
+    /// (`_bmad-output/`) ; le scan de boot tient jusque-là, exactement comme `catalog`.
+    arbres: tickets_view::ArbresDisque,
+    /// Slice E04-REQ-02 — file des snapshots arbres reçus (miroir du chemin Catalog).
+    pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>>,
+    /// Slice E04-REQ-02 — dernière version d'arbre consommée (« remplacer par un vN plus
+    /// récent », jamais de delta — idempotence structurelle, INV-3).
+    arbres_version: u64,
+    /// Slice E04-REQ-02 — navigation drill-down du panneau Sprint (sémantique dans `tickets_view`).
+    sprint: tickets_view::EtatSprint,
 }
 
 impl BmaStudioApp {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         catalog: Catalog,
         pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>>,
         watcher_armed: bool,
         boot_taken_at: std::time::SystemTime,
+        arbres: tickets_view::ArbresDisque,
+        pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>>,
     ) -> Self {
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default() }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default() }
     }
 }
 
@@ -334,6 +385,21 @@ impl eframe::App for BmaStudioApp {
                 // elle avance à chaque rafale live (l'AC exige l'horodatage des données
                 // réellement affichées, jamais un horloge murale déconnectée).
                 self.data_taken_at = snapshot.taken_at;
+            }
+        }
+
+        // Slice E04-REQ-02 — même pompage pour la file ARBRES : remplacement idempotent par vN
+        // plus récent (le repaint est armé par le thread de réveil à la réception).
+        let recu_arbres = self
+            .pending_arbres
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect::<Vec<_>>();
+        for snapshot in recu_arbres {
+            if snapshot.version > self.arbres_version {
+                self.arbres = snapshot.state;
+                self.arbres_version = snapshot.version;
             }
         }
 
@@ -399,15 +465,17 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop, catalog, nav, .. } = self;
+                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, .. } = self;
                 // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
                 // geste derrière le voile modifierait la liste hors champ de vision (même raison
                 // que le blocage face-pop E01, finding F3 slice REQ-06).
                 let couches_ouvertes = !nav.couches.is_empty();
                 draw_catalog_surface(ui, rect, scroll_offset, tip, facepop, catalog, couches_ouvertes);
                 // Primitive overlay (E03-REQ-05 + placeholders D2 / palette Ctrl+K) : peint après
-                // toute l'UI, backdrop plein viewport — le catalogue reste INTACT dessous.
-                rail::dessiner_couches(ui, ctx.screen_rect(), nav);
+                // toute l'UI, backdrop plein viewport — le catalogue reste INTACT dessous. La vue
+                // Sprint (slice E04-REQ-02) y branche son contenu réel : arbres du dernier vN appliqué.
+                let mut vue_sprint = tickets_view::VueSprint { arbres, etat: sprint };
+                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint));
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
                 // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
@@ -912,11 +980,11 @@ fn track_sample(keys: &[(f32, f32)], u: f32, ease: impl Fn(f32) -> f32) -> f32 {
 fn fp_open_pose(u: f32) -> FacePopPose {
     let open = |x: f32| css_bezier(x, 0.22, 1.45, 0.36, 1.0);
     FacePopPose {
-        scale: track_sample(&FP_KEYS_SCALE, u, &open),
-        ry_deg: track_sample(&FP_KEYS_ROT, u, &open),
-        tx_pct: track_sample(&FP_KEYS_TX, u, &open),
-        ty_pct: track_sample(&FP_KEYS_TY, u, &open),
-        opacity: track_sample(&FP_KEYS_ALPHA, u, &open).clamp(0.0, 1.0),
+        scale: track_sample(&FP_KEYS_SCALE, u, open),
+        ry_deg: track_sample(&FP_KEYS_ROT, u, open),
+        tx_pct: track_sample(&FP_KEYS_TX, u, open),
+        ty_pct: track_sample(&FP_KEYS_TY, u, open),
+        opacity: track_sample(&FP_KEYS_ALPHA, u, open).clamp(0.0, 1.0),
     }
 }
 
@@ -1464,7 +1532,7 @@ fn window_button(ui: &mut egui::Ui, id: egui::Id, kind: IconKind) -> bool {
     // Le comp dessine un viewBox 12×12 dans une boîte de 11 px : échelle rendue = 11/12 ;
     // l'état pressé contracte l'icône entière (offsets ET trait, comme un `transform` CSS).
     let icon_scale = p * 11.0 / 12.0 * s;
-    draw_window_icon(&ui.painter(), rect.center(), kind, icon_color, icon_scale);
+    draw_window_icon(ui.painter(), rect.center(), kind, icon_color, icon_scale);
     response.clicked()
 }
 

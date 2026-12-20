@@ -578,12 +578,35 @@ fn carte_geom(screen: Rect, profondeur: usize, p: f32) -> Rect {
     Rect::from_center_size(center, egui::vec2(base_w, COUCHE_H * p))
 }
 
+/// Géométrie par couche : la vue Sprint (slice E04-REQ-02) est le PREMIER panneau à contenu réel —
+/// elle occupe les dimensions du comp validé (`sprint-panel-drilldown.html`, min(680,92vw) ×
+/// min(540,86vh)) ; les placeholders D2 gardent leur gabarit compact. Même cascade (la pile reste
+/// lisible empilée), même ancrage centré.
+fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect {
+    let center = screen.center() + egui::vec2(CASCADE_X * p, CASCADE_Y * p) * profondeur as f32;
+    match couche {
+        Couche::Attente(SPRINT) => Rect::from_center_size(
+            center,
+            egui::vec2(
+                (super::tickets_view::PANNEAU_W * p).min(screen.width() * 0.94),
+                (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
+            ),
+        ),
+        _ => carte_geom(screen, profondeur, p),
+    }
+}
+
 /// Les couches ouvertes (E03-REQ-05 + placeholders D2 / palette Ctrl+K), peintes APRÈS toute l'UI
 /// avec un painter rogné au screen_rect : backdrop atténué du comp `.ovl`, puis UNE carte par
 /// couche en cascade — contractuel : les couches dessous et le catalogue restent VISIBLES intacts
 /// dessous ; la plus récente est dessinée en dernier (dessus de pile). Le catalogue n'est jamais
 /// modifié ni masqué définitivement : refermer la pile restitue exactement l'état dessous.
-pub fn dessiner_couches(ui: &mut egui::Ui, screen: Rect, nav: &mut NavState) {
+pub fn dessiner_couches(
+    ui: &mut egui::Ui,
+    screen: Rect,
+    nav: &mut NavState,
+    mut sprint: Option<&mut super::tickets_view::VueSprint>,
+) {
     if nav.couches.is_empty() {
         return;
     }
@@ -597,8 +620,8 @@ pub fn dessiner_couches(ui: &mut egui::Ui, screen: Rect, nav: &mut NavState) {
 
     // Les cartes s'interagissent AVANT le backdrop : egui résout `hits` par priorité de widget —
     // une carte cliquée ne déclenche donc jamais la fermeture « clic hors panneau ».
-    for d in 0..n {
-        let rect = carte_geom(screen, d, p);
+    for (d, couche) in nav.couches.iter().enumerate() {
+        let rect = geom_couche(screen, d, p, *couche);
         ui.interact(rect, Id::new(("couche_carte", d)), Sense::click());
     }
 
@@ -613,13 +636,25 @@ pub fn dessiner_couches(ui: &mut egui::Ui, screen: Rect, nav: &mut NavState) {
         );
         // Une carte par couche en cascade — plus récente dessinée en dernier (dessus de pile).
         for (d, couche) in nav.couches.iter().enumerate() {
-            dessiner_carte(ui, &painter, carte_geom(screen, d, p), *couche, nav.focus, p);
+            match couche {
+                // Slice E04-REQ-02 : la couche Sprint est le premier panneau à CONTENU RÉEL —
+                // elle délègue sa peinture entière au module dédié (drill-down paginé au comp
+                // validé). SEULE la couche du DESSUS est interactive (pas de navigation invisible).
+                Couche::Attente(SPRINT) => {
+                    if let Some(vue) = sprint.as_deref_mut() {
+                        super::tickets_view::peindre_panneau(ui, geom_couche(screen, d, p, *couche), vue, d + 1 == n);
+                        continue;
+                    }
+                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                }
+                _ => dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p),
+            }
         }
     }
 
     // Clic hors de la carte du DESSUS referme le haut de pile (matrice gelée : « Esc ou clic
     // backdrop ») — mécanisme du backdrop face-pop E01 réutilisé.
-    let top_rect = carte_geom(screen, n - 1, p);
+    let top_rect = geom_couche(screen, n - 1, p, nav.couches[n - 1]);
     let backdrop = ui.interact(screen, Id::new("couches_backdrop"), Sense::click());
     if backdrop.clicked() {
         let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
@@ -803,7 +838,7 @@ mod tests_nav {
         assert_eq!(nav.focus, Some(Stop::Rail(0)), "premier Tab entre au premier stop");
         for attendu in 1..NB_ITEMS {
             nav.avancer_focus(false);
-            assert_eq!(nav.focus, Some(Stop::Rail(attendu as usize)));
+            assert_eq!(nav.focus, Some(Stop::Rail(attendu)));
         }
         nav.avancer_focus(false); // cycle en boucle.
         assert_eq!(nav.focus, Some(Stop::Rail(0)));
