@@ -46,8 +46,8 @@ pub struct VueAttente {
 struct RailItemDef {
     /// Astuce du tooltip custom (nom + rôle/état HONNÊTE — jamais de compteur fictif, INV-2).
     astuce: &'static str,
-    /// `None` = l'icône ne fait que suivre la sélection (pastille active) sans ouvrir de couche :
-    /// Table ronde = cockpit permanent ; Réglages = sa fenêtre flottante réelle est un sibling.
+    /// `None` = pas de placeholder D2 : Table ronde = cockpit permanent (sélection seule) ;
+    /// Réglages = fenêtre flottante RÉELLE branchée à part (E05-REQ-01, `Couche::Reglages`).
     attente: Option<VueAttente>,
 }
 
@@ -104,9 +104,10 @@ fn items() -> &'static [RailItemDef] {
             }),
         },
         RailItemDef {
-            // Réglages : la fenêtre flottante réelle est un sibling du ticket ; ici l'icône ne
-            // suit que la sélection (matrice gelée ICONE_RAIL_OUVRE_PLACEHOLDER).
-            astuce: "Réglages · fenêtre flottante bientôt",
+            // E05-REQ-01 (slice S1 réglages) : la fenêtre flottante réelle rejoint la pile via
+            // `Couche::Reglages` — `attente` reste `None` (ce n'est plus un placeholder D2),
+            // l'ouverture est traitée spécifiquement dans `ouvrir_couche`.
+            astuce: "Réglages · fenêtre flottante — configuration du serveur d'inférence",
             attente: None,
         },
     ]
@@ -124,6 +125,9 @@ pub enum Couche {
     Attente(usize),
     /// Palette Ctrl+K : placeholder honnête de navigation (recherche réelle = phase ultérieure).
     Palette,
+    /// E05-REQ-01 — fenêtre flottante Réglages (config inférence figée + bandeau SearXNG inerte) :
+    /// se pose AU-DESSUS du cockpit, jamais à sa place ; Esc la referme comme toute la pile.
+    Reglages,
 }
 
 /// Élément-focus de la navigation clavier — le focus ring 2 px accent l'entoure.
@@ -189,9 +193,16 @@ impl NavState {
 
     /// Clic/Enter sur une icône : sélection (la pastille active suit TOUJOURS), plus ouverture du
     /// placeholder éventuel — qui s'empile AU-DESSUS, y compris si la même vue est déjà au sommet
-    /// (matrice gelée). Table ronde / Réglages (`attente: None`) : sélection seule.
+    /// (matrice gelée). E05-REQ-01 : Réglages ouvre sa fenêtre réelle — INSTANCE UNIQUE : aucun
+    /// second `Reglages` n'est poussé, même si la fenêtre est déjà dans la pile sous une autre
+    /// couche (atteignable au clavier : Tab jusqu'à l'icône rail + Enter avec la palette dessus).
+    /// Table ronde (`attente: None`) : sélection seule.
     pub fn ouvrir_couche(&mut self, i: usize) {
-        if items().get(i).and_then(|d| d.attente).is_some() {
+        if i == REGLAGES {
+            if !self.couches.contains(&Couche::Reglages) {
+                self.couches.push(Couche::Reglages);
+            }
+        } else if items().get(i).and_then(|d| d.attente).is_some() {
             self.couches.push(Couche::Attente(i));
         }
         self.selection = i;
@@ -594,6 +605,14 @@ fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect 
                 (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
             ),
         ),
+        // E05-REQ-01 — fenêtre Réglages : mêmes dimensions que les panneaux du comp validé.
+        Couche::Reglages => Rect::from_center_size(
+            center,
+            egui::vec2(
+                (super::tickets_view::PANNEAU_W * p).min(screen.width() * 0.94),
+                (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
+            ),
+        ),
         _ => carte_geom(screen, profondeur, p),
     }
 }
@@ -675,6 +694,8 @@ pub fn dessiner_couches(
     // relecture honnête de l'aperçu en place à chaque vN strictement supérieur.
     docs_version: u64,
     racine_projet: &std::path::Path,
+    // E05-REQ-01 (slice S1 réglages) — état de la fenêtre Réglages, porté par l'app.
+    mut reglages: Option<&mut super::reglages::EtatReglages>,
 ) {
     if nav.couches.is_empty() {
         return;
@@ -748,6 +769,16 @@ pub fn dessiner_couches(
                     peindre_panneau_sessions(ui, geom_couche(screen, d, p, *couche));
                     continue;
                 }
+                // E05-REQ-01 (slice S1 réglages) : la couche Réglages délègue sa peinture entière
+                // au module dédié (contrat figé + persistance). SEULE la couche du DESSUS est
+                // interactive — mêmes bornes que Sprint/Documents.
+                Couche::Reglages => {
+                    if let Some(etat) = reglages.as_deref_mut() {
+                        super::reglages::peindre_panneau(ui, geom_couche(screen, d, p, *couche), etat, d + 1 == n);
+                        continue;
+                    }
+                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                }
                 _ => dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p),
             }
         }
@@ -795,6 +826,9 @@ fn dessiner_carte(
             "Palette de commandes",
             "La recherche portera sur skills et agents réels — ici, placeholder de navigation.",
         ),
+        // E05-REQ-01 — repli uniquement si l'état Réglages n'est pas câblé (impossible via le
+        // shell, qui le passe toujours) : la vraie peinture vit dans `reglages::peindre_panneau`.
+        Couche::Reglages => ("Réglages", "Configuration du serveur d'inférence."),
     };
 
     let pad = 26.0 * p;
@@ -916,9 +950,13 @@ mod tests_nav {
         assert!(nav.couches.is_empty());
         assert_eq!(nav.selection, TABLE_RONDE, "la pastille active suit la sélection");
 
-        nav.ouvrir_couche(REGLAGES); // fenêtre réelle = sibling ; ici sélection seule.
+        nav.ouvrir_couche(REGLAGES); // E05-REQ-01 : la fenêtre réelle rejoint la pile.
+        assert_eq!(nav.couches, vec![Couche::Reglages]);
+        assert_eq!(nav.selection, REGLAGES, "la pastille active suit la sélection");
+        nav.ouvrir_couche(REGLAGES); // anti-doublon : pas une deuxième fenêtre empilée.
+        assert_eq!(nav.couches, vec![Couche::Reglages]);
+        nav.pop_couche(); // Esc : la couche Réglages se referme, catalogue nu dessous.
         assert!(nav.couches.is_empty());
-        assert_eq!(nav.selection, REGLAGES);
 
         nav.ouvrir_couche(SKILLS);
         nav.ouvrir_couche(SKILLS); // déjà ouverte en pile → s'empile AU-DESSUS (matrice gelée).
@@ -1012,6 +1050,24 @@ mod tests_nav {
         assert!(nav.facteur_rail(t0) >= 0.9); // au très début du repli, quasi ouvert.
     }
 
+    /// E05-REQ-01 EDGE_STACKED — Réglages + palette empilées : Esc ne referme QUE la palette ;
+    /// Réglages reste ouvert dessous, un second Esc le referme (pile E03 réutilisée telle quelle).
+    #[test]
+    fn reglages_empile_sous_palette_esc_dessus_seule() {
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(REGLAGES);
+        nav.ouvrir_palette();
+        assert_eq!(nav.couches, vec![Couche::Reglages, Couche::Palette]);
+        // Icône Réglages au clavier (Tab + Enter) palette au-dessus : instance unique — pas de
+        // second Reglages empilé sous la palette.
+        nav.ouvrir_couche(REGLAGES);
+        assert_eq!(nav.couches, vec![Couche::Reglages, Couche::Palette]);
+        nav.pop_couche(); // Esc 1 : la palette (dessus) seule.
+        assert_eq!(nav.couches, vec![Couche::Reglages]);
+        nav.pop_couche(); // Esc 2 : la fenêtre Réglages.
+        assert!(nav.couches.is_empty());
+    }
+
     /// E03-REQ-06 — Ctrl+K : ouvre la palette ; déjà au sommet → no-op anti-doublon (double
     /// frappe) ; le focus suit l'ouverture sur le champ (contrat « couche reçoit le focus »).
     #[test]
@@ -1027,5 +1083,83 @@ mod tests_nav {
         nav.pop_couche();
         nav.pop_couche();
         assert_eq!(nav.focus, None, "le champ-focus est libéré à la fermeture de la palette");
+    }
+}
+
+/// Tests de la pile de couches CONTRE le mécanisme egui réel (headless) : un vrai `egui::Context`
+/// piloté par `Context::run` avec des événements synthétiques — ni fenêtre, ni affichage, mais la
+/// même machine d'interaction (hit-test, backdrop, pop) que l'app pilote dans la vraie fenêtre.
+#[cfg(test)]
+mod tests_couches {
+    use super::*;
+
+    /// E05-REQ-01 EDGE_BACKDROP — fenêtre Réglages ouverte :
+    /// - clic DANS la carte → la couche reste (le garde-fou `outside` fonctionne) ;
+    /// - clic HORS de la carte → la couche du dessus se referme (idiome backdrop partagé E01/E03).
+    #[test]
+    fn clic_hors_carte_referme_la_couche_reglages() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(REGLAGES);
+        let mut etat = super::super::reglages::EtatReglages::default();
+        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+
+        // Carte Réglages centrée dans 1280×800 → rect (300,130)–(980,670) à pixels_per_point 1.
+        // 1) Clic dans la carte (zone bandeau, aucun widget à cette position) → la couche reste.
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![clic(pos2(350.0, 610.0), true), clic(pos2(350.0, 610.0), false)],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    dessiner_couches(
+                        ui,
+                        screen,
+                        &mut nav,
+                        None,
+                        None,
+                        &docs,
+                        0,
+                        std::path::Path::new("."),
+                        Some(&mut etat),
+                    );
+                });
+            },
+        );
+        assert_eq!(nav.couches, vec![Couche::Reglages], "clic dans la carte : la couche reste");
+
+        // 2) Clic hors de la carte (coin haut-gauche) → la couche du dessus se referme.
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![clic(pos2(24.0, 24.0), true), clic(pos2(24.0, 24.0), false)],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    dessiner_couches(
+                        ui,
+                        screen,
+                        &mut nav,
+                        None,
+                        None,
+                        &docs,
+                        0,
+                        std::path::Path::new("."),
+                        Some(&mut etat),
+                    );
+                });
+            },
+        );
+        assert!(nav.couches.is_empty(), "clic hors de la carte → la couche du dessus se referme");
     }
 }

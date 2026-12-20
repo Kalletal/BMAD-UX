@@ -49,3 +49,4 @@ Verify: brancher LM Studio et le voir passer « Connecté » avec latence réell
 ## Notes
 
 - Decision: 2026-12-19 — raffinée au complet dans la session PO ; découpe S1/S2 approuvé Gilles. after = [1] : la fenêtre et les champs pré-remplis portent le bouton de test.
+- Report S1→S2 (décision Gilles 2026-12-20) : trousseau OS reporté — S1 persiste la clé API en clair dans $XDG_CONFIG_HOME/bma-studio/config.toml (option A) ; reprendre ici si le contrat l'exige, champs/persistance de S1 hérités sans modification.

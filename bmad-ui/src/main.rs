@@ -27,6 +27,11 @@ mod tickets_view;
 // dans le module ; le shell câblage + pompage identiques au chemin Arbres.
 mod documents_view;
 
+// Slice S1 (E05-REQ-01/02/06/07) : fenêtre flottante Réglages — config inférence au contrat
+// Sally figé, bandeau SearXNG inerte jusqu'à P5, et premier writer runtime du cockpit (config
+// documentée hors `_bmad/` — décision Gilles 2026-12-20). La sémantique testable vit dans le module.
+mod reglages;
+
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
 const BG_DARK: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15); // --bg
@@ -381,6 +386,16 @@ struct BmaStudioApp {
     docs_version: u64,
     /// Slice S2 (E04-REQ-03) — état du panneau Documents (scroll + erreur d'ouverture honnête).
     etat_docs: documents_view::EtatDocs,
+    /// Slice S1 (E05-REQ-01/02/06/07) — état de la fenêtre Réglages : config inférence figée +
+    /// bandeau SearXNG inerte (P5) + onglet affiché (state UI transitoire).
+    reglages: reglages::EtatReglages,
+    /// E05-REQ-07 — dernier contenu sérialisé de la config : l'écriture disque n'a lieu que quand
+    /// l'état en diverge — le fichier n'est JAMAIS écrasé avant une édition explicite (matrice
+    /// EDGE_CORRUPT_FILE : fichier absent/corrompu → défauts figés sans écriture silencieuse).
+    reglages_ref: String,
+    /// E05-REQ-07 — l'écriture disque a déjà échoué une fois (log une seule fois, pas de spam
+    /// par frame ; l'app continue avec les valeurs en mémoire).
+    reglages_ecriture_bloquee: bool,
 }
 
 impl BmaStudioApp {
@@ -396,7 +411,11 @@ impl BmaStudioApp {
         docs: documents_view::DocsDisque,
         pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>>,
     ) -> Self {
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default() }
+        // E05-REQ-07 — config chargée au boot (fichier absent/corrompu → défauts figés du contrat) ;
+        // la référence « dernier écrit » est la sérialisation de CET état.
+        let reglages = reglages::charger();
+        let reglages_ref = reglages::serialiser(&reglages);
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false }
     }
 }
 
@@ -472,6 +491,23 @@ impl eframe::App for BmaStudioApp {
             }
         }
 
+        // E05-REQ-07 — persistance de la config (premier writer runtime du cockpit) : l'état
+        // Réglages est sérialisé chaque frame ; écriture disque UNIQUEMENT quand il diverge de
+        // la référence chargée — aucune écrasature avant une édition explicite, et jamais sous
+        // `_bmad/` (chemin résolu hors repo par construction, module `reglages`).
+        {
+            let serialise = reglages::serialiser(&self.reglages);
+            if serialise != self.reglages_ref && !self.reglages_ecriture_bloquee {
+                match reglages::enregistrer(&serialise) {
+                    Ok(()) => self.reglages_ref = serialise,
+                    Err(e) => {
+                        eprintln!("Réglages : config non persistée ({e}) — l'app continue avec les valeurs en mémoire.");
+                        self.reglages_ecriture_bloquee = true;
+                    }
+                }
+            }
+        }
+
         // --- E03-REQ-05/06 : raccourcis globaux + pile Esc du chrome de navigation -------------
         let maintenant = std::time::Instant::now();
         if self.nav.rail_en_mouvement(maintenant) {
@@ -534,7 +570,7 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, .. } = self;
+                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, .. } = self;
                 // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
                 // geste derrière le voile modifierait la liste hors champ de vision (même raison
                 // que le blocage face-pop E01, finding F3 slice REQ-06).
@@ -549,7 +585,9 @@ impl eframe::App for BmaStudioApp {
                 // panneau statique dispatché par rail sans état supplémentaire.
                 // `docs_version` (slice re-tayage E04-REQ-03) : la version du dernier vN appliqué est
                 // propagée au panneau Documents pour la relecture honnête de l'aperçu en place.
-                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint), Some(etat_docs), docs, self.docs_version, racine_projet);
+                // Slice S1 (E05-REQ-01) : la couche Réglages peinte par le même dispatch — l'état
+                // vit dans l'app (persistance), le panneau ne fait que le peindre + porter les gestes.
+                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint), Some(etat_docs), docs, self.docs_version, racine_projet, Some(reglages));
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
                 // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
