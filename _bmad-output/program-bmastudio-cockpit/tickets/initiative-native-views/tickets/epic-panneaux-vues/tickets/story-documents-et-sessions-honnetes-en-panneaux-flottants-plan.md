@@ -123,3 +123,12 @@ Preuve visuelle AGENTS.md itération 2 (build relancé, 2026-12-20) : panneau Do
 - `cargo clippy --workspace --all-targets -- -D warnings` -- expected: zéro avertissement
 
 **Manual checks:** revue visuelle obligatoire (AGENTS.md) : lancer le build, capturer racine → drill profond → aperçu fichier → retour fil, comparer au comp ; captures consignées dans `_bmad-output/evidence-e04-req03-rebuild/` ou la contrainte transport consignée honnêtement si non persistables.
+
+## Vérification visuelle E04-REQ-04 (2026-12-20, après re-tayage REQ-03)
+
+Sur build réel HEAD `579b1eb` (`cargo build` à jour, app relancée, pid dans `/tmp/bma-run.pid`) via computer-use-linux — navigation clavier uniquement (injection pointeur toujours indisponible sur ce poste : `click` en erreur harnais « Invalid URL », consigné aux itérations précédentes) :
+
+- Rail → Tab ×4 jusqu'au ring Sessions → Entrée : panneau Sessions ouvert, capture en session. Contrat INV-2 conforme au pixel près : dot FAINT statique (aucun glow/pulse), grand « — » neutre, mention « Hors ligne — pas de moteur pour l'instant: aucun état affiché, aucun inventé », footer « Échap referme · clic hors panneau ». Aucun chiffre ni activité inventée.
+- Catalogue permanent visible et intact sous le panneau (contrat E04-REQ-05 respecté).
+- Échap : la couche Sessions se referme, catalogue dessous rigoureusement intact — non-régression pile Esc OK.
+- **Dit explicitement** (AGENTS.md) : captures PNG non persistables sur disque ce poste (`screenshot_file_path` en « Invalid URL », deux essais scratchpad + /tmp) ; preuve = captures en session ci-dessus, app laissée ouverte pour validation à l'œil de Gilles.
