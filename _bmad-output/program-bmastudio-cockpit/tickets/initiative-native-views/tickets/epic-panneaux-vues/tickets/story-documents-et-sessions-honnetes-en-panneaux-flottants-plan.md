@@ -76,10 +76,12 @@ context:
 - xdg-open (`ouvrir_fichier`, `Action::Ouvrir`, `noter_ouverture`) supprimé : le module ne lance plus AUCUN processus.
 - Chip extension rendu EN TEXTE MUTED monospace sans boîte : l'API rect-contouré du painter n'expose pas un remplissage transparent propre ici — approximation actée, information intacte.
 - Observation notée (pas engagement) : un fichier réellement vide s'affiche en-tête + méta sans corps — honnête mais non labellisé ; hors matrice gelée.
+- **Renégociation Gilles 2026-12-20 (post `2e0ed92`) : les images s'affichent dans l'aperçu.** `charger_apercu` sniffe les MAGIC BYTES (en-tête 12 octets — jamais l'extension) ; PNG/JPEG → décodage via le crate `image` (promu en dépendance directe bmad-ui, features png+jpeg SEULES, default-features off — même précédent que libc : le crate est déjà dans l'arbre verrouillé via eframe/arboard) sous plafond 16 MiB ; GIF/WebP/BMP → état nommé `ImageIllisible` avec son motif (« pas encore au programme ») ; fichier corrompu → motif « décodage échoué ». Rendu : texture egui cachée en mémoire sous `(chemin, vN)` (cache d'affichage, INV-3), downscale Triangle > 4096 px, ajustée au cadre avec le fondu du glissement. Tests ajoutés : PNG réel décodé aux dimensions réelles + PNG corrompu = état nommé.
 
 ## Plan Change Log
 
 - Slice initial « Documents + Sessions honnêtes » (E04-REQ-03/04) closé sur commit `5aa39c5` — plan réécrit ici le 2026-12-20 pour le slice de re-tayage ; l'historique complet vit dans `git show 5aa39c5 -- *_plan.md`.
+- Slice re-tayé closé sur commit `2e0ed92` (drill-down + aperçu texte en place, comp validé). Renégociation humaine post-approbation le même jour : Gilles a constaté le rendu lossy « fichier non UTF-8 » trompeur sur les fichiers image et demandé de régler maintenant (« Ne pourrait-on pas régler ce problème maintenant avant de passer à la suite ? ») — extension approuvée verbalement du geste fichier, traitée comme renégociation (le bloc `<frozen-after-approval>` l'exige). Ce slice : décodage/affichage PNG/JPEG dans l'aperçu en place.
 
 ## Review Triage Log
 
@@ -95,12 +97,24 @@ Passe Quick (`review: quick`, `review_source: pinned`, itération 1) — diff `/
 
 Aucun finding `high`/`medium`/`low` réel → rien à patcher ni déferer. Preuve visuelle AGENTS.md faite sur build réel (racine du drill-down + comptes directs + footer honnête, captures en session, 2026-12-20) ; contrainte transport déjà consignée aux slices précédents : captures PNG non persistables sur disque (`_bmad-output/evidence-e04-req03-rebuild/` NON créé — dit ici, jamais omis) ; la validation souris des gestes de drill/aperçu revient à Gilles (injection impossible dans ce poste).
 
+---
+
+Passe Quick itération 2 (renégociation images, diff du slice vs HEAD `2e0ed92`) — auto-triage adverse par l'implémenteur : le sous-agent isolé n'a toujours rendu que des cartes de localisation sur ce poste (aucune analyse), consigné ici honnêtement comme aux itérations précédentes.
+
+- **Rendu lossy trompeur résiduel** : RIEN — tout fichier sniffré PNG/JPEG part au décodeur ; GIF/WebP/BMP et corrompus deviennent `ImageIllisible` avec motif nommé (INV-2) ; le chemin texte n'est atteint QUE pour du non-image sniffé.
+- **Régression chemin texte** : RIEN — les 5 tests texte existants passent inchangés (seek(0) après sniff, flux de lecture identique).
+- **Plafonds/flooding mémoire** : garde 16 MiB AVANT la lecture intégrale ; downscale VRAM > 4096 px ; texture re-uploadée uniquement sur changement `(chemin, vN)`.
+- **INV-3** : la texture est un cache clé `(chemin_relatif, vn)` — un vN supérieur décode depuis le disque à nouveau ; jamais une source.
+
+Preuve visuelle AGENTS.md itération 2 (build relancé, 2026-12-20) : panneau Documents rouvert au clavier sur build réel (`2e0ed92`+ ce slice), listing racine capture en session — OK. **Dit explicitement** : la confirmation ÉCRAN du rendu image demande un clic dans un fichier .png et l'injection pointeur est indisponible SUR CE POSTE cette session — outil `click` en erreur harnais (« Invalid URL », 3 essais), `drag` passe le portail mais ne produit pas de clic egui, ydotool absent. Vérification demandée à Gilles : panneau Documents → dossier `evidence-e03-req03-barre-statut-fraicheur` → ex. `01-nominal-green.png` (app laissée ouverte, pid dans /tmp/bma-run.pid).
+
 ## Design Notes
 
 - **Sémantique des comptes** (comp :196-200) : « N élément(s) » = nombre d'**enfants directs** du répertoire (pas récursif), dérivable sans nouvel I/O à partir du listing complet existant en regroupant par parent.
 - **État de navigation** : `chemin: Vec<String>` courant + transit unique `{depuis: Vec<String>|Apercu, debut}` — pas de pile multi-pages (discipline tickets_view) ; le fil d'ariane se dérive du chemin comme `segments_fil` dérive du niveau.
 - **Aperçu** : contenu chargé au clic dans l'état (`Option<{chemin_fichier, texte:String, note:Option<&str>}>`) puis rechargé à chaque vN strictement supérieure si actif — l'état n'est jamais la source de vérité, c'est un cache d'affichage rafraîchi (INV-3).
 - **Réplication plutôt que factorisation** : le tween vit déjà trois fois (rail, tickets_view, + cette vue) par politique explicite du repo ; ne pas introduire de composant générique partagé dans ce slice.
+- **Aperçu image (renégociation 2026-12-20)** : la DONNÉE reste pure (`DynamicImage` décodé, zéro egui) — la texture GPU est un cache d'affichage reconstruit à la peinture et caché sous `(chemin, vN)` dans la mémoire egui. Sniff par magic bytes (PNG `89 50 4E 47…`, JPEG `FF D8 FF`, GIF/WebP/BMP) : l'extension ment. Peinture via le helper public `egui::widgets::paint_texture_at` sur le painter CLIPPÉ du corps (le fondu du glissement passe par le tint, idiom egui). Décidé sans passer par Sally : extension strictement additive du geste fichier déjà validé à l'œil (même en-tête, même cadre) — si Gilles veut un traitement visuel dédié aux images, ce sera une renégociation comp séparée.
 
 ## Verification
 

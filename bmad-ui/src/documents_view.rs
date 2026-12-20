@@ -4,7 +4,10 @@
 //! ouverture externe et devient le drill-down glissant validé à l'œil par Gilles sur le comp
 //! `documents-panel-drilldown.html` — pages par répertoire, fil d'ariane pour remonter, clic
 //! fichier → **aperçu en place** du texte brut relu du disque (la preview markdown reste P4 ;
-//! aucune app externe n'est lancée). Le recompute pur `lister_documents` à chaque snapshot vN
+//! aucune app externe n'est lancée). Renégociation Gilles 2026-12-20 : les images PNG/JPEG sont
+//! DÉCODÉES et peintes comme texture dans le même aperçu — un format d'image connu mais non décodé
+//! est un état nommé avec son motif, jamais du charabia « fichier non UTF-8 ».
+//! Le recompute pur `lister_documents` à chaque snapshot vN
 //! (INV-3) est conservé tel quel — seule la présentation change. L'aperçu est un CACHE D'AFFICHAGE :
 //! rechargé du disque à chaque vN strictement supérieur tant qu'il est actif, jamais une source.
 //!
@@ -107,15 +110,27 @@ pub fn chemin_absolu(racine_projet: &Path, chemin_relatif: &str) -> PathBuf {
 
 // --- Aperçu en place : chargement PUR du texte brut avec bornes honnêtes ------------------------
 
-/// Plafond d'affichage de l'aperçu (octets). Au-delà : troncature EXPLICITE — un fichier massif ne
+/// Plafond d'affichage de l'aperçu TEXTE (octets). Au-delà : troncature EXPLICITE — un fichier massif ne
 /// doit ni geler ni noyer le panneau, et la coupe est DITE à l'utilisateur (INV-2).
 pub const APERCU_OCTETS_MAX: usize = 256 * 1024;
+
+/// Plafond d'affichage de l'aperçu IMAGE (octets). Même esprit qu'`APERCU_OCTETS_MAX` : décoder une
+/// image géante figerait le panneau ; au-delà, l'état nommé porte sa raison — jamais une dégradation muette.
+pub const APERCU_IMAGE_OCTETS_MAX: u64 = 16 * 1024 * 1024; // 16 MiB
 
 /// Corps d'un aperçu — toujours honnête sur ce qui a été réellement lu du disque.
 #[derive(Debug)]
 pub enum CorpsApercu {
     /// Texte brut chargé (éventuellement tronqué / lossy — la `note` le dit explicitement).
     Contenu { texte: String, note: Option<String> },
+    /// Image PNG/JPEG décodée DU DISQUE (renégociation Gilles 2026-12-20) : dimensions réelles +
+    /// source de décodage PUR — aucune dépendance egui dans la donnée, la texture est un cache
+    /// d'affichage construit à la peinture.
+    Image { largeur: u32, hauteur: u32, source: image::DynamicImage },
+    /// Format d'image RECONNU mais non affichable (GIF/WebP/BMP hors decodeurs png+jpeg du build,
+    /// taille au-delà du plafond, décodage échoué) — état nommé avec SON motif (INV-2), jamais un
+    /// charabia « fichier non UTF-8 » ni un noir muet.
+    ImageIllisible { motif: String },
     /// Le fichier n'est plus sur disque au moment de la lecture : état nommé, jamais un blanc muet.
     Introuvable,
 }
@@ -131,22 +146,54 @@ pub struct ApercuDoc {
     vn: u64,
 }
 
-/// Chargement PUR du texte brut d'un fichier pour l'aperçu : lecture plafonnée (bornes +1 octet
-/// pour détecter la coupe SANS tout lire), rendu UTF-8 lossy UNIQUEMENT si le disque ne l'est pas
-/// (une ligne d'avertissement accompagne — jamais un remplacement silencieux), NotFound = état nommé.
+/// Chargement PUR d'un fichier pour l'aperçu : les MAGIC BYTES sont sniffrés en premier (en-tête de
+/// 12 octets — jamais l'extension, qui ment), puis PNG/JPEG → décodage complet en `CorpsApercu::Image`
+/// sous le plafond `APERCU_IMAGE_OCTETS_MAX` ; un format d'image connu mais non décodé devient un état
+/// nommé avec son motif. Sinon le texte brut EXACTEMENT comme avant : lecture plafonnée (bornes +1
+/// octet pour détecter la coupe SANS tout lire), rendu UTF-8 lossy UNIQUEMENT si le disque ne l'est
+/// pas (une ligne d'avertissement accompagne — jamais un remplacement silencieux), NotFound = état nommé.
 pub fn charger_apercu(chemin: &Path) -> CorpsApercu {
-    use std::io::Read;
+    use std::io::{Read, Seek};
+
+    let mut f = match std::fs::File::open(chemin) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CorpsApercu::Introuvable,
+        Ok(f) => f,
+        Err(e) => return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Ouverture impossible : {e}")) },
+    };
+
+    // Sniff par MAGIC BYTES — l'extension ne fait pas foi (un « photo.png » mal étiqueté reste du texte).
+    let mut tete = Vec::with_capacity(12);
+    if let Err(e) = f.by_ref().take(12).read_to_end(&mut tete) {
+        return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Lecture impossible : {e}")) };
+    }
+
+    const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if tete.starts_with(&PNG_MAGIC) || tete.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return charger_apercu_image(f);
+    }
+    let gif = tete.starts_with(b"GIF8");
+    let webp = tete.len() >= 12 && &tete[..4] == b"RIFF" && &tete[8..12] == b"WEBP";
+    let bmp = tete.starts_with(b"BM");
+    if gif || webp || bmp {
+        // Formats d'image connus SANS décodeur dans ce build (png+jpeg seulement) : état nommé avec
+        // son motif — jamais le charabia « fichier non UTF-8 » de l'ancien chemin texte.
+        let nom = chemin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return CorpsApercu::ImageIllisible {
+            motif: format!("aperçu visuel du format {nom} pas encore au programme — PNG/JPEG d'abord"),
+        };
+    }
+
+    // Chemin TEXTE : repositionné au début (l'en-tête sniffé fait partie du fichier) puis le flux
+    // exact de toujours.
+    if let Err(e) = f.seek(std::io::SeekFrom::Start(0)) {
+        return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Lecture impossible : {e}")) };
+    }
+
     let borne = APERCU_OCTETS_MAX as u64 + 1;
     let mut brut: Vec<u8> = Vec::new();
-    match std::fs::File::open(chemin) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CorpsApercu::Introuvable,
-        Ok(mut f) => {
-            if let Err(e) = f.by_ref().take(borne).read_to_end(&mut brut) {
-                // Autre échec IO en cours de lecture (permission…) : message honnête sur contenu vide.
-                return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Lecture impossible : {e}")) };
-            }
-        }
-        Err(e) => return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Ouverture impossible : {e}")) },
+    if let Err(e) = f.take(borne).read_to_end(&mut brut) {
+        // Autre échec IO en cours de lecture (permission…) : message honnête sur contenu vide.
+        return CorpsApercu::Contenu { texte: String::new(), note: Some(format!("Lecture impossible : {e}")) };
     }
 
     let tronque = brut.len() as u64 > APERCU_OCTETS_MAX as u64;
@@ -170,6 +217,30 @@ pub fn charger_apercu(chemin: &Path) -> CorpsApercu {
         notes.push(format!("… (tronqué pour l'affichage — {} Ko max)", APERCU_OCTETS_MAX / 1024));
     }
     CorpsApercu::Contenu { texte, note: (!notes.is_empty()).then(|| notes.join(" · ")) }
+}
+
+/// Branche IMAGE complète (magic bytes déjà sniffrés) : taille vérifiée contre le plafond AVANT la
+/// lecture intégrale, repositionnement au début du fichier, décodage PNG/JPEG — chaque échec est un
+/// état nommé avec son motif (INV-2), jamais une dégradation muette ni un retour au charabia texte.
+fn charger_apercu_image(mut f: std::fs::File) -> CorpsApercu {
+    use std::io::{Read, Seek};
+    let taille = match f.metadata() {
+        Ok(m) => m.len(),
+        Err(e) => return CorpsApercu::ImageIllisible { motif: format!("taille illisible : {e}") },
+    };
+    if taille > APERCU_IMAGE_OCTETS_MAX {
+        return CorpsApercu::ImageIllisible {
+            motif: format!("fichier de {:.1} Mo au-delà du plafond d'aperçu ({} Mo)", taille as f64 / 1_048_576.0, APERCU_IMAGE_OCTETS_MAX / 1_048_576),
+        };
+    }
+    let mut brut = Vec::with_capacity(taille.min(usize::MAX as u64) as usize);
+    if let Err(e) = f.seek(std::io::SeekFrom::Start(0)).and_then(|_| f.read_to_end(&mut brut)) {
+        return CorpsApercu::ImageIllisible { motif: format!("fichier illisible : {e}") };
+    }
+    match image::load_from_memory(&brut) {
+        Ok(img) => CorpsApercu::Image { largeur: img.width(), hauteur: img.height(), source: img },
+        Err(_) => CorpsApercu::ImageIllisible { motif: "fichier corrompu — décodage PNG/JPEG échoué".to_owned() },
+    }
 }
 
 // --- Page & navigation : copie de la discipline tickets_view (politique « pas de composant partagé ») ---
@@ -412,6 +483,9 @@ fn hauteur_page(lignes: &[LigneDoc], etat: &EtatDocs, p: f32) -> f32 {
             CorpsApercu::Contenu { texte, note } => {
                 (texte.lines().count() as f32 + if note.is_some() { 1.0 } else { 0.0 }) * LIGNE_APERCU_PTS * p + 64.0 * p
             }
+            // Images ajustées au cadre : pas de défilement textuel — hauteur de contenu nulle,
+            // le thumb de scrollbar reste honnêtement absent (bornage PAR FRAME conservé).
+            CorpsApercu::Image { .. } | CorpsApercu::ImageIllisible { .. } => 0.0,
             CorpsApercu::Introuvable => 0.0,
         }),
         Page::Dossier(_) => page_courante(lignes, &etat.page).map_or(0.0, |pr| match pr {
@@ -832,38 +906,120 @@ fn peindre_rows(
     }
 }
 
+// --- Aperçu image : décodage pur → texture GPU (cache d'affichage, jamais une source — INV-3) --------
+
+/// Plus grand côté envoyé à la VRAM sans réduction. Au-delà, l'image est redimensionnée
+/// proportionnellement (filtre Triangle — santé VRAM ; seules les DÉCIMALLES sont sacrifiées, pas la
+/// lisibilité d'un aperçu). Valeur d'affichage pure : la source disque reste intacte.
+const COTE_TEXTURE_MAX: u32 = 4096;
+
+/// Texture de l'aperçu image actif, cachée en mémoire egui sous la clé `(chemin, vN)` : un snapshot
+/// identique réutilise le handle sans re-upload GPU ; un vN strictement plus récent recalcule depuis
+/// la source (INV-3 — la texture est un CACHE D'AFFICHAGE, pas une source).
+fn texture_de_l_apercu(ui: &egui::Ui, ap: &ApercuDoc) -> Option<egui::TextureHandle> {
+    let CorpsApercu::Image { source, .. } = &ap.corps else { return None };
+    let cle = egui::Id::new("docs_apercu_texture"); // Id::new n'est pas const (hash de la chaîne).
+
+    if let Some((chemin, vn, handle)) = ui.data(|d| d.get_temp::<(String, u64, egui::TextureHandle)>(cle)) {
+        if chemin == ap.chemin_relatif && vn == ap.vn {
+            return Some(handle); // cache touché : même snapshot, zéro re-upload GPU.
+        }
+    }
+
+    let rgba = if source.width().max(source.height()) > COTE_TEXTURE_MAX {
+        source.clone().resize(COTE_TEXTURE_MAX, COTE_TEXTURE_MAX, image::imageops::FilterType::Triangle).to_rgba8()
+    } else {
+        source.to_rgba8()
+    };
+    let (largeur, hauteur) = rgba.dimensions();
+    let couleur = egui::ColorImage::from_rgba_unmultiplied([largeur as usize, hauteur as usize], rgba.as_raw());
+    let handle = ui.ctx().load_texture(format!("docs-apercu-{}", ap.chemin_relatif), couleur, egui::TextureOptions::default());
+    ui.data_mut(|d| d.insert_temp(cle, (ap.chemin_relatif.clone(), ap.vn, handle.clone())));
+    Some(handle)
+}
+
+/// Page image de l'aperçu : nom + méta adaptée (« ajustée au cadre · W×H px »), puis la texture
+/// ajustée au cadre disponible — centrée, avec le décalage `dx` du glissement et son fondu (le tint
+/// multiplie la couleur échantillonnée : même sémantique que l'alpha d'un galley pendant un transit).
+fn peindre_page_image(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, ap: &ApercuDoc, dx: f32, alpha: f32) {
+    let p = ui.pixels_per_point();
+
+    // En-tête — même contrat que l'aperçu texte (nom en TEXT, méta en FAINT).
+    let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, teinte(super::TEXT, alpha));
+    peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
+
+    let (largeur_u32, hauteur_u32) = match &ap.corps {
+        CorpsApercu::Image { largeur, hauteur, .. } => (*largeur, *hauteur),
+        _ => return, // théoriquement atteint jamais : l'appelant arme cette branche sur Image.
+    };
+    let meta = format!("aperçu image — ajustée au cadre · {}×{} px", largeur_u32, hauteur_u32);
+    let g_meta = galley(ui, &meta, 10.5, teinte(super::FAINT, alpha));
+    peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p + g_nom.size().y + 3.0 * p), g_meta.clone(), teinte(super::FAINT, alpha));
+
+    // Cadre disponible sous l'en-tête (le slot scrollbar reste libre — discipline des autres pages).
+    let marge = 16.0 * p;
+    let dispo = Rect::from_min_size(
+        pos2(zone.left() + marge, zone.top() + 46.0 * p),
+        vec2((zone.width() - 2.0 * marge - super::SB_SLOT * p).max(1.0), (zone.height() - 54.0 * p).max(1.0)),
+    );
+    let echelle = (dispo.width() / largeur_u32.max(1) as f32).min(dispo.height() / hauteur_u32.max(1) as f32);
+    if !echelle.is_finite() || echelle <= 0.0 {
+        return; // garde honnête : aucune géométrie dégénérée n'est peinte.
+    }
+    let cible = Rect::from_center_size(
+        pos2(dispo.center().x + dx, dispo.center().y),
+        vec2(largeur_u32 as f32 * echelle, hauteur_u32 as f32 * echelle),
+    );
+
+    if let Some(handle) = texture_de_l_apercu(ui, ap) {
+        let options = egui::widgets::ImageOptions {
+            tint: teinte(egui::Color32::WHITE, alpha), // alpha=1 à l'arrêt → identité ; fondu pendant le glissement.
+            ..Default::default()
+        };
+        egui::widgets::paint_texture_at(peintre, cible, &options, &egui::load::SizedTexture::from_handle(&handle));
+    }
+}
+
 /// Page d'aperçu en place : nom + méta « relu du disque à chaque snapshot vN », note honnête
-/// éventuelle (troncature / lossy / lecture impossible), puis le TEXTE BRUT en monospace. L'état
-/// Introuvable est un état nommé centré — jamais un blanc muet (INV-2).
+/// éventuelle (troncature / lossy / lecture impossible), puis le TEXTE BRUT en monospace — ou la
+/// TEXTURE décodée pour une image PNG/JPEG. Les états Introuvable et ImageIllisible sont nommés et
+/// centrés avec leur motif — jamais un blanc muet ni du charabia (INV-2).
 fn peindre_page_apercu(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, ap: Option<&ApercuDoc>, dx: f32, scroll: f32, alpha: f32) {
     let p = ui.pixels_per_point();
     let Some(ap) = ap else { return };
 
-    if let CorpsApercu::Contenu { texte, note } = &ap.corps {
-        // En-tête fixe : nom + méta (le scroll ne porte que le corps du fichier — comme le comp).
-        let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, teinte(super::TEXT, alpha));
-        peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
-        let g_meta = galley(ui, "lecture seule — relu du disque à chaque snapshot vN", 10.5, teinte(super::FAINT, alpha));
-        peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p + g_nom.size().y + 3.0 * p), g_meta.clone(), teinte(super::FAINT, alpha));
+    match &ap.corps {
+        CorpsApercu::Contenu { texte, note } => {
+            // En-tête fixe : nom + méta (le scroll ne porte que le corps du fichier — comme le comp).
+            let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, teinte(super::TEXT, alpha));
+            peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
+            let g_meta = galley(ui, "lecture seule — relu du disque à chaque snapshot vN", 10.5, teinte(super::FAINT, alpha));
+            peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p + g_nom.size().y + 3.0 * p), g_meta.clone(), teinte(super::FAINT, alpha));
 
-        let y_notes = zone.top() + 8.0 * p + g_nom.size().y + g_meta.size().y + 10.0 * p;
-        if let Some(n) = note {
-            let g_note = galley(ui, &couper(n, 84), 10.5, teinte(super::MUTED, alpha));
-            peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_notes - 14.0 * p * scroll.max(0.0)), g_note.clone(), teinte(super::MUTED, alpha));
-        }
+            let y_notes = zone.top() + 8.0 * p + g_nom.size().y + g_meta.size().y + 10.0 * p;
+            if let Some(n) = note {
+                let g_note = galley(ui, &couper(n, 84), 10.5, teinte(super::MUTED, alpha));
+                peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_notes - 14.0 * p * scroll.max(0.0)), g_note.clone(), teinte(super::MUTED, alpha));
+            }
 
-        // Corps défilant : une galley MONOSPACE par ligne du texte brut — tel que lu du disque.
-        let y_texte = zone.top() + 46.0 * p - scroll;
-        for (i, ligne) in texte.lines().enumerate() {
-            let g_l = galley_mono(ui, &couper(ligne, 84), 11.0, teinte(super::TEXT, alpha));
-            peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_texte + i as f32 * LIGNE_APERCU_PTS * p), g_l.clone(), teinte(super::TEXT, alpha));
+            // Corps défilant : une galley MONOSPACE par ligne du texte brut — tel que lu du disque.
+            let y_texte = zone.top() + 46.0 * p - scroll;
+            for (i, ligne) in texte.lines().enumerate() {
+                let g_l = galley_mono(ui, &couper(ligne, 84), 11.0, teinte(super::TEXT, alpha));
+                peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_texte + i as f32 * LIGNE_APERCU_PTS * p), g_l.clone(), teinte(super::TEXT, alpha));
+            }
         }
-    } else {
-        etat_centre(
+        CorpsApercu::Image { .. } => peindre_page_image(ui, peintre, zone, ap, dx, alpha),
+        CorpsApercu::ImageIllisible { motif } => etat_centre(
+            ui, peintre, zone, dx, alpha,
+            "Fichier image non affichable", super::MUTED,
+            &couper(motif, 96), super::RISK,
+        ),
+        CorpsApercu::Introuvable => etat_centre(
             ui, peintre, zone, dx, alpha,
             "Fichier introuvable", super::MUTED,
             &format!("plus rien sur disque dans « {} » — relit à chaque snapshot vN", couper(&ap.chemin_relatif, 60)), super::FAINT,
-        );
+        ),
     }
 }
 
@@ -1147,6 +1303,43 @@ mod tests {
 
         // Chargement pur d'un chemin absent : même état nommé.
         assert!(matches!(charger_apercu(&t.0.join("_bmad-output/rien.md")), CorpsApercu::Introuvable));
+    }
+
+    /// E04-REQ-03 / renégociation Gilles 2026-12-20 — un VRAI PNG encodé ici même est décodé du
+    /// disque vers `CorpsApercu::Image` avec ses dimensions réelles (décodeur pur, egui absent de la donnée).
+    #[test]
+    fn apercu_png_decod_avec_dimensions_reelles() {
+        let t = TempDir::nouveau("png");
+        std::fs::create_dir_all(t.0.join("_bmad-output")).unwrap();
+        // PNG réel encodé via le crate image (même décodeur que charger_apercu) — 3×2 px.
+        let img = image::DynamicImage::new_rgb8(3, 2);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Png).expect("encodage PNG du fixture");
+        std::fs::write(t.0.join("_bmad-output/photo.png"), buf.into_inner()).unwrap();
+
+        match charger_apercu(&t.0.join("_bmad-output/photo.png")) {
+            CorpsApercu::Image { largeur, hauteur, .. } => {
+                assert_eq!((largeur, hauteur), (3, 2), "dimensions réelles du PNG décodé");
+            }
+            autre => panic!("variante Image attendue — plus de charabia texte : {autre:?}"),
+        }
+    }
+
+    /// E04-REQ-03 / renégociation — magic bytes PNG mais contenu corrompu : état nommé `ImageIllisible`
+    /// avec SON motif (INV-2), jamais un retour au charabia « fichier non UTF-8 » de l'ancien chemin.
+    #[test]
+    fn apercu_png_corrompu_est_nomment_illisible() {
+        let t = TempDir::nouveau("png-casse");
+        std::fs::create_dir_all(t.0.join("_bmad-output")).unwrap();
+        // En-tête PNG valide suivi de poubelles : sniff OK, décodage échoué → motif nommé.
+        let mut corrompu = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        corrompu.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF, 0x42]);
+        std::fs::write(t.0.join("_bmad-output/casse.png"), &corrompu).unwrap();
+
+        match charger_apercu(&t.0.join("_bmad-output/casse.png")) {
+            CorpsApercu::ImageIllisible { motif } => assert!(!motif.is_empty(), "le motif porte la raison (INV-2)"),
+            autre => panic!("état nommé ImageIllisible attendu : {autre:?}"),
+        }
     }
 
     /// chemins de glyphe utilitaires — le parent d'un fichier racine est vide (pas de doublon).

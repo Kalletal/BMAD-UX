@@ -186,6 +186,7 @@ dependencies = [
  "bmad-watch",
  "eframe",
  "egui",
+ "image",
  "libc",
 ]
 
@@ -1053,6 +1054,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
