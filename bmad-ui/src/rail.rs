@@ -89,17 +89,18 @@ fn items() -> &'static [RailItemDef] {
         },
         RailItemDef {
             // HONNÊTETÉ INV-2 : pas de « 2 en cours » inventé — le dot Sessions reste « — ».
-            astuce: "Sessions · écran à venir — pas de moteur pour l'instant",
+            astuce: "Sessions · hors ligne — pas de moteur pour l'instant",
             attente: Some(VueAttente {
                 titre: "Sessions",
-                corps: "Écran à venir — pas de moteur : aucun état affiché, aucun inventé.",
+                corps: "Pas de moteur : aucun état affiché, aucun inventé.",
             }),
         },
         RailItemDef {
-            astuce: "Documents — écran à venir",
+            // Slice E04-REQ-03 (S2) : contenu réel — `_bmad-output/` en direct du disque.
+            astuce: "Documents · _bmad-output/ lu directement du disque",
             attente: Some(VueAttente {
                 titre: "Documents",
-                corps: "Écran à venir — cette couche se posera au-dessus du cockpit permanent.",
+                corps: "Panneau à venir — cette couche se posera au-dessus du cockpit permanent.",
             }),
         },
         RailItemDef {
@@ -578,14 +579,15 @@ fn carte_geom(screen: Rect, profondeur: usize, p: f32) -> Rect {
     Rect::from_center_size(center, egui::vec2(base_w, COUCHE_H * p))
 }
 
-/// Géométrie par couche : la vue Sprint (slice E04-REQ-02) est le PREMIER panneau à contenu réel —
-/// elle occupe les dimensions du comp validé (`sprint-panel-drilldown.html`, min(680,92vw) ×
-/// min(540,86vh)) ; les placeholders D2 gardent leur gabarit compact. Même cascade (la pile reste
-/// lisible empilée), même ancrage centré.
+/// Géométrie par couche : les vues à contenu réel — Sprint (E04-REQ-02), Documents et Sessions
+/// (slice S2 E04-REQ-03/04) — occupent les dimensions du comp validé (`sprint-panel-drilldown.html`,
+/// min(680,92vw) × min(540,86vh)) ; les placeholders D2 restants gardent leur gabarit compact.
+/// Même cascade (la pile reste lisible empilée), même ancrage centré.
 fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect {
     let center = screen.center() + egui::vec2(CASCADE_X * p, CASCADE_Y * p) * profondeur as f32;
     match couche {
-        Couche::Attente(SPRINT) => Rect::from_center_size(
+        // Gabarit commun des panneaux à contenu réel (Sprint S1 ; Documents/Sessions S2).
+        Couche::Attente(i) if i == SPRINT || i == DOCUMENTS || i == SESSIONS => Rect::from_center_size(
             center,
             egui::vec2(
                 (super::tickets_view::PANNEAU_W * p).min(screen.width() * 0.94),
@@ -594,6 +596,66 @@ fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect 
         ),
         _ => carte_geom(screen, profondeur, p),
     }
+}
+
+/// Panneau Sessions HONNÊTE (E04-REQ-04 / INV-2) — contenu statique par construction : rien à
+/// watcher, rien à inventer. « — » + hors ligne au vocabulaire des dots E03 (`couleur_dot_sessions`,
+/// FAINT statique). `interactive` n'a aucun effet ici (aucun geste possible dans ce panneau).
+pub fn contenu_sessions() -> (&'static str, &'static str) {
+    ("—", "Hors ligne — pas de moteur pour l'instant : aucun état affiché, aucun inventé.")
+}
+
+fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect) {
+    let p = ui.pixels_per_point();
+
+    // Frame identique aux panneaux à contenu réel (idiomes S1/E03).
+    let r = CornerRadius::same((14.0 * p).round() as u8);
+    ui.painter().rect_filled(rect, r, super::PANEL);
+    ui.painter().rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+
+    let pad = 20.0 * p;
+    let entree_h = 46.0 * p; // même rangée pastille + titre que Sprint/Documents.
+    let corps = Rect::from_min_max(
+        pos2(rect.left(), rect.top() + entree_h),
+        pos2(rect.right(), rect.bottom() - 32.0 * p),
+    );
+    let cy_entree = rect.top() + entree_h * 0.5;
+    ui.painter().circle_filled(pos2(rect.left() + pad, cy_entree), 6.0 * p, super::ACCENT);
+    let galley_titre = ui
+        .ctx()
+        .fonts(|f| f.layout_no_wrap("Sessions".to_owned(), egui::FontId::new(14.0, egui::FontFamily::Proportional), super::TEXT));
+    ui.painter().galley(pos2(rect.left() + pad + 16.0 * p, cy_entree - galley_titre.size().y * 0.5), galley_titre, super::TEXT);
+    ui.painter().line_segment(
+        [pos2(rect.left(), rect.top() + entree_h), pos2(rect.right(), rect.top() + entree_h)],
+        Stroke::new(p, super::LINE),
+    );
+
+    // Corps centré : dot FAINT honnête (vocabulaire E03 — jamais les couleurs « preuve »), le
+    // tiret cadratin contractuel, puis la phrase hors ligne.
+    let (tiret, sous_texte) = contenu_sessions();
+    let galley_tiret = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(tiret.to_owned(), egui::FontId::new(28.0, egui::FontFamily::Proportional), super::MUTED)
+    });
+    let cy = corps.center().y;
+    ui.painter().circle_filled(
+        pos2(corps.center().x - galley_tiret.size().x * 0.5 - 14.0 * p, cy),
+        3.5 * p,
+        couleur_dot_sessions(), // FAINT statique — INV-2 par construction.
+    );
+    ui.painter().galley(pos2(corps.center().x - galley_tiret.size().x * 0.5 + 4.0 * p, cy - galley_tiret.size().y * 0.5), galley_tiret, super::MUTED);
+    let galley_sous = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(sous_texte.to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::FAINT)
+    });
+    // Sous-texte centré sous le couple dot + tiret.
+    let x_sous = corps.center().x - galley_sous.size().x * 0.5;
+    ui.painter().galley(pos2(x_sous, cy + 34.0 * p), galley_sous, super::FAINT);
+
+    // Pied : même aide Échap que les autres panneaux (idiome carte E03 / S1).
+    let pied_cy = rect.bottom() - 16.0 * p;
+    let g_aide = ui.ctx().fonts(|f| {
+        f.layout_no_wrap("Échap referme · clic hors panneau".to_owned(), egui::FontId::new(10.5, egui::FontFamily::Proportional), super::FAINT)
+    });
+    ui.painter().galley(pos2(rect.right() - pad - g_aide.size().x, pied_cy - g_aide.size().y * 0.5), g_aide, super::FAINT);
 }
 
 /// Les couches ouvertes (E03-REQ-05 + placeholders D2 / palette Ctrl+K), peintes APRÈS toute l'UI
@@ -606,6 +668,9 @@ pub fn dessiner_couches(
     screen: Rect,
     nav: &mut NavState,
     mut sprint: Option<&mut super::tickets_view::VueSprint>,
+    mut docs_etat: Option<&mut super::documents_view::EtatDocs>,
+    docs_disque: &super::documents_view::DocsDisque,
+    racine_projet: &std::path::Path,
 ) {
     if nav.couches.is_empty() {
         return;
@@ -652,6 +717,31 @@ pub fn dessiner_couches(
                         continue;
                     }
                     dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                }
+                // Slice S2 (E04-REQ-03) : la couche Documents délègue sa peinture au module dédié
+                // (listing `_bmad-output/` en direct du disque). La liste vit dans l'état de l'app,
+                // pas ici — le panneau ne fait que la peindre + porter les clics d'ouverture.
+                Couche::Attente(DOCUMENTS) => {
+                    // Reborrow (pas de move) : une seule couche Documents peut être au-dessus,
+                    // mais la boucle itère sur toute la pile.
+                    if let Some(etat) = docs_etat.as_mut() {
+                        super::documents_view::peindre_panneau(
+                            ui,
+                            geom_couche(screen, d, p, *couche),
+                            racine_projet,
+                            docs_disque,
+                            etat,
+                            d + 1 == n,
+                        );
+                        continue;
+                    }
+                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                }
+                // Slice S2 (E04-REQ-04) : la couche Sessions est un panneau STATIQUE honnête —
+                // contenu figé au vocabulaire des dots E03 (INV-2 par construction).
+                Couche::Attente(SESSIONS) => {
+                    peindre_panneau_sessions(ui, geom_couche(screen, d, p, *couche));
+                    continue;
                 }
                 _ => dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p),
             }
@@ -884,8 +974,21 @@ mod tests_nav {
 
         let astuce = items()[SESSIONS].astuce;
         // Aucun chiffre inventé (« 2 en cours » du comp est retiré), statut honnête annoncé.
+        // Slice S2 (E04-REQ-04) : la couche n'est plus « à venir » mais un panneau offline réel —
+        // le statut honnête (moteur absent) doit figurer dans l'astuce, jamais un chiffre.
         assert!(!astuce.chars().any(|c| c.is_ascii_digit()), "astuce Sessions : {astuce}");
-        assert!(astuce.contains("venir"), "l'attente honnête doit figurer dans l'astuce");
+        assert!(astuce.contains("hors ligne") || astuce.contains("moteur"), "statut honnête dans l'astuce : {astuce}");
+    }
+
+    /// E04-REQ-04 — SESSIONS_PANEL_HONNETE : le contenu du panneau Sessions est figé au contrat
+    /// « — » / hors ligne sans aucun état inventé (INV-2) ; le tiret contractuel ne peut pas
+    /// dériver vers un chiffre ou une activité fabriquée.
+    #[test]
+    fn sessions_panneau_contenu_figé_honnete() {
+        let (tiret, sous_texte) = contenu_sessions();
+        assert_eq!(tiret, "—", "le tiret cadratin est LE contrat visuel de l'état vide");
+        assert!(!sous_texte.chars().any(|c| c.is_ascii_digit()), "aucun chiffre dans le sous-texte : {sous_texte}");
+        assert!(sous_texte.contains("moteur") && (sous_texte.contains("inventé")), "honnêteté explicite : {sous_texte}");
     }
 
     /// D1 (géométrie du repli) — bornes exactes du glissement .3 s : avant → pose de départ,

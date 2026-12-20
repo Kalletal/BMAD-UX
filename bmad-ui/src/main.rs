@@ -22,6 +22,11 @@ mod rail;
 // sémantique testable dans le module, shell câblé et branché sur la pile overlay E03.
 mod tickets_view;
 
+// Slice S2 (E04-REQ-03) : vue Documents — listing `_bmad-output/` en direct du disque, troisième
+// watcher dédié même contrat de fraîcheur vN que les arbres (D3 S1). La sémantique testable vit
+// dans le module ; le shell câblage + pompage identiques au chemin Arbres.
+mod documents_view;
+
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
 const BG_DARK: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15); // --bg
@@ -211,6 +216,21 @@ fn main() -> eframe::Result {
     let pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
+    // Slice S2 (E04-REQ-03) : MÊME contrat de fraîcheur pour la vue Documents — premier scan
+    // direct au boot, puis troisième watcher sur `<root>/_bmad-output` qui RECOMPUTE le listing
+    // complet à chaque rafale consolidée (INV-3). Même racine que le watcher arbres : les trois
+    // watchers gardent leurs compteurs de version INDÉPENDANTS (un état idempotent par vN).
+    let docs_boot = documents_view::lister_documents(&root);
+    let watch_docs_rx = {
+        let root_watch_docs = root.clone();
+        bmad_watch::spawn(root.join("_bmad-output"), bmad_watch::DEBOUNCE, move || {
+            documents_view::lister_documents(&root_watch_docs)
+        })
+    };
+    // File des snapshots Documents — même mécanique, consommée par update().
+    let pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
         .with_title("BMAStudio")
@@ -266,6 +286,21 @@ fn main() -> eframe::Result {
             });
         }
 
+        // Slice S2 (E04-REQ-03) : même thread de réveil pour les snapshots Documents.
+        if let Some(rx) = watch_docs_rx {
+            let ctx_wake = cc.egui_ctx.clone();
+            let pending_wake = std::sync::Arc::clone(&pending_docs);
+            std::thread::spawn(move || {
+                for snapshot in rx.iter() {
+                    pending_wake
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(snapshot);
+                    ctx_wake.request_repaint();
+                }
+            });
+        }
+
         Ok(Box::new(BmaStudioApp::new(
             catalog,
             pending_snapshots,
@@ -273,6 +308,9 @@ fn main() -> eframe::Result {
             boot_taken_at,
             arbres_boot,
             pending_arbres,
+            root.clone(),
+            docs_boot,
+            pending_docs,
         )))
     }))
 }
@@ -330,6 +368,19 @@ struct BmaStudioApp {
     arbres_version: u64,
     /// Slice E04-REQ-02 — navigation drill-down du panneau Sprint (sémantique dans `tickets_view`).
     sprint: tickets_view::EtatSprint,
+    /// Racine du projet ouvert (E02-REQ-05) — retenue par l'app pour que la couche Documents
+    /// puisse résoudre ses cibles d'ouverture absolues (slice S2, E04-REQ-03).
+    racine_projet: std::path::PathBuf,
+    /// Slice S2 (E04-REQ-03) — listing `_bmad-output/` : dernier snapshot vN appliqué du troisième
+    /// watcher ; le scan de boot tient jusque-là, exactement comme `arbres`.
+    docs: documents_view::DocsDisque,
+    /// Slice S2 (E04-REQ-03) — file des snapshots Documents reçus (miroir du chemin Arbres).
+    pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>>,
+    /// Slice S2 (E04-REQ-03) — dernière version de listing consommée (« remplacer par un vN plus
+    /// récent », jamais de delta — idempotence structurelle, INV-3).
+    docs_version: u64,
+    /// Slice S2 (E04-REQ-03) — état du panneau Documents (scroll + erreur d'ouverture honnête).
+    etat_docs: documents_view::EtatDocs,
 }
 
 impl BmaStudioApp {
@@ -341,8 +392,11 @@ impl BmaStudioApp {
         boot_taken_at: std::time::SystemTime,
         arbres: tickets_view::ArbresDisque,
         pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>>,
+        racine_projet: std::path::PathBuf,
+        docs: documents_view::DocsDisque,
+        pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>>,
     ) -> Self {
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default() }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default() }
     }
 }
 
@@ -400,6 +454,21 @@ impl eframe::App for BmaStudioApp {
             if snapshot.version > self.arbres_version {
                 self.arbres = snapshot.state;
                 self.arbres_version = snapshot.version;
+            }
+        }
+
+        // Slice S2 (E04-REQ-03) — même pompage pour la file DOCUMENTS : remplacement idempotent
+        // par vN plus récent (INV-3 ; le repaint est armé par le thread de réveil à la réception).
+        let recu_docs = self
+            .pending_docs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect::<Vec<_>>();
+        for snapshot in recu_docs {
+            if snapshot.version > self.docs_version {
+                self.docs = snapshot.state;
+                self.docs_version = snapshot.version;
             }
         }
 
@@ -465,7 +534,7 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, .. } = self;
+                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, .. } = self;
                 // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
                 // geste derrière le voile modifierait la liste hors champ de vision (même raison
                 // que le blocage face-pop E01, finding F3 slice REQ-06).
@@ -475,7 +544,10 @@ impl eframe::App for BmaStudioApp {
                 // toute l'UI, backdrop plein viewport — le catalogue reste INTACT dessous. La vue
                 // Sprint (slice E04-REQ-02) y branche son contenu réel : arbres du dernier vN appliqué.
                 let mut vue_sprint = tickets_view::VueSprint { arbres, etat: sprint };
-                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint));
+                // Slice S2 (E04-REQ-03/04) : les couches Documents et Sessions peignent aussi leur
+                // contenu réel — le listing vit dans `docs` (dernier vN appliqué), la Session est un
+                // panneau statique dispatché par rail sans état supplémentaire.
+                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint), Some(etat_docs), docs, racine_projet);
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
                 // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
