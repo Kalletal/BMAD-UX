@@ -3,7 +3,7 @@ title: 'Fenêtre flottante Réglages posée au contrat figé et persistante — 
 type: feature
 ticket: 1
 created: '2026-12-20'
-status: built
+status: done
 baseline_revision: 4b975f4567a66bbee8fd8ebb06298a6915379b04
 route: full
 route_source: auto
