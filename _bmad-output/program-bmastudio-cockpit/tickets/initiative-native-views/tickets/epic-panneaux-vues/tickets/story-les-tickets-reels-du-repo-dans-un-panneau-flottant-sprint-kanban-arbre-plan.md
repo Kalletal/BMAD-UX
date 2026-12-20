@@ -127,3 +127,11 @@ Aucun finding `intent_gap` ni `bad_plan` — pas de boucle. Un seul **patch** (f
 - Build réel lancé sur ce repo (`cargo run`) : ouvrir la couche Sprint → panneau AU-DESSUS du catalogue intact ; naviguer initiatives → épic → stories avec captures par étape (contrat comp) ; captures consignées.
 - Éditer un `tickets.toml` sur disque app ouverte (idéalement en drilledown) → capture avant/après au prochain vN sans redémarrer (E04-REQ-02).
 - Initiative non découpée (ex. 3) → page vide honnête ; Échap depuis n'importe quelle page referme la couche, catalogue dessous intact (non-régression E03-REQ-05/06 + prep E04-REQ-05) ; captures.
+## Vérification visuelle E04-REQ-05 — part automatisée (2026-12-20)
+
+Sur build réel HEAD (`cargo build` à jour, app relancée, pid `/tmp/bma-run.pid`) via computer-use-linux :
+
+- Panneau Sprint ouvert au clavier (focus Rail(3) + Entrée), capture en session : il vit EN PANNEAU FLOTTANT AU-DESSUS du catalogue permanent — vue sous-jacente jamais remplacée ; arbre réel avec comptes honnêtes (« 2/2 » done, « 3/6 », « à découper »), footer « 8 stories réelles — lecture directe du disque » (re-confirme E04-REQ-02 au passage).
+- Échap : panneau refermé en une couche, catalogue dessous rigoureusement intact. Pile Esc OK sur la page racine ; re-testé aussi sur Sessions dans la même session.
+
+**Reste NON prouvable depuis ce poste — dit explicitement (AGENTS.md)** : « Esc quelle que soit la page courante » avec drill-down en cours exige des clics souris ; l'injection pointeur échoue systematiquement (« Invalid URL », réessayé 2026-12-20) et aucun injecteur Wayland n'est installé (ydotool/xdotool/wtype absents). Captures PNG toujours non persistables sur disque. Geste laissé à Gilles, app ouverte : ouvrir le panneau Sprint → clic sur une initiative pour descendre d'une page → Échap pendant la navigation ; attendu = panneau ENTIER clos en un Esc sur catalogue intact.
