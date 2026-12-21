@@ -274,3 +274,52 @@ bord droit timeout = bord droit URL (706), écart clé/timeout 14 px = comp ; dr
 Écarts résiduels connus, hors périmètre de cette passe : copie d'intro générique (décision OQ2) ;
 dropdown modèle ACTIF (egui::ComboBox après ping réussi) non restylé au comp — pré-existant de
 3.3, à revalider quand le ping réussi sera rejoué en live.
+
+## Quatrième passe — dropdown modèle ACTIF au comp (capture Gilles 2026-12-21)
+
+### Symptôme
+
+Quand un modèle était sélectionné (ping réussi), le champ ne rendait pas le comp : bouton au fond
+gris (frame du style transplanté, plus clair que les champs), chevron en triangle PLEIN (icône par
+défaut d'egui) et hauteur non pilotable (hauteur du contenu + `button_padding`) — capture côte à
+côte de Gilles (« ce qui s'affiche dans l'application » / « ce qui devrait s'afficher »). C'était
+l'écart résiduel signalé en fin de 3ᵉ passe (dropdown ACTIF pré-existant de 3.3), revalidé dès que
+la branche active a pu être rendue.
+
+### Cause racine
+
+L'API publique d'`egui::ComboBox` (0.31, `containers/combo_box.rs`) n'expose ni hauteur pilotable,
+ni frame, ni chevron remplaçable : le bouton impose son frame de style, son triangle plein
+(`paint_default_icon`) et une hauteur = contenu + paddings. Impossible de l'aligner au comp sans
+réécrire le widget — même décision que les passes précédentes (« tout est peint à la main »).
+
+### Correctif (`reglages.rs`)
+
+- `peindre_boite_inerte` → **`peindre_face_select`** : face comp PARTAGÉE par la boîte inerte et le
+  dropdown ACTIF — conteneur identique aux champs de saisie (remplissage SOFT + contour 1 px --line
+  rayon 8 px), texte de la sélection à 14 px centré, chevron fin MUTED tracé à la main, hauteur comp
+  `H_CHAMP_DROP = 40` ; la fonction alloue sa hauteur au curseur et renvoie son rect.
+- Branche active : `ui.interact(rect, …, Sense::click())` sur la face ; clic (si `interactive`) →
+  `Memory::open_popup` puis `egui::popup_below_widget` (`PopupCloseBehavior::CloseOnClick`) avec la
+  boucle de sélection existante : options = exactement les ids du ping, choix UNIQUEMENT par clic,
+  `close_popup()` après sélection. Aucune saisie libre possible (inchangé).
+
+### Vérification
+
+Build instrumenté temporaire (même précédent que les captures 01–07) : `BMAD_E05_PING_OK=1` sème un
+ping réussi + un modèle sélectionné pour rendre la branche active visible. Le hook était inerte sur
+la config réelle de Gilles (il ne seedait que si le champ modèle était vide — or elle contient
+`qwen4-35b-a3b`) et la persistance ne se déclenche que sur diff de sérialisation (main.rs) : config
+non polluée dans tous les cas. Capture `inst-modele-actif.png` : conteneur comp sur le dropdown
+actif, texte à 14 px, chevron fin, tag « ✓ Vérifié par le ping » et ligne ping
+« · 61 ms · 2 modèle(s) chargés » intacts (zoom vérifié). Hook RETIRÉ après capture
+(`grep BMAD_E05 bmad-ui/src` vide ; build + tests rejoués après retrait).
+`cargo test -p bmad-ui` : **58 verts** ; `cargo build --workspace` : 0 warning.
+
+**Limite énoncée explicitement (AGENTS.md)** : la route pointeur du MCP computer-use-linux reste
+cassée dans cette session (`click` → « Invalid URL ») — l'ouverture/fermeture de la popup et le
+choix par clic ne sont pas rejoués en live ici ; délégués à Gilles. La logique de sélection est
+inchangée (même boucle `selectable_label` que 3.3) ; seule la forme du bouton change.
+
+Écart résiduel connu, hors périmètre : copie d'intro générique (décision OQ2 — la copie démo
+LM Studio/Qwen4 du comp n'est pas rendue).

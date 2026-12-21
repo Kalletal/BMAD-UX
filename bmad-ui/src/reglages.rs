@@ -779,27 +779,35 @@ fn peindre_section_modeles(
     );
 
     if let super::ping::EtatPing::Repondu(Ok(rep)) = ping {
-        // Dropdown au comp : chevron + popup gérés par egui ; aucune saisie libre possible.
+        // Dropdown au comp : la MÊME face que la boîte inerte (conteneur + texte sélectionné +
+        // chevron tracé) ; le bouton egui::ComboBox (fond gris, triangle plein, hauteur non
+        // pilotable par l'API publique) ne correspondait pas au comp (capture Gilles 2026-12-21).
+        // Popup : ouverte par un clic sur la face, comportement CloseOnClick, options = exactement
+        // les ids du ping, aucune saisie libre possible.
         let affichage = rep
             .modeles
             .iter()
             .find(|m| **m == etat.modele)
             .cloned()
             .unwrap_or_else(|| "—".to_owned());
-        egui::ComboBox::from_id_salt("reglages_modele")
-            .width(ui.available_width())
-            .selected_text(affichage)
-            .show_ui(ui, |ui| {
-                for modele in &rep.modeles {
-                    if interactive && ui.selectable_label(modele == &etat.modele, modele).clicked() {
-                        etat.modele = modele.clone(); // défaut choisi UNIQUEMENT par clic.
-                    }
+        let rect = peindre_face_select(ui, &affichage, p);
+        let popup_id = Id::new("reglages_modele_popup");
+        let face = ui.interact(rect, Id::new("reglages_modele_face"), Sense::click());
+        if interactive && face.clicked() {
+            ui.ctx().memory_mut(|m| m.open_popup(popup_id));
+        }
+        egui::popup_below_widget(ui, popup_id, &face, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+            for modele in &rep.modeles {
+                if interactive && ui.selectable_label(modele == &etat.modele, modele).clicked() {
+                    etat.modele = modele.clone(); // défaut choisi UNIQUEMENT par clic.
+                    ui.ctx().memory_mut(|m| m.close_popup());
                 }
-            });
+            }
+        });
     } else {
         // Aucun ping réussi : le défaut persisté, inerte — aucune sélection possible (écho honnête).
         let affichage = if etat.modele.is_empty() { "—".to_owned() } else { etat.modele.clone() };
-        peindre_boite_inerte(ui, &affichage, p);
+        peindre_face_select(ui, &affichage, p);
     }
     ui.add_space(6.0);
 
@@ -815,13 +823,14 @@ fn peindre_section_modeles(
     ui.advance_cursor_after_rect(note_rect);
 }
 
-/// Boîte « select » peinte à la main SANS interaction : le défaut persisté inerte sans ping
-/// réussi (DROPDOWN_INERT). Même conteneur que les champs de saisie (remplissage SOFT + contour
-/// 1 px --line, rayon 8 px, chevron dessiné) — rien n'est cliquable par construction.
-fn peindre_boite_inerte(ui: &mut egui::Ui, affichage: &str, p: f32) {
+/// Face « select » du comp : conteneur identique aux champs de saisie (remplissage SOFT +
+/// contour 1 px --line, rayon 8 px), texte centré à 14 px, chevron dessiné à droite. Partagée
+/// par la boîte inerte (aucun ping réussi — DROPDOWN_INERT, rien n'est cliquable par
+/// construction) et le dropdown ACTIF (la popup est gérée à côté, par clic sur la face).
+/// Alloue sa hauteur comp au curseur et renvoie son rect.
+fn peindre_face_select(ui: &mut egui::Ui, affichage: &str, p: f32) -> Rect {
     let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), H_CHAMP_DROP * p));
-    ui.allocate_rect(rect, Sense::empty());
-    // La boîte 36 px / BG_DARK / rayon 9 était hors comp (capture Gilles 2026-12-21).
+    ui.allocate_rect(rect, Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same((8.0 * p).round() as u8), super::SOFT);
     contour_champ(ui.painter(), rect, p);
     let couleur = if affichage == "—" { super::FAINT } else { super::TEXT };
@@ -833,6 +842,7 @@ fn peindre_boite_inerte(ui: &mut egui::Ui, affichage: &str, p: f32) {
     ui.painter().line_segment([pos2(cx - 4.0 * p, cy - 2.0 * p), pos2(cx, cy + 2.0 * p)], Stroke::new(1.5 * p, super::MUTED));
     ui.painter().line_segment([pos2(cx, cy + 2.0 * p), pos2(cx + 4.0 * p, cy - 2.0 * p)], Stroke::new(1.5 * p, super::MUTED));
     ui.advance_cursor_after_rect(rect);
+    rect
 }
 
 /// Panneau droit explicatif du comp (.regright) — STATIQUE : « Ce que fait le test » (3 étapes
