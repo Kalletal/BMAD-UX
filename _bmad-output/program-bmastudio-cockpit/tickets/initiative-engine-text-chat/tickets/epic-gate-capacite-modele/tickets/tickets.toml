@@ -1,0 +1,47 @@
+# Children of epic-gate-capacite-modele (E07), en ordre de build. S2 attend S1 : la carte lit le
+# verdict que le harnais produit ; le bouton explicite reste l'unique déclencheur (INV-1).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Une évaluation rejouable qui prouve le modèle"
+description = "Le harnais du gate envoie un corpus fixtures (probes outil + doc ≥ 32k à needles) au modèle configuré via le client d'E06, évalue le chemin natif ou le repli JSON deux passes, applique les critères déterministes et écrit le verdict persisté."
+verify = "Tests fixtures verts + évaluation réelle contre le LM Studio de Gilles : verdict JSON inspectable sous _bmad-output/gate-capacite/ ; stub sans tool_calls → chemin repli exercé."
+covers = ["E07-REQ-01", "E07-REQ-02", "E07-REQ-03", "E07-REQ-05"]
+okrs = []
+invariants = ["INV-1", "INV-3"]
+after = []
+hitl = false
+risk = "medium" # harnais déterministe sur fixtures + un run réel ; le risque produit (Qwen4 non conforme) est le sujet, pas la méthode
+references = [
+  "arch-epic — arch-epic-chat-moteur-texte.md, section « AI and probabilistic boundaries » (contrat du gate) + AD-7",
+  "solution-design — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, section Contrôle capacité des modèles locaux",
+]
+context = [
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md",
+  "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Le verdict aux Réglages, jamais une configuration silencieusement inapte"
+description = "Une carte au vocabulaire des dots figé s'affiche dans l'onglet Serveur d'inférence — Conforme (vert), Non conforme (rouge), Jamais testé (FAINT) — derrière le bouton explicite « Évaluer le modèle » ; un modèle non évalué ou non conforme est signalé, jamais utilisé comme si de rien n'était."
+verify = "Build réel : carte dans les trois états (stub de verdict + évaluation réelle) ; bouton unique, aucun appel modèle hors geste ; ping et dots existants sans régression ; captures consignées (AGENTS.md)."
+covers = ["E07-REQ-04", "E07-REQ-06"]
+okrs = []
+invariants = ["INV-1", "INV-2"]
+after = [1] # la carte lit le verdict produit par le harnais de S1
+hitl = false
+risk = "low" # surface posée sur un onglet figé au vocabulaire des dots existant ; micro-passe Sally non bloquant
+references = [
+  "arch-epic — arch-epic-chat-moteur-texte.md, AD-7 (carte Réglages + geste explicite)",
+  "contract FIGÉ — _bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md (vocabulaire des dots réutilisé tel quel)",
+]
+context = [
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md",
+  "_bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md",
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+]
+refine = true
