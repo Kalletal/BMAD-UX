@@ -1,0 +1,50 @@
+# Children of epic-chat-streaming-fenetre (E06), en ordre de build. Lane unique de code partagé
+# (bmad-engine + bmad-ui) : S2 attend S1 — les événements moteur et le ledger naissent avec la conversation.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Une conversation live, annulable à tout moment"
+description = "Sessions → sélecteur d'agents (roster P3) → panneau chat au-dessus : un tour complet avec le LM Studio réel en streaming, annulation propre, erreurs typées avec Réessayer — le texte partiel ne disparaît jamais."
+verify = "Build réel contre LM Studio : envoi → bulle streamée live avec caret ; « ■ Arrêter » → texte partiel + ligne FAINT ; serveur coupé en plein flux → ligne rouge + Réessayer sur le même tour ; captures des états consignées (AGENTS.md)."
+covers = ["E06-REQ-01", "E06-REQ-02", "E06-REQ-05"]
+okrs = []
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = []
+hitl = false
+risk = "high" # poste d'effort n°1 : transport SSE, machine à états, annulation, surface complète
+references = [
+  "ux-epic — ux-epic-chat-natif/EXPERIENCE.md, sections panneau chat / flux ouverture / sélecteur / composer / états / microcopy (contrat final)",
+  "arch-epic — arch-epic-chat-moteur-texte.md (AD-2/AD-3/AD-4/AD-5 : tokio, SSE idle-par-frame, ledger, vivacité ; seams EngineCommand/EngineEvent)",
+  "roster — winston-proposition-roster-p3.md (contrat 7 points, option A validée Gilles 2026-12-21)",
+]
+context = [
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md",
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+  "_bmad/scripts/roster.py",
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Sessions honnêtes et coût visible"
+description = "Le panneau Sessions devient la preuve du moteur : dots live sur handle ouverte, lignes relues du ledger (live / terminée / non clôturée) y compris au redémarrage, et le coût par session visible en micro-caption + totaux — aucun chiffre inventé."
+verify = "Build réel : dot pulsé pendant une session vivante, FAINT sinon ; fermeture de l'app puis relecture des lignes terminée/non clôturée depuis le ledger ; micro-caption « X tok » en en-tête et totaux par ligne Sessions ; captures consignées (AGENTS.md)."
+covers = ["E06-REQ-03", "E06-REQ-04"]
+okrs = []
+invariants = ["INV-2", "INV-3"]
+after = [1] # même lane de code : les événements Vivacite et le ledger naissent avec la conversation de S1
+hitl = false
+risk = "medium" # surface + relecture ledger ; le transport et les états de tour sont déjà prouvés par S1
+references = [
+  "ux-epic — ux-epic-chat-natif/EXPERIENCE.md, sections sessions P3 / métrique tokens (contrat final)",
+  "arch-epic — arch-epic-chat-moteur-texte.md (AD-4 ledger, AD-5 vivacité, AD-6 tokens, latence TTFT/tok_s au turn_done)",
+]
+context = [
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md",
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+]
+refine = true

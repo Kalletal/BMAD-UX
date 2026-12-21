@@ -14,7 +14,7 @@ companions:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md           # contrat porteur du chat natif : panneau, états, sessions, tokens, microcopy
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md   # contrats moteur (Winston, 2026-12-21) — AD-1..AD-8 : seams de stories, ledger, budget, gate
 after: []
-refined: false
+refined: true
 risk: high   # poste d'effort n°1 du build ; streaming LAN + annulation non prouvés avant ce epic
 ---
 
@@ -38,9 +38,33 @@ Pas d'OKR numérique en source (`okrs: []`) ; critères de sortie P3 du doc v2.0
 
 ## Invariants
 
-- **INV-1 — Zéro token :** le cockpit ne consomme aucun jeton sans action explicite ; l'ouverture du panneau ne crée rien, le handle et `session_start` naissent au premier envoi ; zéro retry automatique.
-- **INV-2 — Jamais de faux vert :** dot live ⇔ le registre du gestionnaire tient un handle de session ouverte (AD-5) ; l'UI connaît la vivacité uniquement par événements moteur (`Vivacite`).
-- **INV-3 — Le filesystem est la base de données :** ledger JSONL en clair sous `_bmad-output/chat/`, un fichier par session, `bmad-engine` seul writer ; aucune rotation ni purge en P3.
+- **INV-1 — Zéro token :** IF aucune action explicite de l'utilisateur, THEN le moteur shall émettre aucun appel modèle ; zéro retry automatique.
+- **INV-2 — Jamais de faux vert :** WHEN l'UI affiche un « en cours », THEN le dot shall exiger un handle de session moteur ouverte (AD-5).
+- **INV-3 — Le filesystem est la base de données :** le moteur shall écrire le ledger JSONL en clair sous `_bmad-output/chat/`, un fichier par session ; aucune rotation en P3.
+
+## Requirements
+
+IDs repliés du run UX (Decision: 2026-12-21) ; détail atomique par story dans `tickets/story-*.md`.
+
+- **E06-REQ-01 — Panneau au-dessus de Sessions :** WHEN le chat s'ouvre depuis le panneau Sessions via le sélecteur d'agents, THEN l'app shall le peindre en couche overlay au-dessus de Sessions.
+- **E06-REQ-01 — Géométrie et motion :** WHEN le panneau chat s'affiche, THEN il shall tenir 720 × min(600, 84vh), empilé dans la pile Esc, sans face-pop.
+- **E06-REQ-01 — Composer qui pousse :** WHEN la composition dépasse deux lignes, THEN le composer shall pousser vers le haut jusqu'à six lignes.
+- **E06-REQ-01 — Presse-papiers :** le presse-papiers shall insérer du texte brut uniquement.
+- **E06-REQ-02 — Tous les états :** le chat shall exposer attente du 1er token, streaming, annulation, erreurs typées + Réessayer, vide, fin.
+- **E06-REQ-02 — Règle d'or :** le chat shall conserver le texte partiel à chaque annulation ou erreur.
+- **E06-REQ-03 — Sessions relues du disque :** le panneau Sessions shall relire le fil de chaque session depuis le ledger JSONL.
+- **E06-REQ-03 — Dot = preuve :** le dot d'une session shall ne s'allumer que sur un handle moteur ouverte (INV-2).
+- **E06-REQ-04 — Coût visible :** le panneau shall afficher les tokens consommés en micro-caption d'en-tête et en totaux par ligne Sessions.
+- **E06-REQ-04 — Place de la métrique :** la métrique tokens shall rester hors de la barre de statut ; aucune barre de progression en P3.
+- **E06-REQ-05 — Voix du chat :** le chat shall parler français chaud verbe-first avec l'arc d'honnêteté en trois temps en en-tête.
+- **E06-REQ-05 — Salutation canned :** la salutation d'ouverture shall être canned, jamais générée par le modèle (INV-1).
+
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **S1** | Sessions → sélecteur → conversation live annulable, tous les états | E06-REQ-01, E06-REQ-02, E06-REQ-05 | INV-1, INV-2, INV-3 | — |
+| **S2** | Sessions honnêtes relues du ledger + coût visible | E06-REQ-03, E06-REQ-04 | INV-2, INV-3 | — |
 
 ## Done when
 
@@ -72,6 +96,6 @@ Pas d'OKR numérique en source (`okrs: []`) ; critères de sortie P3 du doc v2.0
 - Decision: 2026-12-21 — point d'entrée du chat tranché par Gilles : accès depuis le panneau Sessions ; profil agent minimal écarté (vrais profils + table ronde en P6). Voir Decision datée dans l'initiative.
 - Decision: 2026-12-21 — découpe et choix validés par Gilles : budget contexte tissé dans ce epic (l'assemblage sous budget est le moteur) ; estimation `ceil(caractères/3)` pour gouverner, `usage` serveur pour dire vrai (AD-6) ; runtime tokio dans engine, UI synchrone en mpsc std (AD-2).
 - Decision: 2026-12-21 — verdicts Sally (ux-epic final) et Winston (arch-epic final, AD-1..AD-8 tous `[ADOPTED]` validés Gilles) adoptés comme companions de ce epic.
-- Open question: IDs E06-REQ-01..05 du run UX à replier au raffinage (Sofia) ; contrat roster P3 à replier dans la story du sélecteur (E06-REQ-01).
 - Open question: constante de calibration budget (fin P3, ~10 tours réels, Winston) — provisoire 16 384 en place (AD-6) ; non bloquant.
-- Open question: source unique de la hue avatar agent (Amelia, build) — non bloquant.
+- Open question: source unique de la hue avatar agent (Amelia, build) — non bloquant ; hash déterministe du `code` membre en P3 (memo Winston option A), à confirmer au build.
+- Decision: 2026-12-21 — raffinage sans prd-epic : les companions finaux ux-epic-chat-natif (contrat écran complet : géométrie, états, sessions, tokens, microcopy) et arch-epic-chat-moteur-texte (AD-1..AD-8 : seams, SSE, ledger, budget, latence) règlent le comportement de bout en bout ; E06-REQ-01..05 repliés verbatim du run UX ; roster P3 replié selon le memo Winston (option A validée Gilles) ; découpe 2 stories au choix de Sofia (S1 conversation live ∥ S2 sessions+coût), à valider Gilles.
