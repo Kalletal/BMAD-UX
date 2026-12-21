@@ -147,13 +147,16 @@ const FP_HIDDEN: FacePopPose = FacePopPose {
 fn transplanted_visuals() -> egui::Visuals {
     let mut visuals = egui::Visuals::dark();
 
-    // --bg (#0F1115) : l'encre bleue la plus sombre — fond fenêtre ET sol le plus en retrait
-    // (extreme_bg, ex. fonds d'édition), mappés séparément pour exhaustivité.
+    // --bg (#0F1115) : l'encre bleue la plus sombre — fond fenêtre, sol le plus en retrait.
     visuals.window_fill = BG_DARK;
-    visuals.extreme_bg_color = BG_DARK;
+    // Fonds d'édition (champs URL / clé API / timeout) : le comp regfloat.png donne aux champs
+    // --soft (#14171d, échantillonné pixel le 2026-12-21) + contour 1 px --line — un cran plus
+    // clair que la carte, plus sombre que le panneau. extreme_bg est le token « fond d'édition »
+    // d'egui → SOFT (champs signalés non conformes au comp par Gilles le 2026-12-21).
+    visuals.extreme_bg_color = SOFT;
     // Règle DESIGN.md « panels always sit one step lighter » : --panel est littéralement
-    // panel-dark (#1A1E26). SOFT reste au fond titlebar dessiné par l'app — ce n'est pas un
-    // panneau egui, il ne se mappe pas ici.
+    // panel-dark (#1A1E26). Le fond titlebar reste dessiné par l'app (SOFT à part) ; les
+    // panneaux egui se mapquent sur --panel.
     visuals.panel_fill = PANEL;
     // FAINT n'est PAS mappé (revue slice 6 F1) : son unique consommateur egui conceivable
     // (rails inactifs de widgets) n'existe pas tant que les états `widgets` restent au défaut —

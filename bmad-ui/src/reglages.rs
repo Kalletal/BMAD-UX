@@ -38,6 +38,15 @@ accès distant. Teste la connexion avant de lancer les agents.";
 /// séparément) ; cette constante fait correspondre la bande rendue au comp (28,35,46).
 const TEINTE_WEB: u8 = 1;
 
+/// Hauteur extérieure des champs du comp regfloat.png (échantillonnée 2026-12-21) : 39 px de
+/// remplissage SOFT + 2×1 px de contour LINE. Le 36 px initial (sans contour) ne correspondait
+/// pas au comp.
+const H_CHAMP: f32 = 41.0;
+
+/// Placeholder du champ clé API, libellé entier au comp (« Aucune clé requise en local —
+/// laisse vide »), peint en italique FAINT quand la clé est vide.
+const HINT_CLE: &str = "Aucune clé requise en local — laisse vide";
+
 /// État mémoire de la fenêtre Réglages. `voir_mcp` est l'onglet affiché (state UI transitoire —
 /// jamais sérialisé) ; les quatre champs restants sont la config app persistée (E05-REQ-07).
 pub struct EtatReglages {
@@ -51,6 +60,12 @@ pub struct EtatReglages {
     /// survit au redémarrage via le champ `modele =` du fichier plat. Vide = aucun choix.
     pub modele: String,
     pub voir_mcp: bool,
+    /// State UI transitoire (jamais sérialisé — même précédent que `voir_mcp`) : texte brut en
+    /// cours d'édition dans la boîte timeout + indicateur d'édition (commit + clamp 1..=3600 à la
+    /// perte du focus). Le comp montre cette boîte comme un champ numérique aligné à gauche ; le
+    /// bouton gris idle de DragValue ne correspondait pas au comp (signalé Gilles 2026-12-21).
+    pub timeout_brut: String,
+    pub timeout_en_edition: bool,
 }
 
 impl Default for EtatReglages {
@@ -62,6 +77,8 @@ impl Default for EtatReglages {
             searxng: false,
             modele: String::new(),
             voir_mcp: false,
+            timeout_brut: String::new(),
+            timeout_en_edition: false,
         }
     }
 }
@@ -169,6 +186,48 @@ fn galley(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::syn
 fn galley_wrap(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, largeur: f32) -> std::sync::Arc<egui::Galley> {
     ui.ctx()
         .fonts(|f| f.layout(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Proportional), couleur, largeur))
+}
+
+/// Galley italique (placeholder « Aucune clé requise… » du comp : italique + FAINT). Shear
+/// synthétique d'epaint (`TextFormat::italics` = haut décalé de 25 % de la hauteur, epaint
+/// text_layout.rs) — aucune fonte embarquée nécessaire, même principe que le gras simulé
+/// (double tracé, revue 3.3). Le hint d'egui ne peut pas servir ici : peint en
+/// `weak_text_color` (bien plus clair que FAINT) et sans italique.
+fn galley_italique(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::sync::Arc<egui::Galley> {
+    let job = egui::text::LayoutJob {
+        text: texte.to_owned(),
+        sections: vec![egui::text::LayoutSection {
+            leading_space: 0.0,
+            byte_range: 0..texte.len(),
+            format: egui::text::TextFormat {
+                font_id: egui::FontId::new(taille, egui::FontFamily::Proportional),
+                color: couleur,
+                italics: true,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    ui.ctx().fonts(|f| f.layout_job(job))
+}
+
+/// Contour 1 px --line des champs du comp (regfloat.png échantillonné le 2026-12-21 : LINE sur
+/// le bord extérieur — border-box CSS, d'où `StrokeKind::Inside`), rayon 8 px comme les boutons
+/// du comp. Le remplissage vient du widget TextEdit (`extreme_bg_color` = SOFT, main.rs).
+fn contour_champ(painter: &egui::Painter, rect: Rect, p: f32) {
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same((8.0 * p).round() as u8),
+        Stroke::new(p, super::LINE),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Commit du timeout à la perte du focus : parse le texte brut et borne à l'intervalle du contrat
+/// 1..=3600 ; texte non parseable = valeur précédente conservée (jamais d'impasse — même clamp
+/// que l'ancien DragValue).
+fn valider_timeout(brut: &str, courant: u64) -> u64 {
+    brut.trim().parse::<u64>().unwrap_or(courant).clamp(1, 3600)
 }
 
 /// Gestes de la fenêtre remontés au shell (dispatch main.rs) : clic ping « Tester la connexion » /
@@ -441,13 +500,41 @@ fn peindre_champs_serveur(
         );
         enfant.horizontal(|ui| {
             let mut edit = egui::TextEdit::singleline(&mut etat.cle)
-                .hint_text("Aucune clé requise en local — laisse vide")
-                .desired_width(f32::INFINITY);
+                .desired_width(f32::INFINITY)
+                .margin(egui::vec2(14.0 * p, 0.0));
             edit = edit.password(true);
-            ui.add_sized(egui::vec2((largeur - to_w - gap).max(40.0), 36.0 * p), edit);
+            let r_cle = ui.add_sized(egui::vec2((largeur - to_w - gap).max(40.0), H_CHAMP * p), edit);
+            contour_champ(ui.painter(), r_cle.rect, p);
+            // Placeholder au comp : italique FAINT peint à la main (le hint d'egui serait peint
+            // en `weak_text_color`, sans italique) — affiché quand la clé est vide.
+            if etat.cle.is_empty() {
+                let g_ph = galley_italique(ui, HINT_CLE, 13.0, super::FAINT);
+                ui.painter().galley(
+                    pos2(r_cle.rect.left() + 14.0 * p, r_cle.rect.center().y - g_ph.size().y * 0.5),
+                    g_ph,
+                    super::FAINT,
+                );
+            }
             ui.add_space(gap);
-            // Timeout : contrôle toujours valide (bornes 1..=3600 s) — 30 s pré-remplies au contrat.
-            ui.add_sized(egui::vec2(to_w, 36.0 * p), egui::DragValue::new(&mut etat.timeout_s).range(1..=3600));
+            // Timeout : boîte numérique au style du comp — même conteneur que les champs (SOFT +
+            // contour LINE), valeur alignée à gauche comme au comp ; édition + clamp 1..=3600 à la
+            // perte du focus (sémantique de l'ancien DragValue, dont le bouton gris idle ne
+            // correspondait pas au comp).
+            if !etat.timeout_en_edition {
+                etat.timeout_brut = etat.timeout_s.to_string();
+            }
+            let edit_to = egui::TextEdit::singleline(&mut etat.timeout_brut)
+                .desired_width(f32::INFINITY)
+                .margin(egui::vec2(14.0 * p, 0.0));
+            let r_to = ui.add_sized(egui::vec2(to_w, H_CHAMP * p), edit_to);
+            contour_champ(ui.painter(), r_to.rect, p);
+            if r_to.has_focus() {
+                etat.timeout_en_edition = true;
+            } else if etat.timeout_en_edition {
+                etat.timeout_s = valider_timeout(&etat.timeout_brut, etat.timeout_s);
+                etat.timeout_brut.clear();
+                etat.timeout_en_edition = false;
+            }
         });
         enfant.add_space(12.0);
 
@@ -775,8 +862,12 @@ fn peindre_panneau_droit(ui: &egui::Ui, zone: Rect, p: f32) {
 }
 
 /// Champ texte étiqueté au comp : label micro uppercase FAINT au-dessus, saisie pleine largeur
-/// dessous (LIBELLES E05-REQ-08 : entiers, sans troncature).
-fn champ_texte(ui: &mut egui::Ui, etiquette: &str, texte: &mut String) {
+/// dessous (LIBELLES E05-REQ-08 : entiers, sans troncature). Conteneur au comp regfloat.png
+/// (échantillonné 2026-12-21) : hauteur extérieure 41 px (39 de remplissage + 2×1 px de bord),
+/// contour --line, rayon 8 px, texte à 14 px du bord intérieur — l'ancienne boîte 36 px sans
+/// contour ne correspondait pas au comp (signalé Gilles 2026-12-21). Renvoie le rect du champ
+/// (appelants : placeholder éventuel).
+fn champ_texte(ui: &mut egui::Ui, etiquette: &str, texte: &mut String) -> Rect {
     let p = ui.pixels_per_point();
     let g = galley(ui, &etiquette.to_uppercase(), 10.0, super::FAINT);
     let lab_rect = Rect::from_min_size(ui.cursor().min, g.size());
@@ -785,9 +876,13 @@ fn champ_texte(ui: &mut egui::Ui, etiquette: &str, texte: &mut String) {
     // fichier) : sans cela la saisie recouvrait le bas du libellé (finding revue 2026-12-21).
     ui.advance_cursor_after_rect(lab_rect);
     ui.add_space(6.0);
-    let edit = egui::TextEdit::singleline(texte).desired_width(f32::INFINITY);
-    ui.add_sized(egui::vec2(ui.available_width(), 36.0 * p), edit);
+    let edit = egui::TextEdit::singleline(texte)
+        .desired_width(f32::INFINITY)
+        .margin(egui::vec2(14.0 * p, 0.0));
+    let resp = ui.add_sized(egui::vec2(ui.available_width(), H_CHAMP * p), edit);
+    contour_champ(ui.painter(), resp.rect, p);
     ui.add_space(12.0);
+    resp.rect
 }
 
 /// État vide honnête de l'onglet « Serveurs MCP » (borne epic : posé vide jusqu'à P5 — rien
@@ -816,6 +911,18 @@ fn peindre_corps_mcp_vide(ui: &egui::Ui, contenu: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Commit du timeout à la perte du focus (boîte numérique au comp) : clamp à l'intervalle
+    /// du contrat, repli sur la valeur précédente en cas de texte non parseable.
+    #[test]
+    fn valider_timeout_bornes_et_repli() {
+        assert_eq!(valider_timeout("45", 30), 45);
+        assert_eq!(valider_timeout(" 45 ", 30), 45, "espaces trimmés");
+        assert_eq!(valider_timeout("0", 30), 1, "borne basse clamped");
+        assert_eq!(valider_timeout("3601", 30), 3600, "borne haute clamped");
+        assert_eq!(valider_timeout("abc", 30), 30, "non parseable : valeur précédente");
+        assert_eq!(valider_timeout("", 30), 30);
+    }
 
     /// E05-REQ-02 — défauts figés du contrat (sally-brief + EXPERIENCE.md v2) : URL pré-remplie,
     /// clé vide optionnelle, timeout 30 s, switch SearXNG éteint (E05-REQ-06).
@@ -880,6 +987,8 @@ mod tests {
         e.voir_mcp = true;
         let brut = serialiser(&e);
         assert!(!brut.contains("voir_mcp"));
+        // L'état transitoire de la boîte timeout suit la même règle (jamais dans le fichier plat).
+        assert!(!brut.contains("timeout_brut") && !brut.contains("timeout_en_edition"));
         assert!(!parser(&brut).voir_mcp);
     }
 

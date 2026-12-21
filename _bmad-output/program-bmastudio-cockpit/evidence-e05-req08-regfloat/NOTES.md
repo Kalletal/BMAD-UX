@@ -182,3 +182,49 @@ cassée dans cette session (`click` → « Invalid URL », re-testé le 2026-12-
 live à la souris du régression (cliquabilité catalogue/rail au boot) est **impossible à rejouer
 ici**. Elle est couverte par les tests headless ci-dessus (machinerie de hit-test d'egui elle-même)
 et le rejeu à la vraie souris est délégué à Gilles.
+
+## Champs URL / Clé API / Timeout non conformes au comp — signalés Gilles 2026-12-21, corrigés le même jour
+
+### Symptôme
+
+Les trois champs de l'onglet « Serveur d'inférence » ne rendaient pas le comp approuvé
+`regfloat.png` : champs presque noirs sans contour (`extreme_bg_color` egui = --bg), hauteur
+36 px au lieu de 41 px, placeholder « Aucune clé requise en local — laisse vide » en texte plain
+clair (le hint d'egui est peint en `weak_text_color`, sans italique) au lieu de l'italique FAINT
+du comp, et Timeout en bouton DragValue gris centré au lieu de la boîte numérique alignée à
+gauche du comp. Constat par comparaison côte à côte par Gilles (app + regfloat.png ouverts).
+
+### Contrat ré-échantillonné au pixel dans regfloat.png (capture 1:1, carte 1560×840 = OQ1)
+
+Remplissage champ = --soft (#14171d) ; contour = 1 px --line (#2a2f3b) sur le bord extérieur
+(border-box CSS) ; rayon 8 px ; hauteur extérieure 41 px (39 px de remplissage + 2×1 px de bord) ;
+texte à 14 px du bord intérieur ; placeholder italique FAINT ; boîte Timeout même style que les
+champs, valeur alignée à gauche.
+
+### Correctifs (bmad-ui)
+
+- `main.rs` : `extreme_bg_color` mappé sur --soft (token « fond d'édition » d'egui ; --bg reste
+  le fond fenêtre).
+- `reglages.rs` : `H_CHAMP = 41` ; `contour_champ` (1 px LINE, `StrokeKind::Inside`, rayon 8 px) ;
+  `galley_italique` (shear synthétique d'epaint `TextFormat::italics` = haut décalé de 25 % de la
+  hauteur — aucune fonte embarquée, même principe que le gras simulé de la revue 3.3) ; champs
+  URL/clé/timeout à la hauteur et au contour du comp + marge texte 14 px ; placeholder de la clé
+  peint à la main en italique FAINT quand vide (le hint d'egui inutilisable ici) ; DragValue
+  remplacé par un champ numérique même conteneur, valeur alignée à gauche, édition + clamp
+  1..=3600 à la perte du focus (`valider_timeout`, pure et testée ; état transitoire
+  `timeout_brut` / `timeout_en_edition`, jamais sérialisés — même précédent que `voir_mcp`).
+
+### Tests
+
+`cargo test -p bmad-ui` : **58 verts** (57 + `valider_timeout_bornes_et_repli`) ;
+`cargo build --workspace` : 0 warning. L'assertion de non-sérialisation de `voir_mcp_non_serialise`
+couvre désormais les deux champs transitoires du timeout.
+
+### Revue visuelle sur le build réel (AGENTS.md)
+
+Capture `champs-reglages.png` (fenêtre gardée ouverte, couche Réglages ouverte au clavier) :
+ré-échantillonnage pixel — rangées bordure/remplissage/bordure = LINE / SOFT (39 rangées) / LINE,
+41 px extérieurs, identiques au comp ; placeholder italique FAINT ; Timeout aligné à gauche.
+L'intro reste générique conformément à OQ2 (la copie démo LM Studio/Qwen4 présente dans le comp
+n'est pas rendue — décision consignée 2026-12-21). Route pointeur du MCP toujours cassée : le
+rejeu souris est délégué à Gilles.
