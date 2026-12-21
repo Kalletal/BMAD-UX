@@ -228,3 +228,22 @@ ré-échantillonnage pixel — rangées bordure/remplissage/bordure = LINE / SOF
 L'intro reste générique conformément à OQ2 (la copie démo LM Studio/Qwen4 présente dans le comp
 n'est pas rendue — décision consignée 2026-12-21). Route pointeur du MCP toujours cassée : le
 rejeu souris est délégué à Gilles.
+
+## Seconde passe champs : contour au bord extérieur + centrage vertical (capture Gilles 2026-12-21)
+
+La capture de Gilles montrait deux défauts résiduels après la première passe : le contour était
+dessiné **14 px dedans** le champ (bande de remplissage SOFT hors contour, chaque côté), et le
+texte/valeur posé **en haut** de la boîte au lieu d'être centré verticalement comme au comp.
+
+Causes racines côté egui 0.31 (`widgets/text_edit/builder.rs`) : `margin` est la marge intérieure
+et `response.rect` = rect INTÉRIEUR (`inner_rect = outer - margin`, puis `response.rect =
+inner_rect`) — le contour partait donc du rect intérieur ; et le placement vertical par défaut du
+texte dans le widget est haut (`vertical_align` existe mais n'était pas posé). La première revue
+avait échantillonné les rangées de bordure (présentes) sans vérifier contre quel rect le contour
+était posé ni le centrage vertical du texte — la lacune de vérification est consignée ici.
+
+Correctifs : `outer_champ` ré-élargit le rect de réponse de la marge texte (14 px gauche/droite,
+0 haut/bas) avant le contour ; `.vertical_align(Align::Center)` sur les trois champs ; placeholder
+repositionné au bord extérieur + 14 px. Capture `champs2-reglages.png` : contour collé au
+remplissage SOFT ; centre du texte URL 299,5 vs centre champ 299 ; « 1 » du timeout centré ;
+placeholder italique centré. 58 tests verts ; build 0 warning.

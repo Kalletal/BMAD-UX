@@ -223,6 +223,19 @@ fn contour_champ(painter: &egui::Painter, rect: Rect, p: f32) {
     );
 }
 
+/// Rect EXTÉRIEUR d'un champ comp à partir du `response.rect` de son TextEdit : egui 0.31 renvoie
+/// le rect INTÉRIEUR (`inner_rect = outer - margin`, puis `response.rect = inner_rect`, builder
+/// de text_edit) ; or le contour du comp borde l'extérieur du champ (échantillonné 2026-12-21 :
+/// LINE sur le bord du remplissage SOFT). On ré-élargit donc de la marge texte (14 px à gauche/
+/// droite, 0 en haut/bas) — sans cela le contour tombait 14 px dedans, laissant une bande de
+/// remplissage hors contour (défaut constaté sur capture Gilles 2026-12-21).
+fn outer_champ(resp: &egui::Response, p: f32) -> Rect {
+    Rect::from_min_max(
+        pos2(resp.rect.left() - 14.0 * p, resp.rect.top()),
+        pos2(resp.rect.right() + 14.0 * p, resp.rect.bottom()),
+    )
+}
+
 /// Commit du timeout à la perte du focus : parse le texte brut et borne à l'intervalle du contrat
 /// 1..=3600 ; texte non parseable = valeur précédente conservée (jamais d'impasse — même clamp
 /// que l'ancien DragValue).
@@ -501,16 +514,19 @@ fn peindre_champs_serveur(
         enfant.horizontal(|ui| {
             let mut edit = egui::TextEdit::singleline(&mut etat.cle)
                 .desired_width(f32::INFINITY)
-                .margin(egui::vec2(14.0 * p, 0.0));
+                .margin(egui::vec2(14.0 * p, 0.0))
+                .vertical_align(egui::Align::Center);
             edit = edit.password(true);
             let r_cle = ui.add_sized(egui::vec2((largeur - to_w - gap).max(40.0), H_CHAMP * p), edit);
-            contour_champ(ui.painter(), r_cle.rect, p);
+            let outer_cle = outer_champ(&r_cle, p);
+            contour_champ(ui.painter(), outer_cle, p);
             // Placeholder au comp : italique FAINT peint à la main (le hint d'egui serait peint
-            // en `weak_text_color`, sans italique) — affiché quand la clé est vide.
+            // en `weak_text_color`, sans italique) — affiché quand la clé est vide, au même
+            // retrait 14 px que la saisie.
             if etat.cle.is_empty() {
                 let g_ph = galley_italique(ui, HINT_CLE, 13.0, super::FAINT);
                 ui.painter().galley(
-                    pos2(r_cle.rect.left() + 14.0 * p, r_cle.rect.center().y - g_ph.size().y * 0.5),
+                    pos2(outer_cle.left() + 14.0 * p, outer_cle.center().y - g_ph.size().y * 0.5),
                     g_ph,
                     super::FAINT,
                 );
@@ -525,9 +541,11 @@ fn peindre_champs_serveur(
             }
             let edit_to = egui::TextEdit::singleline(&mut etat.timeout_brut)
                 .desired_width(f32::INFINITY)
-                .margin(egui::vec2(14.0 * p, 0.0));
+                .margin(egui::vec2(14.0 * p, 0.0))
+                .vertical_align(egui::Align::Center);
             let r_to = ui.add_sized(egui::vec2(to_w, H_CHAMP * p), edit_to);
-            contour_champ(ui.painter(), r_to.rect, p);
+            let outer_to = outer_champ(&r_to, p);
+            contour_champ(ui.painter(), outer_to, p);
             if r_to.has_focus() {
                 etat.timeout_en_edition = true;
             } else if etat.timeout_en_edition {
@@ -878,11 +896,15 @@ fn champ_texte(ui: &mut egui::Ui, etiquette: &str, texte: &mut String) -> Rect {
     ui.add_space(6.0);
     let edit = egui::TextEdit::singleline(texte)
         .desired_width(f32::INFINITY)
-        .margin(egui::vec2(14.0 * p, 0.0));
+        .margin(egui::vec2(14.0 * p, 0.0))
+        // Le comp centre le texte verticalement dans la boîte 41 px ; le défaut d'egui le pose
+        // en haut (constaté sur capture 2026-12-21).
+        .vertical_align(egui::Align::Center);
     let resp = ui.add_sized(egui::vec2(ui.available_width(), H_CHAMP * p), edit);
-    contour_champ(ui.painter(), resp.rect, p);
+    let outer = outer_champ(&resp, p);
+    contour_champ(ui.painter(), outer, p);
     ui.add_space(12.0);
-    resp.rect
+    outer
 }
 
 /// État vide honnête de l'onglet « Serveurs MCP » (borne epic : posé vide jusqu'à P5 — rien
