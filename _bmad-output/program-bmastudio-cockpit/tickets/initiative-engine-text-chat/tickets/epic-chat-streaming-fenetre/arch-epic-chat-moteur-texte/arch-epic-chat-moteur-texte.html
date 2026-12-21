@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat natif (E06) — conception technique du moteur texte · arch-epic FINAL</title>
+<style>
+:root{
+  --bg:#0f1115; --soft:#14171d; --line:#2a2f3b; --panel:#1a1e26; --p2:#20242e;
+  --text:#e8ebf0; --faint:#5f6878; --muted:#9aa3b2; --accent:#5aa2ff;
+  --green:#7ecf8e; --amber:#e5c07b; --red:#e07a7a;
+  --r-lg:14px; --r-md:12px; --r-sm:8px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  display:flex;min-height:100vh}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+code,.mono{font-family:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;font-size:.86em}
+code{background:var(--p2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;white-space:nowrap}
+/* ---------- sidebar ---------- */
+aside{width:248px;flex:0 0 248px;position:sticky;top:0;height:100vh;overflow-y:auto;
+  background:var(--soft);border-right:1px solid var(--line);padding:22px 14px}
+aside .brand{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 8px 6px}
+aside .brand b{color:var(--text);letter-spacing:0;text-transform:none;font-size:13px;display:block;margin-top:2px}
+aside nav{margin-top:14px}
+aside nav a{display:block;padding:7px 10px;border-radius:var(--r-sm);color:var(--muted);font-size:13px;margin-bottom:2px}
+aside nav a:hover{background:var(--p2);color:var(--text);text-decoration:none}
+aside nav a .n{color:var(--faint);font-size:11px;margin-right:7px;font-family:ui-monospace,monospace}
+aside .foot{margin:18px 8px 0;font-size:11px;color:var(--faint);line-height:1.5}
+/* ---------- main ---------- */
+main{flex:1;min-width:0;padding:34px 44px 90px;max-width:1020px}
+header.doc{border:1px solid var(--line);background:linear-gradient(180deg,var(--panel),var(--soft));
+  border-radius:var(--r-lg);padding:26px 28px;margin-bottom:34px}
+.kicker{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--faint);margin:0 0 10px}
+h1{font-size:25px;line-height:1.25;margin:0 0 6px;font-weight:800}
+.sub{color:var(--muted);font-size:14px;margin:0 0 16px}
+.badges{display:flex;flex-wrap:wrap;gap:8px}
+.badge{font-size:11.5px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--p2);color:var(--muted)}
+.badge.final{border-color:rgba(126,207,142,.45);color:var(--green);background:rgba(126,207,142,.08);font-weight:700}
+.badge.valid{border-color:rgba(90,162,255,.45);color:var(--accent);background:rgba(90,162,255,.08)}
+section{margin-bottom:44px;scroll-margin-top:18px}
+h2{font-size:19px;font-weight:800;margin:0 0 4px;display:flex;align-items:center;gap:10px}
+h2 .idx{font-family:ui-monospace,monospace;font-size:12px;color:var(--faint);background:var(--p2);
+  border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+.lede{color:var(--muted);font-size:13.5px;margin:0 0 16px}
+h3{font-size:15px;font-weight:700;margin:22px 0 8px}
+p{margin:9px 0}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:4px 0}
+.small{font-size:12.5px;color:var(--muted)}
+.faint{color:var(--faint)}
+/* ---------- tables ---------- */
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);text-align:left;
+  padding:7px 10px;border-bottom:1px solid var(--line);font-weight:600}
+td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text)}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:rgba(32,36,46,.5)}
+td .cap{display:block;font-size:11.5px;color:var(--faint);margin-top:2px}
+/* ---------- panels & callouts ---------- */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:16px 18px;margin:14px 0}
+.callout{border-left:3px solid var(--accent);background:rgba(90,162,255,.06);border-radius:0 var(--r-sm) var(--r-sm) 0;
+  padding:12px 16px;margin:14px 0;font-size:13.5px}
+.callout.gold{border-left-color:var(--amber);background:rgba(229,192,123,.06)}
+.callout.green{border-left-color:var(--green);background:rgba(126,207,142,.06)}
+.chip{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px;border:1px solid var(--line);
+  background:var(--p2);color:var(--muted);margin-right:6px;white-space:nowrap}
+.chip.g{color:var(--green);border-color:rgba(126,207,142,.4);background:rgba(126,207,142,.07)}
+.chip.a{color:var(--amber);border-color:rgba(229,192,123,.4);background:rgba(229,192,123,.07)}
+.chip.b{color:var(--accent);border-color:rgba(90,162,255,.4);background:rgba(90,162,255,.07)}
+.chip.r{color:var(--red);border-color:rgba(224,122,122,.4);background:rgba(224,122,122,.07)}
+.bounds{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.bound{flex:1;min-width:170px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px}
+.bound b{display:block;font-size:19px;color:var(--accent);font-weight:800}
+.bound span{font-size:11.5px;color:var(--faint)}
+/* ---------- AD cards ---------- */
+.ads{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:12px;margin-top:14px}
+.ad{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:14px 16px}
+.ad h4{margin:0 0 8px;font-size:13.5px;font-weight:800;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ad .id{font-family:ui-monospace,monospace;font-size:11px;background:var(--p2);border:1px solid var(--line);
+  border-radius:6px;padding:2px 7px;color:var(--accent)}
+.ad dl{margin:0;display:grid;grid-template-columns:64px 1fr;gap:4px 10px;font-size:12.5px}
+.ad dt{color:var(--faint);font-weight:700;font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;padding-top:2px}
+.ad dd{margin:0;color:var(--muted)}
+.ad dd b{color:var(--text);font-weight:600}
+/* ---------- svg figures ---------- */
+figure{margin:16px 0;background:var(--soft);border:1px solid var(--line);border-radius:var(--r-md);padding:14px}
+figcaption{font-size:11.5px;color:var(--faint);margin-top:8px;text-align:center}
+svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+/* ---------- misc ---------- */
+pre{background:var(--soft);border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;
+  overflow-x:auto;font-size:12.5px;line-height:1.5}
+hr{border:none;border-top:1px solid var(--line);margin:26px 0}
+footer{margin-top:50px;padding-top:18px;border-top:1px solid var(--line);font-size:11.5px;color:var(--faint)}
+@media (max-width:920px){
+  body{flex-direction:column}
+  aside{width:100%;flex:none;height:auto;position:static;border-right:none;border-bottom:1px solid var(--line)}
+  aside nav{display:flex;flex-wrap:wrap;gap:4px}
+  aside nav a{padding:5px 9px;font-size:12px}
+  main{padding:22px 18px 60px}
+}
+</style>
+</head>
+<body>
+
+<aside>
+  <p class="brand">BMAD-UX · arch-epic<b>Chat natif (E06) — moteur texte</b></p>
+  <nav>
+    <a href="#contexte"><span class="n">01</span>Contexte &amp; spine hérité</a>
+    <a href="#codebase"><span class="n">02</span>Ancrage codebase</a>
+    <a href="#contrats"><span class="n">03</span>Contrats de stories</a>
+    <a href="#donnees"><span class="n">04</span>Schéma de données</a>
+    <a href="#flux"><span class="n">05</span>Flux &amp; états</a>
+    <a href="#ia"><span class="n">06</span>Bornes IA &amp; gate</a>
+    <a href="#decisions"><span class="n">07</span>Décisions AD-1…8</a>
+    <a href="#stack"><span class="n">08</span>Stack</a>
+    <a href="#spine"><span class="n">09</span>Impact &amp; différé</a>
+    <a href="#oq"><span class="n">10</span>Questions ouvertes</a>
+  </nav>
+  <p class="foot">Projections lues seules — le registre canonique reste le <code>.md</code> jumeau. Tokens : DESIGN.md (dark-first).</p>
+</aside>
+
+<main>
+
+<header class="doc">
+  <p class="kicker">program-bmastudio-cockpit › initiative engine-text-chat › epic-chat-streaming-fenetre</p>
+  <h1>Chat natif (E06) — conception technique du moteur texte</h1>
+  <p class="sub">Contrats streaming, ledger, gate capacité — epic <code>epic-chat-streaming-fenetre</code> (id 1) et contrat du gate (epic id 2, <code>epic-gate-capacite-modele</code>).</p>
+  <div class="badges">
+    <span class="badge">arch-epic · Epic Technical Design v1.0.0</span>
+    <span class="badge final">status : FINAL</span>
+    <span class="badge">mis à jour 2026-12-21</span>
+    <span class="badge valid">validé Gilles 2026-12-21 — 8 AD adoptés</span>
+  </div>
+</header>
+
+<p>Conception technique de l'epic contre le code vivant du workspace. Ce doc fixe les contrats que les stories d'E06 partagent : frontière de crates, canaux mpsc typés UI↔moteur, sémantique SSE, machine à états + annulation, ledger JSONL, assemblage + budget, mesure de latence. Sa section <b>bornes IA</b> fixe aussi le contrat du <b>gate capacité</b> (epic id 2) qui consomme le client OpenAI-compatible d'E06 — à héberger dans un doc propre si Sofia en ouvre un au slicing.</p>
+<p>Toutes les décisions sont <b>validées Gilles le 2026-12-21</b> (whiteboard Winston → 5 points : runtime tokio, budget provisoire + destination de calibration, chemin/fields du ledger, persistance + bouton du gate, multimodal différé). Les <code>AD-n</code> sont donc <code>[ADOPTED]</code>.</p>
+
+<!-- ============ 01 CONTEXTE ============ -->
+<section id="contexte">
+  <h2><span class="idx">01</span>Contexte &amp; spine hérité</h2>
+  <p class="lede">Conteneurs, contrats binding, paradigme posé en ligne (premier arch-epic du repo), bornes numériques.</p>
+
+  <p><b>Conteneurs.</b> Epic E06 <code>epic-chat-streaming-fenetre</code> (id 1) + epic gate <code>epic-gate-capacite-modele</code> (id 2) sous l'initiative engine-text-chat, capacité <b>INIT-03</b>. Done when : « conversation fluide dans la fenêtre contre LM Studio, annulation fonctionnelle ; gate capacité passé avant configuration du modèle ». Le <code>tickets.toml</code> est encore DRAFT (approval Sofia en attente) — ce doc ne le bloque pas, il le nourrit.</p>
+
+  <h3>Contrats hérités (binding)</h3>
+  <table>
+    <thead><tr><th style="width:88px">Réf</th><th>Contrainte</th><th style="width:200px">Source</th></tr></thead>
+    <tbody>
+      <tr><td><span class="chip b">INV-1</span></td><td>Zéro token au browsing/lancement ; chaque appel modèle derrière un geste explicite. Le gate capacité consomme des tokens → son évaluation est une action explicite.</td><td class="small">solution-design v2.0.0 + EXPERIENCE.md v2</td></tr>
+      <tr><td><span class="chip b">INV-2</span></td><td>Jamais de faux vert : « en cours » exige une preuve. Définition déterministe actée ici : dot live ⇔ le moteur tient un handle de session ouverte (<a href="#ad5">AD-5</a>).</td><td class="small">EXPERIENCE.md v2 + contrat UX E06, « Sessions honnêtes en P3 »</td></tr>
+      <tr><td><span class="chip b">INV-3</span></td><td>Le filesystem est la base de données : ledger en clair sous <code>_bmad-output/</code>, relecture directe, jamais de store interne.</td><td class="small">solution-design v2.0.0</td></tr>
+      <tr><td><span class="chip b">C-2</span></td><td>La configuration modèles appartient à bmad-method : on lit <code>_bmad/config.toml</code> + <code>_bmad/custom/config.user.toml</code>, on n'invente pas de système parallèle.</td><td class="small">solution-design v2.0.0</td></tr>
+      <tr><td><span class="chip b">E06-REQ-01…05</span></td><td>Contrat UX chat final : panneau 720×min(600,84vh), états de conversation, sessions honnêtes P3, affichage tokens, microcopy. Règle d'or : <b>le texte partiel ne disparaît jamais</b>.</td><td class="small">EXPERIENCE.md du run UX</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <b>Pas d'arch-spine parent</b> (premier <code>arch-epic</code> du repo, vérifié 2026-12-21). Paradigme posé en ligne : workspace Cargo 4 crates (<code>bmad-core</code>, <code>bmad-watch</code>, <code>bmad-engine</code>, <code>bmad-ui</code>), UI et moteur dans un process unique, canaux mpsc internes. Le solution-design v2.0.0 reste le doc parent liant ; ce doc affine sa phase P3 sans contradiction. <b>Hook de télémétrie</b> : le ledger JSONL (AD-4) rend chaque tour mesurable sans aucune télémétrie réseau.
+  </div>
+
+  <h3>Bornes numériques</h3>
+  <p class="small">Le programme n'a pas d'OKR numérique (<code>okrs: []</code>, les critères P1–P6 tiennent lieu de cibles). Tout AD-n est vérifié contre ces bornes et INV-1/2/3.</p>
+  <div class="bounds">
+    <div class="bound"><b>30 s</b><span>timeout serveur — connexion + idle par frame (config Réglages, <code>timeout_s</code>)</span></div>
+    <div class="bound"><b>≥ 32k</b><span>tokens de contexte utile — gate capacité</span></div>
+    <div class="bound"><b>16 384</b><span>budget de contexte provisoire par tier (AD-6, calibré fin P3)</span></div>
+  </div>
+</section>
+
+<!-- ============ 02 CODEBASE ============ -->
+<section id="codebase">
+  <h2><span class="idx">02</span>Ancrage codebase</h2>
+  <p class="lede">Modules vivants inspectés le 2026-12-21 sur quoi E06 bâtit.</p>
+  <table>
+    <thead><tr><th style="width:190px">Module / fichier</th><th>État livré</th><th>Ce qu'E06 en reuse</th></tr></thead>
+    <tbody>
+      <tr><td><code>bmad-core</code><span class="cap">skill.rs · ticket_tree.rs</span></td>
+          <td>Parsers purs, <b>zéro dépendance</b> (<code>std</code> seul), <code>Result</code> typé par artefact, isolation des artefacts malformés. Sous-ensemble TOML maison déjà écrit pour le ticket tree.</td>
+          <td>Discipline du parseur SSE + lecteur <code>[core.models]</code> : pur, fixtures, zéro dep. <code>read_skill</code> résout déjà le SKILL.md de l'agent choisi (system prompt).</td></tr>
+      <tr><td><code>bmad-ui/src/ping.rs</code></td>
+          <td>Thread std + canal mpsc <b>typé</b> (jamais de serde dans le flux), classification <code>CasEchec</code>, pompage UI chaque frame.</td>
+          <td>Idiom du canal événements moteur→UI ; famille <code>CasEchec</code> réutilisée pour les erreurs de flux ; <code>classer_err</code> comme modèle.</td></tr>
+      <tr><td><code>bmad-ui/src/reglages.rs</code></td>
+          <td>Config app persistée <code>$XDG_CONFIG_HOME/bma-studio/config.toml</code> (Decision 2026-12-20) : <code>url</code>, <code>cle</code> (jamais sérialisée), <code>timeout_s</code> (défaut 30), <code>modele</code> (choix dans la liste vérifiée <code>/v1/models</code>).</td>
+          <td><code>modele</code> = modèle effectif du P3 ; <code>timeout_s</code> = timeout de connexion ET d'idle par frame (AD-3) ; destination de la calibration budget (AD-6).</td></tr>
+      <tr><td><code>bmad-ui/src/rail.rs</code></td>
+          <td>Panneau Sessions + primitive overlay E03 + pile Esc.</td>
+          <td>Le panneau chat se pousse au-dessus (E06-REQ-01) ; les dots live lisent la vivacité moteur (AD-5), pas le watcher.</td></tr>
+      <tr><td><code>bmad-watch</code></td>
+          <td>PollWatcher + debounce, snapshots vN complets.</td>
+          <td>Rien sur le chemin chat — rappel : la fraîcheur des données projet ne fait pas la vivacité d'une session (INV-2).</td></tr>
+      <tr><td><code>_bmad/scripts/config_utils.py</code></td>
+          <td><code>MODEL_TIERS = ("quick","standard","deep","router")</code> ; replace-per-tier et chaîne de repli : <code>standard</code> vide → <code>[]</code> (modèle de session actif) ; <code>quick</code>/<code>deep</code>/<code>router</code> vides → <code>standard</code> → <code>[]</code>.</td>
+          <td>Chaîne de repli à porter en Rust dans <code>bmad-core</code> (lecteur <code>[core.models]</code>).</td></tr>
+    </tbody>
+  </table>
+  <div class="callout gold">
+    <b>Vérifié 2026-12-21 :</b> ni <code>_bmad/config.toml</code> ni <code>_bmad/custom/config.user.toml</code> ne contiennent de <code>[core.models]</code>. Le P3 tourne donc <b>sans tiers configurés</b> : modèle effectif = le choix persisté de Réglages ; budget = constante provisoire (AD-6). Le lecteur <code>[core.models]</code> livre la mécanique, pas une dépendance bloquante.
+  </div>
+  <p class="small"><b>Versions du lock vérifiées</b> (<code>Cargo.lock</code>, 2026-12-21) : <code>tokio 1.54.2</code>, <code>reqwest 0.12.28</code>, <code>serde 1.0.230</code>, <code>serde_json 1.0.157</code> — déjà dans l'arbre (tirés par eframe/reqwest blocking) ; E06 les promeut en dépendances directes d'engine sans introduire de paquet neuf.</p>
+</section>
+
+<!-- ============ 03 CONTRATS ============ -->
+<section id="contrats">
+  <h2><span class="idx">03</span>Contrats de stories</h2>
+  <p class="lede">L'API Rust publique de <code>bmad-engine</code> est le contrat canonique — pas de <code>contract.yaml</code> : enums typés intra-process, les deux extrémités vivent dans le workspace. Zéro sérialisation entre UI et moteur.</p>
+
+  <h3>Commandes UI → moteur · <code>EngineCommand</code> <span class="chip">channel borné 32</span></h3>
+  <table>
+    <thead><tr><th style="width:150px">Variante</th><th style="width:190px">Payload</th><th>Sémantique</th></tr></thead>
+    <tbody>
+      <tr><td><code>OuvrirSession</code></td><td class="small">agent (slug disque), <code>modele</code> effectif</td><td>Prépare la session du panneau ; le handle et <code>session_start</code> ne naissent qu'<b>au premier envoi</b> (flux UX étape 5) — l'ouverture du panneau ne crée rien (INV-1).</td></tr>
+      <tr><td><code>Envoyer</code></td><td class="small">session, texte</td><td>Un tour : assemblage → gate budget → POST SSE.</td></tr>
+      <tr><td><code>Annuler</code></td><td class="small">session</td><td>Demande d'arrêt ; agit sur le stream (AD-3) ; acquitté par <code>TourAnnule</code>.</td></tr>
+      <tr><td><code>Souscrire</code></td><td class="small">—</td><td>Le moteur émet immédiatement le snapshot complet de vivacité, puis les transitions (AD-5).</td></tr>
+      <tr><td><code>Quitter</code></td><td class="small">—</td><td>Shutdown propre : <code>session_end</code> écrit pour chaque session ouverte, puis arrêt (AD-5).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Événements moteur → UI · <code>EngineEvent</code> <span class="chip">pompage chaque frame — idiom ping.rs</span></h3>
+  <table>
+    <thead><tr><th style="width:150px">Variante</th><th style="width:270px">Payload</th><th>Consommé par</th></tr></thead>
+    <tbody>
+      <tr><td><code>SessionCreee</code></td><td class="small">id session, agent</td><td>Lignes Sessions, dot live.</td></tr>
+      <tr><td><code>Delta</code></td><td class="small">session, fragment de texte</td><td>Bulle assistant en streaming (coalescence naturelle au rythme des frames).</td></tr>
+      <tr><td><code>TourDemarre</code></td><td class="small">session, tour</td><td>État « trois points en attente du 1er token » (E06-REQ-02).</td></tr>
+      <tr><td><code>TourFini</code></td><td class="small">session, tour, <code>usage{prompt,completion,total}</code>, <code>tokens_est</code>, <code>ttft_ms</code>, <code>tok_s</code></td><td><code>turn_done</code> au ledger ; compteur tokens corrigé (E06-REQ-04).</td></tr>
+      <tr><td><code>TourAnnule</code></td><td class="small">session, texte partiel conservé</td><td>Acquit « Arrêt en cours… » → bulle partielle + ligne FAINT (règle d'or).</td></tr>
+      <tr><td><code>TourErreur</code></td><td class="small">session, cause typée (<code>CasEchec</code> étendu : <code>ErreurFlux{code,msg}</code>, <code>CoupeInattendue</code>)</td><td>Ligne rouge famille connexion + Réessayer (E06-REQ-02).</td></tr>
+      <tr><td><code>Vivacite</code></td><td class="small"><code>Vec&lt;id session&gt;</code> ouvertes</td><td>Dots live partout (Sessions, rail) — <b>seule source de vérité INV-2</b> ; l'UI ne devine jamais.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout green">
+    <b>Surface client réutilisée par le gate (epic id 2).</b> Le client OpenAI-compatible est exposé comme un appel unique réutilisable sans session ni chat : <code>tour_unique(reqwest-ish, on_frame) -&gt; Result&lt;Usage, CasEchec&gt;</code> — c'est lui que les prompts d'évaluation du gate envoient (décision Sofia : « le gate capacité réutilise le client OpenAI-compatible de l'epic 1 »). Le gate persiste ses propres résultats, jamais via le ledger de chat.
+  </div>
+</section>
+
+<!-- ============ 04 DONNÉES ============ -->
+<section id="donnees">
+  <h2><span class="idx">04</span>Schéma de données</h2>
+  <p class="lede">Ledger de chat — un fichier JSONL par session — et résultat du gate capacité.</p>
+
+  <h3>Ledger de chat</h3>
+  <p>Chemin : <code>_bmad-output/chat/&lt;session-id&gt;.jsonl</code>. Session-id lisible sans dépendance : <code>&lt;YYYYMMDD-HHMMSS&gt;-&lt;4 hex&gt;</code> (SystemTime nanos + compteur de process — zéro dep uuid). Append-only, UTF-8, LF, flush par ligne. <b>Un seul writer : <code>bmad-engine</code></b> ; lecteurs : l'UI relit via le parser pur de <code>bmad-core</code> (idiom <code>documents_view</code>). Rétention : <b>aucune rotation ni purge en P3</b> (INV-3).</p>
+  <pre>{"v":1,"ts":"&lt;ISO 8601 local&gt;","kind":"…"}</pre>
+  <p class="small">Le champ <code>v</code> garantit une migration v2 propre (parts multimodales, AD-8) sans rupture.</p>
+
+  <table>
+    <thead><tr><th style="width:140px">kind</th><th>Champs</th><th style="width:230px">Écrit quand</th></tr></thead>
+    <tbody>
+      <tr><td><code>session_start</code></td><td class="small"><code>agent</code>, <code>modele</code>, <code>tier?</code></td><td>Premier envoi — handle créé (AD-5).</td></tr>
+      <tr><td><code>message</code></td><td class="small"><code>role</code> (user/assistant), <code>contenu</code>, <code>tour</code>, <code>tentative?</code>, <code>partiel?</code>, <code>interrompu?</code> (<code>"user"</code>/<code>"erreur"</code>)</td><td>Chaque message ; l'assistant avec son partiel à <code>TourAnnule</code>/<code>TourErreur</code> (<code>partiel:true</code>).</td></tr>
+      <tr><td><code>turn_done</code></td><td class="small"><code>usage{prompt,completion,total}</code> (réel serveur), <code>tokens_est</code>, <code>ttft_ms</code>, <code>tok_s</code>, <code>tier?</code>, <code>budget</code></td><td>Fin de tour saine — la preuve chiffrée du tour.</td></tr>
+      <tr><td><code>turn_abort</code></td><td class="small"><code>texte_recu</code> (longueur)</td><td>Annulation acquittée.</td></tr>
+      <tr><td><code>turn_error</code></td><td class="small"><code>cause</code> (code citable), <code>texte_recu</code></td><td>Échec de tour — le texte partiel est déjà dans sa ligne <code>message</code>.</td></tr>
+      <tr><td><code>session_end</code></td><td class="small"><code>raison</code> (<code>"app_exit"</code>/<code>"user"</code>)</td><td>Shutdown propre uniquement.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout gold">
+    <b>Sémantique « Réessayer » (E06-REQ-02).</b> <code>tour</code> inchangé (c'est le même tour), <code>tentative</code> incrémenté ; le message utilisateur n'est <b>jamais dupliqué</b> ; la bulle partielle précédente garde sa ligne FAINT « première tentative interrompue » à la relecture.
+  </div>
+  <p class="small"><b>Crash en plein flux :</b> le partiel en cours n'est pas écrit (écriture seulement à abort/erreur/fin) — il est perdu, et la session sans <code>session_end</code> s'affiche « non clôturée » (FAINT). C'est le signal honnête, documenté, pas un bug.</p>
+
+  <h3>Résultat du gate capacité</h3>
+  <p><code>_bmad-output/gate-capacite/&lt;modele-slug&gt;.json</code> : <code>{modele, date, chemin: "natif"|"json-2-passes", tests: [{id, type: "outil"|"long-contexte", pass}], verdict}</code>. Écrasé à chaque évaluation (le dernier verdict fait foi) ; l'historique vit dans git si quelqu'un le veut.</p>
+
+  <h3>Migrations</h3>
+  <p>Aucune en P3 (première écriture de schéma). La trajectoire multimodal (v2 : <code>contenu</code> en parts <code>[{type:"text"},{type:"image",ref}]</code>, images stockées par référence sous <code>_bmad-output/chat/</code>, jamais inline) est <b>différée</b> — voir AD-8 et <code>deferred-work.md</code>.</p>
+</section>
+
+<!-- ============ 05 FLUX ============ -->
+<section id="flux">
+  <h2><span class="idx">05</span>Flux &amp; états</h2>
+  <p class="lede">Machine à états d'une session, un tour nominal, annulation, timeout, shutdown, assemblage, latence.</p>
+
+  <h3>Machine à états d'une session</h3>
+  <figure>
+    <svg viewBox="0 0 760 250" width="100%" role="img" aria-label="Machine à états d'une session">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#5aa2ff"/>
+        </marker>
+        <marker id="arrf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#5f6878"/>
+        </marker>
+      </defs>
+      <!-- start -->
+      <circle cx="34" cy="120" r="9" fill="#e8ebf0"/>
+      <line x1="45" y1="120" x2="98" y2="120" stroke="#5f6878" stroke-width="1.6" marker-end="url(#arrf)"/>
+      <text x="34" y="152" fill="#5f6878" font-size="10.5" text-anchor="middle">premier envoi</text>
+      <text x="34" y="165" fill="#5f6878" font-size="10.5" text-anchor="middle">session_start</text>
+      <!-- Ouverte -->
+      <rect x="105" y="88" width="170" height="64" rx="14" fill="#1a1e26" stroke="#5aa2ff" stroke-width="1.6"/>
+      <text x="190" y="115" fill="#e8ebf0" font-size="15" font-weight="700" text-anchor="middle">Ouverte</text>
+      <text x="190" y="135" fill="#9aa3b2" font-size="11" text-anchor="middle">handle ouvert · en attente</text>
+      <!-- Streaming -->
+      <rect x="470" y="88" width="190" height="64" rx="14" fill="#1a1e26" stroke="#e5c07b" stroke-width="1.6"/>
+      <text x="565" y="115" fill="#e8ebf0" font-size="15" font-weight="700" text-anchor="middle">Streaming</text>
+      <text x="565" y="135" fill="#9aa3b2" font-size="11" text-anchor="middle">tour en vol · deltas live</text>
+      <!-- Ouverte -> Streaming -->
+      <path d="M 275 100 C 340 60, 420 60, 468 98" fill="none" stroke="#5aa2ff" stroke-width="1.6" marker-end="url(#arr)"/>
+      <text x="372" y="58" fill="#5aa2ff" font-size="11.5" text-anchor="middle" font-weight="600">Envoyer — assemblage + gate budget OK</text>
+      <!-- Streaming -> Ouverte -->
+      <path d="M 468 140 C 420 180, 340 180, 277 142" fill="none" stroke="#5aa2ff" stroke-width="1.6" marker-end="url(#arr)"/>
+      <text x="372" y="196" fill="#9aa3b2" font-size="11" text-anchor="middle">TourFini · TourAnnule · TourErreur</text>
+      <text x="372" y="210" fill="#5f6878" font-size="10.5" text-anchor="middle">partiel préservé (règle d'or)</text>
+      <!-- Ouverte -> fin -->
+      <line x1="190" y1="152" x2="190" y2="212" stroke="#5f6878" stroke-width="1.6" marker-end="url(#arrf)"/>
+      <circle cx="190" cy="228" r="9" fill="none" stroke="#e8ebf0" stroke-width="1.6"/>
+      <circle cx="190" cy="228" r="4" fill="#e8ebf0"/>
+      <text x="210" y="226" fill="#9aa3b2" font-size="11">Quitter — session_end écrit</text>
+      <text x="210" y="240" fill="#5f6878" font-size="10.5">mort du process ⇒ « non clôturée » (FAINT)</text>
+    </svg>
+    <figcaption>Le handle survit à la fermeture du panneau chat ; il ne meurt que sur <code>Quitter</code> ou la mort du process — définition déterministe d'INV-2 (AD-5). « Réessayer » repart de Ouverte vers Streaming sur le même tour (tentative += 1).</figcaption>
+  </figure>
+
+  <h3>Un tour nominal</h3>
+  <figure>
+    <svg viewBox="0 0 780 470" width="100%" role="img" aria-label="Séquence d'un tour nominal">
+      <defs>
+        <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#5aa2ff"/>
+        </marker>
+        <marker id="a2m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#9aa3b2"/>
+        </marker>
+      </defs>
+      <!-- têtes -->
+      <g font-size="12" font-weight="700" text-anchor="middle">
+        <rect x="30" y="14" width="120" height="34" rx="8" fill="#1a1e26" stroke="#2a2f3b"/>
+        <text x="90" y="36" fill="#e8ebf0">bmad-ui</text>
+        <rect x="240" y="14" width="130" height="34" rx="8" fill="#1a1e26" stroke="#5aa2ff"/>
+        <text x="305" y="36" fill="#e8ebf0">bmad-engine</text>
+        <rect x="460" y="14" width="120" height="34" rx="8" fill="#1a1e26" stroke="#2a2f3b"/>
+        <text x="520" y="36" fill="#e8ebf0">LM Studio</text>
+        <rect x="640" y="14" width="120" height="34" rx="8" fill="#1a1e26" stroke="#2a2f3b"/>
+        <text x="700" y="36" fill="#e8ebf0">ledger</text>
+      </g>
+      <g font-size="10.5" fill="#5f6878" text-anchor="middle">
+        <text x="90" y="62">frame</text><text x="305" y="62">tokio</text><text x="520" y="62">LAN</text><text x="700" y="62">JSONL</text>
+      </g>
+      <!-- lifelines -->
+      <g stroke="#2a2f3b" stroke-width="1.4" stroke-dasharray="3 4">
+        <line x1="90" y1="52" x2="90" y2="440"/><line x1="305" y1="52" x2="305" y2="440"/>
+        <line x1="520" y1="52" x2="520" y2="440"/><line x1="700" y1="52" x2="700" y2="440"/>
+      </g>
+      <!-- messages -->
+      <g font-size="11.5">
+        <line x1="92" y1="86" x2="300" y2="86" stroke="#5aa2ff" stroke-width="1.6" marker-end="url(#a2)"/>
+        <text x="196" y="78" fill="#e8ebf0" text-anchor="middle" font-weight="600">Envoyer{text}</text>
+
+        <line x1="307" y1="120" x2="695" y2="120" stroke="#9aa3b2" stroke-width="1.4" marker-end="url(#a2m)"/>
+        <text x="500" y="112" fill="#9aa3b2" text-anchor="middle">session_start (1er tour) + message{role:user}</text>
+
+        <path d="M 307 148 h 46 v 20 h -40" fill="none" stroke="#9aa3b2" stroke-width="1.4" marker-end="url(#a2m)"/>
+        <text x="365" y="162" fill="#9aa3b2">assemblage (SKILL.md résolu) + gate budget (est)</text>
+
+        <line x1="307" y1="196" x2="515" y2="196" stroke="#5aa2ff" stroke-width="1.6" marker-end="url(#a2)"/>
+        <text x="412" y="188" fill="#e8ebf0" text-anchor="middle" font-weight="600">POST /v1/chat/completions — SSE, include_usage</text>
+
+        <line x1="518" y1="230" x2="310" y2="230" stroke="#5aa2ff" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a2)"/>
+        <text x="412" y="222" fill="#9aa3b2" text-anchor="middle">frames data:{…} → Delta → bulle live</text>
+
+        <rect x="330" y="248" width="380" height="34" rx="8" fill="#20242e" stroke="#e5c07b" stroke-width="1.2"/>
+        <text x="520" y="269" fill="#e5c07b" text-anchor="middle" font-size="11">idle timeout 30 s PAR FRAME — génération longue saine = normale</text>
+
+        <line x1="518" y1="316" x2="310" y2="316" stroke="#5aa2ff" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a2)"/>
+        <text x="412" y="308" fill="#9aa3b2" text-anchor="middle">chunk usage final + data: [DONE]</text>
+
+        <line x1="307" y1="350" x2="695" y2="350" stroke="#9aa3b2" stroke-width="1.4" marker-end="url(#a2m)"/>
+        <text x="500" y="342" fill="#9aa3b2" text-anchor="middle">message{role:assistant} + turn_done{usage, ttft_ms, tok_s}</text>
+
+        <line x1="303" y1="388" x2="95" y2="388" stroke="#5aa2ff" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a2)"/>
+        <text x="200" y="380" fill="#e8ebf0" text-anchor="middle" font-weight="600">TourFini{usage, tokens_est, ttft_ms, tok_s}</text>
+      </g>
+      <text x="90" y="428" fill="#5f6878" font-size="10.5" text-anchor="middle">le compteur live = estimation, corrigé ici par l'usage réel</text>
+    </svg>
+    <figcaption>Un geste utilisateur = un appel (INV-1). Aucun retry automatique ; l'échec garde le texte partiel et propose « Réessayer » = même tour.</figcaption>
+  </figure>
+
+  <h3>Annulation</h3>
+  <div class="panel">
+    <ol style="margin:4px 0">
+      <li><code>Annuler</code> pose le signal de la session ; la boucle de lecture est un <code>select!(stream.next(), signal)</code>.</li>
+      <li>À la réception : drop de la réponse (ferme le TCP), écriture du partiel au ledger (<code>message</code> + <code>turn_abort</code>).</li>
+      <li>Émission de <code>TourAnnule</code> = l'acquit qui rend le composer actif. Le bouton reste « Arrêt en cours… » tant que l'acquit n'est pas reçu.</li>
+    </ol>
+    <p style="margin:6px 0 2px"><b>Le partiel ne disparaît jamais</b> (règle d'or E06).</p>
+  </div>
+
+  <h3>Timeout et échecs honnêtes</h3>
+  <ul>
+    <li>Timeout de <b>connexion</b> = <code>timeout_s</code> des Réglages (30 s).</li>
+    <li>Puis <b>idle timeout par frame</b> : chaque frame doit arriver dans les 30 s de la précédente, remise à zéro à chaque frame. Pas de timeout total — correspond mot pour mot au wording figé « Pas de réponse du serveur depuis 30 s ».</li>
+    <li>HTTP ≠ 200 avant streaming → famille <code>CasEchec</code> de <code>ping.rs</code> (<code>Http(code)</code>, <code>ServeurEteint</code>…) ; frame <code>data: {"error":…}</code> en milieu de flux → <code>ErreurFlux{code,msg}</code>.</li>
+    <li><b>Aucun retry automatique</b> (INV-1 : un geste = un appel). Une tentative, cause typée, partiel préservé, « Réessayer » = nouvelle commande <code>Envoyer</code> du même tour.</li>
+  </ul>
+
+  <h3>Shutdown et redémarrage</h3>
+  <p><code>Quitter</code> → le moteur écrit <code>session_end{raison:"app_exit"}</code> pour chaque session ouverte puis s'arrête. Au redémarrage : plus de handle → plus de live ; les sessions du ledger se relisent « terminée » (avec <code>session_end</code>) ou « non clôturée » (sans) — vocabulaire E06-REQ-03 mot pour mot.</p>
+
+  <h3>Assemblage et budget (P3)</h3>
+  <p>System prompt = SKILL.md de l'agent résolu via <code>bmad-core</code> (+ templates pertinents quand ils existeront) ; historique = ledger relu + messages de la session courante. <b>Aucune récupération de fichiers projet en P3</b> (c'est P4 — pas de structure spéculative). Débordement : on lâche les paires d'historique les plus anciennes d'abord ; le system prompt et le message courant ne sont jamais lâchés ; system prompt seul au-dessus du budget → erreur honnête (cas quasi impossible en P3).</p>
+
+  <h3>Latence LAN — mesure et consignation</h3>
+  <p>Mesure par tour : <b>TTFT</b> (POST → premier <code>Delta</code>) et <b>tokens/s</b> (<code>usage.completion</code> ÷ durée réelle du stream). Consignée dans <code>turn_done</code> (<code>ttft_ms</code>, <code>tok_s</code>) — le ledger est l'inspectable. <b>Aucune surface UI de latence en P3</b> : le contrat E06 n'en crée pas, on n'en invente pas une ; une note de synthèse chiffrée clôt P3 et alimente la mesure P6 « avant toute promesse de latence ».</p>
+</section>
+
+<!-- ============ 06 IA ============ -->
+<section id="ia">
+  <h2><span class="idx">06</span>Bornes IA &amp; gate capacité</h2>
+  <p class="lede">Déterministe vs probabiliste, mesure des tokens, budgets par tier, contrat du gate.</p>
+
+  <table>
+    <thead><tr><th>Composant</th><th style="width:130px">Nature</th><th>Garde-fou</th></tr></thead>
+    <tbody>
+      <tr><td>Parsing SSE, états de session, vivacité, budget, ledger, gate</td><td><span class="chip g">Déterministe</span></td><td>Tests sur fixtures ; <code>Result</code> typé ; l'UI ne devine jamais (INV-2 via <code>Vivacite</code>).</td></tr>
+      <tr><td>Génération du modèle</td><td><span class="chip a">Probabiliste</span></td><td>Bornée derrière INV-1 (geste explicite), annulable à tout moment, budget par tour, texte partiel jamais perdu.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Mesure des tokens — deux nombres, honnêtement séparés</h3>
+  <ol>
+    <li><b>Estimation avant envoi</b> (gate de budget) : <code>ceil(caractères / 3)</code> — conservative, zéro dépendance tokenizer. Constante calibrée fin P3 contre les réels.</li>
+    <li><b><code>usage</code> serveur après coup</b> (vérité) : <code>stream_options.include_usage</code> → chunk final avec <code>prompt/completion/total</code>. À <b>vérifier par curl sur le LM Studio réel en première story P3</b> ; si absent, le mode estimation-seule survit (le ledger garde <code>tokens_est</code> seul, sans faux <code>usage</code>).</li>
+  </ol>
+  <p>Le compteur live pendant le stream est l'estimation ; <code>TourFini</code> le corrige avec l'<code>usage</code> réel. Les deux vivent au ledger (<code>tokens_est</code> + <code>usage</code>).</p>
+
+  <div class="callout">
+    <b>Budgets par tier.</b> Le lecteur <code>[core.models]</code> (port de la chaîne de repli de <code>config_utils.py</code>) accepte un <code>budget_tokens</code> optionnel par tier. Absent aujourd'hui partout (vérifié 2026-12-21) → <b>constante provisoire 16 384 tokens</b> (AD-6), sous les 32k que le gate valide. <b>Calibration fin P3</b> : ~10 tours réels, comparer <code>(tokens_est, usage)</code> depuis le ledger, figer la constante ; le résultat s'écrit dans la <b>config app BMAStudio</b> (XDG), pas dans le schéma bmad-method (C-2 respecté — Decision 2026-12-21).
+  </div>
+
+  <h3>Gate capacité — contrat (epic id 2)</h3>
+  <table>
+    <thead><tr><th style="width:150px">Élément</th><th>Contrat</th></tr></thead>
+    <tbody>
+      <tr><td>Corpus</td><td>Fixtures sous <code>bmad-engine/tests/fixtures/</code> : (a) probes outil — 2–3 prompts par schéma qui forcent un appel ; (b) long contexte — doc fixture ~40k tokens avec needle facts enfouis en profondeur + prompt de résumé/question.</td></tr>
+      <tr><td>Chemin évalué</td><td>Celui que le modèle prend : probe avec <code>tools</code> → si <code>tool_calls</code> natif, chemin natif ; sinon repli JSON contraint deux passes (passe 1 « JSON strictement », passe 2 parse ; le constrained decoding par grammaire de LM Studio est à vérifier au build).</td></tr>
+      <tr><td>« Passé » — déterministe, pas de juge LLM</td><td>Outil : <b>3/3 probes</b> avec JSON valide + nom de fonction correct + args conformes au schéma. Long contexte : <b>needles présents</b> dans le résumé (match de chaînes) et doc ≥ 32k → passer prouve ≥ 32k utiles.</td></tr>
+      <tr><td>Persistance</td><td><code>_bmad-output/gate-capacite/&lt;modele-slug&gt;.json</code> — le dernier verdict fait foi.</td></tr>
+      <tr><td>Affichage Réglages</td><td>Carte au vocabulaire des dots figés : <span class="chip g">Conforme</span> <span class="chip r">Non conforme</span> <span class="chip">Jamais testé</span> <b>Bouton explicite « Évaluer le modèle »</b> — le gate consomme des tokens, donc jamais automatique (INV-1).</td></tr>
+      <tr><td>Règle produit</td><td>Jamais de configuration silencieusement inapte : un modèle non évalué ou non conforme est signalé, jamais utilisé comme si de rien n'était.</td></tr>
+    </tbody>
+  </table>
+
+  <p class="small"><b>Bornes dures du P3 :</b> pas d'outils (texte seul — la boucle tool-calling et ses garde-fous anti-injection sont P4, Annexe A du solution-design) ; pas de retry auto ; budget par tour ; annulation toujours disponible.</p>
+</section>
+
+<!-- ============ 07 DECISIONS ============ -->
+<section id="decisions">
+  <h2><span class="idx">07</span>Décisions AD-1…8</h2>
+  <p class="lede">Allouées à partir de AD-1 (premier arch-epic du repo — aucun AD-n existant, vérifié 2026-12-21). Chacune validée contre INV-1/2/3 et les bornes numériques ; le programme n'a pas d'OKR numérique.</p>
+
+  <div class="ads">
+    <div class="ad" id="ad1">
+      <h4><span class="id">AD-1</span>Frontière de crates <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>toutes les stories d'E06 et du gate.</dd>
+        <dt>Prevents</dt><dd>logique métier dans <b>bmad-ui</b> ; I/O ou dépendances dans <b>bmad-core</b> ; duplication du parsing SSE.</dd>
+        <dt>Rule</dt><dd><b>bmad-core</b> porte les types wire OpenAI, le parseur de frames SSE pur, le lecteur <b>[core.models]</b> et les enregistrements de ledger — purs, zéro dépendance, testés sur fixtures. <b>bmad-engine</b> porte le transport HTTP/SSE, le gestionnaire de sessions, l'assemblage, le budget, l'écriture du ledger et le gate. <b>bmad-ui</b> rend et transmet des intentions. Seule arête neuve : <b>bmad-ui → bmad-engine</b> (jamais l'inverse).</dd>
+        <dt>Why</dt><dd>la règle dure du solution-design (« aucune dépendance UI dans bmad-core », « seule crate qui exécute ») tient sans nouvelle crate.</dd>
+      </dl>
+    </div>
+    <div class="ad" id="ad2">
+      <h4><span class="id">AD-2</span>Runtime : tokio dans engine, UI synchrone <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>stories client SSE, annulation, gestionnaire de sessions.</dd>
+        <dt>Prevents</dt><dd>annulation approximative (un thread blocking ne peut pas aborter un read possédé par un autre — pire cas : attendre le timeout) ; runtime qui fuit dans l'UI.</dd>
+        <dt>Rule</dt><dd><b>bmad-engine</b> fait tourner un runtime tokio current-thread ; reqwest y est async. <b>bmad-ui</b> reste synchrone ; les deux côtés se parlent en <b>std::sync::mpsc</b> typé (pont interne au moteur). Le pompage UI chaque frame reprend l'idiom <b>ping.rs</b>.</dd>
+        <dt>Why</dt><dd><b>select!(stream, signal)</b> donne une annulation propre et des timeouts natifs par frame ; P4 (rmcp async) réutilise le même runtime. Coût : une dépendance déjà dans l'arbre verrouillé (tokio 1.54.2, tirée par reqwest). <i>Decision Gilles 2026-12-21.</i></dd>
+      </dl>
+    </div>
+    <div class="ad" id="ad3">
+      <h4><span class="id">AD-3</span>Sémantique SSE : usage, idle 30 s/frame, zéro retry <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>stories client, erreurs, annulation, mesure.</dd>
+        <dt>Prevents</dt><dd>faux « en cours » ; retry automatique qui consomme des tokens sans geste explicite (INV-1) ; timeout total qui tuerait une génération longue saine.</dd>
+        <dt>Rule</dt><dd><b>stream:true</b> + <b>stream_options:{include_usage:true}</b>. Timeout de connexion = timeout_s (30 s) ; puis idle timeout <b>par frame</b>, remis à zéro à chaque frame ; pas de timeout total. <b>data: [DONE]</b> clôt le tour. Frames <b>data:{"error":…}</b> typées ErreurFlux. Une tentative par geste utilisateur ; l'échec garde le texte partiel (règle d'or E06) et propose « Réessayer » = même tour.</dd>
+        <dt>Why</dt><dd>c'est la traduction exacte du wording figé « Pas de réponse du serveur depuis 30 s » et de la règle d'or du contrat UX. <i>Decision Gilles 2026-12-21.</i></dd>
+      </dl>
+    </div>
+    <div class="ad" id="ad4">
+      <h4><span class="id">AD-4</span>Ledger : un fichier par session, engine seul writer <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>stories chat, sessions P3, métrique tokens, gate (persistance séparée).</dd>
+        <dt>Prevents</dt><dd>store interne (INV-3) ; writers multiples ; ledger monolithique ingérable.</dd>
+        <dt>Rule</dt><dd><b>_bmad-output/chat/&lt;session-id&gt;.jsonl</b>, envelope <b>{"v":1,"ts",kind}</b>, append-only, flush par ligne. Kinds : session_start, message, turn_done, turn_abort, turn_error, session_end. <b>bmad-engine</b> est le seul writer ; l'UI relit via le parser pur de core. Aucune rotation ni purge en P3.</dd>
+        <dt>Why</dt><dd>inspectable en clair, relisible par ouverture (E06-REQ-03), et le champ <b>v</b> garde la trajectoire multimodal propre. <i>Decision Gilles 2026-12-21.</i></dd>
+      </dl>
+    </div>
+    <div class="ad" id="ad5">
+      <h4><span class="id">AD-5</span>Vivacité INV-2 : le handle est la seule preuve <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>dots Sessions/rail/chat, annulation, shutdown, relecture au redémarrage.</dd>
+        <dt>Prevents</dt><dd>faux vert (« panneau ouvert » ou « message envoyé » pris pour session vivante) ; dérive entre ce que l'affiche et ce que le moteur sait.</dd>
+        <dt>Rule</dt><dd>dot live ⇔ le registre du gestionnaire tient un handle ouverte pour cet id. Le handle naît au premier envoi (<b>session_start</b>), meurt sur <b>Quitter</b> (session_end écrit) ou sur la mort du process (→ « non clôturée »). L'UI connaît la vivacité uniquement par événements moteur : snapshot au <b>Souscrire</b>, puis <b>Vivacite</b> à chaque transition.</dd>
+        <dt>Why</dt><dd>c'est la définition déterministe qu'exige le doc (« l'app demande au moteur, le moteur répond »). <i>Decision Gilles 2026-12-21.</i></dd>
+      </dl>
+    </div>
+    <div class="ad" id="ad6">
+      <h4><span class="id">AD-6</span>Tokens : estimation pour gouverner, usage pour dire vrai <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>stories budget, compteur E06-REQ-04, calibration fin P3.</dd>
+        <dt>Prevents</dt><dd>compteur affiché inventé ; overflow de contexte silencieux ; dépendance tokenizer non calibrée au premier jet.</dd>
+        <dt>Rule</dt><dd>gate de budget avant envoi sur estimation conservative <b>ceil(caractères/3)</b> ; vérité = <b>usage serveur</b> (include_usage), consignée à turn_done avec tokens_est, ttft_ms, tok_s. Budget effectif : <b>budget_tokens</b> optionnel par tier si présent, sinon constante provisoire <b>16 384</b>. Calibration fin P3 sur ~10 tours réels ; le résultat s'écrit dans la config app BMAStudio (XDG), jamais dans le schéma bmad-method.</dd>
+        <dt>Why</dt><dd>deux nombres aux deux rôles — l'estimation protège le portefeuille local, l'usage informe l'utilisateur sans faux. Le mode estimation-seule survit si LM Studio n'émet pas d'usage (à vérifier au build). <i>Decision Gilles 2026-12-21.</i></dd>
+      </dl>
+    </div>
+    <div class="ad" id="ad7">
+      <h4><span class="id">AD-7</span>Gate capacité : critères déterministes, geste explicite <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>epic gate (id 2), écran Réglages, confiance accordée au modèle.</dd>
+        <dt>Prevents</dt><dd>configuration silencieusement inapte ; évaluation automatique qui consomme des tokens (INV-1) ; verdict LLM non reproductible.</dd>
+        <dt>Rule</dt><dd>corpus fixtures (probes outil + doc ≥ 32k avec needles) ; chemin évalué = celui que le modèle prend (natif ou JSON deux passes) ; « passé » = <b>3/3 probes</b> outil conformes au schéma ET <b>needles présents</b> dans le résumé ; verdict persisté <b>_bmad-output/gate-capacite/&lt;modele-slug&gt;.json</b> ; carte Réglages au vocabulaire des dots + bouton « Évaluer le modèle ».</dd>
+        <dt>Why</dt><dd>la conformité outil et les ≥ 32k utiles doivent être prouvés avant que le modèle mérite confiance — rejouable, pas jugé au feeling. <i>Decision Gilles 2026-12-21.</i></dd>
+      </dl>
+    </div>
+    <div class="ad" id="ad8">
+      <h4><span class="id">AD-8</span>Multimodal différé au-delà de P3 <span class="chip g">ADOPTED</span></h4>
+      <dl>
+        <dt>Binds</dt><dd>contrat UX E06 (frontière honnête du composer), trajectoire produit.</dd>
+        <dt>Prevents</dt><dd>porter du poids vision dans un P3 qui doit prouver la chaîne texte ; schéma de ledger spéculeux.</dd>
+        <dt>Rule</dt><dd>P3 texte seul — le composer n'accepte que <b>text/plain</b> ; image/vidéo collée ou déposée → ligne muted honnête (contrat E06, jamais un dot rouge). Le multimodal (images d'abord, pas vidéo) reste une décision programme : modèle vision servi côté LM Studio, gate étendu avec probes vision, stockage par référence, surface Sally. L'envelope <b>v:1</b> du ledger garde la migration v2 (parts) propre.</dd>
+        <dt>Why</dt><dd>Gilles, 2026-12-21 — consigné dans <b>deferred-work.md</b> pour ne pas être oublié.</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 08 STACK ============ -->
+<section id="stack">
+  <h2><span class="idx">08</span>Stack</h2>
+  <p class="lede">Dépendances neuves de <code>bmad-engine</code> — versions vérifiées dans <code>Cargo.lock</code> le 2026-12-21 (toutes déjà dans l'arbre verrouillé, promovues en dépendances directes).</p>
+  <table>
+    <thead><tr><th style="width:130px">Name</th><th style="width:110px">Version</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>tokio</code></td><td><span class="chip b">1.54.2</span></td><td>Runtime current-thread d'engine (AD-2) — déjà tiré par reqwest.</td></tr>
+      <tr><td><code>reqwest</code></td><td><span class="chip b">0.12.28</span></td><td>Client HTTP async + SSE (<code>features = ["json", "stream"]</code>, <code>default-features = false</code>) — pas de TLS au premier jet (cibles http LAN, même décision que bmad-ui ; à rouvrir si une cible HTTPS apparaît).</td></tr>
+      <tr><td><code>serde</code></td><td><span class="chip b">1.0.230</span></td><td>Types wire dérivés (Serialize/Deserialize).</td></tr>
+      <tr><td><code>serde_json</code></td><td><span class="chip b">1.0.157</span></td><td>Frames SSE, ledger JSONL, JSON du gate.</td></tr>
+    </tbody>
+  </table>
+  <p class="small">Aucun autre paquet : session-id en <code>std</code> (SystemTime), SSE parsé par le parser pur de core (pas de crate <code>eventsource-*</code> — le format OpenAI est un sous-ensemble trivial de 4 lignes).</p>
+</section>
+
+<!-- ============ 09 SPINE ============ -->
+<section id="spine">
+  <h2><span class="idx">09</span>Impact spine &amp; différé</h2>
+  <p class="lede">Ce que ce doc change ailleurs, et ce qui est remis à bmad-build ou au programme.</p>
+  <div class="callout">
+    <b>Spine :</b> pas d'arch-spine parent à mettre à jour (premier arch-epic). Le solution-design v2.0.0 reste le parent liant — ce doc n'introduit aucune contradiction ; son open question « budgets de contexte mesurés par tier » et celle du run UX E06 « méthode exacte de comptage » trouvent leur réponse en AD-6 (à annoter à leur prochaine révision, non bloquant).
+  </div>
+  <h3>Deferred vers <code>bmad-build</code></h3>
+  <ul>
+    <li>Liste fichiers/tâches par story (plans de stories contre le code au build).</li>
+    <li>Vérification curl de la compatibilité LM Studio (SSE + <code>include_usage</code> + frames d'erreur) en première story.</li>
+    <li>Constantes de calibration après tours réels ; contenu du corpus fixtures du gate (doc needles).</li>
+    <li>Micro-passe Sally pour la carte gate des Réglages (non bloquant — vocabulaire dots existant).</li>
+    <li>Source unique de la hue avatar agent (E06 open question, Amelia).</li>
+  </ul>
+  <h3>Deferred vers le programme</h3>
+  <p>Multimodal → entrée <code>deferred-work.md</code> posée le 2026-12-21 (AD-8).</p>
+  <h3>Au slicing Sofia</h3>
+  <p>Les IDs E06-REQ-01…05 se replient dans le fichier epic (open question du run UX) ; la section gate de ce doc peut être hébergée dans un doc propre si l'epic id 2 en ouvre un.</p>
+</section>
+
+<!-- ============ 10 OQ ============ -->
+<section id="oq">
+  <h2><span class="idx">10</span>Questions ouvertes</h2>
+  <p class="lede">Plus rien de bloquant : le roster est réglé (option A, Decision 2026-12-21) ; trois points différés avec owner et condition de reprise.</p>
+  <table>
+    <thead><tr><th>Question</th><th style="width:210px">Owner</th><th style="width:230px">Bloquant ?</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>Roster P3 du sélecteur d'agent — réglée 2026-12-21</b> : option A validée par Gilles — roster = membres à <code>skill</code> des <code>roster.toml</code> des modules installés, contrat en 7 points dans le memo <code>winston-proposition-roster-p3.md</code>. Reste au slicing : replier la story du sélecteur (E06-REQ-01) avec ce contrat.</td>
+        <td>Sofia (slicing)</td><td><span class="chip g">Non</span> question résolue, plus rien de bloquant.</td></tr>
+      <tr>
+        <td>Compatibilité LM Studio : <code>stream_options.include_usage</code>, formes des frames d'erreur, constrained decoding (grammaire) pour le repli JSON du gate.</td>
+        <td>Amelia/Winston — curl en première story P3</td><td><span class="chip g">Non</span> le design survit en mode estimation-seule et chemin natif seul.</td></tr>
+      <tr>
+        <td>Microcopy de la carte gate dans l'onglet Réglages figé.</td>
+        <td>Sally (micro-passe)</td><td><span class="chip g">Non</span> vocabulaire dots existant réutilisable tel quel.</td></tr>
+      <tr>
+        <td>Constante de calibration budget (fin P3, ~10 tours réels).</td>
+        <td>Winston</td><td><span class="chip g">Non</span> provisoire 16 384 en place (AD-6).</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>
+  Projection lue du registre canonique <code>arch-epic-chat-moteur-texte.md</code> (status final, 2026-12-21) — template arch-epic v1.1.0, run clôturé via bmad-facilitate. Tokens visuels : DESIGN.md (dark-first). Aucune requête externe ; les deux figures sont des SVG dessinés pour ce comp.
+</footer>
+
+</main>
+</body>
+</html>

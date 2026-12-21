@@ -1,4 +1,4 @@
-# Children of initiative-engine-text-chat (P3), en ordre de build. DRAFT 2026-12-21 (Sofia) — approval en attente.
+# Children of initiative-engine-text-chat (P3), en ordre de build. Découpe approuvée Gilles 2026-12-21.
 # Découpe Sofia : deux capacités vérifiables chacune seule ; le gate capacité réutilise le client
 # OpenAI-compatible de l'epic 1 et n'a pas besoin du chat pour tourner. Chiffrages Sofia au
 # slicing, à recaler aux gates (chiffre acté global : moteur texte ≈ 2,5–3 sem., Decision: 2026-12-16).

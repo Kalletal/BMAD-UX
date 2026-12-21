@@ -22,7 +22,7 @@ slug = "initiative-engine-text-chat" # P3
 title = "Gilles parle à son modèle local en streaming dans la fenêtre"
 description = "`bmad-engine` v1 : chat streaming sans outils contre le serveur d'inférence LM Studio, budget contexte mesuré par tier, annulation fonctionnelle ; le gate capacité Qwen4 est passé avant toute configuration du modèle."
 covers = ["INIT-03"]
-after = [{ initiative = 1, needs = "le shell egui pour converser dans la fenêtre" }]
+after = [{ initiative = 1, needs = "le shell egui pour converser dans la fenêtre" }, { initiative = 2, needs = "la primitive overlay + pile Esc, le panneau Sessions et l'écran Réglages pour la surface chat et l'affichage du gate" }]
 
 [[initiative]]
 id = 4
