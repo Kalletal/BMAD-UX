@@ -3,7 +3,7 @@ title: 'La fenêtre Réglages rend le comp approuvé regfloat.png (S3)'
 type: feature
 ticket: 3
 created: '2026-12-21'
-status: built
+status: done
 baseline_revision: 085f680f3f25f799e8e9fd2e1fad5c065e4fdd63
 route: full
 route_source: auto
