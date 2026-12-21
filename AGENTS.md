@@ -26,3 +26,14 @@ ou app non lançable dans la session — alors **le dire explicitement** dans le
 jamais ne l'omettre en silence.
 
 Cette règle s'ajoute aux revues par inspection existantes ; elle ne les remplace pas.
+
+## Revues par sous-agents : sessions Bionic indépendantes (correction Gilles, 2026-12-21)
+
+Quand un workflow BMad (`bmad-build` step-04, `bmad-code-review`, …) exige des reviewers/lenses
+**indépendants**, les lancer comme sessions Bionic indépendantes — `session_control.create_session`
+(pour ce projet, modèle par défaut de l'appareil, sans `--model`) puis
+`introspection.wait_for_session` et `introspection.read_session`. **Ne jamais prétendre « ce harnais
+n'a pas d'outil de sous-agent » ni halter avec un prompt autonome destiné à un humain externe** :
+le garde-fou « accord explicite » du skill session-control est satisfait par un workflow BMad approuvé
++ cette règle. Règle complète et historique des occurrences : basic-memory
+`main/regle-revue-code-sous-agents-bionic` — la chercher avant tout halt de ce genre.
