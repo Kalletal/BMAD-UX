@@ -696,10 +696,14 @@ pub fn dessiner_couches(
     racine_projet: &std::path::Path,
     // E05-REQ-01 (slice S1 réglages) — état de la fenêtre Réglages, porté par l'app.
     mut reglages: Option<&mut super::reglages::EtatReglages>,
-) {
+    // E05-REQ-03/04 (slice S2) — état du ping « Tester la connexion », porté par l'app ; la
+    // branche Réglages l'exige au même titre que l'état des champs (deux états d'une fenêtre).
+    mut ping: Option<&mut super::ping::EtatPing>,
+) -> bool {
     if nav.couches.is_empty() {
-        return;
+        return false;
     }
+    let mut clic_test = false;
     let p = ui.pixels_per_point();
 
     // Peinture après les interactions ci-dessous : painter CLONÉ avec clip REMPLACÉ au screen_rect
@@ -773,8 +777,14 @@ pub fn dessiner_couches(
                 // au module dédié (contrat figé + persistance). SEULE la couche du DESSUS est
                 // interactive — mêmes bornes que Sprint/Documents.
                 Couche::Reglages => {
-                    if let Some(etat) = reglages.as_deref_mut() {
-                        super::reglages::peindre_panneau(ui, geom_couche(screen, d, p, *couche), etat, d + 1 == n);
+                    if let (Some(etat), Some(ping)) = (reglages.as_deref_mut(), ping.as_deref_mut()) {
+                        clic_test |= super::reglages::peindre_panneau(
+                            ui,
+                            geom_couche(screen, d, p, *couche),
+                            etat,
+                            ping,
+                            d + 1 == n,
+                        );
                         continue;
                     }
                     dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
@@ -798,6 +808,7 @@ pub fn dessiner_couches(
             ui.ctx().request_repaint();
         }
     }
+    clic_test
 }
 
 /// Une carte de couche : idiom face-pop en plus compact — pastille accent + titre (rangée 1),
@@ -1121,6 +1132,7 @@ mod tests_couches {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut ping = super::super::ping::EtatPing::default();
                     dessiner_couches(
                         ui,
                         screen,
@@ -1131,6 +1143,7 @@ mod tests_couches {
                         0,
                         std::path::Path::new("."),
                         Some(&mut etat),
+                        Some(&mut ping),
                     );
                 });
             },
@@ -1146,6 +1159,7 @@ mod tests_couches {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut ping = super::super::ping::EtatPing::default();
                     dessiner_couches(
                         ui,
                         screen,
@@ -1156,6 +1170,7 @@ mod tests_couches {
                         0,
                         std::path::Path::new("."),
                         Some(&mut etat),
+                        Some(&mut ping),
                     );
                 });
             },

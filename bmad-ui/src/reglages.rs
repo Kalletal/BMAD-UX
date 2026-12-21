@@ -9,7 +9,8 @@
 //! Config app JAMAIS sous `_bmad/` (solution design §Configuration) — fichier documenté
 //! `$XDG_CONFIG_HOME/bma-studio/config.toml` (décision Gilles 2026-12-20, option A ; trousseau
 //! OS reporté à S2/moteur — note de ticket pour mémoire). Le ping `GET /v1/models` et ses trois
-//! états sont la story S2 : rien de réseau ici.
+//! états vivent dans `ping.rs` (seul appel réseau du P2) ; ce module ne fait que peindre ses états
+//! et porter le clic « Tester la connexion » / « Réessayer » (slice S2, E05-REQ-03/04/05).
 
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,9 @@ pub struct EtatReglages {
     /// E05-REQ-06 — bandeau « Recherche web des agents » : éteint par défaut, AUCUN consommateur
     /// avant P5. Le basculer ne peut rien casser : l'inertie est structurelle (rien ne lit ce flag).
     pub searxng: bool,
+    /// E05-REQ-05 (décision 1.b) — modèle par défaut choisi par clic dans la liste vérifiée ;
+    /// survit au redémarrage via le champ `modele =` du fichier plat. Vide = aucun choix.
+    pub modele: String,
     pub voir_mcp: bool,
 }
 
@@ -38,6 +42,7 @@ impl Default for EtatReglages {
             cle: String::new(),
             timeout_s: TIMEOUT_DEFAUT_S,
             searxng: false,
+            modele: String::new(),
             voir_mcp: false,
         }
     }
@@ -47,7 +52,7 @@ impl EtatReglages {
     /// Les champs persistés sont-ils exactement aux défauts figés du contrat ? (test uniquement)
     #[cfg(test)]
     pub fn est_defaut(&self) -> bool {
-        self.url == URL_DEFAUT && self.cle.is_empty() && self.timeout_s == TIMEOUT_DEFAUT_S && !self.searxng
+        self.url == URL_DEFAUT && self.cle.is_empty() && self.timeout_s == TIMEOUT_DEFAUT_S && !self.searxng && self.modele.is_empty()
     }
 }
 
@@ -64,11 +69,13 @@ pub fn serialiser(etat: &EtatReglages) -> String {
          url = {}\n\
          cle_api = {}\n\
          timeout_s = {}\n\
-         searxng = {}\n",
+         searxng = {}\n\
+         modele = {}\n",
         etat.url,
         etat.cle,
         etat.timeout_s,
         if etat.searxng { 1 } else { 0 },
+        etat.modele,
     )
 }
 
@@ -94,6 +101,7 @@ pub fn parser(brut: &str) -> EtatReglages {
                 }
             }
             "searxng" => etat.searxng = matches!(valeur, "1" | "true"),
+            "modele" => etat.modele = valeur.to_owned(),
             _ => {} // ligne inconnue : compatibilité forward — n'écrase jamais un champ connu.
         }
     }
@@ -141,8 +149,15 @@ fn galley(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::syn
 
 /// Peint la fenêtre flottante Réglages dans la carte de couche (même frame radius 14 que
 /// Sprint/Documents/Sessions — idiome carte E03). SEULE la couche du dessus est interactive :
-/// les couches dessous restent peintes mais inertes (`interactive = false`).
-pub fn peindre_panneau(ui: &mut egui::Ui, rect: Rect, etat: &mut EtatReglages, interactive: bool) {
+/// les couches dessous restent peintes mais inertes (`interactive = false`). Retourne vrai quand
+/// le clic tombe sur « Tester la connexion » ou « Réessayer » — le shell lance alors le ping.
+pub fn peindre_panneau(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    etat: &mut EtatReglages,
+    ping: &mut super::ping::EtatPing,
+    interactive: bool,
+) -> bool {
     let p = ui.pixels_per_point();
 
     // Frame identique aux panneaux à contenu réel (idiomes S1/E03/E04).
@@ -199,8 +214,9 @@ pub fn peindre_panneau(ui: &mut egui::Ui, rect: Rect, etat: &mut EtatReglages, i
     );
     if etat.voir_mcp {
         peindre_corps_mcp_vide(ui, contenu);
+        false
     } else {
-        peindre_champs_serveur(ui, contenu, etat, interactive);
+        peindre_champs_serveur(ui, contenu, etat, ping, interactive)
     }
 }
 
@@ -231,9 +247,18 @@ fn peindre_onglets(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interact
     }
 }
 
-/// Champs de l'onglet « Serveur d'inférence » au contrat figé (E05-REQ-02) : URL pré-remplie,
-/// clé optionnelle masquée, timeout en secondes. Pas de bouton tester ici — c'est la story S2.
-fn peindre_champs_serveur(ui: &mut egui::Ui, contenu: Rect, etat: &mut EtatReglages, interactive: bool) {
+/// Champs de l'onglet « Serveur d'inférence » au contrat figé (E05-REQ-02) + ligne d'action S2 :
+/// bouton UNIQUE « Tester la connexion » (désactivé EnCours), ligne d'état unique, boîte d'échec
+/// au wording figé + « Réessayer », liste vérifiée cliquable (E05-REQ-05 — zéro saisie libre).
+fn peindre_champs_serveur(
+    ui: &mut egui::Ui,
+    contenu: Rect,
+    etat: &mut EtatReglages,
+    ping: &mut super::ping::EtatPing,
+    interactive: bool,
+) -> bool {
+    let p = ui.pixels_per_point();
+    let mut clic_ping = false;
     // Sous-UI bornée au corps du panneau (idiome egui pour les widgets de saisie).
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(contenu), |enfant| {
         if !interactive {
@@ -251,15 +276,231 @@ fn peindre_champs_serveur(ui: &mut egui::Ui, contenu: Rect, etat: &mut EtatRegla
             egui::DragValue::new(&mut etat.timeout_s).range(1..=3600).suffix(" s"),
         );
         enfant.add_space(10.0);
-        // Honnêteté (esprit INV-2) : dire ce qui MANQUE plutôt que peindre un bouton mort.
-        let g_note = galley(
-            enfant,
-            "Le test de connexion et la liste des modèles viennent à l'étape suivante.",
-            10.5,
-            super::FAINT,
-        );
-        enfant.painter().galley(enfant.cursor().min, g_note, super::FAINT);
+
+        // Ligne d'action : bouton unique + ligne d'état unique (table « States and microcopy »).
+        if peindre_ligne_action(enfant, ping, interactive, p) {
+            clic_ping = true;
+        }
+        enfant.add_space(10.0);
+
+        // Boîte d'échec : wording figé + « Réessayer » outline dans la boîte (jamais d'impasse, INV-2).
+        if let super::ping::EtatPing::Repondu(Err(cas)) = ping {
+            if peindre_boite_echec(enfant, cas, etat.timeout_s, interactive, p) {
+                clic_ping = true;
+            }
+            enfant.add_space(10.0);
+        }
+
+        // Section modèles : label + tag vérifié, liste vérifiée cliquable, note d'honnêteté.
+        peindre_section_modeles(enfant, etat, ping, contenu, interactive, p);
     });
+    clic_ping
+}
+
+/// Ligne d'action (E05-REQ-03/04) : bouton accent UNIQUE « Tester la connexion » — désactivé
+/// pendant le vol — et à sa droite la ligne d'état des trois états figés (dot + label + subline).
+/// Retourne le clic sur le bouton ; l'état pulsé est échantillonné au mur (le shell réarme le
+/// repaint chaque frame tant qu'EnCours).
+fn peindre_ligne_action(ui: &mut egui::Ui, ping: &super::ping::EtatPing, interactive: bool, p: f32) -> bool {
+    let h = 34.0 * p;
+    let y = ui.cursor().min.y;
+    let g_btn = galley(ui, "Tester la connexion", 12.5, super::TEXT);
+    let bouton = Rect::from_min_size(pos2(ui.cursor().min.x, y), egui::vec2(g_btn.size().x + 28.0 * p, h));
+    let en_cours = matches!(ping, super::ping::EtatPing::EnCours);
+    // Bouton désactivé EnCours (E05-REQ-04) : accent éteint, aucune interaction.
+    let clic = interactive && !en_cours && ui.interact(bouton, Id::new("reglages_tester"), Sense::click()).clicked();
+    let (fond, texte) = if en_cours {
+        (super::ACCENT.gamma_multiply(0.40), super::TEXT.gamma_multiply(0.55))
+    } else {
+        (super::ACCENT, super::TEXT)
+    };
+    let r = CornerRadius::same((8.0 * p).round() as u8);
+    ui.painter().rect_filled(bouton, r, fond);
+    ui.painter().galley(
+        pos2(bouton.center().x - g_btn.size().x * 0.5, bouton.center().y - g_btn.size().y * 0.5),
+        g_btn,
+        texte,
+    );
+
+    // Ligne d'état à droite du bouton — trois états uniques, pas de quatrième (INV-2).
+    let x_dot = bouton.right() + 14.0 * p;
+    let cy = bouton.center().y;
+    match ping {
+        super::ping::EtatPing::JamaisTeste => {}
+        super::ping::EtatPing::EnCours => {
+            // Anneau pulsé : phase au mur, opacité/rayon ondulés 0..1..0.
+            let phase = {
+                let t = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs_f32();
+                (t % 1.2) / 1.2
+            };
+            let onde = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
+            ui.painter().circle_stroke(
+                pos2(x_dot + 5.0 * p, cy),
+                (6.0 + 3.0 * onde) * p,
+                Stroke::new(1.5 * p, super::ACCENT.gamma_multiply(0.25 + 0.55 * onde)),
+            );
+            ui.painter().circle_filled(pos2(x_dot + 5.0 * p, cy), 5.0 * p, super::ACCENT);
+            peindre_label_statut(ui, pos2(x_dot + 16.0 * p, cy), "Test en cours…", None);
+        }
+        super::ping::EtatPing::Repondu(Ok(rep)) => {
+            // « Connecté » = preuve du ping + latence affichée (INV-2) ; ids rendus tels quels.
+            ui.painter().circle_filled(pos2(x_dot + 5.0 * p, cy), 5.0 * p, super::GREEN);
+            let sub = format!(
+                "ping GET /v1/models · {} ms · {} modèle(s) chargés",
+                rep.latence.as_millis(),
+                rep.modeles.len()
+            );
+            peindre_label_statut(ui, pos2(x_dot + 16.0 * p, cy), "Connecté — serveur joignable", Some(&sub));
+        }
+        super::ping::EtatPing::Repondu(Err(_)) => {
+            ui.painter().circle_filled(pos2(x_dot + 5.0 * p, cy), 5.0 * p, super::RED);
+            peindre_label_statut(ui, pos2(x_dot + 16.0 * p, cy), "Injoignable", None);
+        }
+    }
+    // Réserve la rangée pour le curseur (la suite du corps se pose dessous).
+    ui.allocate_rect(
+        Rect::from_min_size(pos2(ui.cursor().min.x, y), egui::vec2(ui.available_width(), h + 10.0)),
+        Sense::empty(),
+    );
+    clic
+}
+
+/// Label gras + subline FAINT optionnelle à `pos` — idiome de la ligne d'état (dot + label + subline).
+fn peindre_label_statut(ui: &egui::Ui, pos: egui::Pos2, label: &str, sub: Option<&str>) {
+    let p = ui.pixels_per_point();
+    let g = galley(ui, label, 12.5, super::TEXT);
+    let h = g.size().y;
+    match sub {
+        None => ui.painter().galley(pos2(pos.x, pos.y - h * 0.5), g, super::TEXT),
+        Some(s) => {
+            let gs = galley(ui, s, 10.5, super::FAINT);
+            let total = h + 3.0 * p + gs.size().y;
+            ui.painter().galley(pos2(pos.x, pos.y - total * 0.5), g, super::TEXT);
+            ui.painter().galley(pos2(pos.x, pos.y - total * 0.5 + h + 3.0 * p), gs, super::FAINT);
+        }
+    }
+}
+
+/// Boîte d'échec (E05-REQ-04) : boîte rouge translucide + wording figé enveloppé au token RED +
+/// bouton outline « Réessayer » dans la boîte (chaque cas revient au ping, jamais d'impasse).
+/// Retourne le clic sur « Réessayer ».
+fn peindre_boite_echec(ui: &mut egui::Ui, cas: &super::ping::CasEchec, timeout_s: u64, interactive: bool, p: f32) -> bool {
+    let texte = super::ping::wording(cas, timeout_s);
+    let g_btn = galley(ui, "Réessayer", 11.5, super::TEXT);
+    let bw = g_btn.size().x + 24.0 * p;
+    let bh = 26.0 * p;
+    let pad = 12.0 * p;
+    // Wording enveloppé à la largeur de boîte moins le bouton Réessayer (galley wrapping).
+    let wrap_w = (ui.available_width() - 2.0 * pad - bw - 10.0 * p).max(80.0);
+    let g_txt = ui.ctx().fonts(|f| {
+        f.layout(texte.into(), egui::FontId::new(11.0, egui::FontFamily::Proportional), super::MUTED, wrap_w)
+    });
+    let rect = Rect::from_min_size(
+        ui.cursor().min,
+        egui::vec2(ui.available_width(), (g_txt.size().y + 2.0 * pad).max(bh + 2.0 * pad)),
+    );
+    let r = CornerRadius::same((8.0 * p).round() as u8);
+    // Finding #6 (revue quick 2026-12-21) — variantes translucides DÉRIVÉES du token `RED`
+    // (canaux lus sur le token, alpha posé) : plus de RGB en dur, un retint DESIGN.md déplace
+    // le dot et la boîte d'un même geste.
+    let [rr, rg, rb, _] = super::RED.to_srgba_unmultiplied();
+    let rouge_fond = Color32::from_rgba_unmultiplied(rr, rg, rb, 26);
+    let rouge_liseré = Color32::from_rgba_unmultiplied(rr, rg, rb, 110);
+    ui.painter().rect_filled(rect, r, rouge_fond);
+    ui.painter().rect_stroke(rect, r, Stroke::new(p, rouge_liseré), egui::StrokeKind::Middle);
+    ui.painter().galley(pos2(rect.left() + pad, rect.center().y - g_txt.size().y * 0.5), g_txt, super::MUTED);
+    let bouton = Rect::from_min_size(
+        pos2(rect.right() - pad - bw, rect.center().y - bh * 0.5),
+        egui::vec2(bw, bh),
+    );
+    let clic = interactive && ui.interact(bouton, Id::new("reglages_reessayer"), Sense::click()).clicked();
+    let rb = CornerRadius::same((6.0 * p).round() as u8);
+    ui.painter().rect_stroke(bouton, rb, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+    ui.painter().galley(
+        pos2(bouton.center().x - g_btn.size().x * 0.5, bouton.center().y - g_btn.size().y * 0.5),
+        g_btn,
+        super::TEXT,
+    );
+    ui.allocate_rect(rect, Sense::empty());
+    clic
+}
+
+/// Section modèles (E05-REQ-05) : label + tag « ✓ Vérifié par le ping » GREEN après succès, puis
+/// la liste vérifiée en lignes compactes cliquables (pastille accent = défaut choisi) — zéro saisie
+/// libre par construction. Avant ping : le défaut persisté s'affiche inerte (écho honnête) ; après
+/// un succès, si le défaut ne figure pas dans la liste le shell vide la sélection (jamais d'invalide muet).
+fn peindre_section_modeles(
+    ui: &mut egui::Ui,
+    etat: &mut EtatReglages,
+    ping: &super::ping::EtatPing,
+    contenu: Rect,
+    interactive: bool,
+    p: f32,
+) {
+    // Label + tag de vérification (après succès uniquement).
+    let g_lab = galley(ui, "Modèle par défaut pour l'app", 11.5, super::MUTED);
+    let (w_lab, h_lab) = (g_lab.size().x, g_lab.size().y.max(15.0 * p));
+    let y = ui.cursor().min.y;
+    ui.painter().galley(pos2(ui.cursor().min.x, y), g_lab, super::MUTED);
+    if let super::ping::EtatPing::Repondu(Ok(_)) = ping {
+        let g_tag = galley(ui, "✓ Vérifié par le ping", 10.0, super::GREEN);
+        ui.painter().galley(pos2(ui.cursor().min.x + w_lab + 10.0 * p, y), g_tag, super::GREEN);
+    }
+    ui.allocate_rect(
+        Rect::from_min_size(pos2(ui.cursor().min.x, y), egui::vec2(ui.available_width(), h_lab + 6.0 * p)),
+        Sense::empty(),
+    );
+
+    // Note d'honnêteté permanente ancrée au bas du corps (INV-1 : jamais de saisie libre).
+    let g_note = galley(
+        ui,
+        "Liste issue de GET /v1/models — jamais de saisie libre d'un nom de modèle.",
+        10.5,
+        super::FAINT,
+    );
+    let y_note = contenu.bottom() - g_note.size().y;
+    ui.painter().galley(pos2(contenu.left(), y_note), g_note, super::FAINT);
+
+    // Zone de liste bornée entre le label et la note (ScrollArea si la liste est longue).
+    let y_liste = ui.cursor().min.y;
+    let h_liste = (y_note - 8.0 * p - y_liste).max(0.0);
+    if h_liste <= 0.0 {
+        return;
+    }
+    if let super::ping::EtatPing::Repondu(Ok(rep)) = ping {
+        egui::ScrollArea::vertical().max_height(h_liste).auto_shrink([false, false]).show(ui, |ui| {
+            for (i, modele) in rep.modeles.iter().enumerate() {
+                let choisi = modele == &etat.modele;
+                if peindre_ligne_modele(ui, i, modele, choisi, interactive, p) {
+                    etat.modele = modele.clone(); // défaut choisi UNIQUEMENT par clic dans la liste.
+                }
+            }
+        });
+    } else if !etat.modele.is_empty() {
+        // Pas de liste vérifiée encore : le défaut persisté, inerte — aucune sélection possible.
+        peindre_ligne_modele(ui, 0, &etat.modele, false, false, p);
+    }
+}
+
+/// Ligne compacte de modèle : pastille accent = défaut choisi, sinon pastille neutre LINE.
+/// Retourne le clic (le caller assigne `etat.modele`). Inerte si `interactive = false`.
+fn peindre_ligne_modele(ui: &mut egui::Ui, i: usize, nom: &str, choisi: bool, interactive: bool, p: f32) -> bool {
+    let h = 26.0 * p;
+    let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), h));
+    let clic = interactive && ui.interact(rect, Id::new(("reglages_modele", i)), Sense::click()).clicked();
+    let (dot, texte) = if choisi {
+        (super::ACCENT, super::TEXT)
+    } else {
+        (super::LINE, super::MUTED)
+    };
+    ui.painter().circle_filled(pos2(rect.left() + 6.0 * p, rect.center().y), 4.0 * p, dot);
+    let g = galley(ui, nom, 12.0, texte);
+    ui.painter().galley(pos2(rect.left() + 16.0 * p, rect.center().y - g.size().y * 0.5), g, texte);
+    ui.advance_cursor_after_rect(rect);
+    clic
 }
 
 /// Champ texte étiqueté : galley MUTED au-dessus, saisie pleine largeur dessous.
@@ -353,11 +594,13 @@ mod tests {
         e.cle = "sk-locale-42".to_owned();
         e.timeout_s = 45;
         e.searxng = true;
+        e.modele = "qwen4-14b".to_owned(); // décision 1.b — le défaut choisi survit au redémarrage.
         let relu = parser(&serialiser(&e));
         assert_eq!(relu.url, e.url);
         assert_eq!(relu.cle, e.cle);
         assert_eq!(relu.timeout_s, e.timeout_s);
         assert_eq!(relu.searxng, e.searxng);
+        assert_eq!(relu.modele, e.modele, "E05-REQ-05 DEFAULT_PERSIST : le champ `modele =` survit");
         assert!(!relu.est_defaut());
     }
 
@@ -371,6 +614,7 @@ mod tests {
             assert_eq!(e.cle, "");
             assert_eq!(e.timeout_s, TIMEOUT_DEFAUT_S, "défaut timeout pour {brut:?}");
             assert!(!e.searxng);
+            assert!(e.modele.is_empty(), "repli défaut `modele` vide pour {brut:?}");
         }
         // Fichier partiel VALIDE : le champ connu est pris, les autres retombent sur les défauts.
         let e = parser("timeout_s = 90\n");
@@ -379,6 +623,9 @@ mod tests {
         // timeout_s = 0 est refusé (le contrat exige un timeout positif).
         let e = parser("timeout_s = 0\n");
         assert_eq!(e.timeout_s, TIMEOUT_DEFAUT_S);
+        // `modele =` présent et valide : pris tel quel (compatibilité forward du parser).
+        let e = parser("modele = mixte-8b\n");
+        assert_eq!(e.modele, "mixte-8b");
     }
 
     /// E05-REQ-06 / state UI — `voir_mcp` (onglet affiché) n'est JAMAIS persisté : la config ne

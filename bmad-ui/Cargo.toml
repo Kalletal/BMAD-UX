@@ -30,4 +30,13 @@ libc = "0.2"
 # default-features désactivées : ni rayon, ni pile default-formats complète — png + jpeg seulement.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
+# Slice S2 (E05-REQ-03/04/05) — le SEUL appel réseau du P2 : ping GET /v1/models côté Rust.
+# reqwest nommé par le contrat figé ; features blocking + json seulement — pas de TLS au premier
+# jet (cibles http LAN : LM Studio local / LM Link, Design Notes du plan) ; pas d'async dans
+# bmad-ui : reqwest::blocking vit dans un thread std par clic (décision solution design).
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
+# Décodage défensif du corps de réponse `data[].id` (E05-REQ-05) — crate déjà dans l'arbre
+# verrouillé (tiré par serde/toml) ; on ne fait que le promouvoir en dépendance directe.
+serde_json = "1"
+
 # Le profil release du workspace vit dans le Cargo.toml racine.

@@ -32,6 +32,11 @@ mod documents_view;
 // documentée hors `_bmad/` — décision Gilles 2026-12-20). La sémantique testable vit dans le module.
 mod reglages;
 
+// Slice S2 (E05-REQ-03/04/05) : ping `GET /v1/models` — SEUL appel réseau du P2 (INV-1 zéro
+// token). Le module porte la sémantique testable (classification des cas figés, parse défensif
+// `data[].id`, thread std + canal mpsc typé) ; le shell ne fait que câbler clic → ping → pompage.
+mod ping;
+
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
 const BG_DARK: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15); // --bg
@@ -50,6 +55,10 @@ const MUTED: Color32 = Color32::from_rgb(0x9a, 0xa3, 0xb2); // --muted (texte st
 // « à risque » (data display) porte le signal ; la convention DESIGN.md garde le rouge au
 // destructif et les statuts aux données.
 const RISK: Color32 = Color32::from_rgb(0xe5, 0xc0, 0x7b); // --yellow-risk
+// Slice S2 (E05-REQ-04) — dot rouge « Injoignable » : DESIGN.md réserve le rouge au destructif,
+// mais la microcopy FIGÉE de la table « States and microcopy » l'exige pour l'état échec — le
+// contrat gagne ; même commentaire de composition documentée que RISK (décision du plan).
+const RED: Color32 = Color32::from_rgb(0xe0, 0x7a, 0x7a); // red (DESIGN.md)
 
 // Hover du bouton close : `.wbtn.close:hover` du comp.
 const CLOSE_HOVER_BG: Color32 = Color32::from_rgb(0x5a, 0x2b, 0x2b);
@@ -236,6 +245,11 @@ fn main() -> eframe::Result {
     let pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
+    // Slice S2 (E05-REQ-03/04) — canal mpsc typé du ping : thread std → UI, un résultat par clic.
+    // Créé ici dans `main()` ; l'app tient les deux extrémités (Sender pour lancer, Receiver pour
+    // pomper dans update()). Jamais d'async : reqwest::blocking vit dans le thread spawned par clic.
+    let (ping_tx, ping_rx) = std::sync::mpsc::channel();
+
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
         .with_title("BMAStudio")
@@ -316,6 +330,8 @@ fn main() -> eframe::Result {
             root.clone(),
             docs_boot,
             pending_docs,
+            ping_tx,
+            ping_rx,
         )))
     }))
 }
@@ -396,6 +412,20 @@ struct BmaStudioApp {
     /// E05-REQ-07 — l'écriture disque a déjà échoué une fois (log une seule fois, pas de spam
     /// par frame ; l'app continue avec les valeurs en mémoire).
     reglages_ecriture_bloquee: bool,
+    /// Slice S2 (E05-REQ-03/04) — état du ping « Tester la connexion » (trois états figés) ;
+    /// la sémantique vit dans `ping`, le shell ne fait que pomper et peindre.
+    ping: ping::EtatPing,
+    /// Slice S2 — extrémité émettrice du canal mpsc typé thread ping → UI (un Sender par clic,
+    /// cloné dans `ping::lancer_ping`) ; l'autre extrémité est pompée dans `update()`.
+    ping_tx: std::sync::mpsc::Sender<ping::ResultatPing>,
+    /// Slice S2 — extrémité réceptrice : le résultat du ping en vol y attend d'être pompé
+    /// (idiome `pending_*` — sans pompage aucune frame ne suivrait la réponse en veille).
+    ping_rx: std::sync::mpsc::Receiver<ping::ResultatPing>,
+    /// Loopback 1 (EDIT_INVALIDATION) — snapshot `(url, cle, timeout_s)` pris au lancement du
+    /// ping : un résultat ne prouve que la configuration qu'au moment du clic. Divergence
+    /// champs↔snapshot avec état `Repondu` → retour « jamais testé » (INV-2 stricte : pas de
+    /// faux vert périmé ; réutilisation de `JamaisTeste`, pas de quatrième état).
+    ping_snapshot: Option<(String, String, u64)>,
 }
 
 impl BmaStudioApp {
@@ -410,13 +440,33 @@ impl BmaStudioApp {
         racine_projet: std::path::PathBuf,
         docs: documents_view::DocsDisque,
         pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>>,
+        ping_tx: std::sync::mpsc::Sender<ping::ResultatPing>,
+        ping_rx: std::sync::mpsc::Receiver<ping::ResultatPing>,
     ) -> Self {
         // E05-REQ-07 — config chargée au boot (fichier absent/corrompu → défauts figés du contrat) ;
         // la référence « dernier écrit » est la sérialisation de CET état.
         let reglages = reglages::charger();
         let reglages_ref = reglages::serialiser(&reglages);
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None }
     }
+}
+
+/// Loopback 1 (EDIT_INVALIDATION) — cœur pur de la règle : un résultat de ping affiché ne prouve
+/// que la configuration vécue au lancement (INV-2 stricte). Divergence champs↔snapshot avec état
+/// `Repondu` (succès OU échec — même principe d'honnêteté) → « jamais testé » : le vert ne signale
+/// plus qu'une configuration jamais testée ; pas de quatrième état, `JamaisTeste` est réutilisé.
+fn ping_a_invalider(
+    snapshot: Option<&(String, String, u64)>,
+    etat: &ping::EtatPing,
+    url: &str,
+    cle: &str,
+    timeout_s: u64,
+) -> bool {
+    let Some((s_url, s_cle, s_timeout)) = snapshot else {
+        return false; // jamais de ping lancé : rien à invalider.
+    };
+    matches!(etat, ping::EtatPing::Repondu(_))
+        && (url != s_url.as_str() || cle != s_cle.as_str() || timeout_s != *s_timeout)
 }
 
 /// État du panneau face-pop (E01-REQ-06) : None = retiré de l'écran ; sinon horodatage
@@ -489,6 +539,40 @@ impl eframe::App for BmaStudioApp {
                 self.docs = snapshot.state;
                 self.docs_version = snapshot.version;
             }
+        }
+
+        // Slice S2 (E05-REQ-03/04) — pompage du canal ping : le résultat du ping en vol remplace
+        // l'état (un 2e clic ne relance jamais de ping — garde EnCours dans `ping::lancer_ping`).
+        // Au succès, si le défaut persisté ne figure pas dans la liste vérifiée la sélection est
+        // vidée ici (matrice gelée DEFAULT_PERSIST : jamais d'invalide muet ni de saisie libre).
+        while let Ok(resultat) = self.ping_rx.try_recv() {
+            if let Ok(rep) = &resultat {
+                if !self.reglages.modele.is_empty()
+                    && !rep.modeles.iter().any(|m| m == &self.reglages.modele)
+                {
+                    self.reglages.modele.clear();
+                }
+            }
+            self.ping = ping::EtatPing::Repondu(resultat);
+        }
+        // Loopback 1 (EDIT_INVALIDATION) — édition de url/clé/timeout_s après une réponse (succès
+        // ou échec) : l'état ping revient à « jamais testé » (dot/wording/latence, tag « ✓ Vérifié
+        // par le ping » et liste vérifiée disparaissent ; le défaut persisté réapparaît inerte).
+        // Jamais de faux vert : le vert ne prouve que la configuration affichée (INV-2 stricte).
+        if ping_a_invalider(
+            self.ping_snapshot.as_ref(),
+            &self.ping,
+            &self.reglages.url,
+            &self.reglages.cle,
+            self.reglages.timeout_s,
+        ) {
+            self.ping = ping::EtatPing::JamaisTeste;
+            self.ping_snapshot = None;
+        }
+        // Pulse « Test en cours… » : redessiner chaque frame tant que le ping est en vol
+        // (l'anneau pulsé est échantillonné au mur côté peinture).
+        if matches!(self.ping, ping::EtatPing::EnCours) {
+            ctx.request_repaint();
         }
 
         // E05-REQ-07 — persistance de la config (premier writer runtime du cockpit) : l'état
@@ -570,7 +654,7 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, .. } = self;
+                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, .. } = self;
                 // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
                 // geste derrière le voile modifierait la liste hors champ de vision (même raison
                 // que le blocage face-pop E01, finding F3 slice REQ-06).
@@ -587,7 +671,27 @@ impl eframe::App for BmaStudioApp {
                 // propagée au panneau Documents pour la relecture honnête de l'aperçu en place.
                 // Slice S1 (E05-REQ-01) : la couche Réglages peinte par le même dispatch — l'état
                 // vit dans l'app (persistance), le panneau ne fait que le peindre + porter les gestes.
-                rail::dessiner_couches(ui, ctx.screen_rect(), nav, Some(&mut vue_sprint), Some(etat_docs), docs, self.docs_version, racine_projet, Some(reglages));
+                // Slice S2 (E05-REQ-03) : le dispatch remonte le clic sur « Tester la connexion » /
+                // « Réessayer » — exactement UN GET {url}/models part alors, timeout du champ
+                // `timeout_s` (INV-1 : aucun autre chemin n'est jamais ouvert par le flux).
+                let clic_test = rail::dessiner_couches(
+                    ui,
+                    ctx.screen_rect(),
+                    nav,
+                    Some(&mut vue_sprint),
+                    Some(etat_docs),
+                    docs,
+                    self.docs_version,
+                    racine_projet,
+                    Some(reglages),
+                    Some(ping),
+                );
+                if clic_test {
+                    // Loopback 1 (EDIT_INVALIDATION) — snapshot de la configuration au lancement :
+                    // toute édition ultérieure de url/clé/timeout_s invalide le résultat affiché.
+                    *ping_snapshot = Some((reglages.url.clone(), reglages.cle.clone(), reglages.timeout_s));
+                    ping::lancer_ping(ctx, ping_tx, ping, &reglages.url, &reglages.cle, reglages.timeout_s);
+                }
                 // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
                 // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
                 // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
@@ -1764,5 +1868,44 @@ mod tests_statut_barre {
         for c in cs.iter().filter(|c| **c != ':') {
             assert!(c.is_ascii_digit(), "chiffre attendu, reçu : {h}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_ping_invalidation {
+    use super::*;
+
+    fn snapshot(url: &str, cle: &str, timeout_s: u64) -> (String, String, u64) {
+        (url.to_owned(), cle.to_owned(), timeout_s)
+    }
+
+    fn ping_ok() -> ping::EtatPing {
+        ping::EtatPing::Repondu(Ok(ping::ReponsePing {
+            modeles: vec!["qwen4".to_owned()],
+            latence: std::time::Duration::from_millis(42),
+        }))
+    }
+
+    /// Loopback 1 (EDIT_INVALIDATION, matrice gelée) — succès puis édition d'un champ → l'état
+    /// revient « jamais testé » : le vert ne prouvait que la configuration au lancement (INV-2
+    /// stricte). Sans édition, le résultat reste valable.
+    #[test]
+    fn reponse_puis_edition_invalide() {
+        let etat = ping_ok();
+        assert!(!ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &etat, "http://localhost:1234/v1", "", 30), "aucune édition : pas d'invalidation");
+        assert!(ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &etat, "http://pc-fixe.local:1234/v1", "", 30), "édition de l'url");
+        assert!(ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &etat, "http://localhost:1234/v1", "sk-x", 30), "édition de la clé");
+        assert!(ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &etat, "http://localhost:1234/v1", "", 45), "édition du timeout");
+    }
+
+    /// L'échec est invalidé de la même façon (même principe d'honnêteté : wording périmé après
+    /// édition) ; « jamais testé » / ping en vol et snapshot absent ne s'invalident JAMAIS.
+    #[test]
+    fn bornes_de_la_regle() {
+        let echec = ping::EtatPing::Repondu(Err(ping::CasEchec::ServeurEteint));
+        assert!(ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &echec, "http://autre.local:1234/v1", "", 30), "échec aussi invalidé");
+        assert!(!ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &ping::EtatPing::JamaisTeste, "x", "", 30));
+        assert!(!ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &ping::EtatPing::EnCours, "x", "", 30));
+        assert!(!ping_a_invalider(None, &ping_ok(), "x", "", 30), "pas de snapshot : rien à invalider");
     }
 }
