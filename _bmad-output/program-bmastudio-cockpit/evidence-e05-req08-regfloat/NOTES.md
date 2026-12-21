@@ -247,3 +247,30 @@ Correctifs : `outer_champ` ré-élargit le rect de réponse de la marge texte (1
 repositionné au bord extérieur + 14 px. Capture `champs2-reglages.png` : contour collé au
 remplissage SOFT ; centre du texte URL 299,5 vs centre champ 299 ; « 1 » du timeout centré ;
 placeholder italique centré. 58 tests verts ; build 0 warning.
+
+## Troisième passe champs : coins, bord droit, boîte modèle (captures Gilles 2026-12-21)
+
+La capture des coins de Gilles montrait un chevron de remplissage hors contour ; il signalait
+aussi un désalignement vertical entre URL / Timeout / modèle par défaut. Mesures contre
+regfloat.png (1:1) :
+
+- **Coins** : comp = remplissage immédiatement DANS l'arc LINE (aucun chevron) ; nous = chevron
+  SOFT hors arc — le frame du TextEdit d'egui est un rect arrondi 4 px + liseré propre, jamais
+  conforme au rayon 8 du comp.
+- **Bord droit du timeout** : +8 px sur celui du champ URL — l'`item_spacing` par défaut d'egui
+  (8 px) dans `horizontal()` s'ajoutait à `add_space(13)`.
+- **Boîte modèle** : 36 px / BG_DARK / rayon 9 / StrokeKind::Middle, alors que le comp = 40 px /
+  SOFT / rayon 8 / contour sur le bord extérieur (bordures 624..663).
+
+Correctifs (`reglages.rs`) : `boite_champ` — conteneur unifié des champs de saisie : remplissage
+SOFT + contour 1 px --line rayon 8 px, alloué au curseur puis TextEdit posé dessus avec
+`frame(false)` (le frame egui ne se superpose plus) ; retour d'état de focus non défini au comp :
+liseré accent sur la boîte focalisée. `item_spacing` remis à zéro dans la ligne clé/timeout.
+`peindre_boite_inerte` alignée sur le même conteneur, hauteur comp `H_CHAMP_DROP = 40`.
+Re-mesure (`champs4-reglages.png`) : coin = arc LINE puis SOFT dedans (motif identique au comp) ;
+bord droit timeout = bord droit URL (706), écart clé/timeout 14 px = comp ; dropdown 512..551 =
+40 px, remplissage SOFT. 58 tests verts ; build 0 warning.
+
+Écarts résiduels connus, hors périmètre de cette passe : copie d'intro générique (décision OQ2) ;
+dropdown modèle ACTIF (egui::ComboBox après ping réussi) non restylé au comp — pré-existant de
+3.3, à revalider quand le ping réussi sera rejoué en live.

@@ -43,6 +43,10 @@ const TEINTE_WEB: u8 = 1;
 /// pas au comp.
 const H_CHAMP: f32 = 41.0;
 
+/// Hauteur extérieure du dropdown modèle du comp (regfloat.png échantillonné 2026-12-21 :
+/// 40 px, bordures 624..663) — 1 px de moins que les champs de saisie, contrat CSS.
+const H_CHAMP_DROP: f32 = 40.0;
+
 /// Placeholder du champ clé API, libellé entier au comp (« Aucune clé requise en local —
 /// laisse vide »), peint en italique FAINT quand la clé est vide.
 const HINT_CLE: &str = "Aucune clé requise en local — laisse vide";
@@ -223,17 +227,34 @@ fn contour_champ(painter: &egui::Painter, rect: Rect, p: f32) {
     );
 }
 
-/// Rect EXTÉRIEUR d'un champ comp à partir du `response.rect` de son TextEdit : egui 0.31 renvoie
-/// le rect INTÉRIEUR (`inner_rect = outer - margin`, puis `response.rect = inner_rect`, builder
-/// de text_edit) ; or le contour du comp borde l'extérieur du champ (échantillonné 2026-12-21 :
-/// LINE sur le bord du remplissage SOFT). On ré-élargit donc de la marge texte (14 px à gauche/
-/// droite, 0 en haut/bas) — sans cela le contour tombait 14 px dedans, laissant une bande de
-/// remplissage hors contour (défaut constaté sur capture Gilles 2026-12-21).
-fn outer_champ(resp: &egui::Response, p: f32) -> Rect {
-    Rect::from_min_max(
-        pos2(resp.rect.left() - 14.0 * p, resp.rect.top()),
-        pos2(resp.rect.right() + 14.0 * p, resp.rect.bottom()),
-    )
+/// Conteneur comp d'un champ de saisie : remplissage SOFT + contour 1 px --line, rayon 8 px,
+/// alloué au curseur puis le TextEdit posé dessus avec `frame(false)`. Le frame d'egui (rect
+/// arrondi 4 px + liseré propre) ne correspondait pas au comp et laissait un chevron de
+/// remplissage hors contour aux coins (capture Gilles 2026-12-21) ; `response.rect` d'un TextEdit
+/// étant le rect intérieur (marge), le rect extérieur est ici donné directement à `put`.
+/// Retour d'état de focus non défini au comp : liseré accent sur la boîte focalisée.
+fn boite_champ(
+    ui: &mut egui::Ui,
+    largeur: f32,
+    hauteur: f32,
+    edit: egui::TextEdit<'_>,
+    p: f32,
+) -> (egui::Response, Rect) {
+    let outer = Rect::from_min_size(ui.cursor().min, egui::vec2(largeur, hauteur));
+    ui.allocate_rect(outer, Sense::hover());
+    let r = CornerRadius::same((8.0 * p).round() as u8);
+    ui.painter().rect_filled(outer, r, super::SOFT);
+    contour_champ(ui.painter(), outer, p);
+    let resp = ui.put(outer, edit);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            outer,
+            r,
+            Stroke::new(p, super::ACCENT.gamma_multiply(0.65)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    (resp, outer)
 }
 
 /// Commit du timeout à la perte du focus : parse le texte brut et borne à l'intervalle du contrat
@@ -512,14 +533,17 @@ fn peindre_champs_serveur(
             Sense::empty(),
         );
         enfant.horizontal(|ui| {
+            // Le `item_spacing` par défaut d'egui (8 px) s'ajoutait à `add_space(gap)` : le bord
+            // droit du timeout débordait de 8 px sur celui du champ URL (capture 2026-12-21).
+            // L'écart entre les deux boîtes est exactement `gap`.
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             let mut edit = egui::TextEdit::singleline(&mut etat.cle)
                 .desired_width(f32::INFINITY)
+                .frame(false)
                 .margin(egui::vec2(14.0 * p, 0.0))
                 .vertical_align(egui::Align::Center);
             edit = edit.password(true);
-            let r_cle = ui.add_sized(egui::vec2((largeur - to_w - gap).max(40.0), H_CHAMP * p), edit);
-            let outer_cle = outer_champ(&r_cle, p);
-            contour_champ(ui.painter(), outer_cle, p);
+            let (_r_cle, outer_cle) = boite_champ(ui, (largeur - to_w - gap).max(40.0), H_CHAMP * p, edit, p);
             // Placeholder au comp : italique FAINT peint à la main (le hint d'egui serait peint
             // en `weak_text_color`, sans italique) — affiché quand la clé est vide, au même
             // retrait 14 px que la saisie.
@@ -541,11 +565,10 @@ fn peindre_champs_serveur(
             }
             let edit_to = egui::TextEdit::singleline(&mut etat.timeout_brut)
                 .desired_width(f32::INFINITY)
+                .frame(false)
                 .margin(egui::vec2(14.0 * p, 0.0))
                 .vertical_align(egui::Align::Center);
-            let r_to = ui.add_sized(egui::vec2(to_w, H_CHAMP * p), edit_to);
-            let outer_to = outer_champ(&r_to, p);
-            contour_champ(ui.painter(), outer_to, p);
+            let (r_to, _outer_to) = boite_champ(ui, to_w, H_CHAMP * p, edit_to, p);
             if r_to.has_focus() {
                 etat.timeout_en_edition = true;
             } else if etat.timeout_en_edition {
@@ -793,16 +816,17 @@ fn peindre_section_modeles(
 }
 
 /// Boîte « select » peinte à la main SANS interaction : le défaut persisté inerte sans ping
-/// réussi (DROPDOWN_INERT). Même cadre que les champs de saisie (fond extreme_bg du style
-/// transplanté, liseré line, chevron dessiné) — rien n'est cliquable par construction.
+/// réussi (DROPDOWN_INERT). Même conteneur que les champs de saisie (remplissage SOFT + contour
+/// 1 px --line, rayon 8 px, chevron dessiné) — rien n'est cliquable par construction.
 fn peindre_boite_inerte(ui: &mut egui::Ui, affichage: &str, p: f32) {
-    let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 36.0 * p));
-    let r = CornerRadius::same((9.0 * p).round() as u8);
-    ui.painter().rect_filled(rect, r, super::BG_DARK);
-    ui.painter().rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+    let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), H_CHAMP_DROP * p));
+    ui.allocate_rect(rect, Sense::empty());
+    // La boîte 36 px / BG_DARK / rayon 9 était hors comp (capture Gilles 2026-12-21).
+    ui.painter().rect_filled(rect, CornerRadius::same((8.0 * p).round() as u8), super::SOFT);
+    contour_champ(ui.painter(), rect, p);
     let couleur = if affichage == "—" { super::FAINT } else { super::TEXT };
-    let g = galley(ui, affichage, 12.0, couleur);
-    ui.painter().galley(pos2(rect.left() + 13.0 * p, rect.center().y - g.size().y * 0.5), g, couleur);
+    let g = galley(ui, affichage, 13.0, couleur);
+    ui.painter().galley(pos2(rect.left() + 14.0 * p, rect.center().y - g.size().y * 0.5), g, couleur);
     // Chevron du comp (▾) à droite.
     let cx = rect.right() - 16.0 * p;
     let cy = rect.center().y - 1.0 * p;
@@ -896,13 +920,12 @@ fn champ_texte(ui: &mut egui::Ui, etiquette: &str, texte: &mut String) -> Rect {
     ui.add_space(6.0);
     let edit = egui::TextEdit::singleline(texte)
         .desired_width(f32::INFINITY)
+        .frame(false) // conteneur peint à la main (boite_champ) — voir sa doc.
         .margin(egui::vec2(14.0 * p, 0.0))
         // Le comp centre le texte verticalement dans la boîte 41 px ; le défaut d'egui le pose
         // en haut (constaté sur capture 2026-12-21).
         .vertical_align(egui::Align::Center);
-    let resp = ui.add_sized(egui::vec2(ui.available_width(), H_CHAMP * p), edit);
-    let outer = outer_champ(&resp, p);
-    contour_champ(ui.painter(), outer, p);
+    let (_resp, outer) = boite_champ(ui, ui.available_width(), H_CHAMP * p, edit, p);
     ui.add_space(12.0);
     outer
 }
