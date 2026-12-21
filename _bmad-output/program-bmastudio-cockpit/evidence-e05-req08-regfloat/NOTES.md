@@ -120,3 +120,65 @@ inchangé, tests headless verts).
 
 Tests : `cargo test -p bmad-ui` (crate des fichiers édités) — 55 verts ; `cargo build --workspace`
 0 warning ; hook d'instrumentation temporaire de calibration retiré (`grep BMAD_E05` vide).
+## Régression post-7b2aa14 — « plus rien n'est cliquable quand j'ouvre l'application »
+
+Date : 2026-12-21 — signalée par Gilles après le commit livré `7b2aa14` ; corrigée le même jour.
+
+### Symptôme
+
+Au boot de l'application, plus aucun élément cliquable : ni le catalogue, ni le rail, ni la
+titlebar ne recevaient la souris de Gilles (vraie souris, hors session du harnais).
+
+### Cause racine (confirmée)
+
+L'`egui::Area` plein écran `"couches_overlay"` qui peint les couches au-dessus des panneaux
+(introduite par la story 3.3 pour la géométrie OQ1) était créée **à chaque frame, même quand
+aucune couche n'est ouverte**. Le hit-test d'egui 0.31.1 (`hit_test.rs`) itère les widgets
+front-à-back et s'arrête dès qu'un widget dont l'`interact_rect` couvre la zone de recherche du
+pointeur est trouvé — « nothing behind this layer could ever be interacted with » —
+**indépendamment de son `sense`** : le widget « move » plein écran de l'Area (même avec
+`interactable(false)`, qui ne downgrade QUE ce widget propre en `Sense::hover`,
+`containers/area.rs`) excluai donc tous les panneaux dessous pour le pointeur, au boot comme
+d'habitude. Preuve headless (module `tests_area_couche_clic`, forme diagnostique) : témoin sans
+Area = clic passe ; Area telle que main.rs = bloqué ; Area avec `sense` vide = **toujours** bloqué.
+
+### Correctif
+
+Le dispatch de `main.rs` ne crée l'Area QUE tant qu'une couche est ouverte
+(`if !nav.couches.is_empty()`). Aucune couche ouverte : rien n'est peint, les panneaux gardent
+le pointeur. Couche ouverte : le backdrop plein viewport bloque le chrome dessous comme
+contractuel, et les widgets peints DANS l'Area (✕, « Tester la connexion », switch…) reçoivent
+leurs clics — même couche, ajoutés après le widget « move » de l'Area (le filtrage « hidden »
+d'egui n'exige pas des couches différentes pour masquer un widget).
+
+### Tests
+
+Module `tests_area_couche_clic` (`bmad-ui/src/main.rs`), deux tests sous le nouveau contrat :
+
+- `au_boot_sans_couche_les_panneaux_dessous_recoivent_le_clic` — boot sans Area : clic sur le
+  panneau dessous = true ;
+- `couche_ouverte_le_backdrop_bloque_le_dessous_l_area_garde_ses_widgets` — Area présente : clic
+  sur le panneau dessous = false (contrat backdrop) ET clic sur un widget dans le contenu de
+  l'Area = true.
+
+Contraintes du banc respectées : deux frames de chauffe par scénario (egui route les clics avec
+les rects du pass précédent) ; capture des résultats par `Cell<bool>` (`ctx.run` renvoie
+`FullOutput`, sans chemin de retour). `cargo test -p bmad-ui` : **57 verts** (55 + 2 nouveaux) ;
+`cargo build --workspace` : 0 warning.
+
+### Revue visuelle sur le build réel, correctif compris (AGENTS.md 2026-12-17)
+
+Fenêtre gardée ouverte pendant la vérification ; captures dans ce dossier :
+
+| Capture | Preuve |
+|---|---|
+| `regfix-boot.png` | Boot du build corrigé : catalogue/rail/titlebar/barre de statut intacts, aucun artefact d'overlay — l'Area n'existe pas au boot. |
+| `regfix-ctrlb-rail.png` | `Ctrl+B` : le rail se replie — l'app réagit bien à l'injection synthétique (route clavier portal valide). |
+| `regfix-reglages-ouvert.png` | `Shift+Tab` + `Enter` : la couche Réglages s'ouvre et peint au comp au-dessus du cockpit avec backdrop — l'Area conditionnelle fonctionne couche ouverte (en-tête + ✕, ligne web, onglets, 2 colonnes, panneau droit). |
+| `regfix-esc-ferme.png` | `Esc` : la couche se referme, cockpit restauré — l'Area disparaît avec la pile. |
+
+**Limite énoncée explicitement (AGENTS.md)** : la route pointeur du MCP computer-use-linux reste
+cassée dans cette session (`click` → « Invalid URL », re-testé le 2026-12-21) — la vérification
+live à la souris du régression (cliquabilité catalogue/rail au boot) est **impossible à rejouer
+ici**. Elle est couverte par les tests headless ci-dessus (machinerie de hit-test d'egui elle-même)
+et le rejeu à la vraie souris est délégué à Gilles.

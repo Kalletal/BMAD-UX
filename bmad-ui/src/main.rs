@@ -687,33 +687,41 @@ impl eframe::App for BmaStudioApp {
         // « Réessayer » — exactement UN GET {url}/models part alors, timeout du champ
         // `timeout_s` (INV-1 : aucun autre chemin n'est jamais ouvert par le flux).
         let mut vue_sprint = tickets_view::VueSprint { arbres, etat: sprint };
-        let gestes = egui::Area::new(Id::new("couches_overlay"))
-            .fixed_pos(pos2(0.0, 0.0))
-            .movable(false)
-            .interactable(false)
-            // `interactable(false)` ne downgrade QUE le widget « move » propre de l'Area en
-            // `Sense::hover` (l'Area elle-même ne capture donc jamais le pointeur) ; les widgets
-            // enfants alloués par `dessiner_couches` restent interactifs — c'est ce qui porte
-            // les clics ✕ / « Tester la connexion » des couches (egui 0.31, containers/area.rs).
-            .show(ctx, |ui| {
-                // L'Area se dimensionne sur son contenu : la allocation plein viewport garantit
-                // un clip screen_rect même quand aucune couche n'est ouverte (pas de blink au
-                // premier frame d'ouverture, resize suivi).
-                ui.allocate_rect(screen, egui::Sense::empty());
-                rail::dessiner_couches(
-                    ui,
-                    screen,
-                    nav,
-                    Some(&mut vue_sprint),
-                    Some(etat_docs),
-                    docs,
-                    *docs_version,
-                    racine_projet,
-                    Some(reglages),
-                    Some(ping),
-                )
-            })
-            .inner;
+        // L'Area overlay n'existe QUE tant qu'une couche est ouverte : le hit-test d'egui
+        // (`hit_test.rs`) exclut, pour le pointeur, toutes les couches dessous tout widget d'une
+        // couche supérieure dont l'`interact_rect` couvre la zone de recherche — indépendamment
+        // de son `sense`. Une Area plein écran permanente rendrait donc catalogue et rail
+        // non-cliquables au boot (régression signalée par Gilles le 2026-12-21, après 7b2aa14).
+        // Aucune couche ouverte : rien n'est peint, les panneaux gardent le pointeur. Couche
+        // ouverte : le backdrop plein viewport bloque le chrome dessous comme contractuel, et
+        // les widgets peints DANS l'Area (✕, « Tester la connexion », switch…) reçoivent leurs
+        // clics — même couche, ajoutés après le widget « move » de l'Area.
+        let mut gestes = crate::reglages::Gestes::default();
+        if !nav.couches.is_empty() {
+            gestes = egui::Area::new(Id::new("couches_overlay"))
+                .fixed_pos(pos2(0.0, 0.0))
+                .movable(false)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    // L'Area se dimensionne sur son contenu : la allocation plein viewport
+                    // garantit un clip screen_rect (pas de blink au premier frame d'ouverture,
+                    // resize suivi).
+                    ui.allocate_rect(screen, egui::Sense::empty());
+                    rail::dessiner_couches(
+                        ui,
+                        screen,
+                        nav,
+                        Some(&mut vue_sprint),
+                        Some(etat_docs),
+                        docs,
+                        *docs_version,
+                        racine_projet,
+                        Some(reglages),
+                        Some(ping),
+                    )
+                })
+                .inner;
+        }
         if gestes.clic_ping {
             // Loopback 1 (EDIT_INVALIDATION) — snapshot de la configuration au lancement :
             // toute édition ultérieure de url/clé/timeout_s invalide le résultat affiché.
@@ -1934,5 +1942,128 @@ mod tests_ping_invalidation {
         assert!(!ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &ping::EtatPing::JamaisTeste, "x", "", 30));
         assert!(!ping_a_invalider(Some(&snapshot("http://localhost:1234/v1", "", 30)), &ping::EtatPing::EnCours, "x", "", 30));
         assert!(!ping_a_invalider(None, &ping_ok(), "x", "", 30), "pas de snapshot : rien à invalider");
+    }
+}
+
+/// Régression signalée par Gilles le 2026-12-21 après le commit 7b2aa14 : « plus rien n'est
+/// cliquable quand j'ouvre l'application ». Cause racine : le hit-test d'egui (`hit_test.rs`)
+/// iterate les widgets front-à-back et s'arrête dès qu'un widget dont l'`interact_rect` couvre la
+/// zone de recherche du pointeur — « nothing behind this layer could ever be interacted with » —
+/// indépendamment de son `sense` : le widget « move » plein écran de l'`Area` overlay bloquait
+/// donc catalogue et rail même au boot. Correctif (dispatch main.rs) : cette Area n'existe QUE
+/// tant qu'une couche est ouverte. Contrat testé ici :
+/// - boot, aucune couche ouverte → pas d'Area → les panneaux dessous gardent le pointeur ;
+/// - couche ouverte → le backdrop plein viewport bloque le chrome dessous (contractuel), tandis
+///   que les widgets peints DANS l'Area (✕, « Tester la connexion », switch…) reçoivent leurs
+///   clics — même couche, ajoutés après le widget « move » de l'Area.
+#[cfg(test)]
+mod tests_area_couche_clic {
+    use super::*;
+
+    /// Panneau dessous (catalogue/rail) : bouton peint dans le CentralPanel.
+    fn cible_dessous() -> Rect {
+        Rect::from_min_size(pos2(200.0, 200.0), egui::vec2(120.0, 30.0))
+    }
+
+    /// Widget DANS l'Area (façon ✕) : peint dans le contenu de la couche, ajouté après le widget
+    /// « move » de l'Area.
+    fn cible_dans_area() -> Rect {
+        Rect::from_min_size(pos2(900.0, 100.0), egui::vec2(30.0, 30.0))
+    }
+
+    /// Press + release sur `cible` — les deux événements dont egui a besoin pour `clicked()`.
+    fn clic(cible: Rect) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerButton {
+                pos: cible.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            },
+            egui::Event::PointerButton {
+                pos: cible.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            },
+        ]
+    }
+
+    /// Un frame avec la même structure que le dispatch de main.rs : CentralPanel dessous
+    /// cliquable, puis — uniquement si `couche_ouverte` — l'Area plein écran au-dessus (ordres
+    /// Middle > Background), construite exactement comme main.rs la construit
+    /// (`interactable(false)` + allocation plein viewport). `ctx.run` renvoie un `FullOutput`
+    /// sans chemin de retour vers l'appelant → capture par deux cellules.
+    fn frame(
+        ctx: &egui::Context,
+        screen: Rect,
+        events: Vec<egui::Event>,
+        couche_ouverte: bool,
+        dessous: &std::cell::Cell<bool>,
+        dans_area: &std::cell::Cell<bool>,
+    ) {
+        ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if ui.put(cible_dessous(), egui::Button::new("cible")).clicked() {
+                        dessous.set(true);
+                    }
+                });
+                if couche_ouverte {
+                    let _ = egui::Area::new(Id::new("couches_overlay"))
+                        .fixed_pos(pos2(0.0, 0.0))
+                        .movable(false)
+                        .interactable(false)
+                        .show(ctx, |ui| {
+                            ui.allocate_rect(screen, egui::Sense::empty());
+                            if ui.put(cible_dans_area(), egui::Button::new("✕")).clicked() {
+                                dans_area.set(true);
+                            }
+                        })
+                        .inner;
+                }
+            },
+        );
+    }
+
+    /// Fait tourner le scénario `couche_ouverte` sur trois frames : deux frames de chauffe (le
+    /// routage des clics lit les rects du pass PRÉCÉDENT), puis un frame de mesure portant
+    /// `events`. Renvoie (clic reçu par le panneau dessous, clic reçu par le widget dans l'Area).
+    fn mesure(couche_ouverte: bool, events: Vec<egui::Event>) -> (bool, bool) {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let dessous = std::cell::Cell::new(false);
+        let dans_area = std::cell::Cell::new(false);
+        for _ in 0..2 {
+            frame(&ctx, screen, vec![], couche_ouverte, &dessous, &dans_area);
+        }
+        frame(&ctx, screen, events, couche_ouverte, &dessous, &dans_area);
+        (dessous.get(), dans_area.get())
+    }
+
+    /// Boot : aucune couche ouverte → l'Area overlay n'existe pas → catalogue et rail gardent
+    /// le pointeur (la régression 7b2aa14 venait de l'Area permanente).
+    #[test]
+    fn au_boot_sans_couche_les_panneaux_dessous_recoivent_le_clic() {
+        let (dessous, _) = mesure(false, clic(cible_dessous()));
+        assert!(
+            dessous,
+            "boot sans couche ouverte : catalogue/rail doivent recevoir le clic (régression 7b2aa14)"
+        );
+    }
+
+    /// Couche ouverte : le backdrop plein viewport bloque le chrome dessous (contractuel — un
+    /// geste derrière le voile ne doit rien modifier), et les widgets peints dans l'Area gardent
+    /// leurs clics.
+    #[test]
+    fn couche_ouverte_le_backdrop_bloque_le_dessous_l_area_garde_ses_widgets() {
+        let (dessous, _) = mesure(true, clic(cible_dessous()));
+        assert!(!dessous, "couche ouverte : le backdrop plein viewport doit bloquer le panneau dessous");
+        let (_, dans_area) = mesure(true, clic(cible_dans_area()));
+        assert!(
+            dans_area,
+            "couche ouverte : les widgets peints dans l'Area (✕, switch…) doivent rester cliquables"
+        );
     }
 }
