@@ -50,3 +50,4 @@ Verify: brancher LM Studio et le voir passer « Connecté » avec latence réell
 
 - Decision: 2026-12-19 — raffinée au complet dans la session PO ; découpe S1/S2 approuvé Gilles. after = [1] : la fenêtre et les champs pré-remplis portent le bouton de test.
 - Report S1→S2 (décision Gilles 2026-12-20) : trousseau OS reporté — S1 persiste la clé API en clair dans $XDG_CONFIG_HOME/bma-studio/config.toml (option A) ; reprendre ici si le contrat l'exige, champs/persistance de S1 hérités sans modification.
+- Report 3.2→3.3 (décision Gilles 2026-12-21) : la surface construite ici sera refaçonnée au comp approuvé regfloat.png par la story 3.3 (E05-REQ-08), après clôture/commit de ce ticket — hors périmètre de 3.2 ; les trois états et l'INV-1/INV-2 restent la référence de non-régression pour 3.3.

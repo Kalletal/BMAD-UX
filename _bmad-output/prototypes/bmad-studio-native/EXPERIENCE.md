@@ -5,7 +5,7 @@ note: "v1 HTML/CSS supprimée le 2026-12-16 après validation de cette v2 (git 9
 sources:
   - ux-quick-bmastudio-rust-native.md      # spec du run (cette EXPERIENCE gagne sur elle en conflit)
   - ../../solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md   # contrat technique figé
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 # BMAStudio v2 — Experience Spine (rendu natif)
@@ -19,7 +19,7 @@ Fenêtre desktop unique, UI dessinée par l'app Rust elle-même (egui/slint — 
 | Dashboard | App open | Ribbon phases, hero prochaine action, table ronde, dock épics |
 | Skills & Workflows · Agents · Sprint · Sessions · Documents | Sidebar / palette | Identiques à la v1 |
 | **Panneau projet — ouvrir / clôturer** *(nouveau, validé Gilles 2026-12-18)* | Premier lancement sans root mémorisé → **bloquant** ; en session, bouton « Clôturer le projet » de la titlebar. Navigateur d'arborescence maison egui en panneau flottant au-dessus du cockpit — contrat complet dans la section dédiée ci-dessous |
-| **Réglages** *(nouveau)* | Icône en bas du rail — ouvre une **fenêtre flottante** au-dessus du cockpit (décision Gilles 2026-12-16 : jamais une page qui remplace la vue) Onglets : Serveur d'inférence · **Serveurs MCP** — contrat de surface défini dans [mcp-settings-spec.md](mcp-settings-spec.md) (stdio local, sélection d'outils par session persistée). Bandeau commun bas : « Recherche web des agents » = **switch simple**, moteur SearXNG sans clé, éteint par défaut (décision Gilles 2026-12-16 — un seul moteur sans clé ⇒ pas d'écran dédié). Esc referme |
+| **Réglages** *(nouveau)* | Icône en bas du rail — ouvre une **fenêtre flottante** au-dessus du cockpit (décision Gilles 2026-12-16 : jamais une page qui remplace la vue) Onglets : Serveur d'inférence · **Serveurs MCP** — contrat de surface défini dans [mcp-settings-spec.md](mcp-settings-spec.md) (stdio local, sélection d'outils par session persistée). Bandeau commun en tête selon le comp approuvé regfloat.png (décision Gilles 2026-12-21 ; demande initiale 2026-12-16 — le « bas » initial reflétait les pages standalone obsolètes regl-ok/regl-err) : « Recherche web des agents » = **switch simple**, moteur SearXNG sans clé, éteint par défaut (décision Gilles 2026-12-16 — un seul moteur sans clé ⇒ pas d'écran dédié). Esc referme |
 | Command palette `Ctrl+K` | Global | Fuzzy skills/agents ; Enter copie la commande |
 
 **Navigation = rail d'activités de 64 px** (décision Gilles 2026-12-16, remplace la sidebar liens-texte pleine hauteur jugée trop web) : icônes SVG + tooltips dessinés par l'app (jamais `title=` navigateur), indicateur actif accent en pastille sous l'icône, dot live sur Sessions, Réglages ancré en bas. Les vues de liste (Skills, Documents) ouvrent un **panneau flottant au-dessus du cockpit** plutôt qu'une page complète — la table ronde reste le fond permanent.

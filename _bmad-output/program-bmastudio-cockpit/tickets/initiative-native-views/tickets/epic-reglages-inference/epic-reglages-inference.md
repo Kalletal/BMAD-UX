@@ -21,7 +21,7 @@ risk: medium   # contrat figé côté UX (zéro décision ouverte) ; seul epic P
 
 ## Description
 
-L'icône Réglages en bas du rail ouvre une fenêtre flottante au-dessus du cockpit (jamais une page ; Esc referme), avec l'onglet « Serveur d'inférence » intégralement au contrat Sally : champs pré-remplis (URL `http://localhost:1234/v1`, clé optionnelle, timeout 30 s), **bouton unique « Tester la connexion »** → ping réel `GET /v1/models` côté Rust (reqwest) seul appel réseau du flux ; liste vérifiée des modèles réellement chargés, modèle par défaut choisi uniquement dans cette liste — zéro saisie libre ; trois états uniques réutilisant les dots (`Test en cours` accent pulsé + bouton désactivé / `Connecté` vert + latence / `Injoignable` rouge avec wording chaud par cas + Réessayer). Bandeau commun bas « Recherche web des agents » posé mais inerte jusqu'au P5 ; config app du cockpit persistée entre redémarrages.
+L'icône Réglages en bas du rail ouvre une fenêtre flottante au-dessus du cockpit (jamais une page ; Esc referme), avec l'onglet « Serveur d'inférence » intégralement au contrat Sally : champs pré-remplis (URL `http://localhost:1234/v1`, clé optionnelle, timeout 30 s), **bouton unique « Tester la connexion »** → ping réel `GET /v1/models` côté Rust (reqwest) seul appel réseau du flux ; liste vérifiée des modèles réellement chargés, modèle par défaut choisi uniquement dans cette liste — zéro saisie libre ; trois états uniques réutilisant les dots (`Test en cours` accent pulsé + bouton désactivé / `Connecté` vert + latence / `Injoignable` rouge avec wording chaud par cas + Réessayer). Bandeau « Recherche web des agents » posé en tête selon le comp approuvé, mais inerte jusqu'au P5 ; config app du cockpit persistée entre redémarrages ; la surface suit le comp approuvé regfloat.png (E05-REQ-08).
 
 ## Outcome
 
@@ -47,17 +47,19 @@ Pas d'OKR en source ; contrat de sortie : flux connexion inférence figé respec
 - **E05-REQ-03 — Ping unique et gratuit :** WHEN « Tester la connexion » est actionné, THEN côté Rust (reqwest) exactement un `GET /v1/models` part avec le timeout de 30 s ; aucune requête modèle n'est déclenchée par ce flux (INV-1).
 - **E05-REQ-04 — Trois états uniques :** WHEN le ping tourne, THEN « Test en cours » = accent pulsé + bouton désactivé ; IF succès, THEN « Connecté » vert + latence affichée ; IF échec, THEN « Injoignable » rouge avec wording chaud par cas + Réessayer (INV-2).
 - **E05-REQ-05 — Liste vérifiée zéro saisie libre :** WHEN le ping rend la liste des modèles réellement chargés, THEN elle est affichée telle quelle et le modèle par défaut se choisit uniquement dedans — aucune saisie libre possible.
-- **E05-REQ-06 — Bandeau SearXNG posé mais inerte :** WHEN la fenêtre Réglages s'affiche, THEN le bandeau bas « Recherche web des agents » est présent avec son switch éteint et sans effet jusqu'au P5.
+- **E05-REQ-06 — Bandeau SearXNG posé mais inerte :** WHEN la fenêtre Réglages s'affiche, THEN le bandeau « Recherche web des agents » est présent — en tête selon le comp approuvé (décision 2026-12-21) — avec son switch éteint et sans effet jusqu'au P5.
 - **E05-REQ-07 — Config persistée :** IF l'app redémarre, THEN URL/clé/timeout survivent ; aucune écriture dans `_bmad/` à aucun moment de ce flux.
+- **E05-REQ-08 — Surface fidèle au comp approuvé :** WHEN la fenêtre Réglages s'affiche, THEN elle rend le comp approuvé regfloat.png — en-tête avec sous-titre et ✕ ; ligne « Recherche web des agents » en tête au-dessus des onglets ; panneau explicatif droit (ce que fait le test + les trois états) ; modèle par défaut en dropdown au comp ; timeout en champ numérique ; libellés de champs entiers.
 
 ## Done when
 
 - [ ] Icône Réglages du rail → fenêtre flottante au-dessus du cockpit (jamais une page), Esc referme la couche du dessus.
 - [ ] « Tester la connexion » émet un unique `GET /v1/models` côté Rust avec timeout 30 s ; trois états uniques observables contre serveur réel et contre serveur injoignable (wording par cas + Réessayer).
 - [ ] La liste des modèles chargés est affichée telle que rendue par le ping ; le modèle par défaut se choisit uniquement dedans — aucune saisie libre possible.
-- [ ] Bandeau bas « Recherche web des agents » posé, switch éteint et inerte (activation moteur = P5).
+- [ ] Bandeau « Recherche web des agents » posé en tête selon le comp approuvé, switch éteint et inerte (activation moteur = P5).
 - [ ] Config app persistée : URL/clé/timeout survivent au redémarrage ; zéro écriture dans `_bmad/`.
 - [ ] Revue visuelle selon la règle du repo (`AGENTS.md`, 2026-12-17) : captures des trois états dans le plan.
+- [ ] Surface de la fenêtre conforme au comp approuvé regfloat.png : revue visuelle côte à côte (en-tête + sous-titre + ✕, ligne web en tête, panneau explicatif droit, dropdown modèle, timeout numérique, libellés entiers) consignée dans le plan de la story d'alignement.
 
 ## Boundaries
 
@@ -67,6 +69,7 @@ Pas d'OKR en source ; contrat de sortie : flux connexion inférence figé respec
 ## References
 
 - [contract FIGÉ — _bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md]
+- [comp approuvé — _bmad-output/prototypes/bmad-studio-native/mockups/captures/regfloat.png + mockups/dashboard-native.html?demo=regl (contrat visuel de la surface Réglages ; regl-ok.png / regl-err.png = pages standalone obsolètes, hors contrat)]
 - [ux-system — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section Réglages → Serveur d'inférence (contrat figé)]
 - [solution-design — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, sections Intégration (flux connexion) + Configuration modèles]
 
@@ -76,3 +79,5 @@ Pas d'OKR en source ; contrat de sortie : flux connexion inférence figé respec
 - Decision: 2026-12-19 — raffinage sans prd-epic : contrat écran Sally FIGÉ (aucune décision ouverte, ne pas rouvrir), EXPERIENCE.md v2 et solution design v2.0.0 règlent l'onglet dans ses moindres détails ; IDs E05-REQ-* mintés ici (E01/E02 pris par P1).
 - Decision: 2026-12-19 — offres non sollicitées Sally / Winston passées : contrat figé = zéro surface à rouvrir, seul appel réseau du flux déjà arbitréd côté solution design ; l'onglet « Serveurs MCP » peut être posé vide (P5).
 - Decision: 2026-12-19 — découpe en 2 stories validée Gilles : S1 pose la fenêtre + pré-remplissage + persistance + bandeau inerte (EARS-01/02/06/07), S2 branche le ping et les trois états au contrat figé (EARS-03/04/05) — séparation par domaine d'échec : sans réseau vs seul appel réseau. Toutes les stories détaillées dès l'inception par défaut demandé Gilles.
+- Decision: 2026-12-21 — alignement de la surface Réglages sur le comp approuvé `regfloat.png`, tranché par Gilles : story indépendante (entrée 3) confiée à Sofia, après clôture/commit de 3.2, hors périmètre de 3.2 ; E05-REQ-08 minté ici comme contrat visuel de la surface. Cause relevée : le layout des builds s'était ancré sur les pages standalone obsolètes regl-ok/regl-err et héritait du chrome de S1 (finding daté 2026-12-21, `evidence-e05-req03-04-05-ping-connexion/NOTES.md`).
+- Source conflict: EXPERIENCE.md (« Bandeau commun bas ») et le wording initial de E05-REQ-06 disent « bas » ; le comp approuvé + la demande Gilles 2026-12-16 (commentaire `dashboard-native.html`, capture regfloat.png) placent la ligne en tête. La décision 2026-12-21 (alignement sur regfloat.png) tranche la surface en faveur du comp ; wording de E05-REQ-06 corrigé ici en conséquence. Le wording d'EXPERIENCE.md reste à corriger côté Sally (fresh chat) — hors périmètre de ce epic.

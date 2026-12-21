@@ -43,3 +43,27 @@ context = [
   "_bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md",
 ]
 refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "La fenêtre Réglages rend le comp approuvé regfloat.png"
+description = "Rectifier la surface de la fenêtre Réglages pour qu'elle rende le comp approuvé regfloat.png (contrat dashboard-native.html?demo=regl) : en-tête avec sous-titre et ✕, ligne « Recherche web des agents » en tête au-dessus des onglets, panneau explicatif droit, modèle par défaut en dropdown au comp, timeout en champ numérique, libellés de champs entiers — sans toucher au comportement du ping (3.2) ni à la persistance (3.1)."
+verify = "Build réel : fenêtre ouverte côte à côte avec regfloat.png / dashboard-native.html?demo=regl — chrome, ligne web en tête, panneau droit, dropdown modèle, timeout numérique et libellés entiers conformes ; captures consignées (AGENTS.md) ; les trois états du ping et l'inertie du bandeau restent conformes (régression 3.1/3.2)."
+covers = ["E05-REQ-08"]
+okrs = []
+invariants = ["INV-1", "INV-2"]
+after = [2] # après clôture/commit de 3.2 — décision Gilles 2026-12-21 : story indépendante, hors périmètre 3.2
+hitl = false
+risk = "low" # refonte de surface sans changement de comportement ; réseau et persistance hors périmètre
+references = [
+  "comp approuvé — _bmad-output/prototypes/bmad-studio-native/mockups/captures/regfloat.png + mockups/dashboard-native.html?demo=regl (contrat visuel de la surface ; regl-ok/regl-err obsolètes, hors contrat)",
+  "finding — _bmad-output/program-bmastudio-cockpit/evidence-e05-req03-04-05-ping-connexion/NOTES.md (écarts datés 2026-12-21)",
+]
+context = [
+  "_bmad-output/prototypes/bmad-studio-native/mockups/dashboard-native.html",
+  "_bmad-output/prototypes/bmad-studio-native/mockups/captures/regfloat.png",
+  "_bmad-output/solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md",
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+]
+refine = true

@@ -2,18 +2,18 @@
 title: "Définition — Réglages · onglet Serveurs MCP"
 status: final                   # validé par Gilles le 2026-12-16 (handoff-winston-v2 + confirmation en session) — clos et non-réouvert sauf besoin d'auth distante ou granularité outil-par-agent
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-21
 author: Sally (bmad-agent-ux-designer)
 parent: ux-quick-bmastudio-rust-native.md · EXPERIENCE.md v2
 comps: mockups/dashboard-native.html?demo=regmcp
-note: "« Cadrer » ici = définir le contrat de cette surface pour clore la discussion (demande Gilles 2026-12-16). Le comp interactif est une première illustration conforme — pas un engagement de périmètre."
+note: "« Cadrer » ici = définir le contrat de cette surface pour clore la discussion (demande Gilles 2026-12-16). Le comp interactif est une première illustration conforme — pas un engagement de périmètre. Wording « bandeau bas » corrigé en « en tête » le 2026-12-21 (décision Gilles, comp approuvé regfloat.png) — correction factuelle de surface, pas une réouverture de périmètre."
 ---
 
 # Définition — Onglet « Serveurs MCP »
 
 ## Surface et entrée
 
-Un **onglet** dans la fenêtre flottante Réglages (jamais une page, jamais son propre écran) — au même titre que « Serveur d'inférence ». Le bandeau bas commun (« Recherche web des agents », switch SearXNG sans clé) reste visible quel que soit l'onglet actif.
+Un **onglet** dans la fenêtre flottante Réglages (jamais une page, jamais son propre écran) — au même titre que « Serveur d'inférence ». Le bandeau commun en tête (« Recherche web des agents », switch SearXNG sans clé — décision Gilles 2026-12-21, aligné sur le comp approuvé regfloat.png) reste visible quel que soit l'onglet actif.
 
 ## Contenu — ce qui est DEFINI
 
