@@ -3,7 +3,7 @@ title: 'Un test de connexion honnête en un clic — ping /v1/models, trois éta
 type: feature
 ticket: 2
 created: '2026-12-20'
-status: built
+status: done
 baseline_revision: 5fab0f678f4b3a27aff93f26b59de7d4aa0afa44
 route: full
 route_source: auto
