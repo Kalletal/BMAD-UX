@@ -31,4 +31,5 @@ Une conversation fluide a lieu dans la fenêtre contre le LM Studio du PC fixe, 
 ## Notes
 
 - Open question: budgets de contexte chiffrés après premières sessions réelles sur LM Studio (Winston, fin P3).
-- Open question: clé API serveur d'inférence — trousseau OS vs fichier config selon plateforme retenue en P1 (Winston, fin P1).
+- Open question: clé API serveur d'inférence — trousseau OS vs fichier config selon plateforme retenue en P1 (Winston, fin P1). Moot pour P3 : LM Studio local sans clé ; décision 2026-12-20 (option A : fichier XDG, clé jamais sérialisée). Re-ouverte si un serveur à clé apparaît.
+- Decision: 2026-12-21 — point d'entrée du chat tranché par Gilles : accès depuis le panneau Sessions (« Nouvelle conversation » → choix de l'agent depuis le disque → panneau chat). Profil agent minimal écarté (vrais profils + table ronde en P6, Decision: 2026-12-17) ; vue Agents hors P2. Le reste de la surface chat (états, comp natif, microcopy) va à Sally en fresh chat — brief : [sally-brief-chat-natif.md](sally-brief-chat-natif.md).

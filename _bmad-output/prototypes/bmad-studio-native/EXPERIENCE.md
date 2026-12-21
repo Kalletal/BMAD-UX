@@ -18,6 +18,7 @@ Fenêtre desktop unique, UI dessinée par l'app Rust elle-même (egui/slint — 
 |---|---|---|
 | Dashboard | App open | Ribbon phases, hero prochaine action, table ronde, dock épics |
 | Skills & Workflows · Agents · Sprint · Sessions · Documents | Sidebar / palette | Identiques à la v1 |
+| **Panneau chat natif** *(nouveau, P3 — epic E06)* | Rail Sessions → « ＋ Nouvelle conversation » → agent du disque (Decision 2026-12-21) | Conversation streaming contre le modèle local, annulable à tout moment ; contrat complet sous [epic E06](../../program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md) |
 | **Panneau projet — ouvrir / clôturer** *(nouveau, validé Gilles 2026-12-18)* | Premier lancement sans root mémorisé → **bloquant** ; en session, bouton « Clôturer le projet » de la titlebar. Navigateur d'arborescence maison egui en panneau flottant au-dessus du cockpit — contrat complet dans la section dédiée ci-dessous |
 | **Réglages** *(nouveau)* | Icône en bas du rail — ouvre une **fenêtre flottante** au-dessus du cockpit (décision Gilles 2026-12-16 : jamais une page qui remplace la vue) Onglets : Serveur d'inférence · **Serveurs MCP** — contrat de surface défini dans [mcp-settings-spec.md](mcp-settings-spec.md) (stdio local, sélection d'outils par session persistée). Bandeau commun en tête selon le comp approuvé regfloat.png (décision Gilles 2026-12-21 ; demande initiale 2026-12-16 — le « bas » initial reflétait les pages standalone obsolètes regl-ok/regl-err) : « Recherche web des agents » = **switch simple**, moteur SearXNG sans clé, éteint par défaut (décision Gilles 2026-12-16 — un seul moteur sans clé ⇒ pas d'écran dédié). Esc referme |
 | Command palette `Ctrl+K` | Global | Fuzzy skills/agents ; Enter copie la commande |
@@ -60,6 +61,17 @@ Comp de référence : [mockups/modal-ouverture-projet.html](mockups/modal-ouvert
 - **Action unique** « Tester la connexion » → ping réel `GET /v1/models` côté Rust. La liste des modèles réellement chargés s'affiche dans la surface ; le modèle par défaut se choisit **uniquement** dans cette liste vérifiée — jamais de saisie libre.
 - Trois états uniques, dots réutilisés : `Test en cours` (accent pulsé, bouton désactivé) / `Connecté` (vert + latence) / `Injoignable` (rouge). Wording par cas d'échec : voir la spec du run « States and microcopy » — chaque erreur a un message chaud + bouton **Réessayer**, jamais d'impasse.
 - Zéro-token : ce flux ne déclenche aucune requête modèle.
+
+## Panneau chat natif (P3 — contrat complet sous epic E06)
+
+Ce spine ne disait rien du chat ; le gap est comblé par le contrat de l'epic E06 ([EXPERIENCE.md du run](../../program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md), validé Gilles 2026-12-21). L'essentiel qui engage ce spine :
+
+- **Géométrie et pile** : primitive overlay E03, géométrie dédiée 720 × min(600, 84vh), chat empilé au-dessus de Sessions (Esc referme le chat d'abord) ; ouverture en tween 120–180 ms, **pas de face-pop** — la signature reste réservée aux profils.
+- **États** : accent pulsé = preuve de flux (3 points en attente du 1er token, caret en streaming) ; annulation « ■ Arrêter » ; erreurs milieu de flux en famille connexion + Réessayer ; le texte partiel ne disparaît jamais ; vide « modèle pas configuré » → « Ouvrir les Réglages » ; zéro-token strict, aucun ping au ouverture.
+- **Sessions P3** : dot live = session moteur vivante (définition déterministe INV-2) ; historique relu depuis le ledger JSONL ; la ligne d'honnêteté E04-REQ-04 survit tant que le moteur n'existe pas.
+- **Tokens** : micro-caption en en-tête du panneau, pas dans la barre de statut (scope app-global) ; méthode de mesure à Winston, affichage à ce contrat.
+
+Aucun nouveau token : tout est servi par `DESIGN.md`.
 
 ## Voix (héritée de la v1, inchangée)
 

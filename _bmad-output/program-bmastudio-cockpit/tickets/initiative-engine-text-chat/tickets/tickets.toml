@@ -1,0 +1,19 @@
+# Children of initiative-engine-text-chat (P3), en ordre de build. DRAFT 2026-12-21 (Sofia) — approval en attente.
+# Découpe Sofia : deux capacités vérifiables chacune seule ; le gate capacité réutilise le client
+# OpenAI-compatible de l'epic 1 et n'a pas besoin du chat pour tourner. Chiffrages Sofia au
+# slicing, à recaler aux gates (chiffre acté global : moteur texte ≈ 2,5–3 sem., Decision: 2026-12-16).
+
+[[epic]]
+id = 1
+slug = "epic-chat-streaming-fenetre" # ~2–2,5 sem. — part du chiffrage « moteur texte » (Decision: 2026-12-16)
+title = "Le modèle répond dans la fenêtre, annulable à tout moment"
+description = "`bmad-engine` v1 sans outils : client OpenAI-compatible en streaming (reqwest + SSE) contre le LM Studio, session + ledger JSONL inspectable, assemblage de contexte sous budget mesuré par tier `[core.models]`, annulation depuis l'UI à tout moment ; surface de chat au comp approuvé chat.png, entrée depuis le panneau Sessions (Decision: 2026-12-21) — bulles streamées live, « session en cours » = session moteur vivante (INV-2), métrique de tokens par session visible dans l'UI."
+covers = ["INIT-03"]
+
+[[epic]]
+id = 2
+slug = "epic-gate-capacite-modele" # ~0,5–1 sem. — part du même chiffrage moteur texte
+title = "Le gate capacité prouve le modèle avant qu'on lui fasse confiance"
+description = "Évaluation du modèle configuré rejouable depuis le corpus fixtures : conformité au format d'outil + résumé long-contexte ≥ 32k utiles ; repli protocole JSON contraint deux passes si le modèle n'a pas de function-calling natif ; résultat affiché dans les Réglages au vocabulaire des dots — jamais de configuration silencieusement inapte (INV-2). Consomme le client OpenAI-compatible de l'epic 1 pour envoyer les prompts d'évaluation."
+covers = ["INIT-03"]
+after = [{ epic = 1, needs = "le client OpenAI-compatible de bmad-engine pour envoyer les prompts d'évaluation" }]

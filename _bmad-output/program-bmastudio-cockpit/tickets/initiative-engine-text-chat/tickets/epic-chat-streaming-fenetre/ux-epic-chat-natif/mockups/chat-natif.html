@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio v2 — comp chat natif (exploration)</title>
+<!--
+  Comp d'exploration — technologie de validation seulement (règle v2 : le shipped se construit dans le moteur Rust).
+  Simule les idiomes natifs contractuels : rail 64 px, panneau overlay radius 14 sur backdrop .ovl, pile Esc en
+  cascade (30, 26) par profondeur, tokens DESIGN.md, barre de statut 26 px, pas de face-pop (tween 120–180 ms hors comp).
+  États via ?etat=idle|attente|stream|arret|erreur|vide|fin — vues via ?vue=chat|sessions|pile.
+  Contrat porteur : ../EXPERIENCE.md (ce comp) ; spine système : prototypes/bmad-studio-native/EXPERIENCE.md.
+-->
+<style>
+:root{
+  --bg:#0F1115; --bg-soft:#14171D; --panel:#1A1E26; --panel2:#20242E; --line:#2A2F3B;
+  --text:#E8EBF0; --muted:#9AA3B2; --faint:#5F6878;
+  --accent:#5AA2FF; --accent-deep:#3D7FE8; --accent-soft:rgba(90,162,255,.13);
+  --green:#7ECF8E; --red:#E07A7A;
+  --r-sm:8px; --r-md:12px; --r-lg:14px; --r-pill:9999px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.5 'Inter','SF Pro Display',-apple-system,'Segoe UI',Roboto,sans-serif;overflow:hidden}
+.app{display:flex;flex-direction:column;height:100vh}
+
+/* ---- titlebar app-drawn ---- */
+.titlebar{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--bg-soft);border-bottom:1px solid var(--line)}
+.mark{width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 35% 35%,var(--accent-glow,#6ED4F5),var(--accent-deep));box-shadow:0 0 8px rgba(90,162,255,.5)}
+.tb-title{font-size:12.5px;font-weight:700}
+.tb-sub{font-size:11px;color:var(--muted)}
+.tb-spacer{flex:1}
+.wbtn{width:34px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:var(--r-sm);font-size:11px}
+.wbtn:hover{background:var(--panel2);color:var(--text)}
+
+/* ---- corps : rail + cockpit ---- */
+.main{flex:1;display:flex;min-height:0}
+.rail{width:64px;flex:0 0 64px;background:var(--bg-soft);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:6px}
+.ritem{position:relative;width:44px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--faint);border-radius:var(--r-sm)}
+.ritem svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ritem.on{color:var(--accent)}
+.ritem.on::after{content:"";position:absolute;bottom:2px;left:50%;transform:translateX(-50%);width:14px;height:3px;border-radius:2px;background:var(--accent)}
+.ritem .rdot{position:absolute;top:6px;right:8px;width:6px;height:6px;border-radius:50%}
+.rspacer{flex:1}
+
+.cockpit{flex:1;position:relative;overflow:hidden;background:var(--bg)}
+.hero{position:absolute;top:26px;left:50%;transform:translateX(-50%);width:640px;display:flex;gap:13px}
+.hcard{flex:1;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--r-md);padding:12px 15px}
+.hcard .micro{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:6px}
+.hcard .ht{font-size:14px;font-weight:700}
+.hcard .hd{font-size:11.5px;color:var(--muted);margin-top:3px}
+.table-zone{position:absolute;inset:120px 40px 60px 40px;display:flex;align-items:center;justify-content:center}
+.ellipse{width:760px;height:340px;border:1px solid var(--line);border-radius:50%;position:relative;opacity:.8}
+.tile{position:absolute;width:120px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:7px 9px;font-size:11px}
+.tile b{display:block;font-size:12px;font-weight:800}
+.tile .pill{display:inline-block;margin-top:3px;font-size:9.5px;padding:1px 7px;border-radius:var(--r-pill);background:var(--accent-soft);color:var(--accent)}
+
+/* ---- barre de statut 26 px ---- */
+.statusbar{height:26px;flex:0 0 26px;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg-soft);border-top:1px solid var(--line);font-size:10.5px;color:var(--muted)}
+.sdot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.sb-spacer{flex:1}
+.key{padding:1px 7px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--muted);font-size:10px}
+
+/* ---- overlay : backdrop + panneaux (pile Esc) ---- */
+.ovl{position:absolute;inset:0;display:none}
+.ovl.show{display:block}
+.backdrop{position:absolute;inset:0;background:rgba(8,10,14,.55)}
+.panel{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);display:flex;flex-direction:column;box-shadow:0 50px 100px rgba(0,0,0,.5)}
+
+/* ---- panneau Sessions (680×540) ---- */
+.sessions{width:680px;height:540px;left:50%;top:50%;transform:translate(-50%,-50%)}
+.sessions .phead{display:flex;align-items:center;gap:10px;height:46px;padding:0 20px;border-bottom:1px solid var(--line)}
+.pastille{width:12px;height:12px;border-radius:50%;background:var(--accent)}
+.ptitle{font-size:14px;font-weight:700}
+.newconv{margin-left:auto;background:linear-gradient(135deg,var(--accent-deep),var(--accent));color:#F4FAFF;border:none;border-radius:var(--r-sm);padding:6px 13px;font-size:11.5px;font-weight:700;cursor:pointer}
+.srow{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line)}
+.srow .dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px}
+.dot.live{background:var(--accent);box-shadow:0 0 8px var(--accent);animation:pulse 1.6s ease-in-out infinite}
+.dot.done{background:var(--green)}
+.dot.closed{background:var(--faint)}
+.rdot.faint{background:var(--faint)}
+@keyframes pulse{0%,100%{opacity:1;box-shadow:0 0 8px var(--accent)}50%{opacity:.45;box-shadow:0 0 2px var(--accent)}}
+.srow .st{font-size:12.5px;font-weight:700}
+.srow .sc{font-size:11px;color:var(--muted);margin-top:1px}
+.srow .tokr{margin-left:auto;font-size:10.5px;color:var(--faint)}
+.pav{width:26px;height:26px;flex:0 0 26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;color:#0B1220}
+.srow.pickrow:hover{background:var(--accent-soft)}
+.bub.sel{background:var(--accent-soft);border-color:rgba(90,162,255,.45)}
+.pfoot{position:absolute;right:20px;bottom:12px;font-size:10.5px;color:var(--faint)}
+
+/* ---- panneau chat (720×600) ---- */
+.chat{width:720px;height:600px;left:50%;top:50%;transform:translate(-50%,-50%)}
+.chat .phead{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.av{width:34px;height:34px;flex:0 0 34px;border-radius:50%;background:#5AA2FF;color:#0B1220;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px;box-shadow:0 0 0 2px rgba(90,162,255,.25)}
+.hname{font-size:15px;font-weight:800}
+.hrole{font-size:11px;color:var(--muted);margin-top:1px}
+.hrole .honesty{color:var(--accent)}
+.hright{margin-left:auto;display:flex;align-items:center;gap:12px}
+.tok{font-size:10.5px;color:var(--faint)}
+.xbtn{width:28px;height:28px;border-radius:var(--r-sm);border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:13px}
+.xbtn:hover{background:var(--panel2);color:var(--text)}
+.cbody{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.cbody::-webkit-scrollbar{width:8px}
+.cbody::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+.bub{max-width:78%;padding:10px 14px;border-radius:var(--r-md);font-size:13px;line-height:1.55}
+.bub.ai{background:var(--panel2);border:1px solid var(--line);align-self:flex-start}
+.bub.me{background:linear-gradient(135deg,rgba(61,127,232,.28),rgba(90,162,255,.12));border:1px solid rgba(90,162,255,.4);align-self:flex-end}
+.caret{display:inline-block;width:2px;height:1em;background:var(--accent);vertical-align:-2px;margin-left:2px;animation:blink 1s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+.waitdots{display:inline-flex;gap:5px;padding:4px 2px}
+.waitdots i{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:pulse 1.6s ease-in-out infinite}
+.waitdots i:nth-child(2){animation-delay:.25s}
+.waitdots i:nth-child(3){animation-delay:.5s}
+.cutline{font-size:11px;color:var(--faint);align-self:flex-start;padding-left:4px}
+.errline{display:flex;align-items:center;gap:10px;align-self:flex-start;background:rgba(224,122,122,.08);border:1px solid rgba(224,122,122,.35);border-radius:var(--r-md);padding:9px 13px;font-size:11.5px;color:var(--text)}
+.errline .dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--red)}
+.retry{margin-left:auto;background:transparent;border:1px solid var(--line);color:var(--accent);border-radius:var(--r-pill);padding:3px 12px;font-size:11px;font-weight:700;cursor:pointer}
+.retry:hover{border-color:var(--accent)}
+.optcards{display:flex;flex-direction:column;gap:8px;align-self:stretch}
+.ocard{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:10px 14px;cursor:pointer}
+.ocard:hover{border-color:var(--accent)}
+.ocard .t{font-size:12.5px;font-weight:700}
+.ocard .d{font-size:11px;color:var(--muted);margin-top:2px}
+.emptybox{margin:auto;text-align:center;max-width:420px;display:flex;flex-direction:column;gap:10px;align-items:center}
+.emptybox .edot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.emptybox .e1{font-size:13px;font-weight:700}
+.emptybox .e2{font-size:11.5px;color:var(--muted)}
+.openreg{margin-top:6px;background:transparent;border:1px solid var(--accent);color:var(--accent);border-radius:var(--r-pill);padding:6px 16px;font-size:11.5px;font-weight:700;cursor:pointer}
+.composer{display:flex;gap:10px;align-items:flex-end;padding:12px 18px;border-top:1px solid var(--line)}
+.composer textarea{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-pill);padding:9px 16px;color:var(--text);font-size:12.5px;outline:none;resize:none;line-height:1.5;min-height:38px;overflow-y:auto}
+.composer textarea.grown{border-radius:var(--r-md)}
+.composer textarea:focus{border-color:var(--accent)}
+.composer textarea::placeholder{color:var(--faint)}
+.send{background:linear-gradient(135deg,var(--accent-deep),var(--accent));color:#F4FAFF;border:none;border-radius:var(--r-sm);padding:8px 18px;font-size:12px;font-weight:700;cursor:pointer}
+.send.stop{background:var(--panel2);color:var(--text);border:1px solid var(--accent)}
+.send[disabled]{opacity:.5;cursor:default}
+.chat .pfoot{position:static;text-align:right;padding:0 18px 10px;font-size:10.5px;color:var(--faint)}
+.collageline{display:none;padding:0 18px 10px;font-size:11px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <span class="mark"></span><span class="tb-title">BMADStudio</span><span class="tb-sub">Projet ouvert · BMAD-UX</span>
+    <span class="tb-spacer"></span>
+    <span class="wbtn">—</span><span class="wbtn">□</span><span class="wbtn">✕</span>
+  </div>
+  <div class="main">
+    <nav class="rail">
+      <span class="ritem" title="Table ronde"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></span>
+      <span class="ritem" title="Skills & Workflows"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></span>
+      <span class="ritem" title="Agents"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.5"/><circle cx="16" cy="10" r="3"/><path d="M4 19c1-3.5 9-3.5 10 0"/></svg></span>
+      <span class="ritem" title="Sprint · Épico"><svg viewBox="0 0 24 24"><path d="M5 17V11M10 17V7M15 17v-4M20 17V9"/></svg></span>
+      <span class="ritem on" title="Sessions"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span class="rdot live" id="raildot"></span></span>
+      <span class="ritem" title="Documents"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M10 11h5M10 15h5"/></svg></span>
+      <span class="rspace"></span>
+      <span class="ritem" title="Réglages"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 4v2.5M12 17.5V20M4 12h2.5M17.5 12H20M6.3 6.3l1.8 1.8M15.9 15.9l1.8 1.8M17.7 6.3l-1.8 1.8M8.1 15.9l-1.8 1.8"/></svg></span>
+    </nav>
+    <div class="cockpit">
+      <div class="hero">
+        <div class="hcard"><div class="micro">Prochaine action · sprint watching</div><div class="ht">Story 3.2 — Watcher live sur _bmad-output</div><div class="hd">Sofia a découpé l'épic · la suite est prête.</div></div>
+        <div class="hcard"><div class="micro">Sprint courant · 44 %</div><div class="ht">Sprint 1 — 7 / 16 stories</div><div class="hd">2 en cours · 3 à faire · QA fixée.</div></div>
+      </div>
+      <div class="table-zone"><div class="ellipse">
+        <span class="tile" style="left:-30px;top:40px"><b>John</b><span class="pill">En cours</span></span>
+        <span class="tile" style="right:-30px;top:40px"><b>Winston</b><span class="pill">En cours</span></span>
+        <span class="tile" style="left:40px;bottom:-20px"><b>Sally</b><span class="pill">Dispo</span></span>
+        <span class="tile" style="right:40px;bottom:-20px"><b>Sofia</b><span class="pill">Dispo</span></span>
+      </div></div>
+    </div>
+  </div>
+  <div class="statusbar">
+    <span class="sdot"></span><span>Watcher actif — données du 21:42</span>
+    <span class="sb-spacer"></span>
+    <span class="key">Ctrl K</span><span class="key">Ctrl B</span><span class="key">Esc</span>
+  </div>
+
+  <div class="ovl" id="ovl">
+    <div class="backdrop" id="backdrop"></div>
+
+    <section class="panel sessions" id="pSessions" style="display:none">
+      <div class="phead"><span class="pastille"></span><span class="ptitle">Sessions</span><button class="newconv" id="newconvBtn">＋ Nouvelle conversation</button></div>
+      <div id="sessBody" style="flex:1;overflow-y:auto">
+        <div class="srow"><span class="dot live"></span><span><span class="st">Winston</span><div class="sc">Session en cours · suivie dans le ledger</div></span><span class="tokr">12 messages · 1 240 tok</span></div>
+        <div class="srow"><span class="dot done"></span><span><span class="st">Sally — Réglages écran</span><div class="sc">Session du 21 déc. · terminée</div></span><span class="tokr">8 messages · 940 tok</span></div>
+        <div class="srow"><span class="dot closed"></span><span><span class="st">Winston — arbitrage moteur</span><div class="sc">Session du 20 déc. · non clôturée</div></span><span class="tokr">3 messages · 310 tok</span></div>
+      </div>
+      <span class="pfoot">Échap referme · clic hors panneau</span>
+    </section>
+
+    <section class="panel chat" id="pChat" style="display:none">
+      <div class="phead">
+        <span class="av">W</span>
+        <span><span class="hname">Winston</span><div class="hrole">System Architect · <span class="honesty" id="honesty"></span></div></span>
+        <span class="hright"><span class="tok" id="tok"></span><button class="xbtn">✕</button></span>
+      </div>
+      <div class="cbody" id="cbody"></div>
+      <div class="composer">
+        <textarea id="composer" rows="1" placeholder="Pose ta question à Winston…" disabled></textarea>
+        <button class="send" id="sendBtn" disabled>Envoyer</button>
+      </div>
+      <div class="collageline" id="collageLine">Les images et vidéos ne passent pas encore — le modèle local est texte pour l'instant. Colle ton texte, ou décris ce que tu voulais montrer.</div>
+      <div class="pfoot">Échap referme · clic hors panneau</div>
+    </section>
+  </div>
+</div>
+
+<script>
+const Q=new URLSearchParams(location.search);
+const etat=Q.get('etat')||'idle', vue=Q.get('vue')||'chat';
+const ovl=document.getElementById('ovl'), pChat=document.getElementById('pChat'), pSess=document.getElementById('pSessions');
+const body=document.getElementById('cbody'), honesty=document.getElementById('honesty'), tok=document.getElementById('tok');
+const composer=document.getElementById('composer'), sendBtn=document.getElementById('sendBtn'), raildot=document.getElementById('raildot');
+// autos-grow contractuel : pousse ligne à ligne, plafonné à ~150 px (6 lignes), scroll overlay au-delà
+function growComposer(){composer.style.height='auto';composer.style.height=Math.min(composer.scrollHeight,150)+'px';}
+composer.addEventListener('input',function(){growComposer();if(composer.value.trim())document.getElementById('collageLine').style.display='none';});
+
+const CARDS=`<div class="optcards">
+  <div class="ocard"><div class="t">▶ Lancer ton skill habituel</div><div class="d">solution-design — la commande sera copiée, à toi de la lancer.</div></div>
+  <div class="ocard"><div class="t">Où en es-tu exactement ?</div><div class="d">Je résume l'état du repo depuis le ledger et le watcher.</div></div>
+  <div class="ocard"><div class="t">Faire autre chose…</div><div class="d">Ouvre la piste libre prête pour tes skills.</div></div>
+</div>`;
+const BUB_ME=`<div class="bub me">Arbitrage egui vs slint : où en est-on ?</div>`;
+
+function setHonesty(t){honesty.textContent=t}
+function setTok(t){tok.textContent=t;tok.style.display=t?'':'none'}
+function send(mode){ // mode: 'envoyer' | 'stop' | 'stopcours'
+  sendBtn.className='send'+(mode==='stop'?' stop':'');
+  sendBtn.disabled=false;
+  if(mode==='stop'){sendBtn.textContent='■ Arrêter'}
+  else if(mode==='stopcours'){sendBtn.textContent='Arrêt en cours…';sendBtn.disabled=true}
+  else{sendBtn.textContent='Envoyer'}
+}
+
+ovl.classList.add('show');
+if(vue==='sessions'){pSess.style.display='flex';pChat.style.display='none';setTok('');}
+if(vue==='pile'){pSess.style.display='flex';pChat.style.display='flex';
+  pSess.style.transform='translate(calc(-50% - 15px),calc(-50% - 13px))';
+  pChat.style.transform='translate(calc(-50% + 15px),calc(-50% + 13px))';}
+if(vue==='chat'){pChat.style.display='flex';pSess.style.display='none';}
+
+if(etat==='idle'){
+  setHonesty('rien n’est envoyé avant ton premier message');
+  body.innerHTML=`<div class="bub ai">Bonsoir Gilles — Winston est là. Pose ta question ou choisis une carte ci-dessous ; rien ne part avant ton premier message.</div>${CARDS}`;
+  composer.disabled=false;send('envoyer');
+}
+if(etat==='multiline'){
+  setHonesty('rien n’est envoyé avant ton premier message');
+  body.innerHTML=`<div class="bub ai">Bonsoir Gilles — Winston est là. Pose ta question ou choisis une carte ci-dessous ; rien ne part avant ton premier message.</div>${CARDS}`;
+  composer.disabled=false;send('envoyer');
+  composer.value='On regarde l’arbitrage egui vs slint :\n- egui garde le tween manuel déjà validé en E01 ;\n- le face-pop reste la signature des profils.\nTu confirmes ?';
+  composer.classList.add('grown');
+  growComposer();
+}
+if(etat==='pick'){
+  pSess.style.display='flex';pChat.style.display='none';
+  document.getElementById('newconvBtn').textContent='← Sessions';
+  document.getElementById('sessBody').innerHTML=`
+    <div class="srow pickrow"><span class="pav" style="background:#5AA2FF">W</span><span><span class="st">Winston</span><div class="sc">System Architect</div></span></div>
+    <div class="srow pickrow"><span class="pav" style="background:#6ED4F5">S</span><span><span class="st">Sally</span><div class="sc">UX Designer</div></span></div>
+    <div class="srow pickrow"><span class="pav" style="background:#7ECF8E">So</span><span><span class="st">Sofia</span><div class="sc">Product Owner</div></span></div>
+    <div class="srow pickrow"><span class="pav" style="background:#9AA3B2">A</span><span><span class="st">Amelia</span><div class="sc">Developer</div></span></div>`;
+}
+if(etat==='copie'){
+  setHonesty('session en cours · suivie dans Sessions');setTok('1 240 tok · 4 % du contexte');
+  body.innerHTML=`${BUB_ME}<div class="bub ai sel">L’arbitrage est tranché : egui, pour la craftsse immediate-mode et le tween manuel déjà validé en E01.</div><div class="cutline">Sélection · Ctrl C copie en texte brut</div>`;
+  composer.disabled=false;send('envoyer');
+}
+if(etat==='collage'){
+  setHonesty('rien n’est envoyé avant ton premier message');
+  body.innerHTML=`<div class="bub ai">Bonsoir Gilles — Winston est là. Pose ta question ou choisis une carte ci-dessous ; rien ne part avant ton premier message.</div>${CARDS}`;
+  composer.disabled=false;send('envoyer');
+  document.getElementById('collageLine').style.display='block';
+}
+if(etat==='attente'){
+  setHonesty('session en cours · suivie dans Sessions');setTok('');
+  body.innerHTML=`${BUB_ME}<div class="bub ai"><span class="waitdots"><i></i><i></i><i></i></span></div>`;
+  composer.disabled=false;send('stop');
+}
+if(etat==='stream'){
+  setHonesty('session en cours · suivie dans Sessions');setTok('1 240 tok · 4 % du contexte');
+  body.innerHTML=`${BUB_ME}<div class="bub ai">L’arbitrage est tranché : egui, pour la craftsse immediate-mode et le tween manuel déjà validé en E01. Le face-pop reste la signature des profils ; le chat est un plan de travail, pas une approche.<span class="caret"></span></div>`;
+  composer.disabled=false;send('stop');
+}
+if(etat==='arret'){
+  setHonesty('session en cours · suivie dans Sessions');setTok('1 180 tok · 4 % du contexte');
+  body.innerHTML=`${BUB_ME}<div class="bub ai">L’arbitrage est tranché : egui, pour la craftsse immediate-mode et le tween manuel déjà validé en E01.</div><div class="cutline">Réponse interrompue à ta demande.</div>`;
+  composer.disabled=false;send('envoyer');
+}
+if(etat==='erreur'){
+  setHonesty('session en cours · suivie dans Sessions');setTok('860 tok · 3 % du contexte');
+  body.innerHTML=`${BUB_ME}<div class="bub ai">Le serveur répond : premier flux reçu, egui garde l’avantage sur le tween…</div><div class="errline"><span class="dot"></span><span>La connexion au serveur s’est coupée en pleine réponse — ce qui est arrivé reste affiché.</span><button class="retry">Réessayer</button></div>`;
+  composer.disabled=false;send('envoyer');
+}
+if(etat==='vide'){
+  setHonesty('');setTok('');
+  body.innerHTML=`<div class="emptybox"><span class="edot"></span><span class="e1">Aucun modèle n’est encore choisi.</span><span class="e2">Ouvre Réglages → Serveur d’inférence, teste la connexion, puis choisis ton modèle dans la liste vérifiée.</span><button class="openreg">Ouvrir les Réglages</button></div>`;
+  composer.disabled=true;send('envoyer');
+}
+if(etat==='fin'){
+  setHonesty('session terminée · relisible depuis Sessions');setTok('1 240 tok · 4 % du contexte');
+  body.innerHTML=`${BUB_ME}<div class="bub ai">L’arbitrage est tranché : egui. Le chat reste un plan de travail ; les profils gardent la signature face-pop.</div><div class="cutline">Session terminée — le transcript est relu depuis le ledger à chaque ouverture.</div>`;
+  composer.disabled=false;send('envoyer');
+}
+// dot rail honnête (INV-2) : pulsé seulement si une session moteur est vivante.
+const LIVE=new Set(['attente','stream','arret','erreur']);
+raildot.className=LIVE.has(etat)?'rdot live':'rdot faint';
+</script>
+</body>
+</html>
