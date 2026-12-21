@@ -1,0 +1,602 @@
+//! Tests d'intégration du moteur SANS réseau vrai (E06, matrice de la story) : un stub SSE
+//! `TcpListener` 127.0.0.1 joue le serveur OpenAI-compatible — flux nominal + usage, annulation
+//! en plein flux (fermeture TCP prouvée), timeout de frame, erreur milieu de flux, HTTP ≠ 200,
+//! « Réessayer » même tour (pas de duplication utilisateur), shutdown propre (`session_end`).
+//! Chaque cas de la matrice I/O est vérifié au niveau moteur ; le ledger relû fait foi (AD-4).
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+use bmad_engine::{
+    demarrer_options, est_tokens, lire_ledger, CauseEchec, EngineCommand, EngineEvent, OptionsMoteur,
+};
+
+const CLE: &str = "principale";
+const AGENT: &str = "bmad-agent-architect";
+const MODELE: &str = "modele-test";
+
+// --- Harnais --------------------------------------------------------------------------------------------
+
+struct Harnais {
+    moteur: bmad_engine::Moteur,
+    racine: std::path::PathBuf,
+}
+
+fn compteur_test() -> usize {
+    use std::sync::atomic::AtomicUsize as A;
+    static C: A = A::new(0);
+    C.fetch_add(1, Ordering::Relaxed)
+}
+
+fn harnais(idle: Option<Duration>) -> Harnais {
+    let racine = std::env::temp_dir().join(format!(
+        "bmad-engine-it-{}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        compteur_test()
+    ));
+    std::fs::create_dir_all(&racine).unwrap();
+    let moteur = demarrer_options(
+        racine.clone(),
+        OptionsMoteur { idle_par_frame: idle },
+    );
+    Harnais { moteur, racine }
+}
+
+/// Attend un événement vérifiant `filtre` (jamais plus de 5 s — un test bloqué est un test mort).
+fn attendre(moteur: &bmad_engine::Moteur, filtre: impl Fn(&EngineEvent) -> bool) -> EngineEvent {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let reste = deadline.saturating_duration_since(std::time::Instant::now());
+        let evenement = moteur.evenements.recv_timeout(reste).expect("événement moteur dans les 5 s");
+        if filtre(&evenement) {
+            return evenement;
+        }
+    }
+}
+
+fn envoyer(moteur: &bmad_engine::Moteur, cmd: EngineCommand) {
+    moteur.commandes.send(cmd).expect("canal commandes vivant");
+}
+
+fn configurer(moteur: &bmad_engine::Moteur, url: &str) {
+    envoyer(moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3 });
+    envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+}
+
+fn est_session_creee(e: &EngineEvent) -> bool {
+    matches!(e, EngineEvent::SessionCreee { .. })
+}
+
+// --- Stub SSE ---------------------------------------------------------------------------------------------
+
+/// Débit la requête entrante (en-têtes + corps) puis délègue la réponse au comportement `f`.
+/// `f` reçoit le flux ET le corps de la requête (assertions INV-1 : stream + include_usage).
+fn stub(f: impl Fn(TcpStream, String, String) + Send + 'static) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let requetes = Arc::new(AtomicUsize::new(0));
+    let comptage = Arc::clone(&requetes);
+    std::thread::spawn(move || {
+        for connexion in listener.incoming() {
+            let Ok(mut flux) = connexion else { continue };
+            let _ = flux.set_read_timeout(Some(Duration::from_secs(5)));
+            comptage.fetch_add(1, Ordering::Relaxed);
+            // Lecture de la requête : en-têtes puis corps (content-length).
+            let mut brut = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !brut.windows(4).any(|w| w == b"\r\n\r\n") {
+                match flux.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => brut.extend_from_slice(&buf[..n]),
+                }
+            }
+            if let Some(pos) = brut.windows(4).position(|w| w == b"\r\n\r\n") {
+                let entetes = String::from_utf8_lossy(&brut[..pos]).into_owned();
+                let longueur: usize = entetes
+                    .lines()
+                    .find_map(|l| {
+                        if !l.to_ascii_lowercase().starts_with("content-length:") {
+                            return None;
+                        }
+                        l.split(':').nth(1).and_then(|v| v.trim().parse().ok())
+                    })
+                    .unwrap_or(0);
+                let mut corps = brut[pos + 4..].to_vec();
+                while corps.len() < longueur {
+                    match flux.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => corps.extend_from_slice(&buf[..n]),
+                    }
+                }
+                f(flux, entetes, String::from_utf8_lossy(&corps).into_owned());
+            }
+        }
+    });
+    (format!("http://127.0.0.1:{port}/v1"), requetes)
+}
+
+fn ecrire(flux: &mut TcpStream, texte: &str) {
+    let _ = flux.write_all(texte.as_bytes());
+    let _ = flux.flush();
+}
+
+fn reponse_200() -> &'static str {
+    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n"
+}
+
+/// Corps chunked minimal (reqwest décode) : une frame par chunk HTTP.
+fn chunk(contenu: &str) -> String {
+    format!("{:x}\r\n{}\r\n", contenu.len(), contenu)
+}
+
+fn frames_sse(textes: &[&str], usage: Option<&str>) -> String {
+    let mut corps = String::new();
+    for t in textes {
+        corps.push_str(&chunk(&format!("data: {t}\n\n")));
+    }
+    if let Some(u) = usage {
+        corps.push_str(&chunk(&format!("data: {u}\n\n")));
+    }
+    corps.push_str(&chunk("data: [DONE]\n\n"));
+    corps.push_str("0\r\n\r\n");
+    corps
+}
+
+const USAGE_FIXTURE: &str = r#"{"choices":[],"usage":{"prompt_tokens":27,"completion_tokens":5,"total_tokens":32}}"#;
+
+// --- Cas de la matrice ------------------------------------------------------------------------------------
+
+/// INV-1 / flux nominal : exactement UN POST avec `stream:true` + `include_usage` ; Delta →
+/// TourFini avec l'usage serveur ; ledger complet AD-4 (session_start, message user, message
+/// assistant, turn_done).
+#[test]
+fn flux_nominal_avec_usage() {
+    let h = harnais(None);
+    let (url, requetes) = stub(|mut flux, _entetes, corps| {
+        assert!(corps.contains("\"stream\":true"), "requête stream:true — INV-1");
+        assert!(corps.contains("\"include_usage\":true"), "stream_options.include_usage — AD-3");
+        assert!(corps.contains(MODELE), "modèle effectif porté");
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(&[
+            r#"{"choices":[{"index":0,"delta":{"content":"Bonjour"},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"content":" le monde"},"finish_reason":null}]}"#,
+        ], Some(USAGE_FIXTURE))));
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee {
+        EngineEvent::SessionCreee { id, .. } => id,
+        _ => unreachable!(),
+    };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. }));
+    let d1 = attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
+    let d2 = attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
+    let fini = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    match (&d1, &d2) {
+        (EngineEvent::Delta { texte: a, .. }, EngineEvent::Delta { texte: b, .. }) => {
+            assert_eq!(format!("{a}{b}"), "Bonjour le monde");
+        }
+        _ => unreachable!(),
+    }
+    match fini {
+        EngineEvent::TourFini { usage, tokens_est, .. } => {
+            let u = usage.expect("usage serveur porté par le chunk final (curl vérifié 2026-12-21)");
+            assert_eq!(u.total_tokens, 32);
+            assert_eq!(tokens_est, est_tokens("Bonjour le monde"));
+        }
+        _ => unreachable!(),
+    }
+    assert_eq!(requetes.load(Ordering::Relaxed), 1, "UN geste = UN appel (INV-1)");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let kinds: Vec<&str> = ledger.iter().filter_map(|l| l.get("kind").and_then(|k| k.as_str())).collect();
+    assert_eq!(kinds, vec!["session_start", "message", "message", "turn_done"]);
+    assert_eq!(ledger[1]["role"], "user");
+    assert_eq!(ledger[2]["role"], "assistant");
+    assert_eq!(ledger[3]["usage"]["total"], 32);
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Annulation en plein flux (AD-3) : « ■ Arrêter » → acquit `TourAnnule` avec le partiel ;
+/// ledger `message{partiel:true,interrompu:"user"}` + `turn_abort` ; la réponse TCP est DROPPÉE
+/// (le stub le prouve : son écriture suivante échoue).
+#[test]
+fn annulation_en_plin_flux() {
+    let (tx_test, rx_test) = mpsc::channel::<()>();
+    let deconnecte = Arc::new(AtomicBool::new(false));
+    let d2 = Arc::clone(&deconnecte);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Bonjour\"},\"finish_reason\":null}]}
+
+")));
+        // Le test commande la suite APRÈS l'acquit d'annulation : si la réponse a été droppée,
+        // le client a FERMÉ le TCP — la sonde en reçoit EOF (read → 0), preuve certaine (AD-3).
+        let _ = rx_test.recv();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut sonde = [0u8; 16];
+        match flux.read(&mut sonde) {
+            Ok(0) => d2.store(true, Ordering::Relaxed), // EOF : le client a fermé.
+            Ok(_) | Err(_) => {}                        // le client écrit encore : la réponse vit.
+        }
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+
+    let acquit = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { .. }));
+    match acquit {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "Bonjour", "règle d'or : le partiel est conservé"),
+        _ => unreachable!(),
+    }
+
+    // Le stub tente son écriture : elle doit échouer — la réponse a été droppée (ferme le TCP).
+    tx_test.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(deconnecte.load(Ordering::Relaxed), "drop de la réponse = fermeture du TCP (AD-3)");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let kinds: Vec<&str> = ledger.iter().filter_map(|l| l.get("kind").and_then(|k| k.as_str())).collect();
+    assert!(kinds.contains(&"turn_abort"));
+    let partiel = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("assistant")).expect("partiel au ledger");
+    assert_eq!(partiel["partiel"], true);
+    assert_eq!(partiel["interrompu"], "user");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Timeout PAR frame (AD-3) : aucune frame dans l'idle → `TourErreur{Timeout}` ; ledger
+/// `turn_error{cause:"timeout"}` ; pas de timeout total (idle surchargé pour le test).
+#[test]
+fn timeout_par_frame() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, reponse_200()); // en-têtes seuls : aucune frame ensuite.
+        std::thread::sleep(Duration::from_millis(800));
+    });
+
+    let h = harnais(Some(Duration::from_millis(200)));
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause, .. } => assert_eq!(cause, CauseEchec::Timeout),
+        _ => unreachable!(),
+    }
+    let ledger = lire_ledger(&h.racine, &id);
+    let turn_error = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_error")).expect("turn_error au ledger");
+    assert_eq!(turn_error["cause"], "timeout");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Erreur milieu de flux : `data:{"error":…}` après un fragment → `TourErreur{ErreurFlux}` ;
+/// le partiel reste au ledger `message{partiel:true,interrompu:"erreur"}` (règle d'or).
+#[test]
+fn erreur_milieu_de_flux() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        let f1 = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"début de réponse\"},\"finish_reason\":null}]}\n\n";
+        let f2 = "data: {\"error\":{\"message\":\"serveur saturé\",\"code\":\"saturation\"}}\n\n";
+        ecrire(&mut flux, &format!("{}{}{}", reponse_200(), chunk(f1), chunk(f2)));
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, message }, .. } => {
+            assert_eq!(code, "saturation");
+            assert_eq!(message, "serveur saturé");
+        }
+        _ => unreachable!(),
+    }
+    let ledger = lire_ledger(&h.racine, &id);
+    let partiel = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("partiel").is_some()).expect("partiel conservé");
+    assert_eq!(partiel["contenu"], "début de réponse");
+    assert_eq!(partiel["interrompu"], "erreur");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// HTTP ≠ 200 avant stream : `TourErreur{Http(500)}` citable ; partiel vide (rien reçu).
+#[test]
+fn http_hors_200() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 2\r\n\r\n{}");
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    attendre(&h.moteur, est_session_creee);
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause, .. } => assert_eq!(cause, CauseEchec::Http(500)),
+        _ => unreachable!(),
+    }
+}
+
+/// « Réessayer » même tour (AD-3) : premier appel en 503, second nominal — MÊME `tour`,
+/// `tentative`+1, message utilisateur JAMAIS dupliqué au ledger (exactement un `message{user}`).
+#[test]
+fn reessayer_meme_tour_sans_duplication() {
+    let appels = Arc::new(AtomicUsize::new(0));
+    let a2 = Arc::clone(&appels);
+    let (url, requetes) = stub(move |mut flux, _entetes, _corps| {
+        let n = a2.fetch_add(1, Ordering::Relaxed);
+        if n == 0 {
+            ecrire(&mut flux, "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n");
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+                &[r#"{"choices":[{"index":0,"delta":{"content":"tenu"},"finish_reason":null}]}"#],
+                None,
+            )));
+        }
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let tour0 = match attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. })) {
+        EngineEvent::TourDemarre { tour, .. } => tour,
+        _ => unreachable!(),
+    };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+
+    // « Réessayer » : même tour, texte None — le message utilisateur n'est jamais réécrit.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None });
+    let tour1 = match attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. })) {
+        EngineEvent::TourDemarre { tour, .. } => tour,
+        _ => unreachable!(),
+    };
+    assert_eq!(tour0, tour1, "même tour relancé");
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 2, "deux gestes = deux appels, aucun retry auto");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let messages_user: Vec<_> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("user"))
+        .collect();
+    assert_eq!(messages_user.len(), 1, "message utilisateur JAMAIS dupliqué au « Réessayer »");
+    let done = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_done")).expect("turn_done");
+    assert!(done.get("usage").is_none(), "estimation-seule : jamais de faux usage (AD-6)");
+    assert_eq!(done["tokens_est"], est_tokens("tenu"));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Shutdown propre (E06-REQ-02 / AD-5) : `Quitter` → `session_end{raison:"app_exit"}` écrit
+/// AVANT l'arrêt (l'acquit `fini` ne se déclenche qu'après), puis plus de handle (vivacité vide).
+#[test]
+fn shutdown_ecrire_session_end_avant_arret() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}"#],
+            Some(USAGE_FIXTURE),
+        )));
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    h.moteur.fini.recv_timeout(Duration::from_secs(5)).expect("moteur arrêté proprement");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let fin = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_end")).expect("session_end écrit");
+    assert_eq!(fin["raison"], "app_exit");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// INV-1 au boot : `Souscrire` seul ne produit QUE le snapshot de vivacité (vide) — aucun appel,
+/// aucun artefact, aucune session (l'ouverture ne crée rien).
+#[test]
+fn boot_et_ouverture_ne_produisent_rien() {
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    let vivacite = attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
+    match vivacite {
+        EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty()),
+        _ => unreachable!(),
+    }
+    // OuvrirSession ne crée RIEN (pas de session_start, pas de handle) : seul le souscrire suivant
+    // répond, avec une vivacité toujours vide.
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    let vivacite = attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
+    match vivacite {
+        EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "l'ouverture du panneau ne crée aucune session (INV-1)"),
+        _ => unreachable!(),
+    }
+    assert!(std::fs::read_dir(h.racine.join("_bmad-output").join("chat")).is_err(), "aucun artefact au boot ni à l'ouverture");
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Connexion refusée (port fermé) : `TourErreur{ServeurEteint}` — classé proprement, jamais de panic.
+#[test]
+fn serveur_eteint() {
+    // Port libre garanti : bind puis drop immédiat.
+    let port_libre = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let h = harnais(None);
+    configurer(&h.moteur, &format!("http://127.0.0.1:{port_libre}/v1"));
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause, .. } => assert_eq!(cause, CauseEchec::ServeurEteint),
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+}
+
+/// Coupure milieu de flux : le serveur s'arrête en plein `data:` (EOF sans `[DONE]`) →
+/// `TourErreur{CoupeInattendue}` + partiel conservé (règle d'or).
+#[test]
+fn coupe_milieu_de_flux() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!(
+            "{}{}",
+            reponse_200(),
+            chunk("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"moitié\"},\"finish_reason\":null}]}\n\n")
+        ));
+        // Puis mort du serveur sans [DONE] ni chunk final : coupure inattendue.
+        drop(flux);
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause, .. } => assert_eq!(cause, CauseEchec::CoupeInattendue),
+        _ => unreachable!(),
+    }
+    let ledger = lire_ledger(&h.racine, &id);
+    let partiel = ledger.iter().find(|l| l.get("partiel").is_some()).expect("partiel conservé");
+    assert_eq!(partiel["contenu"], "moitié");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+/// INV-1 au boot : `Configurer` + `OuvrirSession` + `Souscrire` SANS geste = zéro requête —
+/// le stub attend un peu pour s'assurer que rien ne fuit.
+#[test]
+fn ouverture_sans_geste_zero_requete() {
+    let (url, requetes) = stub(|_flux, _entetes, _corps| {});
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "boot/ouverture sans geste = zéro requête (INV-1)");
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Transitions de vivacité (AD-5/INV-2) : `Souscrire` → snapshot vide ; après `Envoyer`,
+/// `SessionCreee` puis une `Vivacite` portant la clé de session.
+#[test]
+fn vivacite_transitions_apres_session_creee() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
+        EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "snapshot vide avant tout envoi"),
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
+        EngineEvent::Vivacite { sessions } => assert_eq!(sessions, vec![CLE.to_owned()], "vivacité après SessionCreee"),
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// `Annuler` sans tour en vol (sessions inconnues) : silence honnête — pas de panic, pas
+/// d'acquit fantôme ; le tour nominal suivant ne produit AUCUN `TourAnnule`.
+#[test]
+fn annuler_sans_tour_pas_acquit_fantome() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Annuler { session: "inconnue".to_owned() });
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut vu_annule = false;
+    loop {
+        let reste = deadline.saturating_duration_since(std::time::Instant::now());
+        let e = h.moteur.evenements.recv_timeout(reste).expect("événement moteur dans les 5 s");
+        if matches!(e, EngineEvent::TourAnnule { .. }) {
+            vu_annule = true;
+        }
+        if matches!(e, EngineEvent::TourFini { .. }) {
+            break;
+        }
+    }
+    assert!(!vu_annule, "« Annuler » sans tour en vol = aucun acquit fantôme");
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// `Configurer` appliqué au tour suivant : la NOUVELLE url reçoit la requête, la clé bearer est
+/// portée en en-têtes ; l'ANCIENNE url n'est plus ciblée.
+#[test]
+fn configurer_url_et_bearer_appliques_au_tour_suivant() {
+    let bearer = Arc::new(AtomicBool::new(false));
+    let b2 = Arc::clone(&bearer);
+    let (url, requetes) = stub(move |mut flux, entetes, _corps| {
+        if entetes.to_lowercase().contains("authorization: bearer cle-test") {
+            b2.store(true, Ordering::Relaxed);
+        }
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+    let (url_ancienne, requetes_anciennes) = stub(|_flux, _entetes, _corps| {});
+
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Configurer { url: url_ancienne, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: "cle-test".to_owned(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 1, "la nouvelle url reçoit le tour suivant");
+    assert_eq!(requetes_anciennes.load(Ordering::Relaxed), 0, "l'ancienne url n'est plus ciblée");
+    assert!(bearer.load(Ordering::Relaxed), "clé bearer portée en en-têtes");
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}

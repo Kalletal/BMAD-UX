@@ -1,0 +1,1284 @@
+//! E06-REQ-01/02/05 (epic chat streaming fenêtre, story « conversation live ») — le panneau chat
+//! natif : sémantique pure testable dans ce module (idiome `reglages`/`rail`), peinture au comp
+//! EXPERIENCE.md, zéro logique métier (le shell transmet des intentions au moteur `bmad-engine`).
+//!
+//! Contrat : géométrie 720×min(600,84vh) clamp 94vw (`Couche::Chat` côté rail) ; états K0–K4 —
+//! salutation CANNED + cartes-suggestions (jamais générées, INV-1), trois points accent pulsés
+//! (1.6 s) en attente du 1er token, bulle qui grossit au vrai flux + caret accent pulsant,
+//! « ■ Arrêter »/« Arrêt en cours… », lignes FAINT/rouge typées, règle d'or : **le texte partiel
+//! ne disparaît jamais**. Wordings EXPERIENCE réutilisés MOT POUR MOT (tableaux « États de la
+//! conversation » + « Microcopy et voix ») — constantes de test ci-dessous.
+//!
+//! Tokens : chat-bubble-me (gradient deep→accent aplati, même arbitrage que le core du logo mark),
+//! chat-bubble-ai = panel-2-dark + liseré line-dark, accent-soft pour la sélection/hover — aucun
+//! nouveau token DESIGN.md. Hue avatar = couleur-data FNV-1a du `code` membre (memo Winston pt 3).
+
+use bmad_engine::{CauseEchec, EngineEvent};
+use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
+
+/// Clé de panneau unique en P3 (« Une seule session pilote », EXPERIENCE § Sessions honnêtes).
+pub const SESSION_CLE: &str = "principale";
+
+// --- Wordings FIGÉS du contrat EXPERIENCE.md — réutilisés mot pour mot, jamais modifiés ---------------
+
+pub const W_RIEN_ENVOYE: &str = "rien n'est envoyé avant ton premier message";
+pub const W_SESSION_EN_COURS: &str = "session en cours · suivie dans Sessions";
+pub const W_INTERROMPU: &str = "Réponse interrompue à ta demande.";
+pub const W_PREMIERE_TENTATIVE: &str = "première tentative interrompue";
+pub const W_COUPPE: &str = "La connexion au serveur s'est coupée en pleine réponse — ce qui est arrivé reste affiché.";
+pub const W_SERVEUR_ETEINT: &str = "LM Studio semble éteint — vérifie qu'il tourne, puis Réessayer";
+pub const W_BLOC_VIDE: &str = "Aucun modèle n'est encore choisi. Ouvre Réglages → Serveur d'inférence, teste la connexion, puis choisis ton modèle.";
+pub const W_OUVRIR_REGLAGES: &str = "Ouvrir les Réglages";
+pub const W_COLLAGE_MUTE: &str = "Les images et vidéos ne passent pas encore — le modèle local est texte pour l'instant. Colle ton texte, ou décris ce que tu voulais montrer.";
+pub const W_REESSAYER: &str = "Réessayer";
+pub const W_ARRETER: &str = "■ Arrêter";
+pub const W_ARRET_EN_COURS: &str = "Arrêt en cours…";
+pub const W_ENVOYER: &str = "Envoyer";
+pub const W_PIED: &str = "Échap referme · clic hors panneau";
+pub const W_HINT_COMPOSER: &str = "Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne";
+
+/// Timeout cité tel quel dans la phrase-racine FIGÉE (« Pas de réponse du serveur depuis 30 s » —
+/// EXPERIENCE figée : même phrase-racine pour l'idle par frame et la connexion ; le littéral 30 s
+/// ne bouge jamais. `timeout_s` des Réglages reste le timeout de CONNEXION côté moteur, il n'est
+/// jamais cité à l'écran).
+pub fn w_timeout() -> String {
+    "Pas de réponse du serveur depuis 30 s".to_owned()
+}
+
+/// Wording famille « code serveur » — EXPERIENCE § états, mot pour motif.
+pub fn w_erreur_serveur(code: &str) -> String {
+    format!("Le serveur d'inférence a renvoyé une erreur ({code}) — le texte reçu reste affiché.")
+}
+
+/// Codes d'échec LOCALS du moteur (gate budget, modèle non choisi, ledger inaccessible) : la
+/// phrase serveur figée serait un mensonge — la ligne rouge cite la cause réelle portée par le
+/// message moteur (vocabulaire existant, aucune nouvelle microcopy figée).
+fn est_cause_locale(code: &str) -> bool {
+    matches!(code, "budget" | "modele_non_choisi" | "ledger_inaccessible")
+}
+
+/// Cause typée moteur → wording du contrat : phrase serveur figée pour les codes serveur,
+/// cause réelle citée pour les codes locaux.
+pub fn wording_cause(cause: &CauseEchec) -> String {
+    match cause {
+        CauseEchec::ServeurEteint => W_SERVEUR_ETEINT.to_owned(),
+        CauseEchec::Timeout => w_timeout(),
+        CauseEchec::Http(code) => w_erreur_serveur(&code.to_string()),
+        CauseEchec::ErreurFlux { code, message } if est_cause_locale(code) => message.clone(),
+        CauseEchec::ErreurFlux { code, .. } => w_erreur_serveur(code),
+        CauseEchec::CoupeInattendue => W_COUPPE.to_owned(),
+    }
+}
+
+/// Salutation CANNED — gabarit du contrat (« {Name} est là — pose ta question ou choisis une
+/// carte ci-dessous. ») ; jamais générée par le modèle (INV-1).
+pub fn salutation(name: &str) -> String {
+    format!("{name} est là — pose ta question ou choisis une carte ci-dessous.")
+}
+
+// --- Cartes-suggestions (comp v1 conservées en natif) ---------------------------------------------------
+
+/// Une carte : titre + description ; clic = PRÉ-REMPLIT le composer + focus, JAMAIS d'envoi auto
+/// (INV-1). `prefill: None` = focus seul (« Faire autre chose… »).
+pub struct Carte {
+    pub titre: &'static str,
+    pub description: &'static str,
+    pub prefill: Option<&'static str>,
+}
+
+/// Cartes du panneau — la carte « Lancer ton skill habituel » est CONDITIONNELLE : masquée si
+/// l'agent choisi n'a aucun skill sur disque (pas de carte vide).
+pub fn cartes(skill_sur_disque: bool) -> Vec<Carte> {
+    let mut cartes = Vec::new();
+    if skill_sur_disque {
+        cartes.push(Carte {
+            titre: "▶ Lancer ton skill habituel",
+            description: "Ouvre la conversation avec le skill installé de cet agent.",
+            prefill: Some("Lance mon skill habituel — guide-moi pas à pas."),
+        });
+    }
+    cartes.push(Carte {
+        titre: "Où en es-tu exactement ?",
+        description: "Décris-moi où tu en es — on y voit clair ensemble.",
+        prefill: Some("Où en es-tu exactement ?"),
+    });
+    cartes.push(Carte {
+        titre: "Faire autre chose…",
+        description: "Écris toi-même ton message dans le composer.",
+        prefill: None,
+    });
+    cartes
+}
+
+// --- État de la conversation (sémantique pure) ------------------------------------------------------------
+
+/// Les quatre phases vivantes du fil (K0–K4 du storyboard ; `Repos` couvre K0 et K4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Phase {
+    #[default]
+    Repos,
+    /// Envoyé, 1er token absent — trois points accent pulsés (1.6 s).
+    Attente,
+    /// Bulle qui grossit au vrai flux + caret accent pulsant.
+    Streaming,
+    /// « Arrêt en cours… » jusqu'à l'acquit `TourAnnule`.
+    ArretEnCours,
+}
+
+/// Note FAINT sous une bulle (règle d'or : l'info vit dessous, la bulle ne disparaît jamais).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteBulle {
+    /// « Réponse interrompue à ta demande. » (annulation acquittée).
+    Interrompu,
+    /// « première tentative interrompue » (relecture après « Réessayer »).
+    PremiereTentative,
+}
+
+#[derive(Debug, Clone)]
+pub struct Bulle {
+    pub moi: bool,
+    pub texte: String,
+    pub note: Option<NoteBulle>,
+}
+
+/// Ligne rouge typée d'échec — le wording est calculé À LA PEINTURE depuis la cause typée
+/// (phrase-racine FIGÉE « 30 s » pour le timeout ; aucune capture périmée).
+#[derive(Debug, Clone)]
+pub struct ErreurAffichee {
+    pub cause: CauseEchec,
+}
+
+/// État complet du panneau chat — la sémantique vit ici (testée), la peinture ne fait que rendre.
+pub struct EtatChat {
+    pub session_cle: String,
+    pub agent_code: String,
+    pub agent_name: String,
+    pub agent_title: String,
+    /// Le skill de l'agent est présent sur disque (carte conditionnelle honnête).
+    pub skill_sur_disque: bool,
+    pub bulles: Vec<Bulle>,
+    pub phase: Phase,
+    /// Le handle moteur est né (premier envoi) — arc d'honnêteté de l'en-tête.
+    pub session_creee: bool,
+    pub session_id: Option<String>,
+    pub tour_courant: u32,
+    /// Ligne rouge typée + « Réessayer » (effacée au tour suivant).
+    pub erreur: Option<ErreurAffichee>,
+    pub composer: String,
+    /// Micro-caption tokens en en-tête — masquée tant qu'aucun token n'est dépensé (E06-REQ-04).
+    pub tokens_affiches: Option<usize>,
+    /// Ligne muted du collage non-texte — s'efface à la prochaine saisie réelle.
+    pub ligne_mutee: Option<String>,
+    /// Focus du composer à demander au prochain frame (ouverture, clic carte, envoi).
+    pub focus_composer: bool,
+    /// Détection collage : snapshot du composer AU CTRL+V (avant que le TextEdit ne traite le
+    // presse-papiers) — si rien ne change au relâchement, c'est un collage non-texte : ligne
+    /// muted honnête, JAMAIS de dot rouge.
+    collage_surveille: bool,
+    composer_avant_collage: String,
+}
+
+impl EtatChat {
+    pub fn nouveau(agent_code: &str, agent_name: &str, agent_title: &str, skill_sur_disque: bool) -> Self {
+        Self {
+            session_cle: SESSION_CLE.to_owned(),
+            agent_code: agent_code.to_owned(),
+            agent_name: agent_name.to_owned(),
+            agent_title: agent_title.to_owned(),
+            skill_sur_disque,
+            bulles: Vec::new(),
+            phase: Phase::Repos,
+            session_creee: false,
+            session_id: None,
+            tour_courant: 0,
+            erreur: None,
+            composer: String::new(),
+            tokens_affiches: None,
+            ligne_mutee: None,
+            focus_composer: true, // le composer reçoit le focus à l'ouverture (contrat clavier).
+            collage_surveille: false,
+            composer_avant_collage: String::new(),
+        }
+    }
+
+    /// Ligne d'honnêteté de l'en-tête — arc en trois temps (E06-REQ-05) ; le 3e temps
+    /// (« session terminée · relisible depuis Sessions ») arrive avec la relecture S2.
+    pub fn honnetete(&self) -> &'static str {
+        if self.session_creee { W_SESSION_EN_COURS } else { W_RIEN_ENVOYE }
+    }
+
+    /// Estimation live du compteur tokens : `ceil(caractères/3)` sur la bulle assistant courante
+    /// (AD-6) — masquée tant que 0 (la peinture teste `tokens_affiches`).
+    pub fn rafraichir_tokens(&mut self) {
+        if let Some(bulle) = self.bulles.last().filter(|b| !b.moi) {
+            self.tokens_affiches = Some(est_tokens(&bulle.texte));
+        }
+    }
+}
+
+/// Estimation conservative `ceil(caractères / 3)` (AD-6) — même formule que le gate moteur.
+pub fn est_tokens(texte: &str) -> usize {
+    let n = texte.chars().count();
+    (n + 2) / 3
+}
+
+/// Application des événements moteur au state — SÉMANTIQUE PURE (tests ci-dessous). La règle
+/// d'or tient ici : aucune branche n'efface une bulle ; l'erreur est une ligne DESSOUS.
+pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
+    match evt {
+        EngineEvent::SessionCreee { session, id, .. } if session == &etat.session_cle => {
+            etat.session_creee = true;
+            etat.session_id = Some(id.clone());
+        }
+        EngineEvent::TourDemarre { session, tour } if session == &etat.session_cle => {
+            // « Réessayer » : la bulle partielle précédente garde sa ligne FAINT « première
+            // tentative interrompue » à la relecture ; la ligne d'erreur disparaît.
+            if let Some(derniere) = etat.bulles.last_mut() {
+                if !derniere.moi && !derniere.texte.is_empty() && derniere.note.is_none() {
+                    derniere.note = Some(NoteBulle::PremiereTentative);
+                }
+            }
+            etat.erreur = None;
+            etat.phase = Phase::Attente;
+            etat.tour_courant = *tour;
+        }
+        EngineEvent::Delta { session, texte } if session == &etat.session_cle => {
+            // Delta TARDIF pendant l'arrêt : le texte partiel continue d'être appendu (règle
+            // d'or), mais la phase ne revert PAS en Streaming — « ■ Arrêter » ne doit pas
+            // reparaître avant l'acquit `TourAnnule`.
+            if etat.phase != Phase::ArretEnCours {
+                etat.phase = Phase::Streaming;
+            }
+            match etat.bulles.last_mut() {
+                Some(b) if !b.moi => b.texte.push_str(texte),
+                _ => etat.bulles.push(Bulle { moi: false, texte: texte.clone(), note: None }),
+            }
+            etat.rafraichir_tokens();
+        }
+        EngineEvent::TourFini { session, usage, tokens_est, .. } if session == &etat.session_cle => {
+            etat.phase = Phase::Repos;
+            // Correction en en-tête sur la MÊME quantité que l'estimation live (completion seul,
+            // AD-6) — `total_tokens` (prompt+completion) ferait sauter le compteur d'un coup
+            // (24 → 241 tok). Masqué tant que 0 token (matrice E06-REQ-04).
+            let tok = usage.map(|u| u.completion_tokens as usize).unwrap_or(*tokens_est);
+            etat.tokens_affiches = (tok > 0).then_some(tok);
+        }
+        EngineEvent::TourAnnule { session, .. } if session == &etat.session_cle => {
+            etat.phase = Phase::Repos;
+            if let Some(derniere) = etat.bulles.last_mut() {
+                if !derniere.moi {
+                    derniere.note = Some(NoteBulle::Interrompu);
+                }
+            }
+        }
+        EngineEvent::TourErreur { session, cause, .. } if session == &etat.session_cle => {
+            etat.phase = Phase::Repos;
+            etat.erreur = Some(ErreurAffichee { cause: cause.clone() });
+        }
+        _ => {}
+    }
+}
+
+// --- Peinture du panneau ------------------------------------------------------------------------------------
+
+/// Gestes du panneau remontés au shell (le shell transmet des intentions au moteur — logique
+/// métier interdite dans bmad-ui).
+#[derive(Debug, Default)]
+pub struct GestesChat {
+    /// « Envoyer » : texte du composer (déjà trimmé par la peinture).
+    pub envoyer: Option<String>,
+    /// « ■ Arrêter » (Attente/Streaming).
+    pub annuler: bool,
+    /// « Réessayer » — même tour (`texte: None` côté moteur).
+    pub reessayer: bool,
+    /// ✕ de l'en-tête (même effet qu'Esc sur le haut de pile).
+    pub fermer: bool,
+    /// Bouton « Ouvrir les Réglages » du bloc vide.
+    pub ouvrir_reglages: bool,
+    /// Clic carte-suggestion : texte à pré-remplir (`None` = focus seul) + focus du composer.
+    pub prefill: Option<String>,
+}
+
+/// Couleur avatar d'un hue [0,360) — saturation/luminosité FIXES (couleur-data persistante,
+/// convention DESIGN.md « agent identity colors are data ») ; pas un nouveau token UI.
+pub fn couleur_avatar(hue: u16) -> Color32 {
+    hsv_to_rgb(hue as f32, 0.55, 0.90)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Color32 {
+    let c = v * s;
+    let xp = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match h {
+        0.0..60.0 => (c, xp, 0.0),
+        60.0..120.0 => (xp, c, 0.0),
+        120.0..180.0 => (0.0, c, xp),
+        180.0..240.0 => (0.0, xp, c),
+        240.0..300.0 => (xp, 0.0, c),
+        _ => (c, 0.0, xp),
+    };
+    Color32::from_rgb(
+        ((r + m) * 255.0).round() as u8,
+        ((g + m) * 255.0).round() as u8,
+        ((b + m) * 255.0).round() as u8,
+    )
+}
+
+/// Teinte d'une couleur pour le fade d'ouverture (tween 120–180 ms sans face-pop) : alpha modulé,
+/// RGB intacts.
+fn teinte(c: Color32, alpha: f32) -> Color32 {
+    if alpha >= 1.0 { c } else { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * alpha).round() as u8) }
+}
+
+/// `accent-soft` = rgba(90,162,255,.13) de DESIGN.md — dérivé EXCLUSIVEMENT de --accent (même
+/// dérivation que `softacc()` du rail et la sélection texte du style transplanté).
+fn accent_soft() -> Color32 {
+    Color32::from_rgba_unmultiplied(0x5A, 0xA2, 0xFF, 33)
+}
+
+/// Géométrie du composer : pousse ligne à ligne jusqu'à 6 lignes (~150 px), pill sous deux
+/// lignes, `{rounded.md}` 12 px à partir de deux lignes (contrat Composer multi-ligne).
+pub fn hauteur_composer(nb_lignes: usize, p: f32) -> f32 {
+    let lignes = nb_lignes.clamp(1, 6) as f32;
+    (14.0 * p + lignes * 19.0 * p).min(164.0 * p)
+}
+
+pub fn rayon_composer(nb_lignes: usize, hauteur: f32, p: f32) -> CornerRadius {
+    if nb_lignes < 2 {
+        CornerRadius::same((hauteur / 2.0).round() as u8) // pill (rounded.pill).
+    } else {
+        CornerRadius::same((12.0 * p).round() as u8) // rounded.md.
+    }
+}
+
+fn galley(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::sync::Arc<egui::Galley> {
+    ui.ctx().fonts(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Proportional), couleur))
+}
+
+fn galley_wrap(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, largeur: f32) -> std::sync::Arc<egui::Galley> {
+    ui.ctx().fonts(|f| f.layout(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Proportional), couleur, largeur))
+}
+
+/// Galley bicolore du flux streaming : texte + caret « ▍ » accent PULSANT en fin (K2 — la preuve
+/// visuelle que le moteur vit). Les couleurs de section sont respectées par `Painter::galley`
+/// (le paramètre `fallback` ne s'applique qu'aux sections sans couleur).
+fn galley_avec_caret(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, caret: Color32, largeur: f32) -> std::sync::Arc<egui::Galley> {
+    let complet = format!("{texte}▍");
+    let byte_texte = texte.len();
+    let byte_fin = complet.len();
+    let job = egui::text::LayoutJob {
+        text: complet,
+        sections: vec![
+            egui::text::LayoutSection {
+                leading_space: 0.0,
+                byte_range: 0..byte_texte,
+                format: egui::text::TextFormat { font_id: egui::FontId::new(taille, egui::FontFamily::Proportional), color: couleur, ..Default::default() },
+            },
+            egui::text::LayoutSection {
+                leading_space: 0.0,
+                byte_range: byte_texte..byte_fin,
+                format: egui::text::TextFormat { font_id: egui::FontId::new(taille, egui::FontFamily::Proportional), color: caret, ..Default::default() },
+            },
+        ],
+        wrap: egui::text::TextWrapping::wrap_at_width(largeur),
+        ..Default::default()
+    };
+    ui.ctx().fonts(|f| f.layout_job(job))
+}
+
+/// Peint le panneau chat dans `rect` (déjà géométré par le rail). `actif` = couche du dessus
+/// (seule elle est interactive) ; `tween` = progression d'ouverture [0,1] (fade + montée 12 px,
+/// 120–180 ms — SANS face-pop : le radius 20 + overshoot reste la signature des profils).
+pub fn peindre_chat(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    etat: &mut EtatChat,
+    modele: &str,
+    actif: bool,
+    tween: f32,
+) -> GestesChat {
+    let mut gestes = GestesChat::default();
+    let p = ui.pixels_per_point();
+    let alpha = tween.clamp(0.0, 1.0);
+    // Montée douce sans face-pop : 12 px vers le haut sur la durée du tween.
+    let rect = rect.translate(egui::vec2(0.0, (1.0 - alpha) * 12.0 * p));
+
+    // Carte : fond panel-dark + liseré 1 px line-dark, radius rounded.lg 14 px.
+    let r = CornerRadius::same((14.0 * p).round() as u8);
+    ui.painter().rect_filled(rect, r, teinte(super::PANEL, alpha));
+    ui.painter().rect_stroke(rect, r, Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Middle);
+
+    let pad = 20.0 * p;
+    let entree_h = 62.0 * p;
+    let modele_vide = modele.trim().is_empty();
+
+    // Détection collage NON-TEXTUELLE : le snapshot est pris AVANT que le TextEdit ne traite le
+    // presse-papiers ce frame (une image n'insère RIEN → le composer ne bouge pas → refus muted).
+    // Le focus du composer est EXIGÉ : un Ctrl+V ailleurs (palette, fil) ne doit jamais afficher
+    // une ligne muted fausse.
+    let collagepresse = actif
+        && !modele_vide
+        && ui.memory(|m| m.has_focus(Id::new("chat_composer")))
+        && ui.input(|i| (i.key_pressed(egui::Key::V) && (i.modifiers.ctrl || i.modifiers.command)) || i.key_pressed(egui::Key::Insert) && i.modifiers.shift);
+    if collagepresse {
+        etat.collage_surveille = true;
+        etat.composer_avant_collage = etat.composer.clone();
+    }
+
+    // --- En-tête / fil / composer ----------------------------------------------------------------
+    peindre_entete(ui, rect, etat, pad, entree_h, alpha, actif, &mut gestes);
+
+    let corps_haut = rect.top() + entree_h;
+    let pied_h = 18.0 * p; // ligne d'aide « Échap referme · clic hors panneau ».
+    let lignes = etat.composer.lines().count().max(1);
+    let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer(lignes, p) };
+    let composer_haut = rect.bottom() - pied_h - hauteur_compo - 8.0 * p;
+
+    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, &mut gestes);
+
+    // Ligne muted du collage non-texte (au-dessus du composer, s'efface à la saisie réelle).
+    if let Some(mutee) = &etat.ligne_mutee {
+        let g = galley_wrap(ui, mutee, 11.0, teinte(super::MUTED, alpha), rect.width() - 2.0 * pad);
+        ui.painter().galley(pos2(rect.left() + pad, composer_haut - g.size().y - 8.0 * p), g, teinte(super::MUTED, alpha));
+    }
+
+    let fil_rect = Rect::from_min_max(pos2(rect.left() + 6.0 * p, corps_haut), pos2(rect.right() - 6.0 * p, composer_haut - 10.0 * p));
+    peindre_fil(ui, fil_rect, etat, modele_vide, alpha, p, &mut gestes);
+
+    // Pied contractuel FAINT 10.5 px (idiome des couches E03).
+    let g_aide = galley(ui, W_PIED, 10.5, teinte(super::FAINT, alpha));
+    ui.painter().galley(
+        pos2(rect.right() - pad - g_aide.size().x, rect.bottom() - pied_h * 0.5 - g_aide.size().y * 0.5),
+        g_aide,
+        teinte(super::FAINT, alpha),
+    );
+
+    // Verdict collage : texte inséré → saisie réelle (ligne muted s'efface) ; rien bougé au
+    // relâchement des modificateurs → collage non-texte (frontière honnête, jamais un dot rouge).
+    if etat.collage_surveille {
+        if etat.composer != etat.composer_avant_collage {
+            etat.collage_surveille = false;
+            etat.ligne_mutee = None;
+        } else if !ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift) {
+            etat.collage_surveille = false;
+            etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned());
+        }
+    }
+
+    // Focus du composer demandé (ouverture, clic carte, envoi) — une frame, puis relâché.
+    if etat.focus_composer && !modele_vide {
+        ui.ctx().memory_mut(|m| m.request_focus(Id::new("chat_composer")));
+        etat.focus_composer = false;
+    }
+
+    gestes
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_entete(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    etat: &EtatChat,
+    pad: f32,
+    entree_h: f32,
+    alpha: f32,
+    actif: bool,
+    gestes: &mut GestesChat,
+) {
+    let p = ui.pixels_per_point();
+    let cy = rect.top() + entree_h * 0.5;
+
+    // Avatar hue de l'agent (couleur-data FNV-1a du code — memo Winston pt 3) + initiale.
+    let hue = bmad_core::hue_avatar(&etat.agent_code);
+    let rayon = 17.0 * p;
+    let centre_avatar = pos2(rect.left() + pad + rayon, cy);
+    ui.painter().circle_filled(centre_avatar, rayon, teinte(couleur_avatar(hue), alpha));
+    let initiale = etat.agent_name.chars().next().unwrap_or('?').to_uppercase().collect::<String>();
+    let g_init = galley(ui, &initiale, 15.0, teinte(super::BG_DARK, alpha));
+    ui.painter().galley(
+        pos2(centre_avatar.x - g_init.size().x * 0.5, centre_avatar.y - g_init.size().y * 0.5),
+        g_init,
+        teinte(super::BG_DARK, alpha),
+    );
+
+    // Nom en graisse max du panneau (800 simulé par double tracé, idiome reglages) + rôle caption
+    // + ligne d'honnêteté (arc E06-REQ-05).
+    let x_texte = centre_avatar.x + rayon + 12.0 * p;
+    let g_nom = galley(ui, &etat.agent_name, 15.0, teinte(super::TEXT, alpha));
+    ui.painter().galley(pos2(x_texte, rect.top() + 9.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
+    ui.painter().galley(pos2(x_texte + 0.5 * p, rect.top() + 9.0 * p), g_nom, teinte(super::TEXT, alpha)); // double tracé = 800.
+    if !etat.agent_title.is_empty() {
+        let g_role = galley(ui, &etat.agent_title, 11.0, teinte(super::MUTED, alpha));
+        ui.painter().galley(pos2(x_texte, rect.top() + 29.0 * p), g_role, teinte(super::MUTED, alpha));
+    }
+    let g_hon = galley(ui, etat.honnetete(), 10.5, teinte(super::FAINT, alpha));
+    ui.painter().galley(pos2(x_texte, rect.top() + 44.0 * p), g_hon, teinte(super::FAINT, alpha));
+
+    // ✕ (même effet qu'Esc sur le haut de pile) — actif seulement si la couche est au-dessus.
+    let xbtn = 26.0 * p;
+    let rect_x = Rect::from_min_size(pos2(rect.right() - pad - xbtn, rect.top() + (entree_h - xbtn) * 0.5), egui::vec2(xbtn, xbtn));
+    if actif {
+        let resp = ui.interact(rect_x, Id::new("chat_fermer"), Sense::click());
+        if resp.clicked() {
+            gestes.fermer = true;
+        }
+        let croix_color = if resp.hovered() { teinte(super::TEXT, alpha) } else { teinte(super::FAINT, alpha) };
+        let stroke = Stroke::new(1.6 * p, croix_color);
+        let m = 8.0 * p;
+        ui.painter().line_segment([rect_x.min + egui::vec2(m, m), rect_x.max - egui::vec2(m, m)], stroke);
+        ui.painter().line_segment([pos2(rect_x.max.x - m, rect_x.min.y + m), pos2(rect_x.min.x + m, rect_x.max.y - m)], stroke);
+    }
+
+    // Micro-caption tokens (E06-REQ-04) : « N tok », masquée tant qu'aucun token n'est dépensé ;
+    // le « · X % du contexte » n'arrive QUAND le budget du tier sera chiffré (fin P3) — pas en P3.
+    if let Some(tok) = etat.tokens_affiches {
+        let g_tok = galley(ui, &format!("{tok} tok"), 10.5, teinte(super::FAINT, alpha));
+        ui.painter().galley(
+            pos2(rect.right() - pad - xbtn - 10.0 * p - g_tok.size().x, rect.top() + 12.0 * p),
+            g_tok,
+            teinte(super::FAINT, alpha),
+        );
+    }
+}
+
+/// Fil : bloc vide re-évalué (modele live), sinon ScrollArea `stick_to_bottom` — le fil suit le
+/// flux tant qu'on est en bas ; scroller vers le haut PAUSE le suivi (jamais de rappel brutal),
+/// revenir en bas le reprend (contrat EXPERIENCE § états).
+fn peindre_fil(
+    ui: &mut egui::Ui,
+    fil_rect: Rect,
+    etat: &mut EtatChat,
+    modele_vide: bool,
+    alpha: f32,
+    p: f32,
+    gestes: &mut GestesChat,
+) {
+    if modele_vide {
+        // Bloc vide re-évalué chaque frame depuis le `modele` live du shell : pas d'impasse
+        // périmée — bouton « Ouvrir les Réglages », composer désactivé.
+        let g = galley_wrap(ui, W_BLOC_VIDE, 12.5, teinte(super::MUTED, alpha), (fil_rect.width() * 0.72).min(460.0 * p));
+        let (largeur_g, hauteur_g) = (g.size().x, g.size().y);
+        let centre = pos2(fil_rect.center().x, fil_rect.center().y - hauteur_g * 0.5 - 18.0 * p);
+        ui.painter().galley(pos2(centre.x - largeur_g * 0.5, centre.y), g, teinte(super::MUTED, alpha));
+        let g_btn = galley(ui, W_OUVRIR_REGLAGES, 12.0, teinte(super::TEXT, alpha));
+        let rect_btn = Rect::from_center_size(
+            pos2(fil_rect.center().x, fil_rect.center().y + hauteur_g * 0.5 + 22.0 * p),
+            egui::vec2(g_btn.size().x + 28.0 * p, 32.0 * p),
+        );
+        let r_pill = CornerRadius::same((rect_btn.height() / 2.0).round() as u8);
+        ui.painter().rect_filled(rect_btn, r_pill, teinte(accent_soft(), alpha));
+        ui.painter().rect_stroke(rect_btn, r_pill, Stroke::new(p, teinte(super::ACCENT, alpha * 0.6)), egui::StrokeKind::Inside);
+        ui.painter().galley(
+            pos2(rect_btn.center().x - g_btn.size().x * 0.5, rect_btn.center().y - g_btn.size().y * 0.5),
+            g_btn,
+            teinte(super::TEXT, alpha),
+        );
+        if ui.interact(rect_btn, Id::new("chat_ouvrir_reglages"), Sense::click()).clicked() {
+            gestes.ouvrir_reglages = true;
+        }
+        return;
+    }
+
+    // Caret pulsé du flux (K2) : alpha sinusoïdal ~0.9 s — échantillonné au mur (unix_time).
+    let t = ui.input(|i| i.time) as f32;
+    let pulse_caret = 0.35 + 0.65 * (0.5 + 0.5 * (std::f32::consts::TAU * t / 0.9).sin());
+    let caret = teinte(super::ACCENT.gamma_multiply(pulse_caret), alpha);
+    let streaming = etat.phase == Phase::Streaming;
+
+    // Le fil est ALLOUÉ dans `fil_rect` (ui enfant) : sans ça le ScrollArea naît au curseur de
+    // l'ui plein écran de l'Area `couches_overlay` et `stick_to_bottom` ancre le contenu en bas
+    // à l'écran (constaté sur captures — revue visuelle E06).
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(fil_rect), |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("chat_fil")
+            .max_height(fil_rect.height())
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let derniere = etat.bulles.len().saturating_sub(1);
+                for (i, bulle) in etat.bulles.iter().enumerate() {
+                    peindre_bulle(ui, bulle, alpha, p, streaming && i == derniere, caret);
+                }
+                peindre_fin_fil(ui, etat, alpha, p, gestes);
+            });
+    });
+}
+
+/// Une bulle : chat-bubble-me (gradient deep→accent aplati — même arbitrage que le core du logo)
+/// ou chat-bubble-ai (panel-2-dark + liseré line-dark) ; max-width 78 %, jeton long casse
+/// (wrap), note FAINT dessous si annulation/relecture.
+fn peindre_bulle(ui: &mut egui::Ui, bulle: &Bulle, alpha: f32, p: f32, caret: bool, couleur_caret: Color32) {
+    let largeur_dispo = ui.available_size().x;
+    let max_largeur = (largeur_dispo * 0.78).min(560.0 * p);
+    let couleur_texte = teinte(super::TEXT, alpha);
+    let g = if caret {
+        galley_avec_caret(ui, &bulle.texte, 13.0, couleur_texte, couleur_caret, max_largeur)
+    } else {
+        galley_wrap(ui, &bulle.texte, 13.0, couleur_texte, max_largeur)
+    };
+    let pad_x = 12.0 * p;
+    let pad_y = 9.0 * p;
+    let r_bulle = CornerRadius::same((12.0 * p).round() as u8); // rounded.md ~11-13.
+    let largeur_bulle = (g.size().x + 2.0 * pad_x).min(largeur_dispo);
+    let hauteur = g.size().y + 2.0 * pad_y;
+
+    // Rangée pleine largeur allouée (le fil reste dans le layout du ScrollArea), bulle positionnée
+    // à droite (moi) ou à gauche (agent) dedans.
+    let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(largeur_dispo, hauteur));
+    ui.allocate_rect(rangee, Sense::hover());
+    let x_bulle = if bulle.moi { rangee.max.x - largeur_bulle } else { rangee.min.x };
+    let rect = Rect::from_min_size(pos2(x_bulle, rangee.min.y), egui::vec2(largeur_bulle, hauteur));
+
+    let (fill, bordure) = if bulle.moi {
+        // chat-bubble-me : linear-gradient(135deg, rgba(61,127,232,.28), rgba(90,162,255,.12))
+        // + border rgba(90,162,255,.4) — aplati au milieu de la famille (arbitrage acté).
+        (
+            Color32::from_rgba_unmultiplied(0x4A, 0x92, 0xF0, (0.20 * 255.0 * alpha) as u8),
+            Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), (0.40 * 255.0 * alpha) as u8),
+        )
+    } else {
+        (teinte(super::P2, alpha), teinte(super::LINE, alpha))
+    };
+    ui.painter().rect_filled(rect, r_bulle, fill);
+    ui.painter().rect_stroke(rect, r_bulle, Stroke::new(p, bordure), egui::StrokeKind::Inside);
+    ui.painter().galley(pos2(rect.min.x + pad_x, rect.min.y + pad_y), g, couleur_texte);
+
+    // Note FAINT dessous (règle d'or : l'info vit dessous, la bulle reste).
+    if let Some(note) = bulle.note {
+        let texte = match note {
+            NoteBulle::Interrompu => W_INTERROMPU,
+            NoteBulle::PremiereTentative => W_PREMIERE_TENTATIVE,
+        };
+        let g_note = galley(ui, texte, 10.5, teinte(super::FAINT, alpha));
+        let hauteur_note = g_note.size().y;
+        let x_note = if bulle.moi { rect.max.x - g_note.size().x } else { rect.min.x };
+        ui.painter().galley(pos2(x_note, rect.max.y + 4.0 * p), g_note, teinte(super::FAINT, alpha));
+        ui.add_space(hauteur_note + 12.0 * p);
+    } else {
+        ui.add_space(8.0 * p);
+    }
+}
+
+/// Fin du fil : salutation canned + cartes (K0), trois points pulsés (K1), ligne rouge +
+/// « Réessayer » (K3b). K2 (caret) et K4 (transcript) vivent dans les bulles elles-mêmes.
+fn peindre_fin_fil(
+    ui: &mut egui::Ui,
+    etat: &mut EtatChat,
+    alpha: f32,
+    p: f32,
+    gestes: &mut GestesChat,
+) {
+    // K0 — salutation CANNED + cartes-suggestions (jamais générées par le modèle, INV-1).
+    if etat.bulles.is_empty() && etat.phase == Phase::Repos {
+        let g = galley_wrap(ui, &salutation(&etat.agent_name), 13.0, teinte(super::TEXT, alpha), (ui.available_size().x * 0.8).min(520.0 * p));
+        let hauteur_g = g.size().y;
+        ui.painter().galley(ui.cursor().min, g, teinte(super::TEXT, alpha));
+        ui.add_space(hauteur_g + 12.0 * p);
+        for carte in cartes(etat.skill_sur_disque) {
+            peindre_carte(ui, carte, alpha, p, gestes);
+        }
+        return;
+    }
+
+    // K1 — trois points accent PULSÉS (1.6 s, cycle DESIGN.md status-presence-dot.work).
+    if etat.phase == Phase::Attente {
+        let t = ui.input(|i| i.time) as f32;
+        let pad = 10.0 * p;
+        let rayon = 3.2 * p;
+        let largeur = 6.0 * rayon + 2.0 * 8.0 * p + 2.0 * pad;
+        let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(largeur, 2.0 * rayon + 2.0 * pad));
+        ui.allocate_rect(rect, Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same((12.0 * p).round() as u8), teinte(super::P2, alpha));
+        for point in 0..3 {
+            let phase = std::f32::consts::TAU * (t / 1.6) - point as f32 * 0.7;
+            let pulse = 0.30 + 0.70 * (0.5 + 0.5 * phase.sin()).max(0.0);
+            let centre = pos2(rect.min.x + pad + rayon + point as f32 * (rayon * 2.0 + 8.0 * p), rect.center().y);
+            ui.painter().circle_filled(centre, rayon, teinte(super::ACCENT.gamma_multiply(pulse), alpha));
+        }
+        ui.add_space(8.0 * p);
+        return;
+    }
+
+    // Ligne rouge typée + « Réessayer » (K3b) — DESSOUS la bulle partielle, qui reste (règle d'or).
+    // Le wording est calculé depuis la cause (cause réelle citée pour les codes locaux).
+    if let Some(erreur) = &etat.erreur {
+        let wording = wording_cause(&erreur.cause);
+        let max_largeur = (ui.available_size().x * 0.85).min(560.0 * p);
+        let g = galley_wrap(ui, &wording, 11.5, teinte(super::RED, alpha), max_largeur - 100.0 * p);
+        let (largeur_g, hauteur_g) = (g.size().x, g.size().y);
+        let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(max_largeur, hauteur_g + 6.0 * p));
+        ui.allocate_rect(rangee, Sense::hover());
+        ui.painter().galley(rangee.min, g, teinte(super::RED, alpha));
+        let g_btn = galley(ui, W_REESSAYER, 11.5, teinte(super::ACCENT, alpha));
+        let rect_btn = Rect::from_min_size(
+            pos2(rangee.min.x + largeur_g + 10.0 * p, rangee.min.y),
+            egui::vec2(g_btn.size().x + 8.0 * p, g_btn.size().y + 6.0 * p),
+        );
+        if ui.interact(rect_btn, Id::new("chat_reessayer"), Sense::click()).clicked() {
+            gestes.reessayer = true;
+        }
+        ui.painter().galley(
+            pos2(rect_btn.center().x - g_btn.size().x * 0.5, rect_btn.center().y - g_btn.size().y * 0.5),
+            g_btn,
+            teinte(super::ACCENT, alpha),
+        );
+        ui.add_space(8.0 * p);
+    }
+}
+
+fn peindre_carte(ui: &mut egui::Ui, carte: Carte, alpha: f32, p: f32, gestes: &mut GestesChat) {
+    let max_largeur = (ui.available_size().x * 0.85).min(520.0 * p);
+    let g_titre = galley(ui, carte.titre, 12.5, teinte(super::TEXT, alpha));
+    let g_desc = galley_wrap(ui, carte.description, 11.0, teinte(super::MUTED, alpha), max_largeur - 28.0 * p);
+    let hauteur_titre = g_titre.size().y;
+    let hauteur = hauteur_titre + g_desc.size().y + 26.0 * p;
+    let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(max_largeur, hauteur));
+    let r = CornerRadius::same((12.0 * p).round() as u8);
+
+    // La carte RÉSERVE sa place dans le fil (sans allocation, les cartes se superposent au même
+    // curseur — constaté sur captures, revue visuelle E06) puis porte son clic.
+    ui.allocate_rect(rect, Sense::hover());
+    let resp = ui.interact(rect, Id::new(("carte", carte.titre)), Sense::click());
+    let survol = resp.hovered();
+    // Hover : accent-soft + liseré accent (idiome hover-lift DESIGN.md).
+    ui.painter().rect_filled(rect, r, if survol { teinte(accent_soft(), alpha) } else { teinte(super::P2, alpha) });
+    ui.painter().rect_stroke(
+        rect,
+        r,
+        Stroke::new(p, if survol { teinte(super::ACCENT, alpha * 0.7) } else { teinte(super::LINE, alpha) }),
+        egui::StrokeKind::Middle,
+    );
+    ui.painter().galley(pos2(rect.min.x + 14.0 * p, rect.min.y + 8.0 * p), g_titre, teinte(super::TEXT, alpha));
+    ui.painter().galley(
+        pos2(rect.min.x + 14.0 * p, rect.min.y + 8.0 * p + hauteur_titre + 4.0 * p),
+        g_desc,
+        teinte(super::MUTED, alpha),
+    );
+    if resp.clicked() {
+        // Clic carte = PRÉ-REMPLIT + focus, JAMAIS d'envoi auto (INV-1).
+        gestes.prefill = carte.prefill.map(str::to_owned);
+    }
+    ui.add_space(8.0 * p);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn peindre_composer(
+    ui: &mut egui::Ui,
+    etat: &mut EtatChat,
+    modele_vide: bool,
+    actif: bool,
+    alpha: f32,
+    p: f32,
+    rect: Rect,
+    composer_haut: f32,
+    hauteur_compo: f32,
+    gestes: &mut GestesChat,
+) {
+    let pad = 20.0 * p;
+    let bouton_l = 96.0 * p;
+    let rect_compo = Rect::from_min_size(
+        pos2(rect.left() + pad, composer_haut),
+        egui::vec2(rect.width() - 2.0 * pad - bouton_l - 8.0 * p, hauteur_compo),
+    );
+
+    if modele_vide {
+        // Composer désactivé (bloc vide) : boîte grisée honnête, aucun champ actif.
+        ui.painter().rect_filled(rect_compo, CornerRadius::same((8.0 * p).round() as u8), teinte(super::SOFT, alpha * 0.6));
+        ui.painter().rect_stroke(rect_compo, CornerRadius::same((8.0 * p).round() as u8), Stroke::new(p, teinte(super::LINE, alpha * 0.6)), egui::StrokeKind::Inside);
+        let g = galley(ui, "Compose ton message…", 12.5, teinte(super::FAINT, alpha));
+        ui.painter().galley(
+            pos2(rect_compo.min.x + 14.0 * p, rect_compo.center().y - g.size().y * 0.5),
+            g,
+            teinte(super::FAINT, alpha),
+        );
+        return;
+    }
+
+    // Entrée envoie ; Maj+Entrée insère un saut de ligne ; Entrée IGNORÉE en streaming (le geste
+    // disponible est « ■ Arrêter »). Le widget n'est PAS alloué le frame où Entrée est avalée —
+    // il ne consomme alors pas la touche ; le focus est redemandé au frame suivant.
+    let entree_pressed = actif && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let shift = actif && ui.input(|i| i.modifiers.shift);
+    let streaming = matches!(etat.phase, Phase::Attente | Phase::Streaming | Phase::ArretEnCours);
+    if entree_pressed && !shift {
+        if streaming {
+            etat.focus_composer = true; // Entrée avalée sans effet (contractuel).
+            return;
+        }
+        let texte = etat.composer.trim().to_owned();
+        if !texte.is_empty() {
+            envoyer(etat, gestes, texte);
+            return;
+        }
+    }
+
+    // Boîte d'édition : remplissage SOFT + contour 1 px LINE, ring accent pendant la composition
+    // (idiome v2, même discipline que `reglages::boite_champ`).
+    let lignes = etat.composer.lines().count().max(1);
+    let rayon = rayon_composer(lignes, hauteur_compo, p);
+    ui.painter().rect_filled(rect_compo, rayon, teinte(super::SOFT, alpha));
+    let focuse = ui.memory(|m| m.has_focus(Id::new("chat_composer")));
+    ui.painter().rect_stroke(
+        rect_compo,
+        rayon,
+        Stroke::new(p, if focuse { super::ACCENT.gamma_multiply(0.65) } else { super::LINE }),
+        egui::StrokeKind::Inside,
+    );
+
+    let edit = egui::TextEdit::multiline(&mut etat.composer)
+        .id(Id::new("chat_composer"))
+        .font(egui::FontId::new(13.0, egui::FontFamily::Proportional))
+        .text_color(teinte(super::TEXT, alpha))
+        .hint_text(W_HINT_COMPOSER)
+        .frame(false)
+        .desired_rows(1)
+        .lock_focus(true);
+    ui.allocate_rect(rect_compo, Sense::click());
+    let reponse = ui.put(rect_compo.shrink2(egui::vec2(8.0 * p, 5.0 * p)), edit);
+    if reponse.changed() {
+        // Saisie réelle : la ligne muted du collage s'efface (frontière honnête, pas une panne).
+        etat.ligne_mutee = None;
+        etat.collage_surveille = false;
+    }
+
+    // Bouton envoyer / arrêter — ancré bas-droite du bloc composer (aligné sur la dernière ligne) ;
+    // les états « ■ Arrêter » / « Arrêt en cours… » ne changent pas la géométrie.
+    let bouton_h = 30.0 * p;
+    let rect_bouton = Rect::from_min_max(
+        pos2(rect_compo.max.x + 8.0 * p, rect_compo.max.y - bouton_h),
+        pos2(rect_compo.max.x + 8.0 * p + bouton_l, rect_compo.max.y),
+    );
+    let (label, actif_clic) = match etat.phase {
+        Phase::Repos => (W_ENVOYER, !etat.composer.trim().is_empty()),
+        Phase::Attente | Phase::Streaming => (W_ARRETER, true),
+        Phase::ArretEnCours => (W_ARRET_EN_COURS, false),
+    };
+    let r_bouton = CornerRadius::same((8.0 * p).round() as u8); // rounded.sm.
+    let fond = if !actif_clic {
+        teinte(super::P2, alpha)
+    } else {
+        // bouton-primary DESIGN.md : gradient deep→accent aplati (même arbitrage que le logo).
+        Color32::from_rgb(0x46, 0x92, 0xF0)
+    };
+    ui.painter().rect_filled(rect_bouton, r_bouton, fond);
+    let g_label = galley(ui, label, 12.0, teinte(if !actif_clic { super::FAINT } else { Color32::from_rgb(0xF4, 0xFA, 0xFF) }, alpha));
+    ui.painter().galley(
+        pos2(rect_bouton.center().x - g_label.size().x * 0.5, rect_bouton.center().y - g_label.size().y * 0.5),
+        g_label,
+        teinte(if !actif_clic { super::FAINT } else { Color32::from_rgb(0xF4, 0xFA, 0xFF) }, alpha),
+    );
+    if actif && actif_clic && ui.interact(rect_bouton, Id::new("chat_envoyer"), Sense::click()).clicked() {
+        match etat.phase {
+            Phase::Repos => {
+                let texte = etat.composer.trim().to_owned();
+                if !texte.is_empty() {
+                    envoyer(etat, gestes, texte);
+                }
+            }
+            Phase::Attente | Phase::Streaming => {
+                etat.phase = Phase::ArretEnCours; // « Arrêt en cours… » jusqu'à l'acquit.
+                gestes.annuler = true;
+            }
+            Phase::ArretEnCours => {}
+        }
+    }
+}
+
+/// Pose l'état pulsé immédiatement (idiome ping) et remonte l'intention au shell.
+fn envoyer(etat: &mut EtatChat, gestes: &mut GestesChat, texte: String) {
+    etat.composer.clear();
+    etat.ligne_mutee = None;
+    etat.collage_surveille = false;
+    etat.phase = Phase::Attente;
+    etat.erreur = None;
+    etat.focus_composer = true;
+    gestes.envoyer = Some(texte);
+}
+
+// --- Tests : sémantique pure du chat, sans egui réseau (discipline #[cfg(test)] des modules) -------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Estimation tokens : `ceil(car/3)` en caractères (AD-6 — même formule que le gate moteur).
+    #[test]
+    fn estimation_tokens() {
+        assert_eq!(est_tokens(""), 0);
+        assert_eq!(est_tokens("abc"), 1);
+        assert_eq!(est_tokens("abcd"), 2);
+        assert_eq!(est_tokens("éééé"), 2);
+    }
+
+    /// Wordings FIGÉS réutilisés mot pour mot (contrat EXPERIENCE — les constantes gagne sur
+    /// tout détail de formulation).
+    #[test]
+    fn wordings_figes() {
+        assert_eq!(salutation("Winston"), "Winston est là — pose ta question ou choisis une carte ci-dessous.");
+        // Phrase-racine FIGÉE : le littéral « 30 s » ne dépend d'aucun champ live.
+        assert_eq!(w_timeout(), "Pas de réponse du serveur depuis 30 s");
+        assert_eq!(
+            w_erreur_serveur("saturation"),
+            "Le serveur d'inférence a renvoyé une erreur (saturation) — le texte reçu reste affiché."
+        );
+        assert_eq!(wording_cause(&CauseEchec::CoupeInattendue), W_COUPPE);
+        assert_eq!(wording_cause(&CauseEchec::ServeurEteint), W_SERVEUR_ETEINT);
+        assert_eq!(wording_cause(&CauseEchec::Timeout), "Pas de réponse du serveur depuis 30 s");
+        assert_eq!(
+            wording_cause(&CauseEchec::Http(503)),
+            "Le serveur d'inférence a renvoyé une erreur (503) — le texte reçu reste affiché."
+        );
+        // Codes SERVEUR : la phrase figée reste ; codes LOCAUX : la cause réelle est citée
+        // (aucune nouvelle microcopy figée — le message moteur fait foi).
+        assert_eq!(
+            wording_cause(&CauseEchec::ErreurFlux { code: "saturation".to_owned(), message: "serveur saturé".to_owned() }),
+            w_erreur_serveur("saturation")
+        );
+        assert_eq!(
+            wording_cause(&CauseEchec::ErreurFlux { code: "budget".to_owned(), message: "le contexte dépasse le budget provisoire de 16384 tokens estimés".to_owned() }),
+            "le contexte dépasse le budget provisoire de 16384 tokens estimés"
+        );
+        assert_eq!(
+            wording_cause(&CauseEchec::ErreurFlux { code: "modele_non_choisi".to_owned(), message: "aucun modèle n'est encore choisi (Réglages → Serveur d'inférence)".to_owned() }),
+            "aucun modèle n'est encore choisi (Réglages → Serveur d'inférence)"
+        );
+        assert_eq!(
+            wording_cause(&CauseEchec::ErreurFlux { code: "ledger_inaccessible".to_owned(), message: "le ledger de session est inaccessible : /x.jsonl".to_owned() }),
+            "le ledger de session est inaccessible : /x.jsonl"
+        );
+        assert_eq!(W_INTERROMPU, "Réponse interrompue à ta demande.");
+        assert_eq!(W_RIEN_ENVOYE, "rien n'est envoyé avant ton premier message");
+        assert_eq!(W_SESSION_EN_COURS, "session en cours · suivie dans Sessions");
+    }
+
+    /// Cartes conditionnelles : la carte skill est masquée sans skill sur disque (pas de carte
+    /// vide) ; « Faire autre chose… » n'a JAMAIS de prefill (focus seul, INV-1).
+    #[test]
+    fn cartes_conditionnelles() {
+        let avec = cartes(true);
+        assert_eq!(avec.len(), 3);
+        assert_eq!(avec[0].titre, "▶ Lancer ton skill habituel");
+        let sans = cartes(false);
+        assert_eq!(sans.len(), 2);
+        assert!(sans.iter().all(|c| c.titre != "▶ Lancer ton skill habituel"));
+        assert!(cartes(true).iter().any(|c| c.titre == "Faire autre chose…" && c.prefill.is_none()));
+    }
+
+    /// Arc d'honnêteté : avant le 1er message puis session vivante (E06-REQ-05).
+    #[test]
+    fn arc_honnetete() {
+        let mut etat = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true);
+        assert_eq!(etat.honnetete(), "rien n'est envoyé avant ton premier message");
+        appliquer(&mut etat, &engine_event_cree());
+        assert_eq!(etat.honnetete(), "session en cours · suivie dans Sessions");
+        assert!(etat.session_creee);
+    }
+
+    /// K1 → K2 → K4 : TourDemarre pose l'attente, les Delta grossissent la bulle au vrai flux
+    /// avec compteur tokens, TourFini clôt — la bulle ne disparaît JAMAIS (règle d'or).
+    #[test]
+    fn cycle_tour_nominal() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        assert_eq!(etat.phase, Phase::Attente);
+        assert_eq!(etat.tokens_affiches, None, "compteur masqué tant que 0 token");
+
+        appliquer(&mut etat, &delta("Bon"));
+        appliquer(&mut etat, &delta("jour"));
+        assert_eq!(etat.phase, Phase::Streaming);
+        assert_eq!(etat.bulles.len(), 1);
+        assert_eq!(etat.bulles[0].texte, "Bonjour");
+        assert_eq!(etat.tokens_affiches, Some(est_tokens("Bonjour")));
+
+        appliquer(
+            &mut etat,
+            &EngineEvent::TourFini {
+                session: SESSION_CLE.into(),
+                tour: 1,
+                usage: Some(bmad_core::Usage { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }),
+                tokens_est: 2,
+                ttft_ms: 20,
+                tok_s: Some(5.0),
+            },
+        );
+        assert_eq!(etat.phase, Phase::Repos);
+        // MÊME quantité que l'estimation live : completion seul (2), pas total (12) — pas de
+        // saut visible du compteur en en-tête.
+        assert_eq!(etat.tokens_affiches, Some(2), "l'usage serveur corrige l'estimation sur la completion (AD-6)");
+        assert_eq!(etat.bulles.len(), 1, "la bulle reste");
+    }
+
+    /// Tour fini VIDE sans usage : le compteur reste MASQUÉ (None), jamais « 0 tok » (matrice
+    /// E06-REQ-04) ; et un usage à completion 0 ne réveille pas le compteur.
+    #[test]
+    fn tour_fini_vide_compteur_masque() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        appliquer(&mut etat, &delta("ok"));
+        appliquer(
+            &mut etat,
+            &EngineEvent::TourFini { session: SESSION_CLE.into(), tour: 1, usage: None, tokens_est: 0, ttft_ms: 5, tok_s: None },
+        );
+        assert_eq!(etat.tokens_affiches, None, "masqué tant que 0 token");
+        appliquer(
+            &mut etat,
+            &EngineEvent::TourFini {
+                session: SESSION_CLE.into(),
+                tour: 2,
+                usage: Some(bmad_core::Usage { prompt_tokens: 9, completion_tokens: 0, total_tokens: 9 }),
+                tokens_est: 0,
+                ttft_ms: 5,
+                tok_s: None,
+            },
+        );
+        assert_eq!(etat.tokens_affiches, None, "completion 0 → toujours masqué");
+    }
+
+    /// Delta TARDIF pendant l'arrêt : le partiel continue d'être appendu (règle d'or) mais la
+    /// phase ne revert PAS en Streaming — « ■ Arrêter » ne reparaît pas avant l'acquit.
+    #[test]
+    fn delta_tardif_pendant_arret_en_cours() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        etat.phase = Phase::ArretEnCours;
+        appliquer(&mut etat, &delta("suite tardive"));
+        assert_eq!(etat.phase, Phase::ArretEnCours, "la phase ne revert pas avant l'acquit");
+        assert_eq!(etat.bulles.last().unwrap().texte, "suite tardive", "le partiel continue d'être appendu");
+        appliquer(&mut etat, &EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: String::new() });
+        assert_eq!(etat.phase, Phase::Repos, "l'acquit rend le composer actif");
+    }
+
+    /// K3a — annulation acquittée : partiel conservé + ligne FAINT « Réponse interrompue à ta
+    /// demande. » ; le composer redevient actif (phase Repos).
+    #[test]
+    fn annulation_partiel_conserve() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None });
+        appliquer(&mut etat, &delta("une réponse"));
+        appliquer(&mut etat, &EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: "une réponse".into() });
+        assert_eq!(etat.phase, Phase::Repos);
+        assert_eq!(etat.bulles.last().unwrap().texte, "une réponse", "règle d'or");
+        assert_eq!(etat.bulles.last().unwrap().note, Some(NoteBulle::Interrompu));
+    }
+
+    /// K3b — erreur : ligne rouge typée SOUS la bulle partielle (qui reste) + « Réessayer » ;
+    /// au tour suivant (Réessayer), la ligne d'erreur disparaît et la bulle partielle garde sa
+    /// note FAINT « première tentative interrompue » (sémantique ledger AD-3).
+    #[test]
+    fn erreur_puis_reessayer() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        appliquer(&mut etat, &delta("début"));
+        appliquer(
+            &mut etat,
+            &EngineEvent::TourErreur {
+                session: SESSION_CLE.into(),
+                tour: 1,
+                cause: CauseEchec::ErreurFlux { code: "saturation".to_owned(), message: "x".into() },
+            },
+        );
+        assert_eq!(etat.phase, Phase::Repos);
+        let erreur = etat.erreur.as_ref().expect("ligne d'erreur typée");
+        assert_eq!(erreur.cause, CauseEchec::ErreurFlux { code: "saturation".to_owned(), message: "x".into() });
+        assert_eq!(wording_cause(&erreur.cause), w_erreur_serveur("saturation"));
+        assert_eq!(etat.bulles.last().unwrap().texte, "début", "le partiel reste");
+
+        // Réessayer : même tour relancé — la bulle partielle note FAINT, l'erreur s'efface.
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        assert!(etat.erreur.is_none(), "la ligne d'erreur disparaît");
+        assert_eq!(etat.bulles.last().unwrap().note, Some(NoteBulle::PremiereTentative));
+        assert_eq!(etat.phase, Phase::Attente);
+    }
+
+    /// ArretEnCours : le bouton « ■ Arrêter » devient « Arrêt en cours… » jusqu'à l'acquit —
+    /// la phase est posée par le shell au clic `Annuler` et rendue par `TourAnnule`.
+    #[test]
+    fn arret_en_cours_jusqu_a_acquit() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        etat.phase = Phase::ArretEnCours; // posé par le shell au clic (commande Annuler).
+        assert!(matches!(etat.phase, Phase::ArretEnCours));
+        appliquer(&mut etat, &EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: String::new() });
+        assert_eq!(etat.phase, Phase::Repos, "l'acquit rend le composer actif");
+    }
+
+    /// Les événements d'UNE AUTRE session sont ignorés (corrélation par clé de panneau).
+    #[test]
+    fn correlation_session() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: "autre".into(), tour: 1 });
+        assert_eq!(etat.phase, Phase::Repos);
+        appliquer(&mut etat, &EngineEvent::Delta { session: "autre".into(), texte: "x".into() });
+        assert!(etat.bulles.is_empty(), "un Delta d'une autre session ne touche pas le panneau");
+        // Le Delta de LA session du panneau, lui, s'applique.
+        appliquer(&mut etat, &delta("x"));
+        assert_eq!(etat.bulles.len(), 1);
+    }
+
+    /// Géométrie composer : pousse 1→6 lignes (~150 px), pill < 2 lignes, rounded.md ≥ 2.
+    #[test]
+    fn geometrie_composer() {
+        let p = 1.0;
+        assert!(hauteur_composer(1, p) < hauteur_composer(2, p));
+        assert!(hauteur_composer(6, p) <= hauteur_composer(7, p), "plafond 6 lignes");
+        assert!(hauteur_composer(6, p) <= 164.0 * p + 1.0, "~150 px de contenu + padding");
+        let pill = rayon_composer(1, hauteur_composer(1, p), p);
+        let md = rayon_composer(2, hauteur_composer(2, p), p);
+        assert_eq!(md.nw, 12, "rounded.md 12 px à partir de deux lignes");
+        assert!(pill.nw > md.nw, "pill sous deux lignes");
+    }
+
+    /// Hue avatar : déterministe, couleur stable (régression FNV-1a figée au core).
+    #[test]
+    fn couleur_avatar_stable() {
+        let c1 = couleur_avatar(bmad_core::hue_avatar("bmad-agent-architect"));
+        let c2 = couleur_avatar(bmad_core::hue_avatar("bmad-agent-architect"));
+        assert_eq!(c1, c2);
+        assert_ne!(c1, couleur_avatar(bmad_core::hue_avatar("bmad-agent-pm")));
+    }
+
+    // --- helpers ---------------------------------------------------------------------------------
+    fn delta(texte: &str) -> EngineEvent {
+        EngineEvent::Delta { session: SESSION_CLE.into(), texte: texte.into() }
+    }
+    fn engine_event_cree() -> EngineEvent {
+        EngineEvent::SessionCreee { session: SESSION_CLE.into(), id: "20260101-000000-0000".into(), agent: "w".into() }
+    }
+
+    /// Harnais headless `peindre_chat` — routage des GESTES par phase (ce que les tests de
+    /// sémantique pure ne couvrent pas : la peinture elle-même). Entrée ignorée en streaming,
+    /// envoi en Repos, « ■ Arrêter » → Annuler + ArretEnCours, ✕ → fermer, carte → préfill
+    /// sans envoi (INV-1).
+    #[test]
+    fn peindre_chat_routage_des_gestes() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
+        let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
+        let modele = "modele-test".to_owned();
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+
+        // Géométrie composer/bouton/✕ — MÊMES formules que `peindre_chat` (p=1, composer 1 ligne).
+        let pad = 20.0;
+        let bouton_l = 96.0;
+        let hauteur_compo = hauteur_composer(1, 1.0);
+        let composer_haut = rect.bottom() - 18.0 - hauteur_compo - 8.0;
+        let rect_compo = Rect::from_min_size(
+            pos2(rect.left() + pad, composer_haut),
+            egui::vec2(rect.width() - 2.0 * pad - bouton_l - 8.0, hauteur_compo),
+        );
+        let rect_bouton = Rect::from_min_max(
+            pos2(rect_compo.max.x + 8.0, rect_compo.max.y - 30.0),
+            pos2(rect_compo.max.x + 8.0 + bouton_l, rect_compo.max.y),
+        );
+        let rect_x = Rect::from_min_size(
+            pos2(rect.right() - pad - 26.0, rect.top() + (62.0 - 26.0) * 0.5),
+            egui::vec2(26.0, 26.0),
+        );
+
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let entree = || egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+
+        // Les clics sont routés avec les rects du pass PRÉCÉDENT : une frame de chauffe précède
+        // chaque clic (même discipline que rail::tests_couches).
+        let run = |ctx: &egui::Context,
+                  etat: &mut EtatChat,
+                  events: Vec<egui::Event>,
+                  retours: &mut GestesChat| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0);
+                    });
+                },
+            );
+        };
+
+        // 1) Repos + texte + Entrée → envoi (composer vidé, phase Attente).
+        let mut ret = GestesChat::default();
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
+        etat.composer = "salut".to_owned();
+        run(&ctx, &mut etat, vec![entree()], &mut ret);
+        assert_eq!(ret.envoyer.as_deref(), Some("salut"), "Entrée en Repos → envoi");
+        assert_eq!(etat.phase, Phase::Attente);
+        assert!(etat.composer.is_empty(), "composer vidé après envoi");
+
+        // 2) Entrée en streaming → IGNORÉE (le geste disponible est « ■ Arrêter »), phase intacte.
+        etat.phase = Phase::Streaming;
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
+        run(&ctx, &mut etat, vec![entree()], &mut ret);
+        assert!(ret.envoyer.is_none(), "Entrée ignorée en streaming");
+        assert_eq!(etat.phase, Phase::Streaming, "phase intacte — seul « ■ Arrêter » agit");
+
+        // 3) « ■ Arrêter » (Attente/Streaming) → annuler + ArretEnCours (« Arrêt en cours… »
+        // jusqu'à l'acquit `TourAnnule`).
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe (rects du bouton).
+        run(&ctx, &mut etat, vec![clic(rect_bouton.center(), true), clic(rect_bouton.center(), false)], &mut ret);
+        assert!(ret.annuler, "clic « ■ Arrêter » → annuler");
+        assert_eq!(etat.phase, Phase::ArretEnCours, "« Arrêt en cours… » jusqu'à l'acquit");
+
+        // 4) Repos + clic bouton → envoi.
+        etat.phase = Phase::Repos;
+        etat.composer = "texte".to_owned();
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
+        run(&ctx, &mut etat, vec![clic(rect_bouton.center(), true), clic(rect_bouton.center(), false)], &mut ret);
+        assert_eq!(ret.envoyer.as_deref(), Some("texte"), "clic bouton en Repos → envoi");
+
+        // 5) ✕ → fermer (même effet qu'Esc sur le haut de pile).
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
+        run(&ctx, &mut etat, vec![clic(rect_x.center(), true), clic(rect_x.center(), false)], &mut ret);
+        assert!(ret.fermer, "clic ✕ → fermer");
+
+        // 6) Clic carte → PREFILL seul, JAMAIS d'envoi (INV-1). Harness dédié : `peindre_carte`
+        // seule dans un CentralPanel, rect capturé avec les MÊMES formules que la peinture.
+        let ctx_carte = egui::Context::default();
+        let screen_carte = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
+        let rect_carte: std::cell::RefCell<egui::Rect> = std::cell::RefCell::new(egui::Rect::NOTHING);
+        let run_carte = |ctx: &egui::Context, events: Vec<egui::Event>, retours: &mut GestesChat| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen_carte), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        // Rect capturé avec les MÊMES formules que `peindre_carte` (pour le clic).
+                        let carte = cartes(true).into_iter().next().unwrap();
+                        let max_largeur = (ui.available_size().x * 0.85).min(520.0);
+                        let g_titre = ui.ctx().fonts(|f| {
+                            f.layout_no_wrap(carte.titre.to_owned(), egui::FontId::new(12.5, egui::FontFamily::Proportional), Color32::WHITE)
+                        });
+                        let g_desc = ui.ctx().fonts(|f| {
+                            f.layout(carte.description.to_owned(), egui::FontId::new(11.0, egui::FontFamily::Proportional), Color32::WHITE, max_largeur - 28.0)
+                        });
+                        *rect_carte.borrow_mut() = Rect::from_min_size(
+                            ui.cursor().min,
+                            egui::vec2(max_largeur, g_titre.size().y + g_desc.size().y + 26.0),
+                        );
+                        *retours = GestesChat::default();
+                        // `Carte` non Clone — reconstruite à chaque frame (même valeur).
+                        peindre_carte(ui, cartes(true).into_iter().next().unwrap(), 1.0, 1.0, retours);
+                    });
+                },
+            );
+        };
+        let mut ret_carte = GestesChat::default();
+        run_carte(&ctx_carte, vec![], &mut ret_carte); // chauffe (rects de la carte).
+        let centre = rect_carte.borrow().center();
+        run_carte(
+            &ctx_carte,
+            vec![clic(centre, true), clic(centre, false)],
+            &mut ret_carte,
+        );
+        assert_eq!(
+            ret_carte.prefill.as_deref(),
+            Some("Lance mon skill habituel — guide-moi pas à pas."),
+            "clic carte → prefill"
+        );
+        assert!(ret_carte.envoyer.is_none(), "clic carte → JAMAIS d'envoi auto (INV-1)");
+    }
+}

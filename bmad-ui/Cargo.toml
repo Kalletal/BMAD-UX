@@ -39,4 +39,10 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # verrouillé (tiré par serde/toml) ; on ne fait que le promouvoir en dépendance directe.
 serde_json = "1"
 
+# E06 (story conversation-live) — SEULE arête neuve du solution design : bmad-ui → bmad-engine
+# (jamais l'inverse, règle dure AD-1). Le moteur est spawné au boot par le shell (AUCUN appel
+# réseau au boot, INV-1) ; l'UI reste synchrone et transmet des intentions via les contrats mpsc
+# typés EngineCommand/EngineEvent (AD-2).
+bmad-engine = { path = "../bmad-engine" }
+
 # Le profil release du workspace vit dans le Cargo.toml racine.

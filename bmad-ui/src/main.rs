@@ -37,6 +37,15 @@ mod reglages;
 // `data[].id`, thread std + canal mpsc typé) ; le shell ne fait que câbler clic → ping → pompage.
 mod ping;
 
+// E06 (epic chat streaming fenêtre, story « conversation live ») : panneau chat natif — état et
+// sémantique testables dans le module (états K0–K4, wordings figés, règle d'or) ; le shell spawn
+// le moteur au boot (AUCUN appel réseau au boot, INV-1), pompe ses événements chaque frame et
+// transmet des intentions (EngineCommand/EngineEvent — logique métier interdite dans bmad-ui).
+mod chat;
+
+// E06 : contrats mpsc typés UI↔moteur (AD-2) — zéro sérialisation intra-process.
+use bmad_engine::{EngineCommand, EngineEvent};
+
 // Tokens transplantés tels quels depuis `_bmad-output/prototypes/bmad-studio/DESIGN.md`
 // (valeurs confirmées par le comp v2 `dashboard-native.html`).
 const BG_DARK: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15); // --bg
@@ -83,6 +92,10 @@ const STATUSBAR_HEIGHT: f32 = 26.0;
 /// 150 ms » — le comp CSS affiche son `::before` sans délai ; le contrat UX tranche
 /// pour les ~150 ms), en secondes.
 const TOOLTIP_DELAY_S: f64 = 0.15;
+
+/// E06-REQ-01 — tween d'ouverture du panneau chat : 150 ms (dans la fenêtre contractuelle
+/// 120–180 ms), SANS face-pop (le radius 20 + overshoot .58s reste la signature des profils).
+const CHAT_TWEEN_S: f32 = 0.15;
 
 // --- E01-REQ-06 : la signature face-pop en tween immediate-mode -------------------------
 // Track dwPop complète (.58 s, pic overshoot scale 1.075 @52 %, settle .982@72 % puis
@@ -253,6 +266,18 @@ fn main() -> eframe::Result {
     // pomper dans update()). Jamais d'async : reqwest::blocking vit dans le thread spawned par clic.
     let (ping_tx, ping_rx) = std::sync::mpsc::channel();
 
+    // E06 — moteur v1 spawné au boot : AUCUN appel réseau au boot (INV-1 par construction — le
+    // moteur n'ouvre rien tant qu'aucune commande Envoyer n'arrive). Les trois extrémités sont
+    // tenues par l'app : Sender (commandes), Receiver (événements, pompés par le thread de réveil
+    // ci-dessous), Receiver d'acquit de fin (shutdown vérifiable — Drop envoie `Quitter` et attend).
+    let bmad_engine::Moteur {
+        commandes: engine_tx,
+        evenements: engine_rx,
+        fini: engine_fini,
+    } = bmad_engine::demarrer(root.clone());
+    let pending_events: std::sync::Arc<std::sync::Mutex<Vec<EngineEvent>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
         .with_title("BMAStudio")
@@ -323,6 +348,19 @@ fn main() -> eframe::Result {
             });
         }
 
+        // E06 — thread de réveil du moteur : chaque EngineEvent reçu est mis en file et arme un
+        // repaint IMMÉDIAT (Delta, TourFini, Vivacite… n'attendent jamais un event souris).
+        {
+            let ctx_wake = cc.egui_ctx.clone();
+            let pending_wake = std::sync::Arc::clone(&pending_events);
+            std::thread::spawn(move || {
+                for evenement in engine_rx.iter() {
+                    pending_wake.lock().unwrap_or_else(|e| e.into_inner()).push(evenement);
+                    ctx_wake.request_repaint();
+                }
+            });
+        }
+
         Ok(Box::new(BmaStudioApp::new(
             catalog,
             pending_snapshots,
@@ -335,6 +373,9 @@ fn main() -> eframe::Result {
             pending_docs,
             ping_tx,
             ping_rx,
+            engine_tx,
+            engine_fini,
+            pending_events,
         )))
     }))
 }
@@ -429,6 +470,28 @@ struct BmaStudioApp {
     /// champs↔snapshot avec état `Repondu` → retour « jamais testé » (INV-2 stricte : pas de
     /// faux vert périmé ; réutilisation de `JamaisTeste`, pas de quatrième état).
     ping_snapshot: Option<(String, String, u64)>,
+    /// E06 — extrémité émettrice des commandes moteur (canal std NON borné ; le borné 32 d'AD-2
+    /// est le canal tokio interne du moteur) : le shell ne fait que transmettre des intentions
+    /// (Envoyer/Annuler/Souscrire/Quitter…).
+    engine_tx: std::sync::mpsc::Sender<EngineCommand>,
+    /// E06 — acquit de fin du thread moteur : `Drop` envoie `Quitter` et attend cet acquit
+    /// (acceptation E06-REQ-02 : `session_end{raison:"app_exit"}` écrit AVANT l'arrêt, vérifiable
+    /// par `cat _bmad-output/chat/*.jsonl`).
+    engine_fini: std::sync::mpsc::Receiver<()>,
+    /// E06 — file des EngineEvents reçus du thread de réveil (vidée chaque frame par `update()`,
+    /// idiom `pending_*` des watchers).
+    pending_events: std::sync::Arc<std::sync::Mutex<Vec<EngineEvent>>>,
+    /// E06 — état du panneau chat natif (K0–K4, règle d'or). Conservatif : il SURVIT à la
+    /// fermeture de la couche — le handle moteur vit tant que `Quitter` (AD-5), la conversation
+    /// reste relisible à la réouverture du panneau.
+    chat: Option<chat::EtatChat>,
+    /// E06 — état du panneau Sessions (sélecteur inline, roster P3 scanné en direct à l'ouverture).
+    sessions: rail::EtatSessions,
+    /// E06 — instant d'ouverture de la couche Chat (tween 120–180 ms sans face-pop).
+    chat_ouvert_at: Option<std::time::Instant>,
+    /// E06 — dernière configuration envoyée au moteur (`Configurer`) : renvoyée à chaque édition
+    /// des Réglages (le moteur ne lit JAMAIS la config app lui-même).
+    config_envoyee: String,
 }
 
 impl BmaStudioApp {
@@ -445,13 +508,32 @@ impl BmaStudioApp {
         pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>>,
         ping_tx: std::sync::mpsc::Sender<ping::ResultatPing>,
         ping_rx: std::sync::mpsc::Receiver<ping::ResultatPing>,
+        engine_tx: std::sync::mpsc::Sender<EngineCommand>,
+        engine_fini: std::sync::mpsc::Receiver<()>,
+        pending_events: std::sync::Arc<std::sync::Mutex<Vec<EngineEvent>>>,
     ) -> Self {
         // E05-REQ-07 — config chargée au boot (fichier absent/corrompu → défauts figés du contrat) ;
         // la référence « dernier écrit » est la sérialisation de CET état.
         let reglages = reglages::charger();
         let reglages_ref = reglages::serialiser(&reglages);
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None }
+        // E06 — config effectif envoyée AU BOOT au moteur (il ne lit JAMAIS la config app lui-même)
+        // + souscription unique au snapshot de vivacité. Aucun appel réseau ici (INV-1 : le handle
+        // et le POST ne naissent qu'au premier `Envoyer`).
+        let config_envoyee = cle_config(&reglages);
+        let _ = engine_tx.send(EngineCommand::Configurer {
+            url: reglages.url.clone(),
+            cle: reglages.cle.clone(),
+            timeout_s: reglages.timeout_s,
+        });
+        let _ = engine_tx.send(EngineCommand::Souscrire);
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), chat_ouvert_at: None, config_envoyee }
     }
+}
+
+/// E06 — identité de la config d'inférence envoyée au moteur (`Configurer`) : url/clé/timeout_s
+/// uniquement. `modele` voyage par `OuvrirSession` ; les autres champs sont des états UI.
+fn cle_config(r: &reglages::EtatReglages) -> String {
+    format!("{}\u{1}\u{1}{}\u{1}\u{1}{}", r.url, r.cle, r.timeout_s)
 }
 
 /// Loopback 1 (EDIT_INVALIDATION) — cœur pur de la règle : un résultat de ping affiché ne prouve
@@ -544,6 +626,30 @@ impl eframe::App for BmaStudioApp {
             }
         }
 
+        // E06 — pompage des EngineEvents du thread de réveil : appliqués à l'état du chat par la
+        // sémantique PURE de `chat::appliquer` (règle d'or : aucune branche n'efface une bulle).
+        // Le repaint est armé par le thread à la réception ; celui-ci est un filet de sécurité.
+        let recu_engine: Vec<EngineEvent> = self
+            .pending_events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for evenement in &recu_engine {
+            if let Some(etat_chat) = self.chat.as_mut() {
+                chat::appliquer(etat_chat, evenement);
+            }
+        }
+        if !recu_engine.is_empty() {
+            ctx.request_repaint();
+        }
+        // E06 — repaint continu tant qu'un tour vit (trois points 1.6 s, caret pulsé, « Arrêt en
+        // cours… ») : ces pulsations sont échantillonnées au mur — elles ne peuvent jamais
+        // attendre un event moteur ou un geste pour se poursuivre.
+        if self.chat.as_ref().is_some_and(|c| c.phase != chat::Phase::Repos) {
+            ctx.request_repaint();
+        }
+
         // Slice S2 (E05-REQ-03/04) — pompage du canal ping : le résultat du ping en vol remplace
         // l'état (un 2e clic ne relance jamais de ping — garde EnCours dans `ping::lancer_ping`).
         // Au succès, si le défaut persisté ne figure pas dans la liste vérifiée la sélection est
@@ -595,6 +701,21 @@ impl eframe::App for BmaStudioApp {
             }
         }
 
+        // E06 — édition de la config d'inférence (url/clé/timeout_s) : `Configurer` est RENVOYÉE
+        // au moteur (il ne lit JAMAIS la config app lui-même). Trace distincte de `reglages_ref` :
+        // même si l'écriture disque est bloquée, la config effective suit l'édition en mémoire.
+        {
+            let config = cle_config(&self.reglages);
+            if config != self.config_envoyee {
+                let _ = self.engine_tx.send(EngineCommand::Configurer {
+                    url: self.reglages.url.clone(),
+                    cle: self.reglages.cle.clone(),
+                    timeout_s: self.reglages.timeout_s,
+                });
+                self.config_envoyee = config;
+            }
+        }
+
         // --- E03-REQ-05/06 : raccourcis globaux + pile Esc du chrome de navigation -------------
         let maintenant = std::time::Instant::now();
         if self.nav.rail_en_mouvement(maintenant) {
@@ -633,7 +754,16 @@ impl eframe::App for BmaStudioApp {
         // d'effet sur le catalogue. Le face-pop E01 lit sa propre touche quand il est seul — les
         // deux ne peuvent pas être ouverts à la fois (garde Ctrl+K ci-dessus + backdrop bloquant).
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.nav.couches.is_empty() {
-            self.nav.pop_couche();
+            // E06 — cas spécial : Sessions avec le sélecteur inline affiché = « ← Sessions »
+            // (revient au corps placeholder) AVANT de popper la couche — pas de dialog OS, la
+            // pile reste peu profonde (contrat E06-REQ-01). Chat ouvert : pop du chat d'abord.
+            let selecteur_sessions =
+                matches!(self.nav.couches.last(), Some(rail::Couche::Attente(rail::SESSIONS))) && self.sessions.selecteur;
+            if selecteur_sessions {
+                self.sessions.retour();
+            } else {
+                self.nav.pop_couche();
+            }
         }
 
         draw_titlebar(ctx);
@@ -659,7 +789,7 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, .. } = self;
+        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, .. } = self;
         // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
         // geste derrière le voile modifierait la liste hors champ de vision (même raison
         // que le blocage face-pop E01, finding F3 slice REQ-06).
@@ -699,8 +829,11 @@ impl eframe::App for BmaStudioApp {
         // ouverte : le backdrop plein viewport bloque le chrome dessous comme contractuel, et
         // les widgets peints DANS l'Area (✕, « Tester la connexion », switch…) reçoivent leurs
         // clics — même couche, ajoutés après le widget « move » de l'Area.
-        let mut gestes = crate::reglages::Gestes::default();
+        let mut gestes = rail::GestesPile::default();
         if !nav.couches.is_empty() {
+            // E06 — `modele`/`timeout_s` LIVE capturés AVANT l'appel (le bloc vide du chat est
+            // re-évalué chaque frame depuis ces valeurs — pas d'impasse périmée).
+            let chat_args = chat.as_mut().map(|c| (c, reglages.modele.clone(), reglages.timeout_s));
             gestes = egui::Area::new(Id::new("couches_overlay"))
                 .fixed_pos(pos2(0.0, 0.0))
                 .movable(false)
@@ -721,6 +854,11 @@ impl eframe::App for BmaStudioApp {
                         racine_projet,
                         Some(reglages),
                         Some(ping),
+                        // E06 — panneau chat : état porté par l'app + `modele` LIVE + `timeout_s`
+                        // pour le wording figé du timeout (capturés ci-dessus).
+                        chat_args,
+                        sessions,
+                        *chat_ouvert_at,
                     )
                 })
                 .inner;
@@ -731,12 +869,91 @@ impl eframe::App for BmaStudioApp {
             *ping_snapshot = Some((reglages.url.clone(), reglages.cle.clone(), reglages.timeout_s));
             ping::lancer_ping(ctx, ping_tx, ping, &reglages.url, &reglages.cle, reglages.timeout_s);
         }
+        // --- E06 — dispatch des gestes du chat et du sélecteur Sessions : le shell ne fait que
+        // traduire en `EngineCommand` ou en gestes de pile (logique métier interdite ici) ---------
+        if let Some(texte) = gestes.envoyer {
+            // La bulle utilisateur est une PRÉSENCE d'écran : le moteur ne la renvoie jamais
+            // (aucun event ne porte le texte envoyé) — le shell la pousse au geste, même tour.
+            // « Réessayer » (`texte: None` moteur) n'en pousse JAMAIS une deuxième (AD-3).
+            if let Some(etat_chat) = chat.as_mut() {
+                etat_chat.bulles.push(chat::Bulle { moi: true, texte: texte.clone(), note: None });
+            }
+            let _ = engine_tx.send(EngineCommand::Envoyer { session: chat::SESSION_CLE.to_owned(), texte: Some(texte) });
+        }
+        if gestes.annuler {
+            if let Some(etat_chat) = chat.as_mut() {
+                etat_chat.phase = chat::Phase::ArretEnCours; // « Arrêt en cours… » jusqu'à l'acquit.
+            }
+            let _ = engine_tx.send(EngineCommand::Annuler { session: chat::SESSION_CLE.to_owned() });
+        }
+        if gestes.reessayer {
+            // `texte: None` = MÊME tour, `tentative`+1 (AD-3) — le message utilisateur n'est
+            // JAMAIS dupliqué au ledger ni à l'écran.
+            let _ = engine_tx.send(EngineCommand::Envoyer { session: chat::SESSION_CLE.to_owned(), texte: None });
+        }
+        if let Some(texte) = gestes.prefill {
+            // Clic carte-suggestion = PRÉ-REMPLIT + focus du composer, JAMAIS d'envoi auto (INV-1).
+            if let Some(etat_chat) = chat.as_mut() {
+                etat_chat.composer = texte;
+                etat_chat.focus_composer = true;
+            }
+        }
+        if gestes.ouvrir_reglages {
+            if !nav.couches.contains(&rail::Couche::Reglages) {
+                nav.couches.push(rail::Couche::Reglages);
+            }
+            ctx.request_repaint();
+        }
+        if gestes.nouvelle_conversation {
+            sessions.entrer_selecteur(racine_projet); // scan live du roster (INV-3) + corps en place.
+            ctx.request_repaint();
+        }
+        if let Some(i) = gestes.agent_choisi {
+            let infos = sessions.roster.get(i).map(|m| (m.code.clone(), m.name.clone(), m.title.clone(), m.skill.clone()));
+            if let Some((code, name, title, skill)) = infos {
+                // P3 — « une seule session pilote » : un panneau déjà ouvert CONTINUE la
+                // conversation ; l'état (et le handle moteur au premier envoi) ne naît qu'à la
+                // première ouverture. Le skill présent sur disque est vérifié honnêtement (carte
+                // conditionnelle), même si le filtre roster P3 le garantit.
+                if chat.is_none() {
+                    let skill_sur_disque = racine_projet.join(".agents").join("skills").join(&skill).is_dir();
+                    let modele = reglages.modele.clone();
+                    *chat = Some(chat::EtatChat::nouveau(&code, &name, &title, skill_sur_disque));
+                    let _ = engine_tx.send(EngineCommand::OuvrirSession {
+                        session: chat::SESSION_CLE.to_owned(),
+                        agent: code,
+                        modele,
+                    });
+                }
+                if !nav.couches.contains(&rail::Couche::Chat) {
+                    nav.couches.push(rail::Couche::Chat);
+                }
+                sessions.selecteur = false;
+                *chat_ouvert_at = Some(std::time::Instant::now()); // tween d'ouverture 150 ms.
+            }
+            ctx.request_repaint();
+        }
+        if gestes.retour_sessions {
+            sessions.retour();
+            ctx.request_repaint();
+        }
         // Slice S3 (E05-REQ-08 CLOSE_X) — le ✕ du comp referme la couche du dessus,
         // exactement comme Esc (même pop de pile + repaint).
         if gestes.fermer {
             nav.pop_couche();
             ctx.request_repaint();
         }
+    }
+}
+
+/// E06/AD-5 + acceptation E06-REQ-02 — fermeture de la fenêtre : l'app envoie `Quitter` et attend
+/// l'acquit du thread moteur, pour que `session_end{raison:"app_exit"}` soit écrit AVANT l'arrêt
+/// (vérifiable par `cat _bmad-output/chat/*.jsonl`). eframe 0.31 n'expose pas de hook `on_close` —
+/// Drop EST le mécanisme : la fenêtre fermée drop l'app.
+impl Drop for BmaStudioApp {
+    fn drop(&mut self) {
+        let _ = self.engine_tx.send(EngineCommand::Quitter);
+        let _ = self.engine_fini.recv_timeout(std::time::Duration::from_secs(3));
     }
 }
 
@@ -2005,7 +2222,7 @@ mod tests_area_couche_clic {
         dessous: &std::cell::Cell<bool>,
         dans_area: &std::cell::Cell<bool>,
     ) {
-        ctx.run(
+        let _ = ctx.run(
             egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {

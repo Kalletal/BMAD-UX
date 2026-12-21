@@ -3,8 +3,30 @@ name = "bmad-engine"
 version = "0.1.0"
 edition = "2021"
 
-# Moteur d'agents du cockpit BMAStudio : client OpenAI-compatible streaming,
-# boucle tool-calling à outils en liste blanche fixe (solution design).
-# Seule crate qui exécute. Coquille pour l'instant — le moteur arrive aux phases P3/P4.
+# Moteur d'agents du cockpit BMAStudio : client OpenAI-compatible streaming, boucle tool-calling
+# à outils en liste blanche fixe (solution design). Seule crate qui exécute.
+#
+# E06 (story « conversation live ») : le moteur v1 naît ici — runtime tokio current-thread (AD-2),
+# client SSE avec idle timeout par frame (AD-3), gestionnaire de sessions à handles (AD-5),
+# writer ledger JSONL (AD-4), budget + estimation tokens (AD-6). Versions déjà dans l'arbre
+# verrouillé (vérifié Cargo.lock 2026-12-21) : promovées en dépendances directes, aucun paquet neuf
+# hormis libc (déjà tiré par winit/x11 et promu par bmad-ui pour `localtime_r` — même précédent,
+# même justification : horodatage LOCAL du ledger, contrat AD-4).
 
 [dependencies]
+bmad-core = { path = "../bmad-core" }
+# Runtime current-thread d'engine (AD-2) — déjà tiré par reqwest dans l'arbre verrouillé.
+tokio = { version = "1", features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+# Client HTTP async + flux SSE — pas de TLS au premier jet (cibles http LAN, même décision que
+# bmad-ui ; features json + stream seulement).
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# `localtime_r` pour l'horodatage LOCAL du ledger (contrat AD-4 « ts ISO 8601 local ») — déjà
+# présent dans l'arbre verrouillé (winit/x11) et promu par bmad-ui pour le même besoin ; zéro
+# coût de compilation, pas chrono/jiff (même arbitrage que libc côté bmad-ui).
+libc = "0.2"
+# `StreamExt::next` pour pomper le flux SSE de reqwest dans le `select!` d'annulation (AD-3) —
+# déjà dans l'arbre verrouillé (tiré par l'écosystème futures de reqwest/hyper) ; promu en
+# dépendance directe, aucun paquet neuf introduit (même arbitrage que libc/serde ci-dessus).
+futures-util = { version = "0.3", default-features = false }

@@ -128,6 +128,10 @@ pub enum Couche {
     /// E05-REQ-01 — fenêtre flottante Réglages (config inférence figée + bandeau SearXNG inerte) :
     /// se pose AU-DESSUS du cockpit, jamais à sa place ; Esc la referme comme toute la pile.
     Reglages,
+    /// E06-REQ-01 — panneau chat natif (epic chat streaming fenêtre) : se pousse AU-DESSUS de
+    /// Sessions (cascade native +30,+26 par profondeur) ; Esc referme le chat d'abord et rend
+    /// Sessions avec la session dedans. Géométrie dédiée 720×min(600,84vh) clamp 94vw.
+    Chat,
 }
 
 /// Élément-focus de la navigation clavier — le focus ring 2 px accent l'entoure.
@@ -612,18 +616,118 @@ fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect 
             center,
             egui::vec2((1560.0 * p).min(screen.width() * 0.98), (840.0 * p).min(screen.height() * 0.90)),
         ),
+        // E06-REQ-01 — panneau chat : géométrie dédiée du contrat (EXPERIENCE § Panneau chat) :
+        // 720 × min(600, 84vh), clamp écran min(94vw) — jamais de hors-écran ; les panneaux
+        // partagés gardent 680×540 (constantes non touchées).
+        Couche::Chat => Rect::from_center_size(
+            center,
+            egui::vec2((720.0 * p).min(screen.width() * 0.94), (600.0 * p).min(screen.height() * 0.84)),
+        ),
         _ => carte_geom(screen, profondeur, p),
     }
 }
 
+// --- E06-REQ-01 : sélecteur d'agent inline dans Sessions (roster P3 option A) -------------------------
+
+/// État du panneau Sessions : le corps placeholder honnête E04-REQ-04 survit INTACT ; le sélecteur
+/// d'agent remplace le corps SUR PLACE (« ＋ Nouvelle conversation » n'ouvre ni dialog OS ni
+/// nouvelle couche — la pile reste peu profonde), « ← Sessions » revient.
+pub struct EtatSessions {
+    /// Mode sélecteur affiché (corps remplacé sur place).
+    pub selecteur: bool,
+    /// Ligne surlignée du sélecteur (↑↓ clavier, contrat E06-REQ-01).
+    pub selection: usize,
+    /// Roster P3 scanné EN DIRECT à l'ouverture du sélecteur (INV-3) : membres à `skill` des
+    /// `roster.toml` des modules installés, filtre « skill présent sur disque » (memo Winston).
+    pub roster: Vec<bmad_core::Membre>,
+}
+
+impl Default for EtatSessions {
+    fn default() -> Self {
+        Self { selecteur: false, selection: 0, roster: Vec::new() }
+    }
+}
+
+impl EtatSessions {
+    /// « ＋ Nouvelle conversation » : scan live du roster + corps remplacé sur place.
+    pub fn entrer_selecteur(&mut self, racine: &std::path::Path) {
+        self.roster = bmad_core::scanner_roster(&racine.join(".agents").join("skills")).membres;
+        self.selection = 0;
+        self.selecteur = true;
+    }
+
+    /// « ← Sessions » : revient au corps placeholder (pile inchangée).
+    pub fn retour(&mut self) {
+        self.selecteur = false;
+    }
+
+    pub fn monter(&mut self) {
+        self.selection = self.selection.saturating_sub(1);
+    }
+
+    pub fn descendre(&mut self) {
+        if !self.roster.is_empty() {
+            self.selection = (self.selection + 1).min(self.roster.len() - 1);
+        }
+    }
+
+}
+
+/// Gestes du panneau Sessions remontés au shell (dispatch main.rs).
+#[derive(Debug, Default)]
+pub struct GestesSessions {
+    /// Clic « ＋ Nouvelle conversation ».
+    pub nouvelle: bool,
+    /// Agent choisi (clic ou Entrée) — index dans [`EtatSessions::roster`].
+    pub agent: Option<usize>,
+    /// Clic « ← Sessions ».
+    pub retour: bool,
+}
+
+/// Gestes de TOUTE la pile remontés au shell (dispatch main.rs) : ping Réglages + ✕ (hérités
+/// E05), panneau chat (E06), sélecteur Sessions (E06). Le shell ne fait que traduire en
+/// [`bmad_engine::EngineCommand`] ou en gestes de pile — logique métier interdite dans bmad-ui.
+#[derive(Debug, Default)]
+pub struct GestesPile {
+    pub clic_ping: bool,
+    /// ✕ d'un panneau (Réglages ou chat) — pop du haut de pile, comme Esc.
+    pub fermer: bool,
+    /// « Envoyer » du chat : texte du composer.
+    pub envoyer: Option<String>,
+    /// « ■ Arrêter » du chat.
+    pub annuler: bool,
+    /// « Réessayer » du chat — même tour.
+    pub reessayer: bool,
+    /// « Ouvrir les Réglages » du bloc vide du chat.
+    pub ouvrir_reglages: bool,
+    /// Clic carte-suggestion : pré-remplir le composer (+ focus).
+    pub prefill: Option<String>,
+    /// « ＋ Nouvelle conversation » du panneau Sessions.
+    pub nouvelle_conversation: bool,
+    /// Agent choisi dans le sélecteur inline — index dans le roster.
+    pub agent_choisi: Option<usize>,
+    /// « ← Sessions » du sélecteur.
+    pub retour_sessions: bool,
+}
+
 /// Panneau Sessions HONNÊTE (E04-REQ-04 / INV-2) — contenu statique par construction : rien à
 /// watcher, rien à inventer. « — » + hors ligne au vocabulaire des dots E03 (`couleur_dot_sessions`,
-/// FAINT statique). `interactive` n'a aucun effet ici (aucun geste possible dans ce panneau).
+/// FAINT statique). E06 : le corps placeholder survit INTACT ; seuls le bouton « ＋ Nouvelle
+/// conversation » et l'état sélecteur inline s'ajoutent (boundary de la story S1).
 pub fn contenu_sessions() -> (&'static str, &'static str) {
     ("—", "Hors ligne — pas de moteur pour l'instant : aucun état affiché, aucun inventé.")
 }
 
-fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect) {
+/// Wording FIGÉ du roster vide (EXPERIENCE § sélecteur, mot pour mot) — pas d'impasse rouge.
+pub const W_ROSTER_VIDE: &str =
+    "Aucun agent trouvé sur le disque — rien à choisir pour l'instant ; le roster réel arrive avec les profils.";
+/// Retour « ← Sessions » (contrat E06-REQ-01).
+pub const W_RETOUR_SESSIONS: &str = "← Sessions";
+/// Bouton d'entrée du flux (contrat E06-REQ-01).
+pub const W_NOUVELLE_CONVERSATION: &str = "＋ Nouvelle conversation";
+
+fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect, etat: &mut EtatSessions, actif: bool) -> GestesSessions {
+    let mut gestes = GestesSessions::default();
     let p = ui.pixels_per_point();
 
     // Frame identique aux panneaux à contenu réel (idiomes S1/E03).
@@ -648,8 +752,55 @@ fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect) {
         Stroke::new(p, super::LINE),
     );
 
-    // Corps centré : dot FAINT honnête (vocabulaire E03 — jamais les couleurs « preuve »), le
-    // tiret cadratin contractuel, puis la phrase hors ligne.
+    // E06 : « ＋ Nouvelle conversation » (primary, en-tête du panneau) — n'ouvre NI dialog OS NI
+    // nouvelle couche : le corps est remplacé sur place par le sélecteur (pile peu profonde).
+    if actif && !etat.selecteur {
+        let g_btn = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(W_NOUVELLE_CONVERSATION.to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::TEXT)
+        });
+        let rect_btn = Rect::from_min_max(
+            pos2(rect.right() - pad - g_btn.size().x - 24.0 * p, cy_entree - 14.0 * p),
+            pos2(rect.right() - pad, cy_entree + 14.0 * p),
+        );
+        let r_pill = CornerRadius::same((rect_btn.height() / 2.0).round() as u8);
+        let resp = ui.interact(rect_btn, Id::new("sessions_nouvelle"), Sense::click());
+        ui.painter().rect_filled(rect_btn, r_pill, if resp.hovered() { super::P2 } else { chat_accent_soft() });
+        ui.painter().rect_stroke(rect_btn, r_pill, Stroke::new(p, super::ACCENT.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+        ui.painter().galley(
+            pos2(rect_btn.center().x - g_btn.size().x * 0.5, rect_btn.center().y - g_btn.size().y * 0.5),
+            g_btn,
+            super::TEXT,
+        );
+        if resp.clicked() {
+            gestes.nouvelle = true;
+        }
+    }
+
+    if etat.selecteur {
+        peindre_selecteur(ui, corps, etat, actif, &mut gestes);
+    } else {
+        peindre_corps_placeholder(ui, corps);
+    }
+
+    // Pied : même aide Échap que les autres panneaux (idiome carte E03 / S1).
+    let pied_cy = rect.bottom() - 16.0 * p;
+    let g_aide = ui.ctx().fonts(|f| {
+        f.layout_no_wrap("Échap referme · clic hors panneau".to_owned(), egui::FontId::new(10.5, egui::FontFamily::Proportional), super::FAINT)
+    });
+    ui.painter().galley(pos2(rect.right() - pad - g_aide.size().x, pied_cy - g_aide.size().y * 0.5), g_aide, super::FAINT);
+
+    gestes
+}
+
+fn chat_accent_soft() -> egui::Color32 {
+    let a = super::ACCENT;
+    Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (0.13 * 255.0) as u8)
+}
+
+/// Corps placeholder E04-REQ-04 — INTACT (dot FAINT honnête + tiret cadratin + phrase hors
+/// ligne) : le comportement « — »/offline survit sans changement avant S2 (boundary de la story).
+fn peindre_corps_placeholder(ui: &egui::Ui, corps: Rect) {
+    let p = ui.pixels_per_point();
     let (tiret, sous_texte) = contenu_sessions();
     let galley_tiret = ui.ctx().fonts(|f| {
         f.layout_no_wrap(tiret.to_owned(), egui::FontId::new(28.0, egui::FontFamily::Proportional), super::MUTED)
@@ -664,16 +815,126 @@ fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect) {
     let galley_sous = ui.ctx().fonts(|f| {
         f.layout_no_wrap(sous_texte.to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::FAINT)
     });
-    // Sous-texte centré sous le couple dot + tiret.
     let x_sous = corps.center().x - galley_sous.size().x * 0.5;
     ui.painter().galley(pos2(x_sous, cy + 34.0 * p), galley_sous, super::FAINT);
+}
 
-    // Pied : même aide Échap que les autres panneaux (idiome carte E03 / S1).
-    let pied_cy = rect.bottom() - 16.0 * p;
-    let g_aide = ui.ctx().fonts(|f| {
-        f.layout_no_wrap("Échap referme · clic hors panneau".to_owned(), egui::FontId::new(10.5, egui::FontFamily::Proportional), super::FAINT)
+/// Sélecteur inline (contrat E06-REQ-01) : ligne 40 px avatar hue + name(800) + title caption,
+/// pastille accent au hover, ↑↓/Entrée/Esc, « ← Sessions » revient ; roster vide = microcopy
+/// contractuelle (pas d'impasse rouge).
+fn peindre_selecteur(ui: &egui::Ui, corps: Rect, etat: &mut EtatSessions, actif: bool, gestes: &mut GestesSessions) {
+    let p = ui.pixels_per_point();
+    let pad = 20.0 * p;
+
+    // « ← Sessions » revient (même idiome que l'arborescence du panneau projet).
+    let g_retour = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(W_RETOUR_SESSIONS.to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::MUTED)
     });
-    ui.painter().galley(pos2(rect.right() - pad - g_aide.size().x, pied_cy - g_aide.size().y * 0.5), g_aide, super::FAINT);
+    let rect_retour = Rect::from_min_size(pos2(corps.left() + pad, corps.top() + 8.0 * p), egui::vec2(g_retour.size().x + 12.0 * p, 24.0 * p));
+    if actif {
+        let resp = ui.interact(rect_retour, Id::new("sessions_retour"), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(
+                rect_retour,
+                CornerRadius::same((6.0 * p).round() as u8),
+                Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 25),
+            );
+        }
+        if resp.clicked() {
+            gestes.retour = true;
+        }
+    }
+    ui.painter().galley(
+        pos2(rect_retour.center().x - g_retour.size().x * 0.5, rect_retour.center().y - g_retour.size().y * 0.5),
+        g_retour,
+        super::MUTED,
+    );
+
+    let liste_haut = corps.top() + 40.0 * p;
+
+    // Vide : microcopy contractuelle mot pour mot — pas de bouton, pas d'impasse rouge.
+    if etat.roster.is_empty() {
+        let g = ui.ctx().fonts(|f| f.layout(W_ROSTER_VIDE.to_owned(), egui::FontId::new(12.0, egui::FontFamily::Proportional), super::MUTED, corps.width() - 2.0 * pad));
+        ui.painter().galley(
+            pos2(corps.center().x - g.size().x * 0.5, liste_haut + (corps.height() - 40.0 * p - g.size().y) * 0.5),
+            g,
+            super::MUTED,
+        );
+        return;
+    }
+
+    // Clavier (contrat) : ↑↓ dans la liste, Entrée ouvre — seulement si la couche est au-dessus.
+    if actif {
+        if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+            etat.descendre();
+            ui.ctx().request_repaint();
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+            etat.monter();
+            ui.ctx().request_repaint();
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            gestes.agent = Some(etat.selection);
+        }
+    }
+
+    // Lignes 40 px : avatar hue + name (800 simulé) + title caption ; hover accent-soft ;
+    // la ligne surlignée (clavier) porte le même accent-soft + liseré accent.
+    let hauteur_ligne = 40.0 * p;
+    // La sélection est BORNÉE aux lignes visibles : la boucle de peinture s'arrête sous le bas
+    // du corps — sans cette borne, ↑↓/Entrée/clic pourraient lancer une ligne défilée hors
+    // écran (lancer un agent jamais vu à l'écran est honni par le contrat).
+    let pas_ligne = hauteur_ligne + 4.0 * p;
+    let lignes_visibles = (((corps.max.y - liste_haut) / pas_ligne).floor() as usize).max(1);
+    if let Some(dernier) = etat.roster.len().checked_sub(1) {
+        etat.selection = etat.selection.min(dernier).min(lignes_visibles - 1);
+    }
+    for (i, membre) in etat.roster.iter().enumerate() {
+        let y = liste_haut + i as f32 * (hauteur_ligne + 4.0 * p);
+        let rect = Rect::from_min_size(pos2(corps.left() + pad, y), egui::vec2(corps.width() - 2.0 * pad, hauteur_ligne));
+        if rect.min.y >= corps.max.y {
+            break; // le sélecteur défile rarement en P3 (9 agents) — au-delà, on s'arrête honnêtement.
+        }
+        let surlignee = i == etat.selection;
+        if actif {
+            let resp = ui.interact(rect, Id::new(("sessions_roster", i)), Sense::click());
+            if resp.hovered() || surlignee {
+                ui.painter().rect_filled(rect, CornerRadius::same((8.0 * p).round() as u8), chat_accent_soft());
+            }
+            if surlignee {
+                ui.painter().rect_stroke(rect, CornerRadius::same((8.0 * p).round() as u8), Stroke::new(p, super::ACCENT.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+            }
+            if resp.clicked() {
+                etat.selection = i;
+                gestes.agent = Some(i);
+            }
+        } else if surlignee {
+            ui.painter().rect_filled(rect, CornerRadius::same((8.0 * p).round() as u8), chat_accent_soft());
+        }
+
+        // Avatar hue (couleur-data FNV-1a du code — memo Winston pt 3) + initiale.
+        let centre = pos2(rect.left() + 20.0 * p, rect.center().y);
+        ui.painter().circle_filled(centre, 13.0 * p, super::chat::couleur_avatar(bmad_core::hue_avatar(&membre.code)));
+        let initiale = membre.name.chars().next().unwrap_or('?').to_uppercase().collect::<String>();
+        let g_init = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(initiale, egui::FontId::new(12.0, egui::FontFamily::Proportional), super::BG_DARK)
+        });
+        ui.painter().galley(pos2(centre.x - g_init.size().x * 0.5, centre.y - g_init.size().y * 0.5), g_init, super::BG_DARK);
+
+        // Nom en graisse max (800 simulé par double tracé) + rôle en caption.
+        let x_nom = centre.x + 24.0 * p;
+        let g_nom = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(membre.name.clone(), egui::FontId::new(13.0, egui::FontFamily::Proportional), super::TEXT)
+        });
+        ui.painter().galley(pos2(x_nom, rect.center().y - g_nom.size().y - 1.0 * p), g_nom.clone(), super::TEXT);
+        ui.painter().galley(pos2(x_nom + 0.5 * p, rect.center().y - g_nom.size().y - 1.0 * p), g_nom, super::TEXT);
+        if !membre.title.is_empty() {
+            let g_title = ui.ctx().fonts(|f| {
+                f.layout_no_wrap(membre.title.clone(), egui::FontId::new(10.5, egui::FontFamily::Proportional), super::MUTED)
+            });
+            ui.painter().galley(pos2(x_nom, rect.center().y + 2.0 * p), g_title, super::MUTED);
+        }
+    }
 }
 
 /// Les couches ouvertes (E03-REQ-05 + placeholders D2 / palette Ctrl+K), peintes APRÈS toute l'UI
@@ -698,11 +959,21 @@ pub fn dessiner_couches(
     // E05-REQ-03/04 (slice S2) — état du ping « Tester la connexion », porté par l'app ; la
     // branche Réglages l'exige au même titre que l'état des champs (deux états d'une fenêtre).
     mut ping: Option<&mut super::ping::EtatPing>,
-) -> super::reglages::Gestes {
+    // E06-REQ-01 — panneau chat natif : état porté par l'app + `modele` LIVE des Réglages (le
+    // bloc vide est re-évalué à chaque frame — pas d'impasse périmée). `None` = couche Chat non
+    // câblée (impossible via le shell). Le 3e élément du tuple (`timeout_s`) n'est plus consommé
+    // par la peinture — le wording du timeout cite le littéral figé « 30 s ».
+    mut chat: Option<(&mut super::chat::EtatChat, String, u64)>,
+    // E06-REQ-01 — état du panneau Sessions (sélecteur inline, roster live).
+    sessions: &mut EtatSessions,
+    // E06-REQ-01 — instant d'ouverture du chat (tween 120–180 ms sans face-pop) ; `None` = pas
+    // de tween (la couche est déjà ouverte depuis longtemps).
+    chat_ouvert_at: Option<std::time::Instant>,
+) -> GestesPile {
     if nav.couches.is_empty() {
-        return super::reglages::Gestes::default();
+        return GestesPile::default();
     }
-    let mut gestes = super::reglages::Gestes::default();
+    let mut gestes = GestesPile::default();
     let p = ui.pixels_per_point();
 
     // Peinture après les interactions ci-dessous : painter CLONÉ avec clip REMPLACÉ au screen_rect
@@ -767,10 +1038,59 @@ pub fn dessiner_couches(
                     dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
                 }
                 // Slice S2 (E04-REQ-04) : la couche Sessions est un panneau STATIQUE honnête —
-                // contenu figé au vocabulaire des dots E03 (INV-2 par construction).
+                // contenu figé au vocabulaire des dots E03 (INV-2 par construction). E06 : le
+                // corps placeholder survit INTACT ; « ＋ Nouvelle conversation » + sélecteur
+                // inline s'ajoutent (boundary de la story S1) — gestes remontés au shell.
                 Couche::Attente(SESSIONS) => {
-                    peindre_panneau_sessions(ui, geom_couche(screen, d, p, *couche));
+                    let retours = peindre_panneau_sessions(ui, geom_couche(screen, d, p, *couche), sessions, d + 1 == n);
+                    if retours.nouvelle {
+                        gestes.nouvelle_conversation = true;
+                    }
+                    if let Some(i) = retours.agent {
+                        gestes.agent_choisi = Some(i);
+                    }
+                    if retours.retour {
+                        gestes.retour_sessions = true;
+                    }
                     continue;
+                }
+                // E06-REQ-01 — la couche Chat délègue sa peinture entière au module dédié
+                // (contrat EXPERIENCE : états K0–K4, règle d'or). SEULE la couche du DESSUS est
+                // interactive — mêmes bornes que Sprint/Documents/Réglages.
+                Couche::Chat => {
+                    if let Some((etat_chat, modele, _timeout_s)) = chat.as_mut() {
+                        // Tween d'ouverture 120–180 ms SANS face-pop : fade + montée 12 px
+                        // (courbe ease-out CSS standard, idiome face-pop close).
+                        let brut = chat_ouvert_at
+                            .map(|t| (t.elapsed().as_secs_f32() / super::CHAT_TWEEN_S).clamp(0.0, 1.0))
+                            .unwrap_or(1.0);
+                        let alpha = super::css_bezier(brut, 0.0, 0.0, 0.2, 1.0);
+                        if alpha < 1.0 {
+                            ui.ctx().request_repaint(); // le tween tourne : redessiner chaque frame.
+                        }
+                        let retours = super::chat::peindre_chat(
+                            ui,
+                            geom_couche(screen, d, p, *couche),
+                            etat_chat,
+                            &modele,
+                            d + 1 == n,
+                            alpha,
+                        );
+                        if retours.envoyer.is_some() {
+                            gestes.envoyer = retours.envoyer;
+                        }
+                        gestes.annuler |= retours.annuler;
+                        gestes.reessayer |= retours.reessayer;
+                        gestes.ouvrir_reglages |= retours.ouvrir_reglages;
+                        if retours.prefill.is_some() {
+                            gestes.prefill = retours.prefill;
+                        }
+                        if retours.fermer {
+                            gestes.fermer = true;
+                        }
+                        continue;
+                    }
+                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
                 }
                 // E05-REQ-01 (slice S1 réglages) : la couche Réglages délègue sa peinture entière
                 // au module dédié (contrat figé + persistance). SEULE la couche du DESSUS est
@@ -843,6 +1163,9 @@ fn dessiner_carte(
         // E05-REQ-01 — repli uniquement si l'état Réglages n'est pas câblé (impossible via le
         // shell, qui le passe toujours) : la vraie peinture vit dans `reglages::peindre_panneau`.
         Couche::Reglages => ("Réglages", "Configuration du serveur d'inférence."),
+        // E06 — repli uniquement si l'état chat n'est pas câblé (impossible via le shell, qui le
+        // passe toujours) : la vraie peinture vit dans `chat::peindre_chat`.
+        Couche::Chat => ("Conversation", "Le panneau chat natif s'ouvre au-dessus de Sessions."),
     };
 
     let pad = 26.0 * p;
@@ -1136,6 +1459,7 @@ mod tests_couches {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let mut ping = super::super::ping::EtatPing::default();
+                    let mut sessions = EtatSessions::default();
                     dessiner_couches(
                         ui,
                         screen,
@@ -1147,6 +1471,9 @@ mod tests_couches {
                         std::path::Path::new("."),
                         Some(&mut etat),
                         Some(&mut ping),
+                        None,
+                        &mut sessions,
+                        None,
                     );
                 });
             },
@@ -1163,6 +1490,7 @@ mod tests_couches {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let mut ping = super::super::ping::EtatPing::default();
+                    let mut sessions = EtatSessions::default();
                     dessiner_couches(
                         ui,
                         screen,
@@ -1174,6 +1502,9 @@ mod tests_couches {
                         std::path::Path::new("."),
                         Some(&mut etat),
                         Some(&mut ping),
+                        None,
+                        &mut sessions,
+                        None,
                     );
                 });
             },
@@ -1208,8 +1539,8 @@ mod tests_couches {
                   etat: &mut super::super::reglages::EtatReglages,
                   docs: &super::super::documents_view::DocsDisque,
                   events: Vec<egui::Event>,
-                  retours: &mut super::super::reglages::Gestes| {
-            ctx.run(
+                  retours: &mut GestesPile| {
+            let _ = ctx.run(
                 egui::RawInput {
                     screen_rect: Some(screen),
                     events,
@@ -1218,6 +1549,7 @@ mod tests_couches {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let mut ping = super::super::ping::EtatPing::default();
+                        let mut sessions = EtatSessions::default();
                         *retours = dessiner_couches(
                             ui,
                             screen,
@@ -1229,6 +1561,9 @@ mod tests_couches {
                             std::path::Path::new("."),
                             Some(etat),
                             Some(&mut ping),
+                            None,
+                            &mut sessions,
+                            None,
                         );
                     });
                 },
@@ -1236,7 +1571,7 @@ mod tests_couches {
         };
 
         // 0) Frame de chauffe : pose les rects du pass précédent pour le routage des clics.
-        let mut ret = super::super::reglages::Gestes::default();
+        let mut ret = GestesPile::default();
         run(&ctx, &mut nav, &mut etat, &docs, vec![], &mut ret);
 
         // 1) Clic sur le ✕ → fermer remonté ; le shell (même pop qu'Esc) referme la couche.
@@ -1256,7 +1591,7 @@ mod tests_couches {
         // 2) Clic ailleurs dans l'en-tête (zone titre) → pas de fermeture.
         nav.ouvrir_couche(REGLAGES);
         run(&ctx, &mut nav, &mut etat, &docs, vec![], &mut ret); // chauffe (pile re-ouverte).
-        ret = super::super::reglages::Gestes::default();
+        ret = GestesPile::default();
         run(
             &ctx,
             &mut nav,
@@ -1267,5 +1602,126 @@ mod tests_couches {
         );
         assert!(!ret.fermer, "clic hors ✕ : la couche reste");
         assert_eq!(nav.couches, vec![Couche::Reglages]);
+    }
+
+    /// E06-REQ-01 — gestes du sélecteur d'agent : « ＋ Nouvelle conversation » remonte le geste,
+    /// ↑↓ déplacent la sélection, la sélection est bornée aux lignes visibles, `Entrée` lance la
+    /// ligne surlignée, « ← Sessions » revient ; Esc referme la couche (routage chrome, main.rs).
+    #[test]
+    fn selecteur_sessions_gestes() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(SESSIONS);
+        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
+        let mut etat = EtatSessions::default();
+
+        // Géométrie : panneau min(680,94vw)×min(540,86vh) centré dans 1280×800 (p=1) →
+        // (300,130)–(980,670) ; corps = top+46 .. bottom-32 → (300,176)–(980,638) ; liste_haut
+        // = corps.top+40 = 216 ; pas de ligne 44 → 9 lignes visibles → sélection bornée à 8.
+        let rect = egui::Rect::from_center_size(screen.center(), egui::vec2(680.0, 540.0));
+        let corps = egui::Rect::from_min_max(
+            pos2(rect.left(), rect.top() + 46.0),
+            pos2(rect.right(), rect.bottom() - 32.0),
+        );
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let touche = |k: egui::Key, pressed: bool| egui::Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+
+        // Les clics sont routés avec les rects du pass PRÉCÉDENT : une frame de chauffe précède
+        // chaque clic (même discipline que `clic_x_referme_la_couche_reglages`).
+        let run = |ctx: &egui::Context,
+                  nav: &mut NavState,
+                  etat: &mut EtatSessions,
+                  events: Vec<egui::Event>,
+                  retours: &mut GestesPile| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut ping = super::super::ping::EtatPing::default();
+                        *retours = dessiner_couches(
+                            ui,
+                            screen,
+                            nav,
+                            None,
+                            None,
+                            &docs,
+                            0,
+                            std::path::Path::new("."),
+                            None,
+                            Some(&mut ping),
+                            None,
+                            etat,
+                            None,
+                        );
+                    });
+                },
+            );
+        };
+
+        // 0) Frame de chauffe : placeholder peint + bouton « ＋ Nouvelle conversation ».
+        let mut ret = GestesPile::default();
+        run(&ctx, &mut nav, &mut etat, vec![], &mut ret);
+        assert!(!etat.selecteur, "le sélecteur est fermé au départ");
+
+        // 1) Clic sur « ＋ Nouvelle conversation » (bord droit de la rangée d'entrée) → geste.
+        let bouton = pos2(rect.right() - 25.0, rect.top() + 23.0);
+        run(&ctx, &mut nav, &mut etat, vec![clic(bouton, true), clic(bouton, false)], &mut ret);
+        assert!(ret.nouvelle_conversation, "clic « ＋ Nouvelle conversation » → geste remonté");
+
+        // Le shell (main.rs) répond par `entrer_selecteur` : roster live + corps remplacé sur place.
+        etat.roster = (0..20)
+            .map(|i| bmad_core::Membre {
+                code: format!("agent-{i}"),
+                name: format!("Agent {i}"),
+                title: format!("rôle {i}"),
+                skill: format!("skill-{i}"),
+            })
+            .collect();
+        etat.selecteur = true;
+        etat.selection = 0;
+
+        // 2) Frame de chauffe : le sélecteur est peint (9 lignes visibles sur 20 membres).
+        run(&ctx, &mut nav, &mut etat, vec![], &mut ret);
+
+        // 3) ↑↓ déplacent la sélection dans la liste.
+        run(&ctx, &mut nav, &mut etat, vec![touche(egui::Key::ArrowDown, true)], &mut ret);
+        assert_eq!(etat.selection, 1, "↓ déplace la sélection");
+        run(&ctx, &mut nav, &mut etat, vec![touche(egui::Key::ArrowUp, true)], &mut ret);
+        assert_eq!(etat.selection, 0, "↑ remonte la sélection");
+
+        // 4) La sélection est bornée aux lignes visibles : 19 → 8 (lancer une ligne défilée
+        // hors écran est honni par le contrat — la boucle de peinture s'arrête sous le corps).
+        etat.selection = 19;
+        run(&ctx, &mut nav, &mut etat, vec![], &mut ret);
+        assert_eq!(etat.selection, 8, "sélection bornée aux lignes visibles");
+
+        // 5) `Entrée` lance la ligne surlignée.
+        run(&ctx, &mut nav, &mut etat, vec![touche(egui::Key::Enter, true)], &mut ret);
+        assert_eq!(ret.agent_choisi, Some(8), "Entrée → agent_choisi = ligne visible");
+
+        // 6) « ← Sessions » revient au corps placeholder (shell : `sessions.retour()`).
+        let retour = pos2(corps.left() + 25.0, corps.top() + 20.0);
+        run(&ctx, &mut nav, &mut etat, vec![], &mut ret); // chauffe (sélecteur re-peint).
+        run(&ctx, &mut nav, &mut etat, vec![clic(retour, true), clic(retour, false)], &mut ret);
+        assert!(ret.retour_sessions, "clic « ← Sessions » → geste remonté");
+        etat.retour(); // le shell consomme ainsi (dispatch main.rs).
+        assert!(!etat.selecteur, "« ← Sessions » : le corps placeholder revient");
+
+        // 7) Esc referme la couche — routage chrome (main.rs `nav.pop_couche()`) : on simule la
+        // consommation du shell, la pile revient vide comme au clavier.
+        nav.pop_couche();
+        assert!(nav.couches.is_empty(), "Esc : la couche Sessions se referme");
     }
 }

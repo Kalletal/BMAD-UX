@@ -7,5 +7,15 @@ edition = "2021"
 # Règle dure du solution design : AUCUNE dépendance UI ni I/O en écriture ici ;
 # chaque artefact parse en `Result` typé. SKILL.md livré (E02-REQ-03), arbre de tickets
 # livré en sous-ensemble TOML maison (E04-REQ-01) — la règle zéro dépendance tient toujours.
+#
+# E06 (story conversation-live) : les modules purs du chat arrivent — `sse` (parseur de frames),
+# `wire` (types OpenAI), `roster` (parseur [[members]]), `ledger` (enregistrements AD-4).
+# La règle dure vise l'UI et l'I/O en écriture — PAS les crates de données : `wire`/`ledger`
+# portent des types SERDE comme l'exige le plan (contrat « types wire serde »), donc serde +
+# serde_json sont des dépendances RÉELLES déclarées ci-dessous (crates de données pures, déjà
+# dans l'arbre verrouillé). Le commentaire dit le vrai : bmad-core n'a pas « zéro dépendance »,
+# il a zéro dépendance UI/I-O — « aucune dépendance UI dans bmad-core », « pas d'I/O en écriture ».
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
