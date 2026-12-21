@@ -3,14 +3,14 @@ title: 'La fenêtre Réglages rend le comp approuvé regfloat.png (S3)'
 type: feature
 ticket: 3
 created: '2026-12-21'
-status: ready-for-dev
+status: built
 baseline_revision: 085f680f3f25f799e8e9fd2e1fad5c065e4fdd63
 route: full
 route_source: auto
 risk: low
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - _bmad-output/prototypes/bmad-studio-native/mockups/dashboard-native.html            # contrat interactif ?demo=regl (markup L383-435, CSS L135-156, JS showRegPane/toggleWeb L660-673)
@@ -81,11 +81,11 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `bmad-ui/src/reglages.rs` -- refonte `peindre_panneau` : en-tête comp (h2 + fp-role par onglet + ✕), ligne web en tête, onglets conservés, corps deux colonnes (formulaire + panneau droit), intro générique (OQ2) ; retirer chrome S1 ; retour `{clic_ping, fermer}`.
-- [ ] `bmad-ui/src/reglages.rs` -- champs au comp : libellés entiers, `rrowline` (clé flex + boîte timeout numérique « Timeout (s) » sans suffixe), ligne d'action/boîte d'échec 3.2 conservées, panneau droit statique au comp.
-- [ ] `bmad-ui/src/reglages.rs` -- section modèles en dropdown au comp (options = liste vérifiée exacte, sélection par clic, défaut inerte sans ping réussi) ; tag « ✓ Vérifié par le ping » + note d'honnêteté conservés.
-- [ ] `bmad-ui/src/rail.rs` + `bmad-ui/src/main.rs` -- propager et consommer le signal ✕ (pop de pile) ; géométrie Reglages selon OQ1.
-- [ ] tests : non-régression des 53 verts ; test interaction rail pour le clic ✕ (idiome existant ~L1114 de `rail.rs`).
+- [x] `bmad-ui/src/reglages.rs` -- refonte `peindre_panneau` : en-tête comp (h2 + fp-role par onglet + ✕), ligne web en tête, onglets conservés, corps deux colonnes (formulaire + panneau droit), intro générique (OQ2) ; retirer chrome S1 ; retour `{clic_ping, fermer}`.
+- [x] `bmad-ui/src/reglages.rs` -- champs au comp : libellés entiers, `rrowline` (clé flex + boîte timeout numérique « Timeout (s) » sans suffixe), ligne d'action/boîte d'échec 3.2 conservées, panneau droit statique au comp.
+- [x] `bmad-ui/src/reglages.rs` -- section modèles en dropdown au comp (options = liste vérifiée exacte, sélection par clic, défaut inerte sans ping réussi) ; tag « ✓ Vérifié par le ping » + note d'honnêteté conservés.
+- [x] `bmad-ui/src/rail.rs` + `bmad-ui/src/main.rs` -- propager et consommer le signal ✕ (pop de pile) ; géométrie Reglages selon OQ1.
+- [x] tests : non-régression des 53 verts (55 au total après les 2 nouveaux) ; test interaction rail pour le clic ✕ (idiome existant ~L1114 de `rail.rs`).
 
 **Acceptance Criteria:**
 - E05-REQ-08: WHEN la fenêtre s'ouvre, THEN en-tête avec sous-titre fp-role du comp et ✕ (ferme la couche), ligne web en tête au-dessus des onglets, panneau droit « Ce que fait le test » + « Les trois états — pas un quatrième », timeout en boîte numérique à droite de la ligne clé, libellés et placeholder entiers.
@@ -97,6 +97,18 @@ context:
 ## Plan Change Log
 
 ## Review Triage Log
+
+Revue quick (session Bionic indépendante `3d6a7e0c`, 2026-12-21) + observations live de l'orchestrateur (captures `live-0*`, échantillonnage pixels).
+
+- F1 libellé URL recouvert par la saisie (`champ_texte`) — **medium** — preuve : crop live du binaire livré (`live-01`) montre le bas du libellé sous la boîte ; code : galley peinte à `cursor().min` sans avancer le curseur, `add_space(6.0)` seul, saisie 36 px posée dessus ; tous les autres sites label du fichier avancent le curseur. Route **patch**.
+- F2 contradiction NOTES.md / journal stub — **low** — preuve : la ligne `REQU 14:15:13 /v1/models` du journal est le curl de vérification de l'orchestrateur au démarrage du stub (pas un ping de l'app) ; le paragraphe NOTES « 0 requêtes » est faux tel quel. Route **patch** (wording).
+- F3 teinte de la ligne web sur-saturée — **medium** — preuve : rendu (46,75,114) contre comp (28,35,46) ; le code peint un seul `rect_filled` accent@20/255 ; rendu ≠ peinture (même quirk de blend que la boîte RED 3.2, F-C). Route **patch** (constante de teinte calée sur le comp, vérifiée par échantillonnage).
+- F4 libellé web MUTED régulier contre comp TEXT + graisse 800 — **medium** — preuve : `dashboard-native.html` L395 `style="font-weight:800;color:var(--text)"` ; code : galley 10.5 `MUTED` régulier ; matrice WEBTOP « label micro gras ». Route **patch** (token TEXT ; graisse : une seule graisse embarquée — simuler le gras seulement si net au comp, sinon consigner l'écart).
+- F5 exclusivité face-pop/couches surpromesse + inversion z-order — **low** — preuve : le handler Enter (main.rs) n'a pas la garde `facepop.opened_at.is_none()` que porte Ctrl+K ; depuis le refactor Area (Order::Middle) les couches peignent AU-DESSUS du face-pop (inversion nouvelle) ; le commentaire affirme le contraire. Route **patch** (garde Enter + commentaire correct).
+- F6 trois états ping non rejoués sur le binaire livré — **maybe-false** (dommage non testable : injection pointeur hors service `click` → `Invalid URL`, dit explicitement) — ce qui trancherait : un rejeu live des trois états sur le binaire livré avec une route pointeur fonctionnelle (ou session interactive). Sévérité si vrai : medium. Route **defer**.
+- F7 commentaire `interactable(false)` faux — **low** — preuve : egui 0.31.1 `area.rs` L455-465 — `interactable(false)` ne downgrade que le widget « move » de l'Area en `Sense::hover` ; les widgets enfants restent interactifs (c'est ce qui fait fonctionner CLOSE_X). Route **patch** (commentaire).
+- F8 hauteurs nues 36.0 contre convention `* p` — **low** — preuve : nouveaux sites (`champ_texte`, `peindre_boite_inerte`, rangée rrowline) sans `* p` alors que les tailles dérivées du comp le portent ; identique à p=1, proportions décalées en HiDPI. Route **patch**.
+- F-C blend translucide systémique sur-saturé — **medium** (réel, pré-existant) — preuve : boîte d'échec 3.2 (`loop1-03-injoignable-boite-rouge.png`, avant refactor Area) au même fill (101,66,73) que la capture 3.3 — le quirk précède le changement ; toutes les peintures translucides des couches rendent ~2-4× l'alpha codé. Route **defer** (pré-existant ; diagnostic de cause racine séparé).
 
 ## Design Notes
 

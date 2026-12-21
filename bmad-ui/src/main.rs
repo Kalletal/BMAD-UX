@@ -617,8 +617,13 @@ impl eframe::App for BmaStudioApp {
             ctx.request_repaint(); // le ring suit immédiatement, sans event souris pour redessiner.
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            if let Some(rail::Stop::Rail(i)) = self.nav.focus {
-                self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
+            // Garde face-pop en miroir de Ctrl+K ci-dessus : les couches peignent désormais
+            // AU-DESSUS du face-pop (Area Order::Middle > panneaux) — empiler une couche sur un
+            // face-pop ouvert masquerait ce dernier ; chrome bloqué tant que la couche est ouverte.
+            if self.facepop.opened_at.is_none() {
+                if let Some(rail::Stop::Rail(i)) = self.nav.focus {
+                    self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
+                }
             }
         }
         // Pile Esc : Échap referme la couche du DESSUS ; pile vide → no-op silencieux, jamais
@@ -650,55 +655,77 @@ impl eframe::App for BmaStudioApp {
                 });
         }
 
+        let screen = ctx.screen_rect();
+        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, .. } = self;
+        // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
+        // geste derrière le voile modifierait la liste hors champ de vision (même raison
+        // que le blocage face-pop E01, finding F3 slice REQ-06).
+        let couches_ouvertes = !nav.couches.is_empty();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, .. } = self;
-                // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
-                // geste derrière le voile modifierait la liste hors champ de vision (même raison
-                // que le blocage face-pop E01, finding F3 slice REQ-06).
-                let couches_ouvertes = !nav.couches.is_empty();
                 draw_catalog_surface(ui, rect, scroll_offset, tip, facepop, catalog, couches_ouvertes);
-                // Primitive overlay (E03-REQ-05 + placeholders D2 / palette Ctrl+K) : peint après
-                // toute l'UI, backdrop plein viewport — le catalogue reste INTACT dessous. La vue
-                // Sprint (slice E04-REQ-02) y branche son contenu réel : arbres du dernier vN appliqué.
-                let mut vue_sprint = tickets_view::VueSprint { arbres, etat: sprint };
-                // Slice S2 (E04-REQ-03/04) : les couches Documents et Sessions peignent aussi leur
-                // contenu réel — le listing vit dans `docs` (dernier vN appliqué), la Session est un
-                // panneau statique dispatché par rail sans état supplémentaire.
-                // `docs_version` (slice re-tayage E04-REQ-03) : la version du dernier vN appliqué est
-                // propagée au panneau Documents pour la relecture honnête de l'aperçu en place.
-                // Slice S1 (E05-REQ-01) : la couche Réglages peinte par le même dispatch — l'état
-                // vit dans l'app (persistance), le panneau ne fait que le peindre + porter les gestes.
-                // Slice S2 (E05-REQ-03) : le dispatch remonte le clic sur « Tester la connexion » /
-                // « Réessayer » — exactement UN GET {url}/models part alors, timeout du champ
-                // `timeout_s` (INV-1 : aucun autre chemin n'est jamais ouvert par le flux).
-                let clic_test = rail::dessiner_couches(
+                // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
+                // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier dans
+                // le panneau, painter rogné au screen_rect. Mutuellement exclusif avec les
+                // couches (chaque backdrop bloque le déclencheur de l'autre) — d'où sa place
+                // sous l'Area des couches sans conflit.
+                draw_facepop_overlay(ui, screen, facepop);
+            });
+        // Primitive overlay (E03-REQ-05 + placeholders D2 / palette Ctrl+K) : Area plein écran
+        // AU-DESSUS de tous les panneaux (Order::Middle > Background) — la carte Réglages de la
+        // géométrie OQ1 (min(1560,98vw)×min(840,90vh)) dépasse le panneau central (le rail
+        // l'occupe à gauche) ; un ui rogné au panneau la tronquerait à gauche. Le backdrop
+        // plein viewport garde le catalogue INTACT dessous.
+        // Slice S2 (E04-REQ-03/04) : les couches Documents et Sessions peignent aussi leur
+        // contenu réel — le listing vit dans `docs` (dernier vN appliqué), la Session est un
+        // panneau statique dispatché par rail sans état supplémentaire.
+        // Slice S1 (E05-REQ-01) : la couche Réglages peinte par le même dispatch — l'état
+        // vit dans l'app (persistance), le panneau ne fait que le peindre + porter les gestes.
+        // Slice S2 (E05-REQ-03) : le dispatch remonte le clic sur « Tester la connexion » /
+        // « Réessayer » — exactement UN GET {url}/models part alors, timeout du champ
+        // `timeout_s` (INV-1 : aucun autre chemin n'est jamais ouvert par le flux).
+        let mut vue_sprint = tickets_view::VueSprint { arbres, etat: sprint };
+        let gestes = egui::Area::new(Id::new("couches_overlay"))
+            .fixed_pos(pos2(0.0, 0.0))
+            .movable(false)
+            .interactable(false)
+            // `interactable(false)` ne downgrade QUE le widget « move » propre de l'Area en
+            // `Sense::hover` (l'Area elle-même ne capture donc jamais le pointeur) ; les widgets
+            // enfants alloués par `dessiner_couches` restent interactifs — c'est ce qui porte
+            // les clics ✕ / « Tester la connexion » des couches (egui 0.31, containers/area.rs).
+            .show(ctx, |ui| {
+                // L'Area se dimensionne sur son contenu : la allocation plein viewport garantit
+                // un clip screen_rect même quand aucune couche n'est ouverte (pas de blink au
+                // premier frame d'ouverture, resize suivi).
+                ui.allocate_rect(screen, egui::Sense::empty());
+                rail::dessiner_couches(
                     ui,
-                    ctx.screen_rect(),
+                    screen,
                     nav,
                     Some(&mut vue_sprint),
                     Some(etat_docs),
                     docs,
-                    self.docs_version,
+                    *docs_version,
                     racine_projet,
                     Some(reglages),
                     Some(ping),
-                );
-                if clic_test {
-                    // Loopback 1 (EDIT_INVALIDATION) — snapshot de la configuration au lancement :
-                    // toute édition ultérieure de url/clé/timeout_s invalide le résultat affiché.
-                    *ping_snapshot = Some((reglages.url.clone(), reglages.cle.clone(), reglages.timeout_s));
-                    ping::lancer_ping(ctx, ping_tx, ping, &reglages.url, &reglages.cle, reglages.timeout_s);
-                }
-                // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
-                // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier,
-                // painter rogné au screen_rect. L'overlay est alloué après toute l'UI, il
-                // capte donc aussi le pointeur sur les boutons fenêtre — comportement du
-                // comp (chrome bloqué tant que la couche est ouverte ; Échap referme).
-                draw_facepop_overlay(ui, ctx.screen_rect(), facepop);
-            });
+                )
+            })
+            .inner;
+        if gestes.clic_ping {
+            // Loopback 1 (EDIT_INVALIDATION) — snapshot de la configuration au lancement :
+            // toute édition ultérieure de url/clé/timeout_s invalide le résultat affiché.
+            *ping_snapshot = Some((reglages.url.clone(), reglages.cle.clone(), reglages.timeout_s));
+            ping::lancer_ping(ctx, ping_tx, ping, &reglages.url, &reglages.cle, reglages.timeout_s);
+        }
+        // Slice S3 (E05-REQ-08 CLOSE_X) — le ✕ du comp referme la couche du dessus,
+        // exactement comme Esc (même pop de pile + repaint).
+        if gestes.fermer {
+            nav.pop_couche();
+            ctx.request_repaint();
+        }
     }
 }
 

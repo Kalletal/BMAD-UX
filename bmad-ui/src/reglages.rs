@@ -1,11 +1,17 @@
-//! E05-REQ-01/02/06/07 (slice S1 réglages) — fenêtre flottante Réglages : contenant de la
-//! configuration d'inférence au contrat Sally FIGÉ, zéro réseau dans ce slice. La sémantique
-//! (défauts figés, parser/sérialiseur de persistance) vit ici, testée ; la peinture du panneau
-//! suit l'idiome « état pur + `peindre_panneau` » déjà validé (tickets_view / documents_view).
+//! E05-REQ-01/02/06/07 (slice S1 réglages) + E05-REQ-08 (slice S3 regfloat) — fenêtre flottante
+//! Réglages : contenant de la configuration d'inférence au contrat Sally FIGÉ, zéro réseau dans ce
+//! module. La sémantique (défauts figés, parser/sérialiseur de persistance) vit ici, testée ; la
+//! peinture du panneau suit l'idiome « état pur + `peindre_panneau` » déjà validé (tickets_view /
+//! documents_view).
+//!
+//! Slice S3 (E05-REQ-08) : la peinture suit le comp approuvé `regfloat.png` — en-tête sous-titre
+//! fp-role + ✕, ligne web en tête au-dessus des onglets, corps en deux colonnes avec panneau droit
+//! explicatif, dropdown modèle au comp, timeout en boîte numérique, libellés entiers. Le comportement
+//! du ping (3.2) et la persistance (3.1) ne sont pas touchés.
 //!
 //! Contrat figé (`sally-brief-connexion-inference.md` + EXPERIENCE.md v2) : URL
-//! `http://localhost:1234/v1` pré-remplie, clé API optionnelle vide, timeout 30 s ; bandeau bas
-//! « Recherche web des agents » éteint par défaut et structurellement inerte jusqu'à P5.
+//! `http://localhost:1234/v1` pré-remplie, clé API optionnelle vide, timeout 30 s ; ligne web
+//! « Recherche web des agents » éteinte par défaut et structurellement inerte jusqu'à P5.
 //! Config app JAMAIS sous `_bmad/` (solution design §Configuration) — fichier documenté
 //! `$XDG_CONFIG_HOME/bma-studio/config.toml` (décision Gilles 2026-12-20, option A ; trousseau
 //! OS reporté à S2/moteur — note de ticket pour mémoire). Le ping `GET /v1/models` et ses trois
@@ -20,13 +26,25 @@ use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 pub const URL_DEFAUT: &str = "http://localhost:1234/v1";
 pub const TIMEOUT_DEFAUT_S: u64 = 30;
 
+/// Intro générique au poste du comp (décision OQ2, 2026-12-21) — la copie de démo du comp
+/// (nomme LM Studio/Qwen4/Gilles) n'est PAS rendue : le serveur qui sert réellement le modèle
+/// est Radiance ; le champ URL reste la seule source de vérité du serveur.
+const INTRO_GENERIQUE: &str = "Le serveur d'inférence sert le modèle des agents — en local ou en \
+accès distant. Teste la connexion avant de lancer les agents.";
+
+/// Alpha (sur 255) de la teinte de la ligne web, sur les canaux du token ACCENT — constante
+/// calibrée par échantillonnage pixel d'une capture fraîche contre regfloat.png (revue 2026-12-21) :
+/// dans le chemin de blend de ce painter, l'alpha codé rend ~4× plus fort (quirk systémique suivi
+/// séparément) ; cette constante fait correspondre la bande rendue au comp (28,35,46).
+const TEINTE_WEB: u8 = 1;
+
 /// État mémoire de la fenêtre Réglages. `voir_mcp` est l'onglet affiché (state UI transitoire —
 /// jamais sérialisé) ; les quatre champs restants sont la config app persistée (E05-REQ-07).
 pub struct EtatReglages {
     pub url: String,
     pub cle: String,
     pub timeout_s: u64,
-    /// E05-REQ-06 — bandeau « Recherche web des agents » : éteint par défaut, AUCUN consommateur
+    /// E05-REQ-06 — ligne web « Recherche web des agents » : éteinte par défaut, AUCUN consommateur
     /// avant P5. Le basculer ne peut rien casser : l'inertie est structurelle (rien ne lit ce flag).
     pub searxng: bool,
     /// E05-REQ-05 (décision 1.b) — modèle par défaut choisi par clic dans la liste vérifiée ;
@@ -140,150 +158,304 @@ pub fn enregistrer(contenu: &str) -> std::io::Result<()> {
     std::fs::write(chemin, contenu)
 }
 
-// --- Peinture du panneau flottant (E05-REQ-01) -----------------------------------------------------
+// --- Peinture du panneau flottant au comp regfloat.png (E05-REQ-08, slice S3) ----------------------
 
 fn galley(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::sync::Arc<egui::Galley> {
     ui.ctx()
         .fonts(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Proportional), couleur))
 }
 
-/// Peint la fenêtre flottante Réglages dans la carte de couche (même frame radius 14 que
-/// Sprint/Documents/Sessions — idiome carte E03). SEULE la couche du dessus est interactive :
-/// les couches dessous restent peintes mais inertes (`interactive = false`). Retourne vrai quand
-/// le clic tombe sur « Tester la connexion » ou « Réessayer » — le shell lance alors le ping.
+/// Galley enveloppée à `largeur` — paragraphes du comp (intro, étapes, descriptions d'états).
+fn galley_wrap(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, largeur: f32) -> std::sync::Arc<egui::Galley> {
+    ui.ctx()
+        .fonts(|f| f.layout(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Proportional), couleur, largeur))
+}
+
+/// Gestes de la fenêtre remontés au shell (dispatch main.rs) : clic ping « Tester la connexion » /
+/// « Réessayer » (3.2) et clic ✕ de l'en-tête du comp (E05-REQ-08 CLOSE_X — même effet qu'Esc).
+#[derive(Debug, Default, PartialEq)]
+pub struct Gestes {
+    pub clic_ping: bool,
+    pub fermer: bool,
+}
+
+/// Rect du bouton ✕ dans l'en-tête du comp (`.xbtn` : haut droite) — exposé pour le test
+/// d'interaction rail qui pilote un clic synthétique dessus.
+pub fn rect_fermer(rect: Rect, p: f32) -> Rect {
+    let xbtn = 30.0 * p;
+    Rect::from_min_size(
+        pos2(rect.right() - 26.0 * p - xbtn, rect.top() + (62.0 * p - xbtn) * 0.5),
+        egui::vec2(xbtn, xbtn),
+    )
+}
+
+/// Peint la fenêtre flottante Réglages au comp `regfloat.png` : en-tête (h2 + sous-titre fp-role
+/// par onglet + ✕), ligne web en tête, onglets pilule, corps deux colonnes (formulaire + panneau
+/// droit explicatif). SEULE la couche du dessus est interactive. Retourne les gestes (clic ping,
+/// clic ✕) — le shell consomme `fermer` par un pop de pile.
 pub fn peindre_panneau(
     ui: &mut egui::Ui,
     rect: Rect,
     etat: &mut EtatReglages,
     ping: &mut super::ping::EtatPing,
     interactive: bool,
-) -> bool {
+) -> Gestes {
     let p = ui.pixels_per_point();
+    let mut gestes = Gestes::default();
 
-    // Frame identique aux panneaux à contenu réel (idiomes S1/E03/E04).
+    // Frame identique aux panneaux à contenu réel (idiome carte E03).
     let r = CornerRadius::same((14.0 * p).round() as u8);
     ui.painter().rect_filled(rect, r, super::PANEL);
     ui.painter().rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
 
-    let pad = 20.0 * p;
-    let entree_h = 46.0 * p; // même rangée pastille + titre que Sprint/Documents/Sessions.
-    let cy_entree = rect.top() + entree_h * 0.5;
-    ui.painter().circle_filled(pos2(rect.left() + pad, cy_entree), 6.0 * p, super::ACCENT);
-    let g_titre = galley(ui, "Réglages", 14.0, super::TEXT);
-    ui.painter().galley(
-        pos2(rect.left() + pad + 16.0 * p, cy_entree - g_titre.size().y * 0.5),
-        g_titre,
-        super::TEXT,
+    let pad = 26.0 * p; // padding horizontal du comp (.reghead/.regweb/.regtabs : 26 px).
+
+    // --- En-tête du comp (.reghead) : h2 + sous-titre fp-role par onglet + ✕. Le chrome S1
+    // (pastille titre, pied « Échap referme · clic hors panneau ») est retiré — le fp-role porte
+    // l'info Esc (Design Notes S3) ; clic backdrop inchangé.
+    let entree_h = 62.0 * p;
+    let g_titre = galley(ui, "Réglages", 16.0, super::TEXT);
+    ui.painter().galley(pos2(rect.left() + pad, rect.top() + 12.0 * p), g_titre, super::TEXT);
+    let sous_titre = if etat.voir_mcp {
+        "paramètre courant : Serveurs MCP · sélection des outils par session"
+    } else {
+        "paramètre courant : Serveur d'inférence · la fenêtre flotte au-dessus du cockpit, Esc pour refermer"
+    };
+    let g_sous = galley(ui, sous_titre, 11.0, super::MUTED);
+    ui.painter().galley(pos2(rect.left() + pad, rect.top() + 34.0 * p), g_sous, super::MUTED);
+
+    // ✕ du comp (CLOSE_X) : la couche se referme exactement comme au clavier (Esc).
+    let xbtn = rect_fermer(rect, p);
+    let (clic_x, survole_x) = if interactive {
+        let resp = ui.interact(xbtn, Id::new("reglages_fermer"), Sense::click());
+        (resp.clicked(), resp.hovered())
+    } else {
+        (false, false)
+    };
+    // ✕ tracé à la main (deux traits croisés) : le glyphe U+2715 tombe en tofu dans la police
+    // embarquée — le trait dessiné est indépendant de la fonte et net au comp (revue visuelle).
+    let coul_x = if survole_x { super::TEXT } else { super::FAINT };
+    let d = 5.0 * p;
+    ui.painter().line_segment(
+        [pos2(xbtn.center().x - d, xbtn.center().y - d), pos2(xbtn.center().x + d, xbtn.center().y + d)],
+        Stroke::new(1.6 * p, coul_x),
     );
+    ui.painter().line_segment(
+        [pos2(xbtn.center().x - d, xbtn.center().y + d), pos2(xbtn.center().x + d, xbtn.center().y - d)],
+        Stroke::new(1.6 * p, coul_x),
+    );
+    if clic_x {
+        gestes.fermer = true;
+    }
     ui.painter().line_segment(
         [pos2(rect.left(), rect.top() + entree_h), pos2(rect.right(), rect.top() + entree_h)],
         Stroke::new(p, super::LINE),
     );
 
-    // Pied d'aide Échap — même idiome que les autres cartes de la pile.
-    let g_aide = galley(ui, "Échap referme · clic hors panneau", 10.5, super::FAINT);
-    ui.painter().galley(
-        pos2(rect.right() - pad - g_aide.size().x, rect.bottom() - 14.0 * p - g_aide.size().y),
-        g_aide,
-        super::FAINT,
-    );
-
-    // Bandeau bas « Recherche web des agents » (E05-REQ-06) : présent dès que la fenêtre est
-    // affichée, switch éteint par défaut — et inerte par construction jusqu'à P5 (aucun code ne
-    // lit `searxng` ; le basculer n'a donc AUCUN effet observable ailleurs dans l'app).
-    let bandeau_h = 52.0 * p;
-    let y_bandeau = rect.bottom() - 34.0 * p - bandeau_h;
+    // --- Ligne web en tête (E05-REQ-06, demande Gilles 2026-12-16) : présente sur les deux
+    // onglets, au-dessus des onglets. Tint accent translucide du comp (.regweb gradient
+    // rgba(90,162,255,.08)) — approximation plate dérivée du token ACCENT.
+    let y_web = rect.top() + entree_h;
+    let web_h = 46.0 * p;
+    let ligne_web = Rect::from_min_size(pos2(rect.left(), y_web), egui::vec2(rect.width(), web_h));
+    // Tint accent translucide du comp (.regweb gradient rgba(90,162,255,.08)) — constante calibrée
+    // par échantillonnage pixel contre regfloat.png (revue 2026-12-21) : dans le chemin de blend
+    // de ce painter, un alpha codé de 20/255 rend ~4× trop fort (quirk systémique suivi séparément)
+    // ; TEINTE_WEB est la constante qui fait correspondre la bande rendue au comp (28,35,46).
+    let [ar, ag, ab, _] = super::ACCENT.to_srgba_unmultiplied();
+    ui.painter().rect_filled(ligne_web, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(ar, ag, ab, TEINTE_WEB));
     ui.painter().line_segment(
-        [pos2(rect.left() + pad, y_bandeau), pos2(rect.right() - pad, y_bandeau)],
+        [pos2(rect.left(), ligne_web.bottom()), pos2(rect.right(), ligne_web.bottom())],
         Stroke::new(p, super::LINE),
     );
-    peindre_bandeau_searxng(ui, rect.left() + pad, y_bandeau, rect.right() - pad, bandeau_h, etat, interactive, p);
+    peindre_ligne_web(ui, ligne_web, etat, interactive, p);
 
-    // Onglets EXPERIENCE.md v2 (« Serveur d'inférence · Serveurs MCP ») — le second est posé vide
+    // --- Onglets pilule du comp (.regtabs/.regtab) : le second est posé vide honnêtement
     // jusqu'à P5 (borne epic) : état vide honnête, rien d'inventé.
     let ligne_onglets = Rect::from_min_size(
-        pos2(rect.left() + pad, rect.top() + entree_h + 8.0 * p),
+        pos2(rect.left() + pad, ligne_web.bottom() + 14.0 * p),
         egui::vec2(rect.width() - 2.0 * pad, 30.0 * p),
     );
     peindre_onglets(ui, ligne_onglets, etat, interactive);
 
-    // Corps entre onglets et bandeau.
-    let contenu = Rect::from_min_max(
-        pos2(rect.left() + pad, ligne_onglets.bottom() + 12.0 * p),
-        pos2(rect.right() - pad, y_bandeau - 10.0 * p),
+    // --- Corps en deux colonnes (grille du comp 1.35fr/1fr) ou état vide MCP honnête.
+    let corps = Rect::from_min_max(
+        pos2(rect.left(), ligne_onglets.bottom() + 14.0 * p),
+        pos2(rect.right(), rect.bottom()),
     );
     if etat.voir_mcp {
-        peindre_corps_mcp_vide(ui, contenu);
-        false
+        peindre_corps_mcp_vide(ui, corps);
     } else {
-        peindre_champs_serveur(ui, contenu, etat, ping, interactive)
+        peindre_corps_serveur(ui, corps, etat, ping, interactive, p, &mut gestes);
     }
+    gestes
 }
 
-
-/// Onglets de la fenêtre : pastille active = soulignement accent 2 px (idiome indicateur actif
-/// du rail). Clic → change d'onglet (state UI transitoire `voir_mcp`, jamais persisté).
+/// Onglets pilule du comp : active = fond softacc translucide + liseré accent (`.regtab.on`),
+/// inactive = fond panel + liseré line. Clic → change d'onglet (`voir_mcp`, jamais persisté).
 fn peindre_onglets(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interactive: bool) {
     let p = ui.pixels_per_point();
     let labels = ["Serveur d'inférence", "Serveurs MCP"];
     let actif = usize::from(etat.voir_mcp);
     let mut x = ligne.left();
     for (i, libelle) in labels.iter().enumerate() {
-        let couleur = if i == actif { super::TEXT } else { super::FAINT };
-        let g = galley(ui, libelle, 12.5, couleur);
-        let w = g.size().x + 24.0 * p;
+        let g = galley(ui, libelle, 12.0, if i == actif { super::TEXT } else { super::MUTED });
+        let w = g.size().x + 32.0 * p;
         let zone = Rect::from_min_size(pos2(x, ligne.top()), egui::vec2(w, ligne.height()));
         if interactive && ui.interact(zone, Id::new(("reglages_onglet", i)), Sense::click()).clicked() {
             etat.voir_mcp = i == 1;
         }
-        ui.painter().galley(pos2(x + 12.0 * p, zone.center().y - g.size().y * 0.5), g, couleur);
+        let r_pill = CornerRadius::same((ligne.height() * 0.5).round() as u8);
         if i == actif {
-            ui.painter().line_segment(
-                [pos2(x + 12.0 * p, ligne.bottom()), pos2(x + w - 12.0 * p, ligne.bottom())],
-                Stroke::new(2.0 * p, super::ACCENT),
-            );
+            ui.painter().rect_filled(zone, r_pill, super::ACCENT.gamma_multiply(0.13));
+            ui.painter().rect_stroke(zone, r_pill, Stroke::new(p, super::ACCENT.gamma_multiply(0.35)), egui::StrokeKind::Middle);
+        } else {
+            ui.painter().rect_filled(zone, r_pill, super::PANEL);
+            ui.painter().rect_stroke(zone, r_pill, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
         }
-        x += w;
+        ui.painter().galley(
+            pos2(zone.center().x - g.size().x * 0.5, zone.center().y - g.size().y * 0.5),
+            g,
+            if i == actif { super::TEXT } else { super::MUTED },
+        );
+        x += w + 9.0 * p; // gap du comp (.regtabs gap 9).
     }
 }
 
-/// Champs de l'onglet « Serveur d'inférence » au contrat figé (E05-REQ-02) + ligne d'action S2 :
-/// bouton UNIQUE « Tester la connexion » (désactivé EnCours), ligne d'état unique, boîte d'échec
-/// au wording figé + « Réessayer », liste vérifiée cliquable (E05-REQ-05 — zéro saisie libre).
-fn peindre_champs_serveur(
+/// Ligne web en tête du comp (.regweb) : label micro gras + switch agrandi + wording d'état
+/// (toggleWeb) + mention droite « margin-left:auto ». Le clic ne fait que basculer le flag —
+/// inerte par construction jusqu'à P5 (aucun code ne lit `searxng`).
+fn peindre_ligne_web(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interactive: bool, p: f32) {
+    let cy = ligne.center().y;
+    let x0 = ligne.left() + 26.0 * p;
+
+    // Label micro du comp : color:var(--text) + font-weight:800 (dashboard-native.html L395).
+    // La police embarquée n'a qu'une graisse : le gras est simulé par un second tracé décalé
+    // d'un demi-pixel — gardé seulement s'il reste net à la taille du comp (jugé sur capture
+    // fraîche ; sinon laisser régulier, écart de graisse différé séparément).
+    let g_lab = galley(ui, "RECHERCHE WEB DES AGENTS", 10.5, super::TEXT);
+    let w_lab = g_lab.size().x;
+    let pos_lab = pos2(x0, cy - g_lab.size().y * 0.5);
+    ui.painter().galley(pos_lab, g_lab.clone(), super::TEXT);
+    ui.painter().galley(pos_lab + egui::vec2(0.5 * p, 0.0), g_lab, super::TEXT);
+    let x = x0 + w_lab + 15.0 * p;
+
+    // Switch du comp (54×29, knob) — éteint : fond P2 + liseré ; activé : accent plein.
+    let sw_w = 54.0 * p;
+    let sw_h = 29.0 * p;
+    let zone = Rect::from_min_size(pos2(x, cy - sw_h * 0.5), egui::vec2(sw_w, sw_h));
+    if interactive && ui.interact(zone, Id::new("reglages_switch_searxng"), Sense::click()).clicked() {
+        etat.searxng = !etat.searxng;
+    }
+    let r_pill = CornerRadius::same((sw_h * 0.5).round() as u8);
+    if etat.searxng {
+        ui.painter().rect_filled(zone, r_pill, super::ACCENT);
+    } else {
+        ui.painter().rect_filled(zone, r_pill, super::P2);
+        ui.painter().rect_stroke(zone, r_pill, Stroke::new(1.5 * p, super::LINE), egui::StrokeKind::Middle);
+    }
+    let knob_r = sw_h * 0.5 - 4.5 * p;
+    let knob_x = if etat.searxng { zone.right() - 4.5 * p - knob_r } else { zone.left() + 4.5 * p + knob_r };
+    ui.painter().circle_filled(pos2(knob_x, cy), knob_r, if etat.searxng { super::TEXT } else { super::FAINT });
+
+    // Wording d'état du comp (toggleWeb : Éteint/Activé).
+    let etat_txt = if etat.searxng {
+        "Activé — les agents peuvent chercher sur le web (SearXNG, sans clé)."
+    } else {
+        "Éteint — zéro recherche émise, le modèle joue sans web."
+    };
+    let g_etat = galley(ui, etat_txt, 11.0, super::MUTED);
+    ui.painter().galley(pos2(zone.right() + 15.0 * p, cy - g_etat.size().y * 0.5), g_etat, super::MUTED);
+
+    // Mention droite du comp.
+    let g_men = galley(ui, "Moteur libre compatible SearXNG · aucune clé API requise", 10.0, super::FAINT);
+    ui.painter().galley(pos2(ligne.right() - 26.0 * p - g_men.size().x, cy - g_men.size().y * 0.5), g_men, super::FAINT);
+}
+
+/// Corps deux colonnes de l'onglet « Serveur d'inférence » : formulaire à gauche (1.35fr),
+/// panneau droit explicatif à droite (1fr), filet séparateur au bord du comp (.regform).
+fn peindre_corps_serveur(
     ui: &mut egui::Ui,
-    contenu: Rect,
+    corps: Rect,
     etat: &mut EtatReglages,
     ping: &mut super::ping::EtatPing,
     interactive: bool,
-) -> bool {
-    let p = ui.pixels_per_point();
+    p: f32,
+    gestes: &mut Gestes,
+) {
+    let col_gauche = corps.width() * 1.35 / 2.35;
+    let x_div = corps.left() + col_gauche;
+    ui.painter().line_segment(
+        [pos2(x_div, corps.top()), pos2(x_div, corps.bottom())],
+        Stroke::new(p, super::LINE),
+    );
+    let zone_form = Rect::from_min_max(pos2(corps.left(), corps.top()), pos2(x_div, corps.bottom()));
+    let zone_droit = Rect::from_min_max(pos2(x_div, corps.top()), pos2(corps.right(), corps.bottom()));
+    peindre_champs_serveur(ui, zone_form, etat, ping, interactive, p, gestes);
+    peindre_panneau_droit(ui, zone_droit, p);
+}
+
+/// Champs de l'onglet « Serveur d'inférence » au comp : libellés micro entiers, `rrowline`
+/// (clé flex + boîte numérique « Timeout (s) » sans suffixe), ligne d'action et boîte d'échec
+/// CONSERVÉES telles quelles de 3.2, section modèle en dropdown au comp.
+fn peindre_champs_serveur(
+    ui: &mut egui::Ui,
+    zone: Rect,
+    etat: &mut EtatReglages,
+    ping: &mut super::ping::EtatPing,
+    interactive: bool,
+    p: f32,
+    gestes: &mut Gestes,
+) {
     let mut clic_ping = false;
-    // Sous-UI bornée au corps du panneau (idiome egui pour les widgets de saisie).
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(contenu), |enfant| {
+    // Sous-UI bornée à la colonne gauche (idiome egui pour les widgets de saisie).
+    let interne = zone.shrink2(egui::vec2(26.0 * p, 20.0 * p));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(interne), |enfant| {
         if !interactive {
             enfant.disable(); // couche dessous de pile : peinte mais inertes.
         }
-        enfant.add_space(2.0);
-        champ_texte(enfant, "URL du serveur d'inférence", URL_DEFAUT, &mut etat.url, false);
-        champ_texte(enfant, "Clé API (optionnelle)", "aucune clé nécessaire en local", &mut etat.cle, true);
-        // Timeout : contrôle toujours valide (bornes 1..=3600 s) — 30 s pré-remplies au contrat.
-        let g_to = galley(enfant, "Timeout", 11.5, super::MUTED);
-        enfant.painter().galley(enfant.cursor().min, g_to, super::MUTED);
-        enfant.add_space(4.0);
-        enfant.add_sized(
-            egui::vec2(enfant.available_width(), 30.0),
-            egui::DragValue::new(&mut etat.timeout_s).range(1..=3600).suffix(" s"),
-        );
-        enfant.add_space(10.0);
 
-        // Ligne d'action : bouton unique + ligne d'état unique (table « States and microcopy »).
+        // Intro générique au poste du comp (décision OQ2) — copie démo LM Studio/Qwen4 absente.
+        let g_intro = galley_wrap(enfant, INTRO_GENERIQUE, 12.0, super::MUTED, enfant.available_width());
+        let intro_rect = Rect::from_min_size(enfant.cursor().min, g_intro.size());
+        enfant.painter().galley(enfant.cursor().min, g_intro, super::MUTED);
+        enfant.advance_cursor_after_rect(intro_rect);
+        enfant.add_space(16.0);
+
+        champ_texte(enfant, "URL de base du serveur", &mut etat.url);
+
+        // rrowline du comp : clé API flex + boîte numérique Timeout (110 px, sans suffixe).
+        let y_lab = enfant.cursor().min.y;
+        let g_lk = galley(enfant, "CLÉ API (OPTIONNELLE)", 10.0, super::FAINT);
+        let h_lk = g_lk.size().y;
+        enfant.painter().galley(pos2(enfant.cursor().min.x, y_lab), g_lk, super::FAINT);
+        let to_w = 110.0 * p;
+        let gap = 13.0 * p;
+        let largeur = enfant.available_width();
+        let x_to = enfant.cursor().min.x + largeur - to_w;
+        let g_lt = galley(enfant, "TIMEOUT (S)", 10.0, super::FAINT);
+        enfant.painter().galley(pos2(x_to, y_lab), g_lt, super::FAINT);
+        enfant.allocate_rect(
+            Rect::from_min_size(pos2(enfant.cursor().min.x, y_lab), egui::vec2(largeur, h_lk + 6.0 * p)),
+            Sense::empty(),
+        );
+        enfant.horizontal(|ui| {
+            let mut edit = egui::TextEdit::singleline(&mut etat.cle)
+                .hint_text("Aucune clé requise en local — laisse vide")
+                .desired_width(f32::INFINITY);
+            edit = edit.password(true);
+            ui.add_sized(egui::vec2((largeur - to_w - gap).max(40.0), 36.0 * p), edit);
+            ui.add_space(gap);
+            // Timeout : contrôle toujours valide (bornes 1..=3600 s) — 30 s pré-remplies au contrat.
+            ui.add_sized(egui::vec2(to_w, 36.0 * p), egui::DragValue::new(&mut etat.timeout_s).range(1..=3600));
+        });
+        enfant.add_space(12.0);
+
+        // Ligne d'action + boîte d'échec : CONSERVÉES telles quelles de 3.2 (INV-1/INV-2).
         if peindre_ligne_action(enfant, ping, interactive, p) {
             clic_ping = true;
         }
         enfant.add_space(10.0);
-
-        // Boîte d'échec : wording figé + « Réessayer » outline dans la boîte (jamais d'impasse, INV-2).
         if let super::ping::EtatPing::Repondu(Err(cas)) = ping {
             if peindre_boite_echec(enfant, cas, etat.timeout_s, interactive, p) {
                 clic_ping = true;
@@ -291,10 +463,17 @@ fn peindre_champs_serveur(
             enfant.add_space(10.0);
         }
 
-        // Section modèles : label + tag vérifié, liste vérifiée cliquable, note d'honnêteté.
-        peindre_section_modeles(enfant, etat, ping, contenu, interactive, p);
+        // Séparateur du comp avant la section modèle, puis dropdown au comp.
+        enfant.add_space(6.0);
+        let y_sep = enfant.cursor().min.y;
+        enfant.painter().line_segment(
+            [pos2(enfant.cursor().min.x, y_sep), pos2(enfant.cursor().min.x + enfant.available_width(), y_sep)],
+            Stroke::new(p, super::LINE),
+        );
+        enfant.add_space(14.0);
+        peindre_section_modeles(enfant, etat, ping, interactive, p);
     });
-    clic_ping
+    gestes.clic_ping |= clic_ping;
 }
 
 /// Ligne d'action (E05-REQ-03/04) : bouton accent UNIQUE « Tester la connexion » — désactivé
@@ -329,20 +508,7 @@ fn peindre_ligne_action(ui: &mut egui::Ui, ping: &super::ping::EtatPing, interac
         super::ping::EtatPing::JamaisTeste => {}
         super::ping::EtatPing::EnCours => {
             // Anneau pulsé : phase au mur, opacité/rayon ondulés 0..1..0.
-            let phase = {
-                let t = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs_f32();
-                (t % 1.2) / 1.2
-            };
-            let onde = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
-            ui.painter().circle_stroke(
-                pos2(x_dot + 5.0 * p, cy),
-                (6.0 + 3.0 * onde) * p,
-                Stroke::new(1.5 * p, super::ACCENT.gamma_multiply(0.25 + 0.55 * onde)),
-            );
-            ui.painter().circle_filled(pos2(x_dot + 5.0 * p, cy), 5.0 * p, super::ACCENT);
+            peindre_dot_busy(ui, pos2(x_dot + 5.0 * p, cy), p);
             peindre_label_statut(ui, pos2(x_dot + 16.0 * p, cy), "Test en cours…", None);
         }
         super::ping::EtatPing::Repondu(Ok(rep)) => {
@@ -366,6 +532,25 @@ fn peindre_ligne_action(ui: &mut egui::Ui, ping: &super::ping::EtatPing, interac
         Sense::empty(),
     );
     clic
+}
+
+/// Dot « Test en cours » pulsé à l'idiome phase-mur (même échantillonnage que la ligne d'action)
+/// — réutilisé par le panneau droit explicatif.
+fn peindre_dot_busy(ui: &egui::Ui, centre: egui::Pos2, p: f32) {
+    let phase = {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f32();
+        (t % 1.2) / 1.2
+    };
+    let onde = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
+    ui.painter().circle_stroke(
+        centre,
+        (6.0 + 3.0 * onde) * p,
+        Stroke::new(1.5 * p, super::ACCENT.gamma_multiply(0.25 + 0.55 * onde)),
+    );
+    ui.painter().circle_filled(centre, 5.0 * p, super::ACCENT);
 }
 
 /// Label gras + subline FAINT optionnelle à `pos` — idiome de la ligne d'état (dot + label + subline).
@@ -428,122 +613,181 @@ fn peindre_boite_echec(ui: &mut egui::Ui, cas: &super::ping::CasEchec, timeout_s
     clic
 }
 
-/// Section modèles (E05-REQ-05) : label + tag « ✓ Vérifié par le ping » GREEN après succès, puis
-/// la liste vérifiée en lignes compactes cliquables (pastille accent = défaut choisi) — zéro saisie
-/// libre par construction. Avant ping : le défaut persisté s'affiche inerte (écho honnête) ; après
-/// un succès, si le défaut ne figure pas dans la liste le shell vide la sélection (jamais d'invalide muet).
+/// Section modèles (E05-REQ-05/08) : label + tag « ✓ Vérifié par le ping » GREEN après succès,
+/// puis DROPDOWN au comp (egui::ComboBox : options = exactement les ids du ping, sélection par
+/// clic, défaut persisté pré-sélectionné s'il figure dans la liste). Sans ping réussi : le défaut
+/// persisté s'affiche INERTE (boîte peinte sans interaction) — zéro saisie libre par construction.
 fn peindre_section_modeles(
     ui: &mut egui::Ui,
     etat: &mut EtatReglages,
     ping: &super::ping::EtatPing,
-    contenu: Rect,
     interactive: bool,
     p: f32,
 ) {
     // Label + tag de vérification (après succès uniquement).
-    let g_lab = galley(ui, "Modèle par défaut pour l'app", 11.5, super::MUTED);
+    let g_lab = galley(ui, "MODÈLE PAR DÉFAUT POUR L'APP", 10.0, super::FAINT);
     let (w_lab, h_lab) = (g_lab.size().x, g_lab.size().y.max(15.0 * p));
     let y = ui.cursor().min.y;
-    ui.painter().galley(pos2(ui.cursor().min.x, y), g_lab, super::MUTED);
+    ui.painter().galley(pos2(ui.cursor().min.x, y), g_lab, super::FAINT);
     if let super::ping::EtatPing::Repondu(Ok(_)) = ping {
-        let g_tag = galley(ui, "✓ Vérifié par le ping", 10.0, super::GREEN);
-        ui.painter().galley(pos2(ui.cursor().min.x + w_lab + 10.0 * p, y), g_tag, super::GREEN);
+        // Tag du comp — crochet tracé à la main : le glyphe ✓ (U+2713) tombe en tofu dans la
+        // police embarquée (revue visuelle 2026-12-21).
+        let x_tag = ui.cursor().min.x + w_lab + 10.0 * p;
+        let g_tag = galley(ui, "Vérifié par le ping", 10.0, super::GREEN);
+        let cy_tag = y + g_tag.size().y * 0.5;
+        ui.painter().line_segment(
+            [pos2(x_tag, cy_tag), pos2(x_tag + 2.5 * p, cy_tag + 2.5 * p)],
+            Stroke::new(1.5 * p, super::GREEN),
+        );
+        ui.painter().line_segment(
+            [pos2(x_tag + 2.5 * p, cy_tag + 2.5 * p), pos2(x_tag + 7.0 * p, cy_tag - 3.0 * p)],
+            Stroke::new(1.5 * p, super::GREEN),
+        );
+        ui.painter().galley(pos2(x_tag + 11.0 * p, y), g_tag, super::GREEN);
     }
     ui.allocate_rect(
         Rect::from_min_size(pos2(ui.cursor().min.x, y), egui::vec2(ui.available_width(), h_lab + 6.0 * p)),
         Sense::empty(),
     );
 
-    // Note d'honnêteté permanente ancrée au bas du corps (INV-1 : jamais de saisie libre).
+    if let super::ping::EtatPing::Repondu(Ok(rep)) = ping {
+        // Dropdown au comp : chevron + popup gérés par egui ; aucune saisie libre possible.
+        let affichage = rep
+            .modeles
+            .iter()
+            .find(|m| **m == etat.modele)
+            .cloned()
+            .unwrap_or_else(|| "—".to_owned());
+        egui::ComboBox::from_id_salt("reglages_modele")
+            .width(ui.available_width())
+            .selected_text(affichage)
+            .show_ui(ui, |ui| {
+                for modele in &rep.modeles {
+                    if interactive && ui.selectable_label(modele == &etat.modele, modele).clicked() {
+                        etat.modele = modele.clone(); // défaut choisi UNIQUEMENT par clic.
+                    }
+                }
+            });
+    } else {
+        // Aucun ping réussi : le défaut persisté, inerte — aucune sélection possible (écho honnête).
+        let affichage = if etat.modele.is_empty() { "—".to_owned() } else { etat.modele.clone() };
+        peindre_boite_inerte(ui, &affichage, p);
+    }
+    ui.add_space(6.0);
+
+    // Note d'honnêteté permanente (INV-1 : jamais de saisie libre d'un nom de modèle).
     let g_note = galley(
         ui,
         "Liste issue de GET /v1/models — jamais de saisie libre d'un nom de modèle.",
         10.5,
         super::FAINT,
     );
-    let y_note = contenu.bottom() - g_note.size().y;
-    ui.painter().galley(pos2(contenu.left(), y_note), g_note, super::FAINT);
-
-    // Zone de liste bornée entre le label et la note (ScrollArea si la liste est longue).
-    let y_liste = ui.cursor().min.y;
-    let h_liste = (y_note - 8.0 * p - y_liste).max(0.0);
-    if h_liste <= 0.0 {
-        return;
-    }
-    if let super::ping::EtatPing::Repondu(Ok(rep)) = ping {
-        egui::ScrollArea::vertical().max_height(h_liste).auto_shrink([false, false]).show(ui, |ui| {
-            for (i, modele) in rep.modeles.iter().enumerate() {
-                let choisi = modele == &etat.modele;
-                if peindre_ligne_modele(ui, i, modele, choisi, interactive, p) {
-                    etat.modele = modele.clone(); // défaut choisi UNIQUEMENT par clic dans la liste.
-                }
-            }
-        });
-    } else if !etat.modele.is_empty() {
-        // Pas de liste vérifiée encore : le défaut persisté, inerte — aucune sélection possible.
-        peindre_ligne_modele(ui, 0, &etat.modele, false, false, p);
-    }
+    let note_rect = Rect::from_min_size(ui.cursor().min, g_note.size());
+    ui.painter().galley(ui.cursor().min, g_note, super::FAINT);
+    ui.advance_cursor_after_rect(note_rect);
 }
 
-/// Ligne compacte de modèle : pastille accent = défaut choisi, sinon pastille neutre LINE.
-/// Retourne le clic (le caller assigne `etat.modele`). Inerte si `interactive = false`.
-fn peindre_ligne_modele(ui: &mut egui::Ui, i: usize, nom: &str, choisi: bool, interactive: bool, p: f32) -> bool {
-    let h = 26.0 * p;
-    let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), h));
-    let clic = interactive && ui.interact(rect, Id::new(("reglages_modele", i)), Sense::click()).clicked();
-    let (dot, texte) = if choisi {
-        (super::ACCENT, super::TEXT)
-    } else {
-        (super::LINE, super::MUTED)
-    };
-    ui.painter().circle_filled(pos2(rect.left() + 6.0 * p, rect.center().y), 4.0 * p, dot);
-    let g = galley(ui, nom, 12.0, texte);
-    ui.painter().galley(pos2(rect.left() + 16.0 * p, rect.center().y - g.size().y * 0.5), g, texte);
+/// Boîte « select » peinte à la main SANS interaction : le défaut persisté inerte sans ping
+/// réussi (DROPDOWN_INERT). Même cadre que les champs de saisie (fond extreme_bg du style
+/// transplanté, liseré line, chevron dessiné) — rien n'est cliquable par construction.
+fn peindre_boite_inerte(ui: &mut egui::Ui, affichage: &str, p: f32) {
+    let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 36.0 * p));
+    let r = CornerRadius::same((9.0 * p).round() as u8);
+    ui.painter().rect_filled(rect, r, super::BG_DARK);
+    ui.painter().rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+    let couleur = if affichage == "—" { super::FAINT } else { super::TEXT };
+    let g = galley(ui, affichage, 12.0, couleur);
+    ui.painter().galley(pos2(rect.left() + 13.0 * p, rect.center().y - g.size().y * 0.5), g, couleur);
+    // Chevron du comp (▾) à droite.
+    let cx = rect.right() - 16.0 * p;
+    let cy = rect.center().y - 1.0 * p;
+    ui.painter().line_segment([pos2(cx - 4.0 * p, cy - 2.0 * p), pos2(cx, cy + 2.0 * p)], Stroke::new(1.5 * p, super::MUTED));
+    ui.painter().line_segment([pos2(cx, cy + 2.0 * p), pos2(cx + 4.0 * p, cy - 2.0 * p)], Stroke::new(1.5 * p, super::MUTED));
     ui.advance_cursor_after_rect(rect);
-    clic
 }
 
-/// Champ texte étiqueté : galley MUTED au-dessus, saisie pleine largeur dessous.
-fn champ_texte(ui: &mut egui::Ui, etiquette: &str, indice: &str, texte: &mut String, secret: bool) {
-    let g = galley(ui, etiquette, 11.5, super::MUTED);
-    ui.painter().galley(ui.cursor().min, g, super::MUTED);
-    ui.add_space(4.0);
-    let mut edit = egui::TextEdit::singleline(texte).hint_text(indice.to_owned()).desired_width(f32::INFINITY);
-    if secret {
-        edit = edit.password(true);
+/// Panneau droit explicatif du comp (.regright) — STATIQUE : « Ce que fait le test » (3 étapes
+/// numérotées) + « Les trois états — pas un quatrième » (3 lignes dot ; « Test en cours » pulsé
+/// à l'idiome phase-mur). Rien n'y est interactif.
+fn peindre_panneau_droit(ui: &egui::Ui, zone: Rect, p: f32) {
+    let x0 = zone.left() + 24.0 * p;
+    let w_txt = zone.width() - 48.0 * p;
+    let mut y = zone.top() + 20.0 * p;
+
+    let g1 = galley(ui, "CE QUE FAIT LE TEST", 10.0, super::FAINT);
+    let h1 = g1.size().y;
+    ui.painter().galley(pos2(x0, y), g1, super::FAINT);
+    y += h1 + 12.0 * p;
+
+    let etapes = [
+        "Un seul ping côté Rust — GET /v1/models, gratuit (principe zéro-token).",
+        "Les modèles réellement chargés reviennent et remplissent la liste.",
+        "Ton choix est persisté ; les dots « en cours » du dashboard s'appuient sur ce socle.",
+    ];
+    for (i, texte) in etapes.iter().enumerate() {
+        // rnum du comp : cercle 21 px fond P2, liseré line, chiffre accent.
+        let d = 21.0 * p;
+        let cy_num = y + d * 0.5;
+        ui.painter().circle_filled(pos2(x0 + d * 0.5, cy_num), d * 0.5, super::P2);
+        ui.painter().circle_stroke(pos2(x0 + d * 0.5, cy_num), d * 0.5, Stroke::new(p, super::LINE));
+        let g_n = galley(ui, &(i + 1).to_string(), 10.0, super::ACCENT);
+        ui.painter().galley(
+            pos2(x0 + d * 0.5 - g_n.size().x * 0.5, cy_num - g_n.size().y * 0.5),
+            g_n,
+            super::ACCENT,
+        );
+        let g_t = galley_wrap(ui, texte, 11.0, super::MUTED, w_txt - d - 10.0 * p);
+        let h_t = g_t.size().y;
+        ui.painter().galley(pos2(x0 + d + 10.0 * p, y), g_t, super::MUTED);
+        y += h_t.max(d) + 10.0 * p;
     }
-    ui.add_sized(egui::vec2(ui.available_width(), 32.0), edit);
-    ui.add_space(10.0);
+
+    y += 8.0 * p;
+    let g2 = galley(ui, "LES TROIS ÉTATS — PAS UN QUATRIÈME", 10.0, super::FAINT);
+    let h2 = g2.size().y;
+    ui.painter().galley(pos2(x0, y), g2, super::FAINT);
+    y += h2 + 12.0 * p;
+
+    // lrow2 du comp : dot + nom + description (texte du comp).
+    let lignes: [(&str, &str); 3] = [
+        ("Connecté", "Modèles chargés listés dans la surface."),
+        ("Injoignable", "« LM Studio semble éteint » + Réessayer. Jamais d'impasse."),
+        ("Test en cours", "Bouton désactivé, spinner natif."),
+    ];
+    for (i, (nom, description)) in lignes.iter().enumerate() {
+        let cy = y + 6.0 * p;
+        let centre = pos2(x0 + 5.0 * p, cy);
+        if i == 0 {
+            ui.painter().circle_filled(centre, 5.0 * p, super::GREEN);
+        } else if i == 1 {
+            ui.painter().circle_filled(centre, 5.0 * p, super::RED);
+        } else {
+            peindre_dot_busy(ui, centre, p);
+        }
+        let g_nom = galley(ui, nom, 12.0, super::TEXT);
+        let h_nom = g_nom.size().y;
+        ui.painter().galley(pos2(x0 + 20.0 * p, y), g_nom, super::TEXT);
+        let g_desc = galley_wrap(ui, description, 11.0, super::MUTED, w_txt - 20.0 * p);
+        let h_desc = g_desc.size().y;
+        ui.painter().galley(pos2(x0 + 20.0 * p, y + h_nom + 3.0 * p), g_desc, super::MUTED);
+        y += h_nom + 3.0 * p + h_desc + 10.0 * p;
+    }
 }
 
-/// Bandeau bas « Recherche web des agents » (E05-REQ-06) : label + note d'inertie + switch simple
-/// (pilule + poignée, idiome comp). Le clic ne fait que basculer le flag — aucun consommateur.
-fn peindre_bandeau_searxng(
-    ui: &egui::Ui,
-    x0: f32,
-    y: f32,
-    x1: f32,
-    h: f32,
-    etat: &mut EtatReglages,
-    interactive: bool,
-    p: f32,
-) {
-    let cy = y + h * 0.5;
-    let g_t = galley(ui, "Recherche web des agents", 12.5, super::TEXT);
-    ui.painter().galley(pos2(x0, cy - g_t.size().y * 0.5 - 8.0 * p), g_t, super::TEXT);
-    let g_s = galley(ui, "Moteur SearXNG sans clé — inerte jusqu'à l'étape outils externes.", 10.5, super::FAINT);
-    ui.painter().galley(pos2(x0, cy + 3.0 * p), g_s, super::FAINT);
-
-    let sw_w = 34.0 * p;
-    let sw_h = 18.0 * p;
-    let zone = Rect::from_min_size(pos2(x1 - sw_w, cy - sw_h * 0.5), egui::vec2(sw_w, sw_h));
-    if interactive && ui.interact(zone, Id::new("reglages_switch_searxng"), Sense::click()).clicked() {
-        etat.searxng = !etat.searxng; // inerte par construction : rien ne lit ce flag avant P5.
-    }
-    let r = CornerRadius::same((sw_h * 0.5).round() as u8);
-    ui.painter().rect_filled(zone, r, if etat.searxng { super::ACCENT } else { super::LINE });
-    let knob_x = if etat.searxng { zone.right() - sw_h * 0.5 } else { zone.left() + sw_h * 0.5 };
-    ui.painter().circle_filled(pos2(knob_x, cy), sw_h * 0.5 - 3.0 * p, super::TEXT);
+/// Champ texte étiqueté au comp : label micro uppercase FAINT au-dessus, saisie pleine largeur
+/// dessous (LIBELLES E05-REQ-08 : entiers, sans troncature).
+fn champ_texte(ui: &mut egui::Ui, etiquette: &str, texte: &mut String) {
+    let p = ui.pixels_per_point();
+    let g = galley(ui, &etiquette.to_uppercase(), 10.0, super::FAINT);
+    let lab_rect = Rect::from_min_size(ui.cursor().min, g.size());
+    ui.painter().galley(ui.cursor().min, g, super::FAINT);
+    // Avancer le curseur au-delà du rect du libellé (même idiome que les sites intro/note de ce
+    // fichier) : sans cela la saisie recouvrait le bas du libellé (finding revue 2026-12-21).
+    ui.advance_cursor_after_rect(lab_rect);
+    ui.add_space(6.0);
+    let edit = egui::TextEdit::singleline(texte).desired_width(f32::INFINITY);
+    ui.add_sized(egui::vec2(ui.available_width(), 36.0 * p), edit);
+    ui.add_space(12.0);
 }
 
 /// État vide honnête de l'onglet « Serveurs MCP » (borne epic : posé vide jusqu'à P5 — rien
@@ -644,5 +888,16 @@ mod tests {
     #[test]
     fn chemin_config_hors_repo() {
         assert_eq!(chemin_sous(Path::new("/tmp/xdg-test")), PathBuf::from("/tmp/xdg-test/bma-studio/config.toml"));
+    }
+
+    /// E05-REQ-08 — le ✕ est rendu dans l'en-tête du comp (haut droite), à l'intérieur du rect
+    /// de la carte ; le clic synthétique du test rail le trouve par `rect_fermer`.
+    #[test]
+    fn rect_fermer_dans_l_entete_du_comp() {
+        let carte = Rect::from_min_size(pos2(12.8, 40.0), egui::vec2(1254.4, 720.0));
+        let xbtn = rect_fermer(carte, 1.0);
+        assert!(carte.contains(xbtn.center()), "le ✕ doit tomber dans la carte");
+        assert!(xbtn.top() < carte.top() + 62.0, "le ✕ vit dans l'en-tête (62 px)");
+        assert!(xbtn.right() > carte.right() - 60.0, "le ✕ est à droite du comp");
     }
 }

@@ -605,13 +605,12 @@ fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect 
                 (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
             ),
         ),
-        // E05-REQ-01 — fenêtre Réglages : mêmes dimensions que les panneaux du comp validé.
+        // E05-REQ-01/08 — fenêtre Réglages : géométrie du comp approuvé regfloat.png
+        // (décision OQ1, 2026-12-21) : min(1560px,98vw) × min(840px,90vh) avec clamp écran d'après
+        // le CSS ; les autres panneaux gardent PANNEAU_W/H (constantes partagées non touchées).
         Couche::Reglages => Rect::from_center_size(
             center,
-            egui::vec2(
-                (super::tickets_view::PANNEAU_W * p).min(screen.width() * 0.94),
-                (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
-            ),
+            egui::vec2((1560.0 * p).min(screen.width() * 0.98), (840.0 * p).min(screen.height() * 0.90)),
         ),
         _ => carte_geom(screen, profondeur, p),
     }
@@ -699,11 +698,11 @@ pub fn dessiner_couches(
     // E05-REQ-03/04 (slice S2) — état du ping « Tester la connexion », porté par l'app ; la
     // branche Réglages l'exige au même titre que l'état des champs (deux états d'une fenêtre).
     mut ping: Option<&mut super::ping::EtatPing>,
-) -> bool {
+) -> super::reglages::Gestes {
     if nav.couches.is_empty() {
-        return false;
+        return super::reglages::Gestes::default();
     }
-    let mut clic_test = false;
+    let mut gestes = super::reglages::Gestes::default();
     let p = ui.pixels_per_point();
 
     // Peinture après les interactions ci-dessous : painter CLONÉ avec clip REMPLACÉ au screen_rect
@@ -778,13 +777,17 @@ pub fn dessiner_couches(
                 // interactive — mêmes bornes que Sprint/Documents.
                 Couche::Reglages => {
                     if let (Some(etat), Some(ping)) = (reglages.as_deref_mut(), ping.as_deref_mut()) {
-                        clic_test |= super::reglages::peindre_panneau(
+                        // Slice S3 (E05-REQ-08) : le retour porte le clic ping ET le clic ✕ —
+                        // propagé au shell qui pop la pile sur `fermer`.
+                        let retours = super::reglages::peindre_panneau(
                             ui,
                             geom_couche(screen, d, p, *couche),
                             etat,
                             ping,
                             d + 1 == n,
                         );
+                        gestes.clic_ping |= retours.clic_ping;
+                        gestes.fermer |= retours.fermer;
                         continue;
                     }
                     dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
@@ -808,7 +811,7 @@ pub fn dessiner_couches(
             ui.ctx().request_repaint();
         }
     }
-    clic_test
+    gestes
 }
 
 /// Une carte de couche : idiom face-pop en plus compact — pastille accent + titre (rangée 1),
@@ -1176,5 +1179,93 @@ mod tests_couches {
             },
         );
         assert!(nav.couches.is_empty(), "clic hors de la carte → la couche du dessus se referme");
+    }
+
+    /// E05-REQ-08 CLOSE_X — le ✕ de l'en-tête du comp remonte `fermer` (le shell pop la pile,
+    /// même effet qu'Esc) ; un clic ailleurs dans l'en-tête ne ferme pas.
+    #[test]
+    fn clic_x_referme_la_couche_reglages() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(REGLAGES);
+        let mut etat = super::super::reglages::EtatReglages::default();
+        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        // Géométrie OQ1 : min(1560,98vw)=1254.4 × min(840,90vh)=720, centrée dans 1280×800.
+        let carte = egui::Rect::from_center_size(screen.center(), egui::vec2(1254.4, 720.0));
+        let xbtn = super::super::reglages::rect_fermer(carte, 1.0);
+        // `Context::run` renvoie FullOutput : les gestes sont capturés par la closure. Les clics
+        // sont routés avec les rects du pass PRÉCÉDENT (egui 0.31 « widget interaction happens at
+        // the start of the pass ») — une frame de chauffe sans événement précède chaque clic.
+        let run = |ctx: &egui::Context,
+                  nav: &mut NavState,
+                  etat: &mut super::super::reglages::EtatReglages,
+                  docs: &super::super::documents_view::DocsDisque,
+                  events: Vec<egui::Event>,
+                  retours: &mut super::super::reglages::Gestes| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut ping = super::super::ping::EtatPing::default();
+                        *retours = dessiner_couches(
+                            ui,
+                            screen,
+                            nav,
+                            None,
+                            None,
+                            docs,
+                            0,
+                            std::path::Path::new("."),
+                            Some(etat),
+                            Some(&mut ping),
+                        );
+                    });
+                },
+            );
+        };
+
+        // 0) Frame de chauffe : pose les rects du pass précédent pour le routage des clics.
+        let mut ret = super::super::reglages::Gestes::default();
+        run(&ctx, &mut nav, &mut etat, &docs, vec![], &mut ret);
+
+        // 1) Clic sur le ✕ → fermer remonté ; le shell (même pop qu'Esc) referme la couche.
+        run(
+            &ctx,
+            &mut nav,
+            &mut etat,
+            &docs,
+            vec![clic(xbtn.center(), true), clic(xbtn.center(), false)],
+            &mut ret,
+        );
+        assert!(ret.fermer, "clic ✕ → signal fermer");
+        assert!(!ret.clic_ping, "clic ✕ → pas de clic ping");
+        nav.pop_couche(); // le shell consomme fermer ainsi (dispatch main.rs).
+        assert!(nav.couches.is_empty(), "✕ : la couche se referme comme au clavier");
+
+        // 2) Clic ailleurs dans l'en-tête (zone titre) → pas de fermeture.
+        nav.ouvrir_couche(REGLAGES);
+        run(&ctx, &mut nav, &mut etat, &docs, vec![], &mut ret); // chauffe (pile re-ouverte).
+        ret = super::super::reglages::Gestes::default();
+        run(
+            &ctx,
+            &mut nav,
+            &mut etat,
+            &docs,
+            vec![clic(pos2(carte.left() + 60.0, carte.top() + 20.0), true), clic(pos2(carte.left() + 60.0, carte.top() + 20.0), false)],
+            &mut ret,
+        );
+        assert!(!ret.fermer, "clic hors ✕ : la couche reste");
+        assert_eq!(nav.couches, vec![Couche::Reglages]);
     }
 }

@@ -1,0 +1,122 @@
+# Revue visuelle E05-REQ-08 — fenêtre Réglages au comp regfloat.png (story 3.3, S3)
+
+Date : 2026-12-21 — build `cargo build --workspace` propre (0 warning), `cargo test -p bmad-ui` :
+**55 verts** (53 existants + `rect_fermer_dans_l_entete_du_comp` + `clic_x_referme_la_couche_reglages`).
+
+## Méthode et contrainte d'environnement (AGENTS.md 2026-12-17)
+
+Revue visuelle faite sur le **build réel** (fenêtre gardée ouverte, captures ci-dessous).
+Contrainte constatée : dans cette session, l'injection clavier/souris du MCP computer-use-linux
+est **refusée** (`RemoteDesktop … AccessDenied: Invalid session`, pas d'`/dev/uinput`, ni
+`xdotool`/`ydotool`) — `doctor()` le confirme ; les captures d'écran, elles, fonctionnent.
+Les interactions live (clic ✕, clic « Tester la connexion », ouverture par l'icône rail) sont
+donc **impossibles à rejouer ici** ; elles sont couvertes par :
+
+- le test headless rail `clic_x_referme_la_couche_reglages` (clic synthétique sur le rect du ✕,
+  signal `fermer` + pop de pile identique à Esc) ;
+- le non-régression des 53 tests existants (backdrop, pile Esc, persistance) ;
+- pour la peinture, un **build instrumenté temporaire** (injection d'état par variables
+  d'environnement `BMAD_E05_*` : ouverture de la couche, états ping semés, onglet, switch web,
+  défaut modèle). Ce code temporaire a été **retiré** avant la capture finale
+  (`grep BMAD_E05 bmad-ui/src` vide ; build + tests rejoués après retrait). Les captures
+  01–07 proviennent de ce build instrumenté ; la 00 du build final livré.
+
+## Captures et ce qu'elles prouvent
+
+| Capture | Preuve |
+|---|---|
+| `00-cockpit-avant.png` | Build final, sans couche : catalogue/rail/barre de statut intacts après la restructuration Area (pas de régression du chrome). |
+| `01-reglages-srv-initial.png` | Comp : en-tête « Réglages » + sous-titre fp-role + ✕ (tracé à la main) ; ligne web en tête (label micro gras, switch éteint, état « Éteint — … », mention droite) ; onglets pilule ; corps 2 colonnes ; intro générique OQ2 (aucun serveur/modèle nommé) ; libellés entiers (« URL DE BASE DU SERVEUR », « CLÉ API (OPTIONNELLE) », « TIMEOUT (S) ») ; placeholder « Aucune clé requise en local — laisse vide » ; boîte numérique Timeout = 30 ; dropdown inerte « — » sans ping ; panneau droit « CE QUE FAIT LE TEST » (3 étapes numérotées) + « LES TROIS ÉTATS — PAS UN QUATRIÈME » (dot « Test en cours » pulsé). Chrome S1 (pastille, pied « Échap referme ») absent. |
+| `02-reglages-srv-ping-ok.png` | DROPDOWN_OK : « Connecté — serveur joignable » + subline latence/nombre ; tag « Vérifié par le ping » (crochet tracé à la main) ; ComboBox activé (options = ids du ping, sélection par clic — géré par egui). |
+| `03-reglages-srv-echec-eteint.png` | INV-2 : dot rouge + « Injoignable » + boîte RED-dérivée avec wording figé 3.2 + « Réessayer ». Jamais d'impasse. |
+| `04-reglages-srv-timeout.png` | INV-2 : wording timeout citant le champ configuré (« Pas de réponse en 2 s — … », config isolée timeout_s=2). Boîte numérique affichant la valeur configurée. |
+| `05-reglages-web-actif.png` | E05-REQ-06 : switch activé (accent, knob clair) + wording « Activé — les agents peuvent chercher sur le web (SearXNG, sans clé). » ; inertie conservée (aucun consommateur du flag avant P5). |
+| `06-reglages-mcp.png` | Sous-titre fp-role par onglet (« Serveurs MCP · sélection des outils par session ») ; ligne web présente sur les deux onglets ; corps MCP vide honnêtement (borne epic P5). |
+| `07-reglages-modele-inerte.png` | DROPDOWN_INERT : défaut persisté « mixte-8b-cpu » affiché inerte (boîte peinte sans interaction), note d'honnêteté permanente. (Le switch web « Activé » ici reflète la persistance 3.1 : l'état semé du scénario 5 avait été écrit dans la config isolée — aller-retour disque intact.) |
+
+## Findings corrigés pendant la revue visuelle
+
+1. **Carte tronquée à gauche** : la géométrie OQ1 (min(1560,98vw)×min(840,90vh)) dépasse le
+   panneau central (le rail l'occupe) ; le painter `ui` était rogné au panneau → bord gauche
+   coupé. Corrigé : les couches sont peintes depuis une `egui::Area` plein écran non
+   interactive au-dessus des panneaux (`Order::Middle` > `Background`) ; face-pop et couches
+   restent mutuellement exclusifs (chaque backdrop bloque le déclencheur de l'autre).
+2. **Tofu de glyphe** : « ✕ » (U+2715) et « ✓ » (U+2713) tombent en carrés manquants dans la
+   police embarquée → tracés à la main (deux traits croisés ; crochet vert), indépendants de la
+   fonte.
+
+## INV-1 / INV-2 / contrat
+
+- INV-1 : la refonte n'ajoute aucun appel réseau — aucun chemin modèle, aucun `reqwest` dans
+  `reglages.rs` ; `ping.rs` intact (wording/classification non touchés). Le replay réseau live
+  (stub + port mort) n'a pas pu être rejoué par clic dans cette session (injection refusée) ;
+  les trois états affichés proviennent des mêmes valeurs `EtatPing` que 3.2 et du même
+  `ping::wording` — l'invariance est structurelle (code ping non modifié, tests 3.2 verts).
+- INV-2 : les trois états + wording par cas + Réessayer conformes aux captures 02/03/04.
+- Persistance/parser intacts (tests 3.1 verts ; capture 07 montre l'aller-retour disque).
+- Esc et ✕ referment la couche du dessus ; pile dessous intacte (tests rail verts).
+
+## Reste ouvert / risque connu
+
+- Le bouton du dropdown (egui `ComboBox`) garde le frame widget par défaut du style transplanté
+  (fond plus clair que les champs de saisie) — le plan imposait `egui::ComboBox` comme idiome
+  widget ; l'écart visuel avec le comp est mineur et documenté ici.
+- Interaction live non rejouée dans cette session (contrainte environment, dit explicitement
+  ci-dessus) : clic ✕ couvert par test headless ; sélection d'option du dropdown et clic ping
+  reposent sur les widgets egui (popup/sélection gérés par egui) et sur le dispatch inchangé.
+
+## Rejeu live par la session orchestrateuse (2026-12-21, après step-03)
+
+Environnement : cette session possède le MCP computer-use-linux. `doctor()` confirme l'entrée
+**clavier** via le portal RemoteDesktop (`can_send_development_input: true`), mais la route
+**pointeur** est cassée ici aussi (`click` → `Invalid URL`, identique avec pid, window_id et
+relative) — le rejeu pointer live reste impossible, dit explicitement (AGENTS.md).
+
+Rejeu live sur le **binaire livré** (config isolée `XDG_CONFIG_HOME=/tmp/bmad-e05req08-live`,
+stub `stub_modeles.py fast` sur le port 1234) :
+
+| Capture | Preuve |
+|---|---|
+| `live-00-cockpit.png` | Build livré, sans couche : cockpit intact (refactor Area : pas de régression du chrome). |
+| `live-01-reglages-ouvert.png` | Ouverture clavier (Shift+Tab → icône Réglages, Entrée) : le binaire livré rend le comp — en-tête + fp-role + ✕, ligne web en tête, onglets pilule, intro générique OQ2, panneau droit (3 étapes + 3 états), boîte modèle inerte « — », géométrie OQ1. |
+| `live-02-esc-ferme.png` | Esc referme la couche (E05-REQ-01), catalogue intact dessous. |
+
+Observations sur le binaire livré (envoyées à la revue) :
+1. **Libellé URL à moitié caché** (`champ_texte` : le curseur n'avance pas après la galley, la
+   saisie 36 px recouvre le bas du libellé) — ligne LABELS non conforme au comp.
+2. **Bande web sur-saturée** : (46,75,114) contre comp (28,35,46) ; identique dans la capture
+   instrumentée 01 — le tint au code est accent@20/255 mais le rendu montre une alpha effective
+   ~0,33 (double dessin / double blend à diagnostiquer) — ligne WEBTOP non conforme au comp.
+
+Journal stub (`log-live-inv1-stub.txt`) : la ligne unique « REQU 14:15:13 /v1/models » est le
+curl de vérification de l'orchestrateur au démarrage du stub — pas un ping de l'app. Zéro
+requête émise par l'app elle-même (route pointeur hors service, aucun clic « Tester la
+connexion » possible) ; INV-1 reste couvert structurellement (ping.rs inchangé, dispatch
+inchangé, tests headless verts).
+
+## Correctifs post-revue (2026-12-21, second passage)
+
+1. **Libellé recouvert** (`champ_texte`) : le curseur avance maintenant au-delà du rect de la
+   galley du libellé (même idiome que les sites intro/note) avant l'espacement de 6 px — la
+   saisie 36 px ne recouvre plus le bas du libellé. Vérifié sur capture fraîche :
+   `cal-urllabel.png` (« URL DE BASE DU SERVEUR » entier au-dessus du champ).
+2. **Teinte de la ligne web** : constante `TEINTE_WEB` (canaux du token ACCENT) calibrée par
+   échantillonnage pixel de captures fraîches contre `regfloat.png` (médianes des lignes propres
+   de la bande, hors texte/switch) : codé 20/255 → (46,75,114) [finding] ; codé 2 → (29,39,60)
+   (`cal-01-web-band.png`) ; codé 1 → (27,35,51) contre comp (28,33,43) (`cal-02-teinte1.png`).
+   Choix : 1/255, plus petit alpha non nul de ce chemin de blend — R/G conformes, le reliquat
+   +8 sur B est le plancher du quirk systémique de blend (suivi séparément) ; un alpha 0
+   supprimerait totalement la teinte. Captures de calibration conservées dans ce dossier.
+3. **Label web au token TEXT + gras simulé** : second tracé décalé de 0,5 px gardé après jugement
+   de netteté sur zoom ×4 d'une capture fraîche (`cal-label-zoom.png` : traits nets, pas de
+   ghosting) — aucune fonte embarquée.
+4. **Convention `* p`** : les hauteurs nues 36.0 (champ_texte, peindre_boite_inerte, rangée
+   rrowline) sont multipliées par `pixels_per_point` (rendu identique à p=1).
+5. **main.rs** : commentaire de l'Area corrigé (la garantie réelle : `interactable(false)` ne
+   downgrade que le widget « move » propre de l'Area en `Sense::hover` ; les widgets enfants des
+   couches restent interactifs — c'est ce qui porte le clic ✕) ; garde `facepop.opened_at.is_none()`
+   ajoutée au handler Enter en miroir de Ctrl+K (les couches peignent au-dessus du face-pop).
+6. **Paragraphe Journal stub** corrigé plus haut (la ligne REQU = curl de l'orchestrateur).
+
+Tests : `cargo test -p bmad-ui` (crate des fichiers édités) — 55 verts ; `cargo build --workspace`
+0 warning ; hook d'instrumentation temporaire de calibration retiré (`grep BMAD_E05` vide).
