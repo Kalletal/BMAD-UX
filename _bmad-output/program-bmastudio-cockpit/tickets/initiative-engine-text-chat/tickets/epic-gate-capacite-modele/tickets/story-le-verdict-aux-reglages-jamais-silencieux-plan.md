@@ -83,6 +83,7 @@ context:
 - 2026-12-22 (implémentation) : `rect` du bouton exposé comme miroir peint `EtatCarteGate.rect_bouton` (state UI transitoire) plutôt que fonction pure — la carte vit en flux sous la section modèles, sans géométrie fixe exploitable comme `rect_fermer` ; le test clic rail en tire le rect après frame de chauffe (même idiome `clic_x_referme_la_couche_reglages`).
 - 2026-12-22 (implémentation) : échec de construction du runtime tokio mappé sur `EchecEvaluation::Transport(CauseEchec::ErreurFlux{code:"runtime_indisponible"})` — cas environnemental hors des trois cas nommés de la matrice, cité honnêtement plutôt que paniqué ; cas quasi impossible (runtime current-thread).
 - 2026-12-22 (démo) : route pointeur `click` du MCP cassée dans la session (« Invalid URL », input portal seul) — clic réel exercé par `drag` 1 px (press+release) ; détails dans NOTES.md des preuves. Une ancienne instance de l'app (pid 43364, binaire antérieur) tournait en parallèle — non touchée.
+- 2026-12-22 (post-build, demande Gilles) : phrase d'explication ajoutée sous le micro-label « GATE CAPACITÉ DU MODÈLE » — une phrase factuelle (« Vérifie que le modèle sélectionné tient un skill BMAD : trois sondes outil et un long contexte, jugés par critères déterministes. », MUTED 10,5 px) ; rendu vérifié au build réel, capture `07-explication-carte-gate.png` dans evidence-e07-req04-06-carte-gate/ ; 190 tests verts, 0 warning.
 
 ## Plan Change Log
 

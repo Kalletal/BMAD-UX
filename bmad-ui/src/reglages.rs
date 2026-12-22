@@ -1016,6 +1016,20 @@ fn peindre_carte_gate(
     ui.advance_cursor_after_rect(lab_rect);
     ui.add_space(8.0);
 
+    // Phrase d'explication — UNE phrase (demande Gilles 2026-12-22, post-build) : ce que prouve
+    // la carte, dans le vocabulaire factuel des sublines (MUTED, sous le micro-label).
+    let g_exp = galley_wrap(
+        ui,
+        "Vérifie que le modèle sélectionné tient un skill BMAD : trois sondes outil et un long contexte, jugés par critères déterministes.",
+        10.5,
+        super::MUTED,
+        ui.available_width(),
+    );
+    let exp_rect = Rect::from_min_size(ui.cursor().min, g_exp.size());
+    ui.painter().galley(ui.cursor().min, g_exp, super::MUTED);
+    ui.advance_cursor_after_rect(exp_rect);
+    ui.add_space(8.0);
+
     // Rangée dot + label + subline — même idiome que la ligne d'action (`peindre_label_statut`).
     let y_ligne = ui.cursor().min.y;
     let h_ligne = 34.0 * p;

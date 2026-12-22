@@ -48,3 +48,13 @@ ppp 1, prises via computer-use-linux (règle visuelle AGENTS.md, 2026-12-22).
 - Non rejoué en capture : « serveur éteint → ligne d'échec » dans l'app (couvert par la matrice
   stub engine + tests purs reglages) ; re-run écrasement dans l'app (couvert par
   `lancer_evaluation_re_run_ecrase_le_verdict`).
+## Passe post-build — phrase d'explication (demande Gilles 2026-12-22)
+
+8. `07-explication-carte-gate.png` — phrase d'explication ajoutée sous le micro-label
+   « GATE CAPACITÉ DU MODÈLE » : « Vérifie que le modèle sélectionné tient un skill BMAD :
+   trois sondes outil et un long contexte, jugés par critères déterministes. » (MUTED 10,5 px,
+   une phrase, vocabulaire factuel des sublines). Rendu vérifié au build réel : texte sur une
+   ligne, pas de glyphe tofu, rangée dot/label/subline et bouton intacts, panneau droit inchangé.
+   La carte affiche le verdict frais de 14:43:14 (run de Gilles depuis son instance) — relecture
+   directe visible sans geste. Geste : `drag` 1 px en coordonnées ÉCRAN (fenêtre en 403,266) —
+   la route `click` du portal reste cassée (« Invalid URL »), comme consigné plus haut.
