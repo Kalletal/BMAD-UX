@@ -1,0 +1,81 @@
+# Enfants de epic-surfaces-p4 (E10), en ordre de build. Raffinage Sofia 2026-12-22 — split approuvé Gilles « oui » (refine = true partout, détaillage après ce commit).
+# Seams du run Sally (proposition non lieuse) repris avec un ajustement motivé (Decision: Notes de l'epic) — E10-REQ-05 fondu dans S1 :
+# l'observable « chat muet sur les outils » vit dans la lane chat ; une story zéro code n'est pas une journey vérifiable bout en bout.
+# S1 = documents_view.rs + corps chat.rs (REQ-01/02/05) ∥ S2 = rail.rs + en-tête chat.rs + reglages.rs (REQ-03/04) — parallèles, régions
+# distinctes de chat.rs, aucune fonction partagée ; bascule sérielle S2 après S1 possible en une ligne si Gilles préfère.
+# E10-REQ-06 (bandeau d'approbation V8) : construit par la story S4 d'E08 — parké dans l'epic, aucun covers inter-epics.
+# Gate d'epic « après epic-gestionnaire-sessions-annulation » (voie rail.rs stabilisée + glu extraite AI-9) : tient au niveau epic, non recopié aux entrées.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Markdown rendu et cliquable depuis Documents et chat — le chat reste muet sur les outils"
+description = "Gilles lit ses markdown BMad dans la fenêtre : l'aperçu Documents rend le markdown avec des liens réels qui ouvrent la preview dans l'app (jamais d'app externe), et les bulles assistant rendent le markdown — les siens restent bruts. Pendant une exécution d'outils, le chat reste muet : la preuve demeure le watch (V6)."
+verify = "Aperçu `.md`/`.markdown` rendu (titres, graisse/italique, listes, citation, code inline et blocs ; tables en colonnes simples sinon brut), méta « markdown rendu — relu du disque à chaque snapshot vN » ; lien fichier → preview dans l'app (depuis Documents : navigation en place avec fil d'ariane ; depuis le chat : panneau partagé empilé au-dessus, `Esc` referme l'aperçu d'abord avec fil intact) ; lien hors projet → « hors du projet ouvert — pas d'aperçu » ; lien externe → texte accentué sans geste ; fichier disparu entre deux vN → état nommé mot pour mot ; rechargement à chaque vN strictement supérieur ; bulle assistant rendue / utilisateur brut verbatim / file pas encore rendable au stream en texte brut verbatim (jamais de marqueurs parasites une frame), règle d'or E06 intacte ; chat muet sur OutilAppele/OutilTermine (test) ; revue visuelle AGENTS.md — captures apercu-markdown, apercu-disparu, chat-markdown, chat-stream-brut, watch-preuve dans le plan du ticket."
+covers = ["E10-REQ-01", "E10-REQ-02", "E10-REQ-05"]
+invariants = ["INV-2", "INV-3"]
+after = []
+hitl = false
+risk = "low"
+refine = true
+references = [
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#preview-markdown--documents (V1 [ADOPTED] — périmètre du rendu, blocs rendus, cache vN, troncature honnête)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#liens-réels--aller-et-retour (V2 [ADOPTED] — fichiers → preview dans l'app, hors projet → refus typé, externes → texte sans geste)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#bulles-de-chat--markdown-rendu (V3 [ADOPTED] — assistant rendu / utilisateur brut / queue brute au stream, règle d'or et composer intacts)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#activité-des-outils--arbitrage-watch-seul (V6 [ADOPTED] — watch seul en P4, chips différés P5 ; REQ-05 fondu ici)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#microcopy-et-voix (wordings figés repris tels quels)",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens hérités en lecture seule — aucun nouveau token)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/apercu-markdown.png (aperçu Documents rendu, méta vN)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/apercu-disparu.png (état nommé fichier disparu)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/chat-markdown.png (bulle assistant rendue, bulle utilisateur brute)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/chat-stream-brut.png (queue brute verbatim en stream)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/watch-preuve.png (preuve watch seule — E10-REQ-05)"
+]
+context = [
+  "bmad-ui/src/documents_view.rs",
+  "bmad-ui/src/chat.rs",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md",
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/apercu-markdown.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/apercu-disparu.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/chat-markdown.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/chat-stream-brut.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/watch-preuve.png"
+]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Palette Ctrl+K sur données réelles et budget affiché dans le chat"
+description = "Le placeholder D2 disparaît : Ctrl+K fuzzy-searche le catalogue réel du watch et Enter copie la commande /{slug} au presse-papiers — aucune exécution en P4. Le panneau chat affiche la caption « · X % du contexte » et sa barre de budget 3 px depuis budget_calibre (16 384 calibré au spike), un seul nombre honnête."
+verify = "Palette : fuzzy réel sur le snapshot watch (exemple gelé « brainstrom » → brainstorming), groupes AGENTS puis SKILLS, dédoublonnage (le skill d'un agent n'apparaît que sous Agents), requalification à chaque vN strictement supérieur tant qu'elle est ouverte ; `Enter` copie `/{slug}` + pied « Copié : /{slug} — colle-le dans une conversation » puis fermeture — aucun envoi ni ouverture ; sans résultat / catalogue vide = états nommés figés ; placeholder D2 disparu ; pile Esc, anti-doublon Ctrl+K et focus ring E03 intacts (tests existants). Budget : caption « · X % du contexte » conservée avec son gate (seulement avec budget_calibre, hors barre de statut), barre 3 px sous l'en-tête au même compteur que la caption (usage serveur à TourFini), masquée sans budget / compteur éteint, pleine à 100 % + caption honnête au-delà sans couleur nouvelle ; lignes Sessions inchangées ; revue visuelle AGENTS.md — captures palette-reelle, palette-sans-resultat, palette-copie, chat-markdown, budget-depasse dans le plan du ticket."
+covers = ["E10-REQ-03", "E10-REQ-04"]
+invariants = ["INV-2", "INV-3"]
+after = []
+hitl = false
+risk = "low"
+refine = true
+references = [
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#palette-ctrlk-sur-données-réelles (V4 [ADOPTED] — fuzzy réel, groupes Agents/Skills, sortie exacte d'Enter, états nommés)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#budget--caption-et-barre (V5 [ADOPTED] — barre 3 px sous l'en-tête, un seul nombre honnête, masquée sans budget, pleine sans couleur nouvelle)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#microcopy-et-voix (wordings figés repris tels quels)",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (progress fill légal dégradé accent-deep → accent — aucun nouveau token)",
+  "contract — _bmad-output/backlog/spike-chiffrage-budgets-contexte.md (budget_calibre = 16 384 calibré, AD-6, critères C1–C3 ; constante déjà câblée reglages.rs → chat.rs)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/palette-reelle.png (fuzzy réel, groupes, sélection)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/palette-sans-resultat.png (état nommé sans résultat)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/palette-copie.png (confirmation « Copié : /slug » au pied)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/chat-markdown.png (caption budget 16 % en contexte rendu)",
+  "mockup — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/budget-depasse.png (barre pleine, 104 % honnête + ligne typée)"
+]
+context = [
+  "bmad-ui/src/rail.rs",
+  "bmad-ui/src/chat.rs",
+  "bmad-ui/src/reglages.rs",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md",
+  "_bmad-output/prototypes/bmad-studio/DESIGN.md",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/palette-reelle.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/palette-sans-resultat.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/palette-copie.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/chat-markdown.png",
+  "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/budget-depasse.png"
+]

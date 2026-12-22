@@ -12,7 +12,7 @@ sources:
 companions:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md   # contrats moteur partagés (Winston, final 2026-12-22, sous le dossier d'E08) — AD-15 (annulation par tour), AD-18 (clés seules en E08, généralisation UI ici) [ADOPTED] Gilles 2026-12-22
 after: [epic-boucle-outils-whitelist]
-refined: false
+refined: true
 risk: medium   # généralisation d'un lane éprouvé (E06) ; concurrence bornée par le serving local, débit mesuré en P6
 ---
 
@@ -32,13 +32,39 @@ Pas d'OKR numérique en source (`okrs: []`) ; la concurrence réelle est le socl
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| — | Aucun (pas d'OKR en source) | — | N sessions concurrentes chacune annulable, dots honnêtes | idem | idem | Démo build réel + revue visuelle AGENTS.md (dots multiples, annulation croisée) | au raffinage |
+| — | Aucun (pas d'OKR en source) | — | N sessions concurrentes chacune annulable, dots honnêtes | idem | idem | Démo build réel + revue visuelle AGENTS.md (dots multiples, annulation croisée) | S1–S3 ; preuve démo concurrence : S3 |
 
 ## Invariants
 
 - **INV-1 — Zéro token :** IF aucune action explicite de l'utilisateur, THEN le gestionnaire shall démarrer aucune session ; la concurrence ne crée aucun appel implicite.
 - **INV-2 — Jamais de faux vert :** WHEN le panneau affiche « en cours », THEN le dot shall exiger un handle moteur ouverte pour cette session — jamais de devinette.
 - **INV-3 — Le filesystem est la base de données :** chaque session shall écrire son propre ledger JSONL en clair sous `_bmad-output/chat/` ; aucune rotation ni purge en P4.
+
+## Requirements
+
+<!-- Dérivées 2026-12-22 au raffinage E09 des contrats adoptés : arch-epic AD-15 (annulation par tour) / AD-18 (clés seules dès E08, généralisation UI ici, sans redesign moteur) / AD-19 (glu testable) [ADOPTED], solution-design P4 + Annexe A P6 + flux exécution, précédent E06 (dot = handle moteur ouverte, relâchement honnête Q1a), Done when existants. Le HOW vit dans les companions ; ces lignes dirent le WHAT observable. -->
+
+- **E09-REQ-01 — N sessions concurrentes :** le moteur shall exécuter N sessions concurrentes, chacune avec son contexte, son historique et son ledger JSONL séparés.
+- **E09-REQ-02 — Annulation sans contamination :** WHEN une session est annulée, THEN le moteur shall laisser les autres sessions tourner — leurs fils et ledgers intacts.
+- **E09-REQ-03 — Annulation clé par session :** le moteur shall poser le signal d'annulation que sur le tour courant de la session visée — aucun signal ne fuit vers une autre session.
+- **E09-REQ-04 — Annulation à tout pas sous concurrence :** WHEN deux sessions tournent en parallèle, THEN chaque annulation shall rester efficace à tout pas de son tour avec partiel honnête.
+- **E09-REQ-05 — Machinerie E08 héritée :** chaque session concurrente shall exécuter ses tours porteurs d'outils par la boucle E08 — aucun chemin d'exécution neuf ni dupliqué.
+- **E09-REQ-06 — Zéro appel implicite sous concurrence :** le moteur shall lancer chaque session concurrente uniquement sur geste explicite de Gilles — jamais via une autre session.
+- **E09-REQ-07 — EtatSessions à N :** le panneau Sessions shall suivre N sessions vivantes par clé — plus de clé pilote unique dans l'état affiché.
+- **E09-REQ-08 — Un dot par preuve :** le dot d'une ligne Sessions shall s'allumer uniquement si cette session détient un handle moteur ouverte — jamais la vivacité d'une autre.
+- **E09-REQ-09 — Badge fidèle au gestionnaire :** le dot et l'astuce du rail Sessions shall refléter toutes les sessions vivantes — même état que le panneau, jamais en déviation.
+- **E09-REQ-10 — Relâchement honnête :** WHEN le dernier tour d'une session s'achève, s'annule ou échoue, THEN son dot shall s'éteindre sur preuve — rescan frais par clé.
+- **E09-REQ-11 — Reprise par clé :** WHEN Gilles reprend une ligne Sessions, THEN le moteur shall reprendre le ledger de cette ligne — jamais celui d'une autre session.
+- **E09-REQ-12 — Chat lié à sa session :** le panneau chat shall afficher que le fil de la session pour laquelle il est ouvert — les événements des autres sessions n'y arrivent jamais.
+- **E09-REQ-13 — Démo concurrence :** Gilles shall pouvoir lancer deux sessions de front depuis la fenêtre, chacune portant des tours d'outils E08 — l'une annulable sans toucher l'autre.
+
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **S1** | Concurrence moteur prouvée : deux tours porteurs d'outils E08 en parallèle, annulation croisée indépendante, fils et ledgers intacts (AD-15/AD-18 hérités, même lane lib.rs) | E09-REQ-01 à E09-REQ-06 | INV-1, INV-3 | — |
+| **S2** | Panneau Sessions honnête à N : dots par preuve, mapping/rescan/reprise par clé, chat lié à sa session (AD-18 généralisation UI, AD-19 glu testable) | E09-REQ-07 à E09-REQ-12 | INV-1, INV-2, INV-3 | — |
+| **S3** | Démo concurrence hitl : Gilles lance deux sessions de front, annule l'une pendant que l'autre tourne — dots multiples + annulation croisée vus live, revue visuelle AGENTS.md | E09-REQ-13 | INV-1, INV-2, INV-3 | — |
 
 ## Done when
 
@@ -64,3 +90,4 @@ Pas d'OKR numérique en source (`okrs: []`) ; la concurrence réelle est le socl
 - Decision: 2026-12-22 — ce epic porte le handoff inter-initiative vers INIT-06 : la solution-design P6 dit « N sessions concurrentes **du gestionnaire (déjà prévue)** » — le gestionnaire est construit ici (P4), la table ronde s'y branche en P6.
 - Decision: 2026-12-22 — `after` epic-boucle-outils-whitelist ratifié par Gilles (« oui ») : le gestionnaire spawn et annule des tours porteurs d'outils via exactement la machinerie rendue robuste là (EC-1, AE-4) et la glu extraite (AI-9) — même lane `bmad-engine/src/lib.rs`.
 - Decision: 2026-12-22 — contrats moteur partagés adoptés (arch-epic E08, AD-9..AD-20 [ADOPTED] Gilles « Je valide ») : **AD-18 cadre ce epic** — le moteur est construit en clés seules dès E08 (aucun état « session courante » global, `Registre` en `HashMap` par clé), chaque tour = tâche autonome (watch AD-15, verrou, historique, ledger) ; ce epic porte la généralisation UI (`EtatSessions` → N, `rail.rs`) sans redesign moteur attendu. Companion sous le dossier d'E08, référencé ici.
+- Decision: 2026-12-22 — raffinage E09 livré (chat dédié) et approuvé par Gilles (« oui ») : 13 exigences EARS `E09-REQ-01..13` dérivées des contrats adoptés (AD-15/AD-18/AD-19, précédent E06 dot = preuve), `refined: true` ; découpe en 3 stories approuvée (S1 preuve moteur ∥ S2 panneau Sessions à N, S3 démo concurrence hitl) ; assumptions du memlog portées (geste d'annulation = « ■ Arrêter » figé, N sans borne numérique en P4, reprise par clé = véracité) + 1 open question non bloquante (astuce/badge du rail sous N) ; drafts `tickets/` — détaillage après ce commit ; checks : status/trace clean (13/13), spec_lint 0 finding.

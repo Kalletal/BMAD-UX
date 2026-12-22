@@ -1,0 +1,66 @@
+# Enfants de epic-gestionnaire-sessions-annulation (E09), en ordre de build. Raffinage E09, 2026-12-22 — split approuvé Gilles « oui ».
+# Lanes (arch-epic AD-15/AD-18/AD-19 [ADOPTED]) : S1 preuve moteur (bmad-engine, même lane lib.rs qu'E08 — machinerie
+# héritée, « sans redesign moteur attendu » AD-18) ∥ S2 généralisation UI (bmad-ui : rail.rs EtatSessions → N, chat lié à
+# sa session, glu pont.rs testée) — parallèles, crates distinctes ; S3 démo concurrence (hitl, après S1+S2 : les deux
+# voies réunies en preuve vue live). Chaîne sérielle E08 → E09 → E10 : le gate d'epic (after initiative) porte
+# « annulation robuste (EC-1, AE-4) + glu extraite (AI-9) ». Done when 3 (handoff P6) : porté par AD-18 [ADOPTED] + la
+# Note d'initiative 2026-12-22 — rien à builder en plus. Pas d'OKR (okrs: []) — la concurrence réelle est le socle P6.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Deux tours porteurs d'outils en parallèle : annulation croisée indépendante, fils et ledgers intacts"
+description = "La concurrence est prouvée sur la machinerie E08 héritée (AD-18 : aucun redesign moteur attendu) : deux sessions font tourner des tours porteurs d'outils de front, annuler l'une laisse l'autre intacte — son tour, son fil, son ledger. Chaque session ne naît que d'un geste explicite."
+verify = "Matrice d'intégration étendue sur le harnais stub existant : deux sessions avec tours concurrents → Annuler sur l'une acquitte son partiel (turn_abort) sans toucher le tour, le fil ni le ledger de l'autre ; annulation efficace à tout pas sous concurrence, y compris Annuler avant premier poll (EC-1) sur deux tours concurrents ; zéro requête modèle sans geste par session ; shutdown borné avec N sessions en vol."
+covers = ["E09-REQ-01", "E09-REQ-02", "E09-REQ-03", "E09-REQ-04", "E09-REQ-05", "E09-REQ-06"]
+invariants = ["INV-1", "INV-3"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+references = [
+  "architecture — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (AD-15 annulation par tour, AD-18 clés seules + généralisation sans redesign moteur, AD-5 vivacité seule source INV-2)",
+  "précédent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/tickets/story-un-tour-moteur-qui-ne-se-fige-ni-ne-meurt-annulation-a-tout.md (S1 E08 : annulation à tout pas, EC-1/AE-4 — la machinerie prouvée ici sous concurrence)",
+  "précédent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/tickets/story-boucle-d-outils-bornee-whitelist-annexe-a-appliquee-refus-ty.md (S3 E08 : la boucle bornée que portent les tours concurrents)"
+]
+context = ["bmad-engine/src/lib.rs", "bmad-engine/tests/integration.rs", "bmad-core/src/ledger.rs"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Panneau Sessions honnête à N : dots par preuve, rescan et reprise par clé, chat lié à sa session"
+description = "L'état du gestionnaire passe d'une session vivante à N partout où l'UI le lit : un dot par ligne sur preuve (handle ouverte), badge et astuce fidèles, rescan frais par clé. Le panneau chat n'affiche et n'agit que sur la session pour laquelle il est ouvert — la généralisation V8 nommée vers E09, dans la glu testée (AD-19)."
+verify = "Tests de fonctions pures à canaux injectables (idiom S2 E08) : deux clés vivantes → deux dots allumés, annuler l'une n'éteint que la sienne ; rescan et reprise ciblent la clé de la ligne (reprise = ledger de cette ligne, jamais celui d'une autre) ; les événements d'une session n'arrivent jamais au panneau d'une autre ; retirer ou inverser un bras rend la suite rouge."
+covers = ["E09-REQ-07", "E09-REQ-08", "E09-REQ-09", "E09-REQ-10", "E09-REQ-11", "E09-REQ-12"]
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+references = [
+  "architecture — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (AD-18 généralisation UI EtatSessions → N sans redesign moteur, AD-19 glu testable pont.rs)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md#sessions-honnetes-en-p3 (E06 : dot = preuve, relâchement honnête Q1a — le contrat généralisé ici)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#approbation-destructrice--surface-du-geste (V8 [ADOPTED] — portée session : le bandeau appartient à la session qui l'a émis ; généralisation multi-sessions différée nommée vers E09)",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens hérités en lecture seule — aucun nouveau token, vocabulaire des dots gelé)",
+  "précédent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/tickets/story-glu-ui-testable-pont-extrait-de-main-rs-gestes-verrouilles-p.md (S2 E08 : pont.rs extrait, gestes verrouillés par tests — la glu généralisée ici)"
+]
+context = ["bmad-ui/src/rail.rs", "bmad-ui/src/chat.rs", "bmad-ui/src/main.rs", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md", "_bmad-output/prototypes/bmad-studio/DESIGN.md"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Démo concurrence : Gilles lance deux sessions de front, annule l'une — dots et badge sur preuve"
+description = "La preuve vue live, sur la machinerie concurrence (S1) et le panneau honnête à N (S2) livrés : Gilles lance deux skills (ou conversations) de front depuis la fenêtre et annule l'une pendant que l'autre tourne — chaque ligne dit la vérité sur son handle, le badge reste cohérent. Revue visuelle AGENTS.md : captures des dots multiples et de l'annulation croisée dans le plan du ticket."
+verify = "Démo build réel avec captures avant/après dans le plan : deux sessions live (deux dots pulsés sur preuve), annulation de l'une = l'autre continue sans rupture de flux ; badge Sessions cohérent avec les lignes ; écart visuel éventuel consigné comme finding daté et localisé (AGENTS.md)."
+covers = ["E09-REQ-13"]
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = [1, 2]
+hitl = true
+risk = "medium"
+refine = true
+references = [
+  "contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md (section Rollout and risks, P4 : « gestionnaire multi-sessions avec annulation » ; Annexe A P6 : débit mesuré au gate P6, jamais promis en P4)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#activite-des-outils--arbitrage-watch-seul (V6 [ADOPTED] — watch seul : dots + fraîcheur, rien d'ajouté en surface)",
+  "précédent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/epic-chat-streaming-fenetre.md (E06 : dot = handle moteur ouverte, relâchement honnête Q1a ; revue visuelle avec captures dans le plan)"
+]
+context = ["AGENTS.md", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md"]
