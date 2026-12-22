@@ -3,7 +3,7 @@ title: 'AE-1 — la réponse assistant est poussée dans l''historique de sessio
 type: bugfix
 ticket: 'bug-historique-assistant-session-vivante'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: 'b0a19aa894cabfb6cb818f8722bdb733b23229ec'
 route: oneshot
 route_source: auto
@@ -14,7 +14,9 @@ lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - _bmad-output/backlog/bug-historique-assistant-session-vivante.md
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/epic-chat-streaming-fenetre-retrospective.md
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md
+  - bmad-engine/src/lib.rs   # ajouté 2026-12-22 (alignement trace) : context de la ticket absent du plan
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">

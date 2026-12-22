@@ -3,7 +3,7 @@ title: 'AE-2 — le partiel reçu est écrit au ledger avant le drop du runtime 
 type: bugfix
 ticket: 'bug-partiel-perdu-au-shutdown'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: ac21cf36df6b9f031f3fa19291bde964ceb8dcd5
 route: full
 route_source: auto
@@ -16,6 +16,8 @@ context:
   - _bmad-output/backlog/bug-partiel-perdu-au-shutdown.md
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/epic-chat-streaming-fenetre-retrospective.md
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/tickets/story-une-conversation-live-annulable-a-tout-moment.md   # ajouté 2026-12-22 (alignement trace) : context de la ticket absent du plan
+  - bmad-engine/src/lib.rs   # ajouté 2026-12-22 (alignement trace) : context de la ticket absent du plan
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
