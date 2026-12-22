@@ -51,6 +51,14 @@ pub const BUDGET_TOKENS: usize = 16_384;
 /// serveur depuis 30 s »). Les tests surchargent via [`OptionsMoteur::idle_par_frame`].
 pub const IDLE_PAR_FRAME: Duration = Duration::from_secs(30);
 
+/// Borne d'attente de l'acquit au shutdown (AE-2) — ordre de la seconde : l'annulation drop le
+/// TCP et acquitte au poll suivant. La borne ne couvre qu'une pathology ; dépassée, `session_end`
+/// est écrit quand même — dégradation honnête, jamais de hang de fermeture (le `Drop` de l'app
+/// attend l'acquit `fini`).
+/// Borne PAR SESSION : appliquée sériellement à chaque session en vol, donc pire cas N × 1 s sur
+/// N sessions bloquées — toujours borné, jamais un hang.
+const BORNE_ACQUIT_SHUTDOWN: Duration = Duration::from_secs(1);
+
 // --- Contrat public : commandes UI → moteur, événements moteur → UI --------------------------------
 
 /// Commandes du shell au moteur (canal std NON borné — le borné 32 d'AD-2 est le canal tokio
@@ -223,6 +231,14 @@ struct Session {
     /// UI (garde de contamination du chat relu) ; son ledger, lui, continue de tout tracer
     /// (règle d'or : partiel + acquits écrits).
     relache: AtomicBool,
+    /// Verrou par session détenu par la tâche `tour` du début (après le garde `relache`, avant
+    /// tout I/O) à la fin — tous les chemins terminaux couverts par RAII (AE-2). `shutdown`
+    /// fait `try_lock` : échec = tour en vol CERTAIN (verrou pris avant tout réseau ⇒ verrou
+    /// libre ⇒ aucun token reçu ⇒ rien à écrire).
+    verrou_tour: tokio::sync::Mutex<()>,
+    /// Marqueur d'arrêt app (AE-2) — posé par `shutdown` AVANT l'annulation ; `acquitter_annulation`
+    /// écrit alors le marqueur `interrompu:"app_exit"` au lieu de `"user"` (marqueur typé, BUG-02).
+    arret_app: AtomicBool,
     ledger: Mutex<LedgerWriter>,
 }
 
@@ -388,16 +404,24 @@ async fn boucle_commandes(
                 }
             }
             EngineCommand::Quitter => {
-                shutdown(&registre, &evt_tx);
+                shutdown(&registre, &evt_tx).await;
                 break;
             }
         }
     }
 }
 
-/// `Quitter` → `session_end{raison:"app_exit"}` par session ouverte (AVANT l'arrêt — acceptation
-/// E06-REQ-02), puis snapshot de vivacité vide : plus de handle, plus de live (AD-5).
-fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
+/// `Quitter` → pour CHAQUE session ouverte : si un tour est en vol (verrou détenu), poser le
+/// marqueur d'arrêt app + l'annulation et ATTENDRE borné l'acquit (`acquitter_annulation` écrit
+/// alors `message{partiel:true,interrompu:"app_exit"}` + `turn_abort`), puis
+/// `session_end{raison:"app_exit"}` (AVANT l'arrêt — acceptation E06-REQ-02 ; ordre ledger
+/// garanti partiel → turn_abort → session_end sans coordination manuelle, AE-2), puis snapshot de
+/// vivacité vide : plus de handle, plus de live (AD-5).
+///
+/// Verrou LIBRE (EDGE-1) : tour pas en vol ou pas encore pollé — aucun token reçu, rien à écrire,
+/// pas d'attente. Borne ([`BORNE_ACQUIT_SHUTDOWN`]) dépassée (pathology : le serveur ne répond
+/// plus à l'annulation) : `session_end` quand même — la fermeture reste bornée, jamais de hang.
+async fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
     let sessions: Vec<Arc<Session>> = registre
         .sessions
         .lock()
@@ -405,10 +429,26 @@ fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
         .drain()
         .map(|(_, s)| s)
         .collect();
-    let (ts, _) = maintenant_local();
-    for s in sessions {
+    for s in &sessions {
+        match s.verrou_tour.try_lock() {
+            Ok(_libre) => {
+                // Verrou libre : aucun tour en vol (ou pas encore pollé — EDGE-1) : aucun token
+                // reçu, rien à écrire, aucune attente. Le garde est lâché immédiatement.
+            }
+            Err(_tenu) => {
+                // Tour en vol : marqueur d'arrêt app POSÉ AVANT l'annulation pour que
+                // `acquitter_annulation` écrive le marqueur typé "app_exit" (BUG-02) ; puis
+                // annulation — le `select!` biased du tour la voit au poll suivant (AD-3).
+                s.arret_app.store(true, Ordering::Relaxed);
+                let _ = s.annulation.send(true);
+                // Vraie attente async : le runtime current-thread continue de poller la tâche
+                // pendant ce temps — l'acquit (partiel + turn_abort) s'écrit PENDANT qu'on attend.
+                let _ = tokio::time::timeout(BORNE_ACQUIT_SHUTDOWN, s.verrou_tour.lock()).await;
+            }
+        }
+        let (ts, _) = maintenant_local();
         s.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
-            ts.clone(),
+            ts,
             Details::SessionEnd { raison: "app_exit".to_owned() },
         );
     }
@@ -549,6 +589,8 @@ fn preparer_envoi(
             tentative: Mutex::new(0),
             annulation: annulation_tx,
             relache: AtomicBool::new(false),
+            verrou_tour: tokio::sync::Mutex::new(()),
+            arret_app: AtomicBool::new(false),
             ledger, // déjà un `Mutex<LedgerWriter>` (writer sérialisé par session).
         });
         registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_owned(), state.clone());
@@ -654,6 +696,11 @@ async fn tour(
     if session.relache.load(Ordering::Relaxed) {
         return;
     }
+    // AE-2 — verrou par session : détenu d'ici à la fin de la tâche (RAII couvre TOUS les chemins
+    // terminaux : `TourFini`, `echouer`, `acquitter_annulation`, retours anticipés). Pris AVANT
+    // tout I/O réseau ⇒ pour `shutdown` : « verrou libre ⇒ aucun token reçu ⇒ rien à écrire » ;
+    // « verrou tenu ⇒ tour en vol certain ».
+    let _verrou = session.verrou_tour.lock().await;
     let tour = *session.tour.lock().unwrap_or_else(|e| e.into_inner());
     let tentative = *session.tentative.lock().unwrap_or_else(|e| e.into_inner());
     publier(&evt_tx, EngineEvent::TourDemarre { session: cle.clone(), tour });
@@ -891,8 +938,11 @@ async fn echouer(
     }
 }
 
-/// Acquit d'annulation (AD-3) : partiel écrit `message{partiel:true,interrompu:"user"}` +
+/// Acquit d'annulation (AD-3) : partiel écrit `message{partiel:true,interrompu:<marqueur>}` +
 /// `turn_abort`, puis [`EngineEvent::TourAnnule`] — le bouton ne revient qu'à cet acquit.
+/// Marqueur typé (AE-2) : `"app_exit"` si l'app se ferme en plein stream (`arret_app` posé par
+/// `shutdown`), sinon `"user"` (annulation « ■ Arrêter » classique — comportement inchangé,
+/// BUG-04).
 async fn acquitter_annulation(
     session: &Arc<Session>,
     cle: &str,
@@ -901,6 +951,7 @@ async fn acquitter_annulation(
     partiel: String,
 ) {
     let tentative = *session.tentative.lock().unwrap_or_else(|e| e.into_inner());
+    let marque = if session.arret_app.load(Ordering::Relaxed) { "app_exit" } else { "user" };
     let (ts, _) = maintenant_local();
     if !partiel.is_empty() {
         session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
@@ -911,7 +962,7 @@ async fn acquitter_annulation(
                 tour,
                 tentative: Some(tentative),
                 partiel: Some(true),
-                interrompu: Some("user".to_owned()),
+                interrompu: Some(marque.to_owned()),
             },
         );
     }

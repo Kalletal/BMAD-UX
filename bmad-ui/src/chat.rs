@@ -30,6 +30,9 @@ pub const W_SESSION_TERMINEE: &str = "session terminée · relisible depuis Sess
 pub const W_SESSION_TERMINEE_FIL: &str = "Session terminée — le transcript est relu depuis le ledger à chaque ouverture.";
 pub const W_INTERROMPU: &str = "Réponse interrompue à ta demande.";
 pub const W_PREMIERE_TENTATIVE: &str = "première tentative interrompue";
+/// AE-2 (décision Gilles option B, 2026-12-22) : note FAINT dédiée à la fermeture de l'app en
+/// plein stream (`interrompu:"app_exit"` au ledger) — ajoute sans toucher aux wordings figés.
+pub const W_FERMETURE: &str = "Réponse interrompue par la fermeture de l'app.";
 pub const W_COUPPE: &str = "La connexion au serveur s'est coupée en pleine réponse — ce qui est arrivé reste affiché.";
 pub const W_SERVEUR_ETEINT: &str = "LM Studio semble éteint — vérifie qu'il tourne, puis Réessayer";
 pub const W_BLOC_VIDE: &str = "Aucun modèle n'est encore choisi. Ouvre Réglages → Serveur d'inférence, teste la connexion, puis choisis ton modèle.";
@@ -137,6 +140,9 @@ pub enum NoteBulle {
     Interrompu,
     /// « première tentative interrompue » (relecture après « Réessayer »).
     PremiereTentative,
+    /// « Réponse interrompue par la fermeture de l'app. » (relecture d'un shutdown en plein
+    /// stream — AE-2, `interrompu:"app_exit"`).
+    Fermeture,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +277,7 @@ pub fn appliquer_relecture(
             note: ligne.note.map(|note| match note {
                 bmad_core::NoteRelecture::Interrompu => NoteBulle::Interrompu,
                 bmad_core::NoteRelecture::PremiereTentative => NoteBulle::PremiereTentative,
+                bmad_core::NoteRelecture::Fermeture => NoteBulle::Fermeture,
             }),
         })
         .collect();
@@ -745,6 +752,7 @@ fn peindre_bulle(ui: &mut egui::Ui, bulle: &Bulle, alpha: f32, p: f32, caret: bo
         let texte = match note {
             NoteBulle::Interrompu => W_INTERROMPU,
             NoteBulle::PremiereTentative => W_PREMIERE_TENTATIVE,
+            NoteBulle::Fermeture => W_FERMETURE,
         };
         let g_note = galley(ui, texte, 10.5, teinte(super::FAINT, alpha));
         let hauteur_note = g_note.size().y;
@@ -1081,6 +1089,7 @@ mod tests {
             "le ledger de session est inaccessible : /x.jsonl"
         );
         assert_eq!(W_INTERROMPU, "Réponse interrompue à ta demande.");
+        assert_eq!(W_FERMETURE, "Réponse interrompue par la fermeture de l'app.");
         assert_eq!(W_RIEN_ENVOYE, "rien n'est envoyé avant ton premier message");
         assert_eq!(W_SESSION_EN_COURS, "session en cours · suivie dans Sessions");
     }
@@ -1120,13 +1129,19 @@ mod tests {
                     texte: "par".into(),
                     note: Some(bmad_core::NoteRelecture::Interrompu),
                 },
+                bmad_core::RelectureLigne {
+                    role: "assistant".into(),
+                    texte: "début".into(),
+                    note: Some(bmad_core::NoteRelecture::Fermeture),
+                },
             ],
             "20261221-211848-10f7",
         );
         assert_eq!(relu.honnetete(), W_SESSION_TERMINEE, "3e temps de l'arc");
-        assert_eq!(relu.bulles.len(), 2);
-        assert!(relu.bulles[0].moi && !relu.bulles[1].moi);
+        assert_eq!(relu.bulles.len(), 3);
+        assert!(relu.bulles[0].moi && !relu.bulles[1].moi && !relu.bulles[2].moi);
         assert_eq!(relu.bulles[1].note, Some(NoteBulle::Interrompu), "partials → note FAINT");
+        assert_eq!(relu.bulles[2].note, Some(NoteBulle::Fermeture), "AE-2 : shutdown en plein stream → note dédiée");
         assert_eq!(relu.session_id.as_deref(), Some("20261221-211848-10f7"));
         // Premier envoi de la reprise : le handle renaît → retour au 2e temps.
         appliquer(&mut relu, &engine_event_cree());

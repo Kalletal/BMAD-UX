@@ -481,6 +481,226 @@ fn shutdown_ecrire_session_end_avant_arret() {
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 
+/// AE-2 (BUG-01/02/03) — Quitter en PLEIN STREAM : le partiel reçu est écrit au ledger AVANT
+/// `session_end{raison:"app_exit"}` (règle d'or : « le texte partiel ne disparaît jamais »).
+/// Ordre attendu : `message{partiel:true,interrompu:"app_exit"}` → `turn_abort` →
+/// `session_end`. Sans le correctif, le runtime est droppé avec la tâche `tour` en vol et le
+/// partiel DISPARAIT (test rouge — BUG-03).
+#[test]
+fn shutdown_en_plin_stream_ecrire_partiel_avant_session_end() {
+    // Le stub débite « début » puis TRAÎNE sans `[DONE]` : le stream est encore vivant quand
+    // `Quitter` arrive (tour en vol certain, verrou détenu).
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        let f1 = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"début\"},\"finish_reason\":null}]}\n\n";
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk(f1)));
+        std::thread::sleep(Duration::from_millis(2000)); // le stream reste ouvert pendant le shutdown.
+        ecrire(&mut flux, &chunk("data: [DONE]\n\n")); // trop tard si le correctif tient : TCP déjà fermé.
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. })); // « début » reçu : partiel accumulé.
+
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    h.moteur.fini.recv_timeout(Duration::from_secs(5)).expect("moteur arrêté proprement — pas de hang de fermeture");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let pos = |kind_attendu: &str| ledger.iter().position(|l| l.get("kind").and_then(|k| k.as_str()) == Some(kind_attendu));
+
+    // BUG-01 : le partiel est ÉCRIT (règle d'or) — contenu intact, marqueur typé `app_exit`.
+    let partiel = ledger
+        .iter()
+        .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("assistant"))
+        .expect("le partiel reçu est écrit au ledger avant le drop du runtime (BUG-01)");
+    assert_eq!(partiel["contenu"], "début", "texte partiel intact — règle d'or");
+    assert_eq!(partiel["partiel"], true);
+    assert_eq!(partiel["interrompu"], "app_exit", "marqueur typé arrêt app (BUG-02)");
+
+    // Ordre ledger garanti : partiel → turn_abort → session_end. `i_partiel` pinne LA ligne
+    // partiel elle-même (pas le premier `message`, qui est celui de l'utilisateur).
+    let i_partiel = ledger
+        .iter()
+        .position(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message")
+            && l.get("role").and_then(|r| r.as_str()) == Some("assistant")
+            && l.get("partiel").and_then(|p| p.as_bool()) == Some(true))
+        .expect("message partiel présent");
+    let i_abort = pos("turn_abort").expect("turn_abort écrit par l'acquit d'annulation");
+    let i_end = pos("session_end").expect("session_end écrit");
+    assert!(i_partiel < i_abort && i_abort < i_end, "ordre partiel → abort → end : {i_partiel},{i_abort},{i_end}");
+    assert_eq!(ledger[i_end]["raison"], "app_exit");
+
+    // BUG-02 : la relecture du ledger du run interrompu montre le partiel + note dédiée.
+    let fil = bmad_core::relire_fil(&ledger);
+    let ligne = fil.iter().find(|l| l.role == "assistant").expect("partiel relu");
+    assert_eq!(ligne.texte, "début");
+    assert_eq!(ligne.note, Some(bmad_core::NoteRelecture::Fermeture), "note FAINT dédiée fermeture");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AE-2 (EDGE-1) — spawn puis `Quitter` IMMÉDIATS, avant que la tâche `tour` ait reçu un token
+/// (le stub ne débite rien) : verrou libre ⇒ rien à écrire, pas d'attente ; ou tour déjà pollé à
+/// vide ⇒ acquit sans message partiel. Dans les deux cas : AUCUN partiel (rien reçu),
+/// `session_end{raison:"app_exit"}` écrit, fermeture bornée — pas de hang.
+#[test]
+fn shutdown_apres_spawn_immediat_ecrire_session_end_sans_partiel() {
+    // Stub muet (aucun octet pendant 2 s) : aucun token ne peut avoir été reçu au `Quitter`.
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        std::thread::sleep(Duration::from_millis(2000));
+        ecrire(&mut flux, &chunk("data: [DONE]\n\n"));
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    // Envoyer et Quitter envoyés dos-à-dos, sans attendre d'événement : la tâche `tour` est soit
+    // pas encore pollée (verrou libre → aucune attente), soit en vol sans token (l'acquit écrit
+    // au plus un `turn_abort`, jamais un message partiel).
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    h.moteur.fini.recv_timeout(Duration::from_secs(5)).expect("fermeture bornée — pas de hang (EDGE-1)");
+
+    // Id de session : vider les événements déjà reçus (le canal vit au-delà de `fini`).
+    let mut id = None;
+    while let Ok(evt) = h.moteur.evenements.try_recv() {
+        if let EngineEvent::SessionCreee { id: i, .. } = evt { id = Some(i); }
+    }
+    let id = id.expect("SessionCreee émis avant la fermeture");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    assert!(
+        ledger.iter().all(|l| !(l.get("kind").and_then(|k| k.as_str()) == Some("message")
+            && l.get("role").and_then(|r| r.as_str()) == Some("assistant"))),
+        "aucun partiel : rien reçu au shutdown (EDGE-1)"
+    );
+    let fin = ledger
+        .iter()
+        .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_end"))
+        .expect("session_end écrit (EDGE-1)");
+    assert_eq!(fin["raison"], "app_exit");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AE-2 (EDGE-2) — deux sessions, une en stream : `Quitter` écrit le partiel de la session
+/// streamée (`message{partiel:true,interrompu:"app_exit"}` + `turn_abort` avant `session_end`),
+/// et `session_end` SEUL pour l'autre (au repos, tour déjà terminé) — les deux sessions sont
+/// traitées indépendamment.
+#[test]
+fn shutdown_deux_sessions_partiel_de_la_streamee_seul() {
+    const CLE2: &str = "secondaire";
+    // Stub branché sur le corps : « salut-rapide » reçoit une réponse complète (session au repos),
+    // « salut-lent » débite « début » puis traîne (stream encore vivant au shutdown).
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("salut-rapide") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+                &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null]}"#],
+                None,
+            )));
+        } else {
+            let f1 = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"début\"},\"finish_reason\":null}]}\n\n";
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk(f1)));
+            std::thread::sleep(Duration::from_millis(2000)); // le stream reste ouvert pendant le shutdown.
+            ecrire(&mut flux, &chunk("data: [DONE]\n\n"));
+        }
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url); // ouvre CLE (principale)
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE2.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+
+    // Session au repos : tour complet, puis elle est au repos (verrou libre au shutdown).
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE2.to_owned(), texte: Some("salut-rapide".to_owned()) });
+    let creee2 = attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session: s, .. } if s.as_str() == CLE2));
+    let id2 = match creee2 { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Session streamée : « début » reçu, stream encore vivant.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut-lent".to_owned()) });
+    let creee1 = attendre(&h.moteur, est_session_creee);
+    let id1 = match creee1 { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
+
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    h.moteur.fini.recv_timeout(Duration::from_secs(5)).expect("fermeture bornée — pas de hang (EDGE-2)");
+
+    // Session streamée : partiel intact + marqueur typé, ordre partiel → turn_abort → session_end.
+    let ledger1 = lire_ledger(&h.racine, &id1);
+    let partiel = ledger1
+        .iter()
+        .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("assistant"))
+        .expect("partiel de la session streamée écrit (EDGE-2)");
+    assert_eq!(partiel["contenu"], "début");
+    assert_eq!(partiel["interrompu"], "app_exit");
+    let pos = |kind_attendu: &str| ledger1.iter().position(|l| l.get("kind").and_then(|k| k.as_str()) == Some(kind_attendu));
+    // `i_partiel` pinne LA ligne partiel elle-même (pas le premier `message`, qui est celui de
+    // l'utilisateur).
+    let i_partiel = ledger1
+        .iter()
+        .position(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message")
+            && l.get("role").and_then(|r| r.as_str()) == Some("assistant")
+            && l.get("partiel").and_then(|p| p.as_bool()) == Some(true))
+        .expect("message partiel présent (EDGE-2)");
+    let i_abort = pos("turn_abort").expect("turn_abort écrit (EDGE-2)");
+    let i_end = pos("session_end").expect("session_end écrit (EDGE-2)");
+    assert!(i_partiel < i_abort && i_abort < i_end, "ordre partiel → abort → end : {i_partiel},{i_abort},{i_end}");
+    assert_eq!(ledger1[i_end]["raison"], "app_exit");
+
+    // Session au repos : `session_end` seul — tour terminé normalement, aucun partiel, aucun abort.
+    let ledger2 = lire_ledger(&h.racine, &id2);
+    let fin2 = ledger2
+        .iter()
+        .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_end"))
+        .expect("session_end de la session au repos (EDGE-2)");
+    assert_eq!(fin2["raison"], "app_exit");
+    assert!(ledger2.iter().any(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_done")), "la session au repos a terminé normalement");
+    assert!(ledger2.iter().all(|l| l.get("kind").and_then(|k| k.as_str()) != Some("turn_abort")), "pas d'abort pour la session au repos (EDGE-2)");
+    assert!(ledger2.iter().all(|l| l.get("partiel").and_then(|p| p.as_bool()) != Some(true)), "pas de partiel pour la session au repos (EDGE-2)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AE-2 (EDGE-hang) — le serveur qui a accepté le TCP ne répond JAMAIS : `tour` est bloqué sur
+/// `requete.send().await` (avant le `select!` de `'flux` ; `connect_timeout` ne couvre que
+/// l'établissement TCP) tout en détenant le verrou, et IGNORE l'annulation. Le shutdown doit
+/// rester borné : attente du verrou sous borne (`BORNE_ACQUIT_SHUTDOWN` = 1 s), puis
+/// `session_end{app_exit}` écrit quand même — le `Drop` de l'app ne se bloque pas.
+/// Echoue sans l'enveloppe `tokio::time::timeout` : `fini` n'arriverait qu'à la fin du blocage.
+#[test]
+fn shutdown_serveur_muet_fermeture_bornee() {
+    let (tx_arrivee, rx_arrivee) = mpsc::channel::<()>();
+    let (url, _) = stub(move |_flux, _entetes, _corps| {
+        // Requête reçue : le tour a passé le spawn et DÉTIENT le verrou (`verrou_tour`).
+        let _ = tx_arrivee.send(());
+        std::thread::sleep(Duration::from_secs(8)); // aucune en-tête : `requete.send().await` bloquée.
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    rx_arrivee.recv_timeout(Duration::from_secs(5)).expect("stub a reçu la requête — tour en vol");
+
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    // Borne 1 s < 3 s << stall 8 s : `fini` doit arriver même si le serveur ne répond jamais.
+    h.moteur.fini
+        .recv_timeout(Duration::from_secs(3))
+        .expect("shutdown borné malgré le silence serveur — pas de hang (EDGE-hang)");
+
+    // Id de session : vider les événements déjà reçus (le canal vit au-delà de `fini`).
+    let mut id = None;
+    while let Ok(evt) = h.moteur.evenements.try_recv() {
+        if let EngineEvent::SessionCreee { id: i, .. } = evt { id = Some(i); }
+    }
+    let id = id.expect("SessionCreee émis avant la fermeture");
+    let ledger = lire_ledger(&h.racine, &id);
+    let fin = ledger
+        .iter()
+        .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_end"))
+        .expect("session_end écrit malgré le silence serveur (EDGE-hang)");
+    assert_eq!(fin["raison"], "app_exit");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
 /// INV-1 au boot : `Souscrire` seul ne produit QUE le snapshot de vivacité (vide) — aucun appel,
 /// aucun artefact, aucune session (l'ouverture ne crée rien).
 #[test]

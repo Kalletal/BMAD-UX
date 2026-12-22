@@ -48,7 +48,8 @@ pub enum Details {
         tentative: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         partiel: Option<bool>,
-        /// `"user"` (annulation à ta demande) ou `"erreur"` (coupe/timeout/serveur).
+        /// `"user"` (annulation à ta demande), `"erreur"` (coupe/timeout/serveur) ou `"app_exit"`
+        /// (fermeture de l'app en plein stream — AE-2).
         #[serde(skip_serializing_if = "Option::is_none")]
         interrompu: Option<String>,
     },
@@ -146,6 +147,9 @@ pub enum NoteRelecture {
     Interrompu,
     /// Partiel interrompu par une erreur (`interrompu:"erreur"`) — « première tentative interrompue ».
     PremiereTentative,
+    /// Partiel interrompu par la fermeture de l'app (`interrompu:"app_exit"`, AE-2 — décision
+    /// Gilles option B 2026-12-22) — « Réponse interrompue par la fermeture de l'app. ».
+    Fermeture,
 }
 
 /// Une ligne du fil relu depuis le ledger (E06-REQ-03) — les bulles du chat à la relecture.
@@ -216,8 +220,9 @@ pub fn resume_session(id: &str, lignes: &[serde_json::Value]) -> ResumeSession {
 
 /// Reconstruction pure du fil : une [`RelectureLigne`] par ligne `message`, dans l'ordre du
 /// ledger ; les partiels interrompus portent leur note FAINT (`"user"` → [`NoteRelecture::Interrompu`],
-/// `"erreur"` → [`NoteRelecture::PremiereTentative`]). Lignes corrompues déjà écartées par
-/// [`lire_lignes`] ; un message sans rôle/contenu textuel est écarté isolément (jamais de panic).
+/// `"erreur"` → [`NoteRelecture::PremiereTentative`], `"app_exit"` → [`NoteRelecture::Fermeture`]).
+/// Lignes corrompues déjà écartées par [`lire_lignes`] ; un message sans rôle/contenu textuel est
+/// écarté isolément (jamais de panic).
 pub fn relire_fil(lignes: &[serde_json::Value]) -> Vec<RelectureLigne> {
     lignes
         .iter()
@@ -232,7 +237,8 @@ pub fn relire_fil(lignes: &[serde_json::Value]) -> Vec<RelectureLigne> {
                 match texte_opt(l, "interrompu").as_deref() {
                     Some("user") => Some(NoteRelecture::Interrompu),
                     Some("erreur") => Some(NoteRelecture::PremiereTentative),
-                    _ => None, // E6 : bras explicites seulement — ni "user", ni "erreur" → pas de note.
+                    Some("app_exit") => Some(NoteRelecture::Fermeture),
+                    _ => None, // E6 : bras explicites seulement — marqueur inconnu → pas de note.
                 }
             } else {
                 None
@@ -392,8 +398,8 @@ mod tests {
         assert_eq!(resume_session("id", &avec_fin).close, Cloture::Terminee);
     }
 
-    /// Reconstruction du fil : ordre du ledger, notes FAINT des partiels (`user`/`erreur`),
-    /// message sans rôle écarté isolément.
+    /// Reconstruction du fil : ordre du ledger, notes FAINT des partiels (`user`/`erreur`/`app_exit`),
+    /// marqueur inconnu sans note, message sans rôle écarté isolément.
     #[test]
     fn relire_fil_partiels_et_notes() {
         let lignes = vec![
@@ -402,16 +408,21 @@ mod tests {
             v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"par","tour":1,"tentative":1,"partiel":true,"interrompu":"user"}"#),
             v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reprise","tour":2}"#),
             v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"coupé","tour":3,"partiel":true,"interrompu":"erreur"}"#),
-            v(r#"{"v":1,"ts":"t","kind":"message","contenu":"sans rôle","tour":4}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"début","tour":4,"partiel":true,"interrompu":"app_exit"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"bruit","tour":5,"partiel":true,"interrompu":"inconnu"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","contenu":"sans rôle","tour":6}"#),
             v(r#"{"v":1,"ts":"t","kind":"turn_done","tokens_est":1,"ttft_ms":0,"budget":16384}"#),
         ];
         let fil = relire_fil(&lignes);
-        assert_eq!(fil.len(), 4, "le message sans rôle est écarté isolément");
+        assert_eq!(fil.len(), 6, "notes : user/erreur/app_exit mappées, marqueur inconnu sans note, message sans rôle écarté isolément");
         assert_eq!(fil[0].role, "user");
         assert_eq!(fil[0].note, None);
         assert_eq!(fil[1].note, Some(NoteRelecture::Interrompu));
         assert_eq!(fil[2].note, None);
         assert_eq!(fil[3].note, Some(NoteRelecture::PremiereTentative));
+        assert_eq!(fil[4].note, Some(NoteRelecture::Fermeture), "AE-2 : fermeture de l'app → note dédiée");
+        assert_eq!(fil[4].texte, "début");
+        assert_eq!(fil[5].note, None, "marqueur inconnu → pas de note, texte conservé (défensif E6)");
         assert!(relire_fil(&[]).is_empty());
     }
 }
