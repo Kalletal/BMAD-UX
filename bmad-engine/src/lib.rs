@@ -32,7 +32,7 @@ pub mod gate;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -224,8 +224,16 @@ struct Session {
     historique: Mutex<Vec<MessageWire>>,
     tour: Mutex<u32>,
     tentative: Mutex<u32>,
-    /// Signal d'annulation réelle (AD-3) — `Annuler` pose `true`, le tour en vol le voit en `select!`.
-    annulation: tokio::sync::watch::Sender<bool>,
+    /// Émetteur d'annulation du tour courant (AD-15/E08-REQ-22) — watch FRAIS par tour, créé au
+    /// traitement de `Envoyer` AVANT le premier poll possible de la tâche (EC-1 ne peut plus
+    /// l'écraser) ; `Annuler`/`shutdown`/relâchement le posent. `None` = aucun tour en vol →
+    /// no-op honnête (VF-8). Le prologue `send(false)` a disparu : plus aucun signal résiduel
+    /// ne peut subsister entre deux tours. Le tuple porte la GÉNÉRATION du tour : un émetteur
+    /// remplacé par un tour successeur (second `Envoyer` en vol) ne doit ni fermer son canal
+    /// comme une annulation, ni être effacé par la garde du tour remplacé (revue quick E08 S1).
+    annulation_tour: Mutex<Option<(u64, tokio::sync::watch::Sender<bool>)>>,
+    /// Génération croissante des émetteurs d'annulation posés sur la session (un par tour).
+    generation_annulation: AtomicU64,
     /// Relâchement honnête (E5 — décision Gilles Q1a 2026-12-22) : le handle a été remplacé
     /// par une reprise sur un AUTRE fichier. Désormais ce handle n'émet PLUS AUCUN événement
     /// UI (garde de contamination du chat relu) ; son ledger, lui, continue de tout tracer
@@ -249,6 +257,10 @@ struct AttenteSession {
     modele: String,
     /// Id du fichier ledger à reprendre (S2 « Reprendre ») — `None` = session neuve.
     reprise: Option<String>,
+    /// Texte en attente d'un premier `Envoyer` échoué avant création du handle (AD-17/AE-3) :
+    /// « Réessayer » (`texte: None`) le rejoue — la session n'est jamais morte à vie après
+    /// `ledger_inaccessible`.
+    texte_en_attente: Option<String>,
 }
 
 struct Registre {
@@ -391,16 +403,28 @@ async fn boucle_commandes(
                     .attente
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(session, AttenteSession { agent, modele, reprise });
+                    .insert(session, AttenteSession { agent, modele, reprise, texte_en_attente: None });
             }
             EngineCommand::Envoyer { session, texte } => {
                 let Some(state) = preparer_envoi(&registre, &session, texte, &evt_tx) else { continue };
                 let config = registre.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                tokio::spawn(tour(state, session, config, registre.racine.clone(), evt_tx.clone(), idle));
+                // AD-15 — watch FRAIS par tour : créé ici, synchronement, avant le premier poll
+                // possible de la tâche — un `Annuler` drainé avant ce poll ne peut plus être
+                // écrasé (EC-1 réglé par construction). La génération identifie l'émetteur :
+                // un tour successeur remplace le précédent sans que sa garde (ni son canal
+                // fermé) ne puisse lui nuire.
+                let generation = state.generation_annulation.fetch_add(1, Ordering::Relaxed) + 1;
+                let (annulation_tx, annulation_rx) = tokio::sync::watch::channel(false);
+                *state.annulation_tour.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, annulation_tx));
+                tokio::spawn(tour(state, session, config, registre.racine.clone(), evt_tx.clone(), idle, annulation_rx, generation));
             }
             EngineCommand::Annuler { session } => {
+                // AD-15/VF-8 — pose l'émetteur du tour courant : pas de tour = pas d'émetteur =
+                // no-op honnête, jamais d'acquit fantôme.
                 if let Some(s) = registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&session) {
-                    let _ = s.annulation.send(true); // le tour en vol le voit en select! (AD-3).
+                    if let Some((_, tx)) = s.annulation_tour.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                        let _ = tx.send(true); // le tour en vol le voit en select! (AD-3).
+                    }
                 }
             }
             EngineCommand::Quitter => {
@@ -440,7 +464,9 @@ async fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
                 // `acquitter_annulation` écrive le marqueur typé "app_exit" (BUG-02) ; puis
                 // annulation — le `select!` biased du tour la voit au poll suivant (AD-3).
                 s.arret_app.store(true, Ordering::Relaxed);
-                let _ = s.annulation.send(true);
+                if let Some((_, tx)) = s.annulation_tour.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                    let _ = tx.send(true);
+                }
                 // Vraie attente async : le runtime current-thread continue de poller la tâche
                 // pendant ce temps — l'acquit (partiel + turn_abort) s'écrit PENDANT qu'on attend.
                 let _ = tokio::time::timeout(BORNE_ACQUIT_SHUTDOWN, s.verrou_tour.lock()).await;
@@ -485,15 +511,18 @@ fn charger_historique(lignes: &[serde_json::Value]) -> (Vec<MessageWire>, u32) {
 }
 
 /// Relâchement honnête d'un handle remplacé par une reprise (E5 — décision Gilles Q1a).
-/// L'ordre compte : (1) poser `relache` + (2) émettre `annulation.send(true)` AVANT tout
-/// relâchement — le `select!` biased du tour en vol le voit au frame suivant : plus aucun
-/// Delta ne quitte ce handle, et l'acquit (`message{partiel:true}` + `turn_abort`) est écrit
-/// au vieux ledger SANS émettre `TourAnnule` (garde de contamination du chat relu). Puis
+/// L'ordre compte : (1) poser `relache` + (2) poser l'annulation du tour courant (`send(true)`
+/// sur son émetteur) AVANT tout relâchement — le `select!` biased du tour en vol le voit au
+/// frame suivant : plus aucun Delta ne quitte ce handle, et l'acquit (`message{partiel:true}`
+/// + `turn_abort`) est écrit au vieux ledger SANS émettre `TourAnnule` (garde de contamination
+/// du chat relu). Puis
 /// (3) `session_end{raison:"user"}` — trace honnête du départ. L'appelant retire le handle
 /// du registre et publie le snapshot `Vivacite`. Zéro appel réseau (INV-1 : rien ne naît).
 fn relacher_ancien(ancien: &Arc<Session>) {
     ancien.relache.store(true, Ordering::Relaxed);
-    let _ = ancien.annulation.send(true); // tour en vol : vu en select! (AD-3).
+    if let Some((_, tx)) = ancien.annulation_tour.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        let _ = tx.send(true); // tour en vol : vu en select! (AD-3).
+    }
     let (ts, _) = maintenant_local();
     ancien
         .ledger
@@ -538,11 +567,26 @@ fn preparer_envoi(
 
     let deja_ouverte = registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session);
 
+    // AD-17/AE-3 — « Réessayer » (`texte: None`) après `ledger_inaccessible` rejoue le texte en
+    // attente : l'attente a survécu à l'échec avec son texte, la session n'est jamais morte à vie.
+    let texte = match texte {
+        Some(t) => Some(t),
+        None => registre
+            .attente
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .and_then(|a| a.texte_en_attente.clone()),
+    };
+
     if !deja_ouverte {
-        let attente = registre.attente.lock().unwrap_or_else(|e| e.into_inner()).remove(session)?;
+        let Some(mut attente) = registre.attente.lock().unwrap_or_else(|e| e.into_inner()).remove(session) else {
+            return None; // session inconnue : silence honnête, jamais de panic.
+        };
         // Reprise : MÊME fichier — historique chargé des lignes `message`, append au fichier existant.
-        // Fichier absent/corrompu : lignes illisibles écartées honnêtement, jamais de duplication.
-        let (id, historique, tour_init) = match attente.reprise {
+        // Fichier absent/corrompu : lignes illisibles écartées honnêtement, jamais de duplication
+        // (VF-10 : le repli `unwrap_or_default` + `lire_lignes` défensif tiennent sans panne).
+        let (id, historique, tour_init) = match attente.reprise.clone() {
             Some(fid) => {
                 let chemin = registre.racine.join("_bmad-output").join("chat").join(format!("{fid}.jsonl"));
                 let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
@@ -561,6 +605,11 @@ fn preparer_envoi(
                 // (ni en « Arrêt en cours… » sans acquit) avec une bulle utilisateur déjà poussée.
                 // Un `TourErreur` typé la sort de l'attente ; `echouer()` est impossible ici car
                 // aucun writer de ledger n'existe encore (la cause est locale, pas serveur).
+                // AD-17/AE-3 — RÉINJECTION : l'attente revient au registre avec son texte en
+                // attente ; « Réessayer » réessaiera l'ouverture — la session n'est jamais morte
+                // à vie (E08-REQ-24).
+                attente.texte_en_attente = texte.clone();
+                registre.attente.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_owned(), attente);
                 publier(
                     evt_tx,
                     EngineEvent::TourErreur {
@@ -579,7 +628,6 @@ fn preparer_envoi(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .ecrire(ts.clone(), Details::SessionStart { agent: attente.agent.clone(), modele: attente.modele.clone() });
-        let (annulation_tx, _) = tokio::sync::watch::channel(false);
         let state = Arc::new(Session {
             id: id.clone(),
             agent: attente.agent.clone(),
@@ -587,7 +635,8 @@ fn preparer_envoi(
             historique: Mutex::new(historique),
             tour: Mutex::new(tour_init),
             tentative: Mutex::new(0),
-            annulation: annulation_tx,
+            annulation_tour: Mutex::new(None), // AD-15 : émetteur créé par tour (branche Envoyer).
+            generation_annulation: AtomicU64::new(0),
             relache: AtomicBool::new(false),
             verrou_tour: tokio::sync::Mutex::new(()),
             arret_app: AtomicBool::new(false),
@@ -689,6 +738,8 @@ async fn tour(
     racine: PathBuf,
     evt_tx: mpsc::Sender<EngineEvent>,
     idle: Duration,
+    mut annulation: tokio::sync::watch::Receiver<bool>,
+    generation: u64,
 ) {
     // E5 (Q1a) — handle relâché par une reprise AVANT même que le tour ne vive : rien ne quitte
     // cette tâche vers l'UI (le chat relu à l'écran appartient à un autre fichier) ; le ledger
@@ -701,13 +752,14 @@ async fn tour(
     // tout I/O réseau ⇒ pour `shutdown` : « verrou libre ⇒ aucun token reçu ⇒ rien à écrire » ;
     // « verrou tenu ⇒ tour en vol certain ».
     let _verrou = session.verrou_tour.lock().await;
+    // AD-15 — la session porte l'émetteur de CE tour ; effacé à la sortie UNIQUEMENT si c'est
+    // toujours le nôtre (tous chemins terminaux couverts par RAII) : entre deux tours aucun
+    // signal ne subsiste, `Annuler` sur une session au repos est un no-op honnête (VF-8), et un
+    // émetteur successeur déjà installé n'est jamais effacé par la garde du tour remplacé.
+    let _garde_annulation = GardeEmetteurAnnulation { session: session.clone(), generation };
     let tour = *session.tour.lock().unwrap_or_else(|e| e.into_inner());
     let tentative = *session.tentative.lock().unwrap_or_else(|e| e.into_inner());
     publier(&evt_tx, EngineEvent::TourDemarre { session: cle.clone(), tour });
-
-    // Un tour repart sans signal d'annulation résiduel (Annuler avant le tour ne tue pas le suivant).
-    let _ = session.annulation.send(false);
-    let mut annulation = session.annulation.subscribe();
 
     let debut = Instant::now();
     let system = system_prompt(&racine, &session.agent);
@@ -742,11 +794,31 @@ async fn tour(
         requete = requete.bearer_auth(&config.cle);
     }
 
-    let reponse = match requete.send().await {
-        Ok(r) => r,
-        Err(e) => {
+    // AE-4/AD-16 — phase connexion bornée : enveloppe `timeout_s` des Réglages ET annulable en
+    // `select!`. Biased : l'annulation (ou le shutdown) gagne si les deux sont prêtes — l'acquit
+    // EDGE-hang reste rapide. Timeout → `CauseEchec::Timeout` typé ; annulation avant en-têtes →
+    // partiel vide honnête (`texte_recu: 0`).
+    let borne_connexion = Duration::from_secs(config.timeout_s.max(1));
+    let sortie_envoi = tokio::select! {
+        biased;
+        _ = annulation_pose(&mut annulation) => None, // annulation gagne : la requête est droppée (TCP fermé).
+        sortie = tokio::time::timeout(borne_connexion, requete.send()) => Some(sortie),
+    };
+    let Some(sortie) = sortie_envoi else {
+        // Annulation avant les en-têtes de réponse (E08-REQ-23) : rien reçu — partiel vide honnête.
+        acquitter_annulation(&session, &cle, &evt_tx, tour, String::new()).await;
+        return;
+    };
+    let reponse = match sortie {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
             let cause = if e.is_timeout() { CauseEchec::Timeout } else { CauseEchec::ServeurEteint };
             echouer(&session, &cle, &evt_tx, tour, cause, String::new()).await;
+            return;
+        }
+        // `timeout_s` écoulé en attendant les en-têtes (AD-16) — erreur typée, jamais un hang.
+        Err(_) => {
+            echouer(&session, &cle, &evt_tx, tour, CauseEchec::Timeout, String::new()).await;
             return;
         }
     };
@@ -774,7 +846,7 @@ async fn tour(
     'flux: loop {
         tokio::select! {
             biased;
-            _ = annulation.changed() => {
+            _ = annulation_pose(&mut annulation) => {
                 // Annulation réelle (AD-3) : drop de la réponse = fermeture du TCP, aucun retry.
                 drop(flux);
                 acquitter_annulation(&session, &cle, &evt_tx, tour, texte).await;
@@ -898,6 +970,39 @@ async fn tour(
                 tok_s,
             },
         );
+    }
+}
+
+/// AD-15 — efface l'émetteur du tour courant à la sortie de la tâche `tour` : entre deux tours la
+/// session ne porte plus d'émetteur (`Annuler` = no-op honnête, VF-8) et plus aucun signal
+/// résiduel ne peut subsister. RAII : tous les chemins terminaux le déclenchent. La génération
+/// pinnée vérifie que l'émetteur stocké est BIEN celui de ce tour : un successeur déjà installé
+/// (second `Envoyer` en vol) n'est jamais effacé par la garde du tour remplacé.
+struct GardeEmetteurAnnulation {
+    session: Arc<Session>,
+    generation: u64,
+}
+
+impl Drop for GardeEmetteurAnnulation {
+    fn drop(&mut self) {
+        let mut stocke = self.session.annulation_tour.lock().unwrap_or_else(|e| e.into_inner());
+        if stocke.as_ref().is_some_and(|(g, _)| *g == self.generation) {
+            *stocke = None;
+        }
+    }
+}
+
+/// AD-15 — attend que l'annulation du tour soit posée. Un canal FERMÉ (émetteur remplacé par un
+/// tour successeur : second `Envoyer` sur la même session pendant qu'un tour est en vol) n'est
+/// PAS une annulation : la tâche continue — le tour remplacé se termine honnêtement (la sémantique
+/// séquentielle héritée d'E06 tient : le verrou par tour serialise), jamais d'acquit fantôme.
+/// Seul `send(true)` compte : plus aucun `send(false)` n'existe depuis AD-15.
+async fn annulation_pose(annulation: &mut tokio::sync::watch::Receiver<bool>) {
+    loop {
+        match annulation.changed().await {
+            Ok(()) => return, // le tour en vol la voit en select! (AD-3).
+            Err(_) => std::future::pending::<()>().await, // canal fermé : plus de signal possible.
+        }
     }
 }
 

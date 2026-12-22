@@ -1121,3 +1121,442 @@ fn reprise_pendant_tour_vivant_annule_sans_contamination() {
     let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
     let _ = std::fs::remove_dir_all(&h.racine);
 }
+
+// --- E08 S1 : robustesse moteur — matrice étendue (E08-REQ-22/23/24, AD-15/16/17) -------------------
+
+/// EC-1 (E08-REQ-22) — « Annuler » traitée AVANT le premier poll du tour : le signal n'est jamais
+/// écrasé (watch frais par tour, AD-15). `Envoyer`+`Annuler` dos-à-dos : les deux commandes sont
+/// drainées avant que la tâche `tour` ne soit pollée — sans le fix, le prologue `send(false)`
+/// eût effacé l'annulation et le tour nominal se fût terminé (test rouge : `TourFini` au lieu de
+/// `TourAnnule`). Le stub retarde sa réponse de 300 ms pour que la course soit orientée sans
+/// ambiguïté. Puis : AUCUN signal résiduel — le tour suivant est nominal.
+#[test]
+fn annuler_avant_premier_poll_acquit_sans_signal_ecrase() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        std::thread::sleep(Duration::from_millis(300)); // Annuler est drainé bien avant cette réponse.
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let acquit = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { .. }));
+    match acquit {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "", "annulation avant en-têtes : partiel vide honnête"),
+        _ => unreachable!(),
+    }
+
+    // Aucun signal résiduel entre deux tours : le tour 2 est nominal.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let abort = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")).expect("turn_abort au ledger");
+    assert_eq!(abort["texte_recu"], 0, "zéro texte reçu avant en-têtes");
+    assert!(
+        ledger.iter().all(|l| l.get("partiel").and_then(|p| p.as_bool()) != Some(true)),
+        "partiel vide : aucune ligne message avec partiel:true (rien reçu)"
+    );
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VF-8 (E08-REQ-22) — « Annuler » sur session VIVANTE sans tour en vol : no-op honnête (aucun
+/// acquit fantôme), puis « Envoyer » nominal. L'émetteur du tour courant est effacé à la sortie
+/// de `tour()` (RAII, AD-15) : pas de tour = pas d'émetteur.
+#[test]
+fn annuler_session_vivante_sans_tour_puis_envoyer() {
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
+
+    // Session vivante (handle existe), aucun tour en vol : Annuler = no-op honnête.
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    let deadline = std::time::Instant::now() + Duration::from_millis(300);
+    loop {
+        let Some(reste) = deadline.checked_duration_since(std::time::Instant::now()) else { break };
+        match h.moteur.evenements.recv_timeout(reste.min(Duration::from_millis(50))) {
+            Ok(e) => assert!(
+                !matches!(e, EngineEvent::TourAnnule { .. }),
+                "acquit fantôme : « Annuler » sans tour en vol a acquitté {e:?}"
+            ),
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(_) => break,
+        }
+    }
+
+    // Puis tour nominal — aucun signal résiduel.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("second".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AE-4 (E08-REQ-23) — serveur muet APRÈS l'acceptation TCP (en-têtes qui ne viennent jamais) :
+/// la phase connexion est bornée par `timeout_s` → erreur typée `Timeout` + `turn_error` au
+/// ledger. Sans l'enveloppe AD-16, `requete.send().await` bloque sans borne (test rouge : le
+/// `attendre` de 5 s expire). `timeout_s = 1` ; l'erreur doit arriver vite — pas au hang.
+#[test]
+fn serveur_muet_en_tetes_connexion_bornee_timeout() {
+    let (url, _) = stub(|_flux, _entetes, _corps| {
+        std::thread::sleep(Duration::from_millis(2000)); // silence > timeout_s=1, < borne du test.
+    });
+
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 1 });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+
+    let t0 = std::time::Instant::now();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    assert!(t0.elapsed() < Duration::from_secs(3), "l'enveloppe a tiré au `timeout_s=1`, jamais un hang");
+    match erreur {
+        EngineEvent::TourErreur { cause, .. } => assert_eq!(cause, CauseEchec::Timeout),
+        _ => unreachable!(),
+    }
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let turn_error = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_error")).expect("turn_error au ledger");
+    assert_eq!(turn_error["cause"], "timeout");
+    assert_eq!(turn_error["texte_recu"], 0, "rien reçu en phase connexion");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-23 — annulation PENDANT la phase connexion (avant les en-têtes) : acquit avec partiel
+/// vide (`turn_abort`, `texte_recu: 0`), réponse droppée. Le `select!` biased de l'enveloppe AD-16
+/// voit l'annulation avant le timeout ; sans fix, le tour reste bloqué sur `send()` (test rouge).
+#[test]
+fn annulation_avant_en_tetes_partiel_vide() {
+    let (url, _) = stub(|_flux, _entetes, _corps| {
+        std::thread::sleep(Duration::from_millis(1500)); // aucune en-tête : phase connexion ouverte.
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url); // timeout_s 3 : l'annulation doit gagner AVANT le timeout.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. }));
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+
+    let acquit = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { .. }));
+    match acquit {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "", "partiel vide honnête — annulation avant en-têtes"),
+        _ => unreachable!(),
+    }
+
+    // Ledger : turn_abort texte_recu 0, aucune ligne partiel.
+    let ledger = lire_ledger(&h.racine, &id);
+    let abort = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")).expect("turn_abort au ledger");
+    assert_eq!(abort["texte_recu"], 0);
+    assert!(ledger.iter().all(|l| l.get("partiel").and_then(|p| p.as_bool()) != Some(true)), "aucun partiel");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AE-3 (E08-REQ-24) — ledger impossible à ouvrir (`_bmad-output/chat` saboté en fichier) :
+/// `TourErreur{ledger_inaccessible}` + zéro appel modèle ; puis remise en état et « Réessayer »
+/// (`texte: None`) → réouverture du ledger + écriture du message en attente + tour nominal.
+/// Sans l'attente réinjectée (AD-17), le second envoi serait ignoré en silence (test rouge).
+#[test]
+fn ledger_inaccessible_reessayer_rouvre_et_ecrit() {
+    let (url, requetes) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"tenu"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+
+    let h = harnais(None);
+    // Sabotage : le dossier `chat` est un FICHIER — `LedgerWriter::ouvrir` ne peut pas réussir.
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output").join("chat"), b"pas-un-dossier").unwrap();
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("message-en-attente".to_owned()) });
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "ledger_inaccessible"),
+        _ => unreachable!(),
+    }
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "échec LOCAL : aucun appel modèle (INV-1)");
+
+    // Remise en état : fichier retiré, dossier recréé.
+    std::fs::remove_file(h.racine.join("_bmad-output").join("chat")).unwrap();
+    std::fs::create_dir_all(h.racine.join("_bmad-output").join("chat")).unwrap();
+
+    // « Réessayer » (même intention, texte None) : réouverture puis écriture du message en attente.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let tour = match attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. })) {
+        EngineEvent::TourDemarre { tour, .. } => tour,
+        _ => unreachable!(),
+    };
+    assert_eq!(tour, 1, "la première tentative n'a rien écrit : le rejeu est un tour 1");
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 1, "UN geste = UN appel");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let kinds: Vec<&str> = ledger.iter().filter_map(|l| l.get("kind").and_then(|k| k.as_str())).collect();
+    assert_eq!(kinds, vec!["session_start", "message", "message", "turn_done"], "ledger complet du rejeu");
+    let user = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("user")).expect("message utilisateur");
+    assert_eq!(user["contenu"], "message-en-attente", "le message en attente est écrit au retry");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AE-3 (E08-REQ-24) — retry ÉCHEC répétable : sabotage maintenu, chaque « Réessayer »
+/// ré-émet `TourErreur{ledger_inaccessible}` (l'attente est réinjectée à chaque échec) et zéro
+/// appel modèle. Sans réinjection, le second envoi serait un silence (test rouge).
+#[test]
+fn ledger_inaccessible_retry_echec_repetable() {
+    let (url, requetes) = stub(|_flux, _entetes, _corps| {});
+
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output").join("chat"), b"pas-un-dossier").unwrap();
+
+    configurer(&h.moteur, &url);
+    for i in 0..3 {
+        let texte = if i == 0 { Some("x".to_owned()) } else { None }; // 1er envoi puis « Réessayer » ×2.
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte });
+        let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+        match erreur {
+            EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "ledger_inaccessible"),
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "échec LOCAL répétable : jamais d'appel modèle");
+    // Aucun handle n'est né : la session n'existe qu'en attente réinjectée.
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
+        EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "pas de handle après des échecs d'ouverture"),
+        _ => unreachable!(),
+    }
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VF-10 (E08-REQ-24) — reprise sur fichier CORROMPU : lignes illisibles écartées, historique
+/// rechargé des lignes `message` valides (le stub le prouve), numérotation honnête (tour 2).
+/// Jamais de panne sur un fichier dégradé.
+#[test]
+fn reprise_fichier_corrompu_repli_sans_panne() {
+    let id_fichier = "20260101-000000-dead";
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        assert!(corps.contains("ancienne question"), "l'historique valide du fichier corrompu est rechargé");
+        assert!(corps.contains("suite"));
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"reprise tenue"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+
+    let h = harnais(None);
+    let dossier = h.racine.join("_bmad-output").join("chat");
+    std::fs::create_dir_all(&dossier).unwrap();
+    std::fs::write(
+        dossier.join(format!("{id_fichier}.jsonl")),
+        concat!(
+            "{corrompu\n",
+            "<<<<pas-du-json\n",
+            r#"{"v":1,"ts":"t","kind":"session_start","agent":"a","modele":"m"}"#, "\n",
+            r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"ancienne question","tour":1}"#, "\n",
+        ),
+    )
+    .unwrap();
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::OuvrirSession {
+        session: CLE.to_owned(),
+        agent: AGENT.to_owned(),
+        modele: MODELE.to_owned(),
+        reprise: Some(id_fichier.to_owned()),
+    });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    match creee {
+        EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_fichier, "le MÊME fichier est repris malgré les lignes corrompues"),
+        _ => unreachable!(),
+    }
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VF-10 (E08-REQ-24) — reprise sur fichier ABSENT : repli sans panne, historique vide honnête,
+/// tour 1 nominal sur le fichier repris (qui naît proprement).
+#[test]
+fn reprise_fichier_absent_repli_sans_panne() {
+    let id_fichier = "20260101-000000-nul";
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        assert!(!corps.contains("ancienne"), "historique vide : rien d'inventé");
+        assert!(corps.contains("suite"));
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"tenu"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::OuvrirSession {
+        session: CLE.to_owned(),
+        agent: AGENT.to_owned(),
+        modele: MODELE.to_owned(),
+        reprise: Some(id_fichier.to_owned()),
+    });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    match creee {
+        EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_fichier),
+        _ => unreachable!(),
+    }
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VF-3 (E08-REQ-23/24) — branche `budget` : message au-delà du budget 16 384 estimés →
+/// `TourErreur{ErreurFlux{code:"budget"}}` + `turn_error` au ledger, ZÉRO appel modèle (le gate
+/// budget précède tout POST — AD-6).
+#[test]
+fn branche_budget_tour_echoue_type() {
+    let (url, requetes) = stub(|_flux, _entetes, _corps| {});
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    let gros = "x".repeat(60_000); // ≈ 20 000 tokens estimés (ceil/3) > 16 384.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(gros) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "budget"),
+        _ => unreachable!(),
+    }
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "gate budget avant tout POST");
+    let ledger = lire_ledger(&h.racine, &id);
+    let turn_error = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_error")).expect("turn_error au ledger");
+    assert_eq!(turn_error["cause"], "flux_budget");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VF-3 (E08-REQ-23/24) — branche `modele_non_choisi` : session ouverte sans modèle →
+/// `TourErreur{ErreurFlux{code:"modele_non_choisi"}}` + `turn_error` au ledger, ZÉRO appel.
+#[test]
+fn branche_modele_non_choisi_tour_echoue_type() {
+    let (url, requetes) = stub(|_flux, _entetes, _corps| {});
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: String::new(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "modele_non_choisi"),
+        _ => unreachable!(),
+    }
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "pas de modèle choisi : aucun POST");
+    let ledger = lire_ledger(&h.racine, &id);
+    let turn_error = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_error")).expect("turn_error au ledger");
+    assert_eq!(turn_error["cause"], "flux_modele_non_choisi");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Revue quick E08 S1 (findings 1-2) — second `Envoyer` pendant qu'un tour est EN VOL (course
+/// « Réessayer » ×2 côté UI, ou appelant direct) : le tour remplacé se termine HONNÊTEMENT —
+/// aucun `TourAnnule` fantôme, aucun `turn_abort` (un canal d'annulation fermé n'est pas une
+/// annulation, AD-15) ; puis le successeur (tour 2) reste ANNULABLE — son émetteur de génération
+/// n'a pas été effacé par la garde du tour remplacé. Sans les deux correctifs : acquit fantôme
+/// + `turn_abort` au ledger (phase 1 rouge) ou `Annuler` no-op sur le tour 2 (phase 2 rouge).
+#[test]
+fn second_envoyer_pendant_tour_pas_acquit_fantome() {
+    let (tx1, rx1) = mpsc::channel::<()>();
+    let (tx2, rx2) = mpsc::channel::<()>();
+    let rx1 = Arc::new(Mutex::new(Some(rx1)));
+    let rx1 = Arc::clone(&rx1);
+    let rx2 = Arc::new(Mutex::new(Some(rx2)));
+    let rx2 = Arc::clone(&rx2);
+    let appels = Arc::new(AtomicUsize::new(0));
+    let a2 = Arc::clone(&appels);
+    // Requête 1 (tour 1) : « début » puis la réponse TRAÎNE jusqu'au signal du test — le second
+    // `Envoyer` tombe pendant que le tour 1 est en vol. Requête 2 (tour 2) : « ok » puis traîne
+    // jusqu'à l'annulation du test.
+    let (url, requetes) = stub(move |mut flux, _entetes, _corps| {
+        let n = a2.fetch_add(1, Ordering::Relaxed);
+        if n == 0 {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"début\"},\"finish_reason\":null}]}\n\n")));
+            let _ = rx1.lock().unwrap_or_else(|e| e.into_inner()).take().expect("un signal").recv();
+            ecrire(&mut flux, &chunk("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" suite\"},\"finish_reason\":null}]}\n\n"));
+            ecrire(&mut flux, &chunk("data: [DONE]\n\n"));
+            ecrire(&mut flux, "0\r\n\r\n");
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\n")));
+            let _ = rx2.lock().unwrap_or_else(|e| e.into_inner()).take().expect("un signal").recv();
+            ecrire(&mut flux, &chunk("data: [DONE]\n\n"));
+            ecrire(&mut flux, "0\r\n\r\n");
+        }
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("a".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. })); // tour 1 en vol : « début » reçu.
+
+    // Second envoi pendant que le tour 1 stream : l'émetteur gen1 est remplacé par gen2.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("b".to_owned()) });
+    std::thread::sleep(Duration::from_millis(150)); // le loop de commandes a drainé le second envoi.
+    tx1.send(()).unwrap(); // le stub achève la réponse du tour 1.
+
+    // Phase 1 (finding 1) : le tour remplacé se termine HONNÊTEMENT — `TourFini{tour:1}`,
+    // aucun acquit fantôme, aucun `turn_abort` au ledger.
+    let fini1 = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    match fini1 {
+        EngineEvent::TourFini { tour, .. } => assert_eq!(tour, 1, "le tour remplacé se termine honnêtement"),
+        _ => unreachable!(),
+    }
+    let ledger = lire_ledger(&h.racine, &id);
+    assert!(
+        ledger.iter().all(|l| l.get("kind").and_then(|k| k.as_str()) != Some("turn_abort")),
+        "finding 1 : aucun turn_abort fantôme pour le tour remplacé"
+    );
+
+    // Phase 2 (finding 2) : le successeur reste annulable — émetteur gen2 intact.
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { tour: 2, .. }));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. })); // « ok » du tour 2 reçu.
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    let acquit = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { .. }));
+    match acquit {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "ok", "règle d'or : le partiel du tour annulé est conservé"),
+        _ => unreachable!(),
+    }
+
+    // Ledger final : UN seul turn_abort — la vraie annulation du tour 2 ; partiel écrit.
+    let ledger = lire_ledger(&h.racine, &id);
+    let aborts: Vec<_> = ledger.iter().filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")).collect();
+    assert_eq!(aborts.len(), 1, "un seul turn_abort — la vraie annulation du tour 2");
+    assert_eq!(aborts[0]["texte_recu"], 2);
+    let partiel = ledger.iter().find(|l| l.get("partiel").and_then(|p| p.as_bool()) == Some(true)).expect("partiel du tour 2");
+    assert_eq!(partiel["contenu"], "ok");
+    assert_eq!(partiel["interrompu"], "user");
+    assert_eq!(requetes.load(Ordering::Relaxed), 2, "deux gestes = deux appels");
+    drop(tx2); // le stub se débloque et se termine.
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
