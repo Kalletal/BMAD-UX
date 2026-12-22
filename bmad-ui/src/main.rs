@@ -485,8 +485,15 @@ struct BmaStudioApp {
     /// fermeture de la couche — le handle moteur vit tant que `Quitter` (AD-5), la conversation
     /// reste relisible à la réouverture du panneau.
     chat: Option<chat::EtatChat>,
-    /// E06 — état du panneau Sessions (sélecteur inline, roster P3 scanné en direct à l'ouverture).
+    /// E06 — état du panneau Sessions (sélecteur inline, roster P3 scanné en direct à l'ouverture,
+    /// lignes relues du ledger + vivacité moteur — E06-REQ-03 S2).
     sessions: rail::EtatSessions,
+    /// E06-REQ-03 (S2) — la couche Sessions était-elle ouverte au frame précédent ? L'ouverture
+    /// déclenche le rescan du ledger (INV-3 : lecture directe, jamais de store).
+    sessions_ouverte_avant: bool,
+    /// E06-REQ-03 (S2) — rescan demandé (fin de tour `TourFini`, nouvelle session `SessionCreee`) :
+    /// les totaux des lignes sont corrigés par l'`usage` serveur à chaque TourFini.
+    sessions_a_rescanner: bool,
     /// E06 — instant d'ouverture de la couche Chat (tween 120–180 ms sans face-pop).
     chat_ouvert_at: Option<std::time::Instant>,
     /// E06 — dernière configuration envoyée au moteur (`Configurer`) : renvoyée à chaque édition
@@ -526,7 +533,7 @@ impl BmaStudioApp {
             timeout_s: reglages.timeout_s,
         });
         let _ = engine_tx.send(EngineCommand::Souscrire);
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), chat_ouvert_at: None, config_envoyee }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee }
     }
 }
 
@@ -639,6 +646,24 @@ impl eframe::App for BmaStudioApp {
             if let Some(etat_chat) = self.chat.as_mut() {
                 chat::appliquer(etat_chat, evenement);
             }
+            // E06-REQ-03 (S2) — routage vers l'état Sessions MÊME SANS chat ouvert (INV-2 : la
+            // vivacité n'est connue que par les événements moteur, l'UI ne devine jamais).
+            // E8 : la décision vit dans les fonctions pures `rail::mapping_evenement_vivante` /
+            // `rail::predicat_rescan` — la suite garde LE routage réel, pas une copie.
+            match rail::mapping_evenement_vivante(evenement, chat::SESSION_CLE) {
+                rail::VivanteApres::Definir(id) => self.sessions.vivante = Some(id),
+                rail::VivanteApres::Tuer => {
+                    self.sessions.vivante = None;
+                    // E5 (Q1a) — un handle vient d'être relâché : son ledger porte désormais
+                    // `session_end{raison:"user"}` (+ acquit du partiel). Relire le panneau pour
+                    // que la ligne reflète cet état honnête au lieu du snapshot périmé.
+                    self.sessions_a_rescanner = true;
+                }
+                rail::VivanteApres::Conserver => {}
+            }
+            if rail::predicat_rescan(evenement, chat::SESSION_CLE) {
+                self.sessions_a_rescanner = true; // totaux corrigés / fichier né → rescan du panneau.
+            }
         }
         if !recu_engine.is_empty() {
             ctx.request_repaint();
@@ -648,6 +673,20 @@ impl eframe::App for BmaStudioApp {
         // attendre un event moteur ou un geste pour se poursuivre.
         if self.chat.as_ref().is_some_and(|c| c.phase != chat::Phase::Repos) {
             ctx.request_repaint();
+        }
+
+        // E06-REQ-03 (S2) — rescan du ledger à l'OUVERTURE du panneau Sessions et à chaque fin
+        // de tour (INV-3 : lecture directe du disque, jamais de store) ; le roster résout les
+        // noms d'affichage. Dossier absent = état vide contractuel, jamais de panic.
+        {
+            let sessions_ouverte = self.nav.couches.contains(&rail::Couche::Attente(rail::SESSIONS));
+            if (sessions_ouverte && !self.sessions_ouverte_avant) || self.sessions_a_rescanner {
+                let roster =
+                    bmad_core::scanner_roster(&self.racine_projet.join(".agents").join("skills")).membres;
+                self.sessions.lignes = rail::rescanner_ledgers(&self.racine_projet, &roster);
+                self.sessions_a_rescanner = false;
+            }
+            self.sessions_ouverte_avant = sessions_ouverte;
         }
 
         // Slice S2 (E05-REQ-03/04) — pompage du canal ping : le résultat du ping en vol remplace
@@ -784,7 +823,7 @@ impl eframe::App for BmaStudioApp {
                 .show_separator_line(false) // bordure droite tracée à la main en token --line.
                 .frame(egui::Frame::new().fill(SOFT).inner_margin(egui::Margin::ZERO))
                 .show(ctx, |ui| {
-                    rail::dessiner_rail(ui, &mut self.nav);
+                    rail::dessiner_rail(ui, &mut self.nav, &self.sessions);
                 });
         }
 
@@ -833,7 +872,7 @@ impl eframe::App for BmaStudioApp {
         if !nav.couches.is_empty() {
             // E06 — `modele`/`timeout_s` LIVE capturés AVANT l'appel (le bloc vide du chat est
             // re-évalué chaque frame depuis ces valeurs — pas d'impasse périmée).
-            let chat_args = chat.as_mut().map(|c| (c, reglages.modele.clone(), reglages.timeout_s));
+            let chat_args = chat.as_mut().map(|c| (c, reglages.modele.clone(), reglages.budget_calibre));
             gestes = egui::Area::new(Id::new("couches_overlay"))
                 .fixed_pos(pos2(0.0, 0.0))
                 .movable(false)
@@ -921,8 +960,9 @@ impl eframe::App for BmaStudioApp {
                     *chat = Some(chat::EtatChat::nouveau(&code, &name, &title, skill_sur_disque));
                     let _ = engine_tx.send(EngineCommand::OuvrirSession {
                         session: chat::SESSION_CLE.to_owned(),
-                        agent: code,
+                        agent: code.to_string(),
                         modele,
+                        reprise: None, // nouvelle conversation (le fichier naît au premier envoi).
                     });
                 }
                 if !nav.couches.contains(&rail::Couche::Chat) {
@@ -935,6 +975,73 @@ impl eframe::App for BmaStudioApp {
         }
         if gestes.retour_sessions {
             sessions.retour();
+            ctx.request_repaint();
+        }
+        // E06-REQ-03 (S2) — clic sur une ligne Sessions : ouvrir / reprendre le chat.
+        // Ligne VIVANTE : le handle vit déjà — l'état conservatif du chat survit, seule la
+        // couche est rouverte. Ligne terminée/non clôturée : « Reprendre » (Q1 Gilles 2026-12-22) :
+        // chat relu en K4 (fil depuis le ledger, 3e temps de l'arc, composer actif) ; le premier
+        // envoi CONTINUE le MÊME fichier ledger (ré-attach moteur). Zéro appel avant `Envoyer`
+        // (INV-1) — `OuvrirSession` ne crée rien, seul le moteur ré-attache au premier envoi.
+        if let Some(i) = gestes.ligne_session {
+            let clic = sessions.lignes.get(i).map(|l| {
+                (
+                    l.id.clone(),
+                    l.resume.agent.clone(),
+                    rail::statut_session(l, sessions.vivante.as_deref()),
+                )
+            });
+            if let Some((id, agent, statut)) = clic {
+                // E8 : la décision (rouvrir vs reprendre) et la commande de reprise vivent dans la
+                // fonction pure `rail::dispatch_clic_ligne` — la suite garde les deux garanties du
+                // critère (3) : zéro appel moteur sur ligne vivante, et `reprise: Some(id)` sur la
+                // clé pilote sinon (Q1 Gilles 2026-12-22 : « Reprendre » continue le MÊME fichier).
+                match rail::dispatch_clic_ligne(statut, &id, agent.clone(), reglages.modele.clone()) {
+                    // Ligne VIVANTE : le handle vit déjà — l'état conservatif du chat survit,
+                    // seule la couche est rouverte. Aucun appel moteur (INV-1).
+                    None => {
+                        if !nav.couches.contains(&rail::Couche::Chat) {
+                            nav.couches.push(rail::Couche::Chat);
+                            *chat_ouvert_at = Some(std::time::Instant::now());
+                        }
+                    }
+                    // Ligne terminée/non clôturée : « Reprendre » (Q1 Gilles 2026-12-22) :
+                    // chat relu en K4 (fil depuis le ledger, 3e temps de l'arc, composer actif) ;
+                    // le premier envoi CONTINUE le MÊME fichier ledger (ré-attach moteur).
+                    // Zéro appel avant `Envoyer` (INV-1) — `OuvrirSession` ne crée rien, seul le
+                    // moteur ré-attache au premier envoi.
+                    Some(cmd) => {
+                        let chemin = racine_projet
+                            .join("_bmad-output")
+                            .join("chat")
+                            .join(format!("{id}.jsonl"));
+                        let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
+                        let fil = bmad_core::relire_fil(&bmad_core::lire_lignes(&brut));
+                        let roster =
+                            bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
+                        let membre = roster.iter().find(|m| m.code == agent);
+                        let skill_sur_disque = membre
+                            .map(|m| racine_projet.join(".agents").join("skills").join(&m.skill).is_dir())
+                            .unwrap_or(false);
+                        let nom_affiche = membre.map(|m| m.name.clone()).unwrap_or_else(|| agent.clone());
+                        let role_affiche = membre.map(|m| m.title.clone()).unwrap_or_default();
+                        let mut etat_chat = chat::EtatChat::nouveau(
+                            &agent,
+                            &nom_affiche,
+                            &role_affiche,
+                            skill_sur_disque,
+                        );
+                        chat::appliquer_relecture(&mut etat_chat, &fil, &id);
+                        *chat = Some(etat_chat);
+                        let _ = engine_tx.send(cmd);
+                        if !nav.couches.contains(&rail::Couche::Chat) {
+                            nav.couches.push(rail::Couche::Chat);
+                        }
+                        sessions.selecteur = false;
+                        *chat_ouvert_at = Some(std::time::Instant::now());
+                    }
+                }
+            }
             ctx.request_repaint();
         }
         // Slice S3 (E05-REQ-08 CLOSE_X) — le ✕ du comp referme la couche du dessus,

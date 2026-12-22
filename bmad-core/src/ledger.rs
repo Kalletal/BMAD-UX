@@ -102,6 +102,157 @@ pub fn kind(ligne: &serde_json::Value) -> Option<&str> {
     ligne.get("kind").and_then(|k| k.as_str())
 }
 
+// --- E06-REQ-03 : résumé de session PUR + reconstruction du fil (relecture INV-3) --------------------
+//
+// Deux sources, deux rôles (Design Notes du plan S2) : le ledger prouve le PASSÉ (terminée /
+// non clôturée, totaux, fil relu) ; la vivacité moteur prouve le PRÉSENT (handle ouverte — hors
+// de ce module). Règle d'état au ledger : `session_end` APRÈS le dernier `session_start` →
+// terminée, sinon non clôturée (une reprise qui crash relit donc honnêtement « non clôturée »).
+// Zéro I/O dans ce module : les lignes relues (`lire_lignes`) sont passées en `&[Value]`.
+
+/// Clôture lue du ledger d'une session — vocabulaire E06-REQ-03 mot pour mot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cloture {
+    /// `session_end` APRÈS le dernier `session_start` — « Session terminée » (vert statique).
+    Terminee,
+    /// Pas de `session_end` après le dernier `session_start` (crash, app tuée) — « non clôturée » (FAINT).
+    NonCloturee,
+}
+
+/// Résumé d'une session lu du ledger (E06-REQ-03) — une ligne du panneau Sessions par fichier.
+pub struct ResumeSession {
+    /// Id de session = racine du fichier `<YYYYMMDD-HHMMSS>-<4hex>` (fourni par l'appelant).
+    pub id: String,
+    /// Code agent du premier `session_start` — vide si le fichier n'en porte aucun (corrompu).
+    pub agent: String,
+    /// Modèle effectif du premier `session_start` — vide si absent.
+    pub modele: String,
+    /// `ts` ISO 8601 du PREMIER `session_start` — vide si le fichier n'en porte aucun.
+    pub date: String,
+    /// Nombre de lignes `message` (partials compris — le ledger est la vérité).
+    pub nb_messages: usize,
+    /// Cumul session complété par l'`usage` serveur à chaque `turn_done` (`usage.completion` si
+    /// présent, sinon `tokens_est`) — AD-6 : aucune invention quand le serveur n'émet pas d'usage.
+    pub tokens: usize,
+    /// Clôture lue : `session_end` après le dernier `session_start` → [`Cloture::Terminee`].
+    pub close: Cloture,
+}
+
+/// Note FAINT d'une ligne relue du fil (règle d'or : la persistance honnête vit dans la note,
+/// la ligne rouge transitoire ne survit PAS à la relecture).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteRelecture {
+    /// Partiel annulé à ta demande (`interrompu:"user"`) — « Réponse interrompue à ta demande. ».
+    Interrompu,
+    /// Partiel interrompu par une erreur (`interrompu:"erreur"`) — « première tentative interrompue ».
+    PremiereTentative,
+}
+
+/// Une ligne du fil relu depuis le ledger (E06-REQ-03) — les bulles du chat à la relecture.
+pub struct RelectureLigne {
+    /// Rôle brut du ledger (`"user"` / `"assistant"`) — vocabulaire AD-4 conservé tel quel.
+    pub role: String,
+    /// Texte du message (le partiel conserve son texte — la règle d'or tient à la relecture).
+    pub texte: String,
+    /// Note FAINT si la ligne est un partiel interrompu (sinon `None`).
+    pub note: Option<NoteRelecture>,
+}
+
+/// Résumé pur d'un fichier ledger relu : `ResumeSession` depuis les lignes `lire_lignes`.
+///
+/// - `agent`/`modele`/`date` : premier `session_start` (une reprise en réécrit un — le résumé
+///   garde la NAISSANCE, la clôture se lit sur la DERNIère paire start/end).
+/// - `nb_messages` : lignes `message` (partials compris).
+/// - `tokens` : pour chaque `turn_done`, `usage.completion` si présent sinon `tokens_est`.
+/// - `close` : un `session_end` présent APRÈS le dernier `session_start` → [`Cloture::Terminee`],
+///   sinon [`Cloture::NonCloturee`] (aucun `session_start` non plus : honnêtement non clôturée).
+pub fn resume_session(id: &str, lignes: &[serde_json::Value]) -> ResumeSession {
+    let mut agent = String::new();
+    let mut modele = String::new();
+    let mut date = String::new();
+    let mut nb_messages = 0usize;
+    let mut tokens = 0usize;
+    let mut vu_session_start = false;
+    let mut session_end_apres_start = false;
+    for ligne in lignes {
+        match kind(ligne) {
+            Some("session_start") => {
+                // E7 : gard de naissance = première occurrence (et non pas agent.is_empty())
+                if !vu_session_start {
+                    agent = texte(ligne, "agent");
+                    modele = texte(ligne, "modele");
+                    date = texte(ligne, "ts");
+                }
+                vu_session_start = true;
+                session_end_apres_start = false; // une renaissance efface la clôture précédente.
+            }
+            Some("message") => nb_messages += 1,
+            Some("turn_done") => {
+                tokens += ligne
+                    .get("usage")
+                    .and_then(|u| u.get("completion"))
+                    .and_then(|c| c.as_u64())
+                    .unwrap_or_else(|| ligne.get("tokens_est").and_then(|t| t.as_u64()).unwrap_or(0))
+                    as usize;
+            }
+            Some("session_end") => {
+                if vu_session_start {
+                    session_end_apres_start = true;
+                }
+            }
+            _ => {} // kinds inconnus : ignorés (parse défensif, esprit EDGE_CORRUPT).
+        }
+    }
+    ResumeSession {
+        id: id.to_owned(),
+        agent,
+        modele,
+        date,
+        nb_messages,
+        tokens,
+        close: if session_end_apres_start { Cloture::Terminee } else { Cloture::NonCloturee },
+    }
+}
+
+/// Reconstruction pure du fil : une [`RelectureLigne`] par ligne `message`, dans l'ordre du
+/// ledger ; les partiels interrompus portent leur note FAINT (`"user"` → [`NoteRelecture::Interrompu`],
+/// `"erreur"` → [`NoteRelecture::PremiereTentative`]). Lignes corrompues déjà écartées par
+/// [`lire_lignes`] ; un message sans rôle/contenu textuel est écarté isolément (jamais de panic).
+pub fn relire_fil(lignes: &[serde_json::Value]) -> Vec<RelectureLigne> {
+    lignes
+        .iter()
+        .filter(|l| kind(l) == Some("message"))
+        .filter_map(|l| {
+            let role = texte(l, "role");
+            if role.is_empty() {
+                return None;
+            }
+            let texte = l.get("contenu").and_then(|c| c.as_str()).unwrap_or("").to_owned();
+            let note = if l.get("partiel").and_then(|p| p.as_bool()).unwrap_or(false) {
+                match texte_opt(l, "interrompu").as_deref() {
+                    Some("user") => Some(NoteRelecture::Interrompu),
+                    Some("erreur") => Some(NoteRelecture::PremiereTentative),
+                    _ => None, // E6 : bras explicites seulement — ni "user", ni "erreur" → pas de note.
+                }
+            } else {
+                None
+            };
+            Some(RelectureLigne { role, texte, note })
+        })
+        .collect()
+}
+
+/// Chaîne textuelle d'un champ JSON — `""` si absent ou non-textuel (défensif).
+fn texte(ligne: &serde_json::Value, champ: &str) -> String {
+    ligne.get(champ).and_then(|v| v.as_str()).unwrap_or("").to_owned()
+}
+
+/// Comme [`texte`] mais `Option<String>` — `None` si le champ est absent (les champs optionnels
+/// du schéma AD-4 ne doivent jamais être distingués de `""` sérialisé).
+fn texte_opt(ligne: &serde_json::Value, champ: &str) -> Option<String> {
+    ligne.get(champ).and_then(|v| v.as_str()).map(str::to_owned)
+}
+
 // --- Tests : fixtures AD-4, zéro réseau / zéro I/O ---------------------------------------------------
 
 #[cfg(test)]
@@ -167,5 +318,100 @@ mod tests {
         assert_eq!(kind(&relues[0]), Some("session_start"));
         assert_eq!(kind(&relues[1]), Some("session_end"));
         assert!(lire_lignes("").is_empty());
+    }
+
+    // --- E06-REQ-03 : résumé pur + reconstruction du fil (fixtures AD-4, zéro I/O) --------------------
+
+    fn v(json: &str) -> serde_json::Value {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// Résumé nominal : agent/modèle/date du premier `session_start`, messages (partials compris),
+    /// tokens = `usage.completion` si présent sinon `tokens_est`, `session_end` après start → terminée.
+    #[test]
+    fn resume_session_nominal() {
+        let lignes = vec![
+            v(r#"{"v":1,"ts":"2026-12-21T21:18:48+01:00","kind":"session_start","agent":"bmad-agent-architect","modele":"qwen4"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"salut","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"bonjour","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"turn_done","usage":{"prompt":27,"completion":5,"total":32},"tokens_est":6,"ttft_ms":20,"budget":16384}"#),
+            v(r#"{"v":1,"ts":"t","kind":"turn_done","tokens_est":9,"ttft_ms":0,"budget":16384}"#), // estimation-seule.
+            v(r#"{"v":1,"ts":"t","kind":"session_end","raison":"app_exit"}"#),
+        ];
+        let resume = resume_session("20261221-211848-10f7", &lignes);
+        assert_eq!(resume.id, "20261221-211848-10f7");
+        assert_eq!(resume.agent, "bmad-agent-architect");
+        assert_eq!(resume.modele, "qwen4");
+        assert_eq!(resume.date, "2026-12-21T21:18:48+01:00", "date = ts du PREMIER session_start");
+        assert_eq!(resume.nb_messages, 2);
+        assert_eq!(resume.tokens, 5 + 9, "usage.completion sinon tokens_est — aucune invention");
+        assert_eq!(resume.close, Cloture::Terminee);
+    }
+
+    /// Sans `session_end` (crash / app tuée) → non clôturée ; fichier corrompu (garbage écarté)
+    /// → résumé honnête, jamais de panic ; fichier sans start → résumé vide honnête.
+    #[test]
+    fn resume_session_non_cloturee_et_corrompu() {
+        let lignes = vec![
+            // Objet JSON sans `kind` : déjà écarté par `lire_lignes` en vrai (garbage non-JSON) ;
+            // le résumé reste défensif quand même.
+            serde_json::json!({"bruit": true}),
+            v(r#"{"v":1,"ts":"2026-12-21T21:19:32+01:00","kind":"session_start","agent":"a","modele":"m"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"x","tour":1}"#),
+        ];
+        let resume = resume_session("id", &lignes);
+        assert_eq!(resume.close, Cloture::NonCloturee);
+        assert_eq!(resume.nb_messages, 1);
+        assert_eq!(resume.tokens, 0);
+
+        // Garbage intégral : résumé vide honnête, non clôturé, jamais de panic.
+        let vide = resume_session("id", &[v("{\"kind\":\"bruit\"}")]);
+        assert_eq!(vide.close, Cloture::NonCloturee);
+        assert_eq!(vide.agent, "");
+        assert_eq!(vide.nb_messages, 0);
+    }
+
+    /// Reprise (S2) : un SECOND `session_start` dans le MÊME fichier efface la clôture précédente ;
+    /// crash en pleine reprise → « non clôturée » ; `session_end` après la renaissance → terminée.
+    #[test]
+    fn resume_session_reprise() {
+        let lignes = vec![
+            v(r#"{"v":1,"ts":"2026-12-21T21:00:00+01:00","kind":"session_start","agent":"a","modele":"m"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"ancien","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"session_end","raison":"app_exit"}"#),
+            v(r#"{"v":1,"ts":"2026-12-22T10:00:00+01:00","kind":"session_start","agent":"a","modele":"m"}"#), // renaissance.
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"suite","tour":2}"#),
+        ];
+        let resume = resume_session("id", &lignes);
+        assert_eq!(resume.date, "2026-12-21T21:00:00+01:00", "la date garde la naissance");
+        assert_eq!(resume.nb_messages, 2, "partials compris — le ledger est la vérité");
+        assert_eq!(resume.close, Cloture::NonCloturee, "une reprise qui crash relit non clôturée");
+
+        let mut avec_fin = lignes.clone();
+        avec_fin.push(v(r#"{"v":1,"ts":"t","kind":"session_end","raison":"app_exit"}"#));
+        assert_eq!(resume_session("id", &avec_fin).close, Cloture::Terminee);
+    }
+
+    /// Reconstruction du fil : ordre du ledger, notes FAINT des partiels (`user`/`erreur`),
+    /// message sans rôle écarté isolément.
+    #[test]
+    fn relire_fil_partiels_et_notes() {
+        let lignes = vec![
+            v(r#"{"v":1,"ts":"t","kind":"session_start","agent":"a","modele":"m"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"salut","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"par","tour":1,"tentative":1,"partiel":true,"interrompu":"user"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reprise","tour":2}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"coupé","tour":3,"partiel":true,"interrompu":"erreur"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","contenu":"sans rôle","tour":4}"#),
+            v(r#"{"v":1,"ts":"t","kind":"turn_done","tokens_est":1,"ttft_ms":0,"budget":16384}"#),
+        ];
+        let fil = relire_fil(&lignes);
+        assert_eq!(fil.len(), 4, "le message sans rôle est écarté isolément");
+        assert_eq!(fil[0].role, "user");
+        assert_eq!(fil[0].note, None);
+        assert_eq!(fil[1].note, Some(NoteRelecture::Interrompu));
+        assert_eq!(fil[2].note, None);
+        assert_eq!(fil[3].note, Some(NoteRelecture::PremiereTentative));
+        assert!(relire_fil(&[]).is_empty());
     }
 }

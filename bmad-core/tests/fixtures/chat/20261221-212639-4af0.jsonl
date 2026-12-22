@@ -1,0 +1,5 @@
+{"v":1,"ts":"2026-12-21T21:26:39+01:00","kind":"session_start","agent":"bmad-agent-architect","modele":"stub-modele"}
+{"v":1,"ts":"2026-12-21T21:26:39+01:00","kind":"message","role":"user","contenu":"Tour d'essai contre le stub lent.","tour":1,"tentative":1}
+{"v":1,"ts":"2026-12-21T21:26:49+01:00","kind":"message","role":"assistant","contenu":"mot0 mot1 mot2 mot3 mot4 mot5 mot6 mot7 mot8 mot9 mot10 mot11 mot12 mot13 mot14 mot15 mot16 mot17 mot18 mot19 mot20 mot21 mot22 mot23 mot24 ","tour":1,"tentative":1,"partiel":true,"interrompu":"user"}
+{"v":1,"ts":"2026-12-21T21:26:49+01:00","kind":"turn_abort","texte_recu":140}
+{"v":1,"ts":"2026-12-21T21:27:14+01:00","kind":"session_end","raison":"app_exit"}

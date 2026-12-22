@@ -554,6 +554,18 @@ fn peindre_thumb(peintre: &mut egui::Painter, centre: egui::Pos2, longueur: f32,
     peintre.rect_filled(rect, CornerRadius::same((largeur / 2.0).round().max(1.0) as u8), super::LINE);
 }
 
+/// Géométrie du thumb (pure, testée) : `(bord haut relatif au corps, longueur)`.
+/// Invariant tenu par construction : le thumb tient TOUJOURS dans le corps
+/// (`0 ≤ y_rel` et `y_rel + longueur ≤ hauteur_corps`) — la revue visuelle E06-S2 a trouvé
+/// le thumb peint à cheval hors du panneau (bord haut confondu avec centre au call site).
+fn geometrie_thumb(hauteur_corps: f32, hauteur_contenu: f32, scroll: f32, p: f32) -> (f32, f32) {
+    let ratio = hauteur_corps / hauteur_contenu;
+    let longueur = (hauteur_corps * ratio).max(24.0 * p).min(hauteur_corps);
+    let overflow = (hauteur_contenu - hauteur_corps).max(f32::EPSILON);
+    let y_rel = ((scroll / overflow) * (hauteur_corps - longueur)).max(0.0);
+    (y_rel, longueur)
+}
+
 /// Peint le panneau Documents COMPLET (chrome compris) dans `rect`. `interactive` = cette couche
 /// est AU-DESSUS de la pile : les couches dessous ne reçoivent AUCUN clic (même règle que S1 —
 /// une navigation invisible serait un faux geste). `version_vn` horodate le snapshot affiché et
@@ -641,10 +653,19 @@ pub fn peindre_panneau(
             let hauteur = hauteur_page(lignes, etat, p);
             let overflow = (hauteur - corps.height()).max(0.0);
             if overflow > 0.0 {
-                let ratio = corps.height() / hauteur;
-                let thumb_len = (corps.height() * ratio).max(24.0 * p);
-                let y_thumb = corps.top() + (etat.scroll / overflow) * (corps.height() - thumb_len);
-                peindre_thumb(&mut ui.painter().clone(), pos2(rect.right() - super::SB_SLOT * p * 0.5, y_thumb), thumb_len, 4.0 * p);
+                // Géométrie pure (testée) : `y_rel` est le bord HAUT relatif au corps ;
+                // `peindre_thumb` centre la pilule → on lui ajoute la moitié de la longueur.
+                // (Avant ce correctif, le bord haut était passé comme centre : le thumb était
+                // peint décalé de moitié vers le haut — « scrollbar décalée » signalé par
+                // Gilles en revue visuelle E06-S2, bug préexistant depuis E04/S1.)
+                let (y_rel, thumb_len) = geometrie_thumb(corps.height(), hauteur, etat.scroll, p);
+                let y_thumb = corps.top() + y_rel;
+                peindre_thumb(
+                    &mut ui.painter().clone(),
+                    pos2(rect.right() - super::SB_SLOT * p * 0.5, y_thumb + thumb_len * 0.5),
+                    thumb_len,
+                    4.0 * p,
+                );
             }
         }
     }
@@ -1028,6 +1049,28 @@ fn peindre_page_apercu(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Non-régression « scrollbar décalée » (revue visuelle E06-S2, bug Gilles) : la géométrie
+    /// du thumb doit tenir DANS le corps à tout scroll — l'ancien call site passait le bord
+    /// haut comme centre à `peindre_thumb`, peignant la pilule décalée de moitié vers le haut
+    /// (à cheval hors du panneau, jusqu'au titre).
+    #[test]
+    fn geometrie_thumb_tient_dans_le_corps() {
+        // Cas terrain : contenu ≈ 806 pt pour un corps de 564 pt (13 dossiers paginés).
+        for scroll in [0.0, 60.0, 121.0, 242.0] {
+            let (y_rel, len) = geometrie_thumb(564.0, 806.0, scroll, 1.0);
+            assert!(y_rel >= 0.0, "thumb sous le haut du corps : {y_rel}");
+            assert!(y_rel + len <= 564.0 + 1e-3, "thumb dans le corps : {y_rel}+{len}");
+            assert!(len > 0.0 && len <= 564.0);
+        }
+        // Corps minuscule : le plancher de saisie est borné par le corps lui-même.
+        let (y_rel, len) = geometrie_thumb(10.0, 806.0, 0.0, 1.0);
+        assert_eq!(y_rel, 0.0);
+        assert!(len <= 10.0, "plancher borné : {len}");
+        // Contenu ≤ corps : overflow nul côté appelant, mais la géométrie reste bornée.
+        let (y_rel, len) = geometrie_thumb(500.0, 400.0, 0.0, 1.0);
+        assert!(y_rel >= 0.0 && len <= 500.0);
+    }
 
     /// Répertoire temporaire unique par test (pas de crate tempfile — règle zéro dépendance) ;
     /// nettoyé à la fin de chaque cas.

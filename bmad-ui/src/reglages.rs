@@ -63,6 +63,12 @@ pub struct EtatReglages {
     /// E05-REQ-05 (décision 1.b) — modèle par défaut choisi par clic dans la liste vérifiée ;
     /// survit au redémarrage via le champ `modele =` du fichier plat. Vide = aucun choix.
     pub modele: String,
+    /// E06-REQ-04 / AD-6 — budget du tier CALIBRÉ par Winston (fin P3) : destination de la
+    /// calibration, OPTIONNELLE (défaut `None` = non chiffré). Tant qu'il est absent, le
+    /// « · X % du contexte » de la micro-caption reste MASQUÉ par construction — aucun code ne
+    /// calcule un pourcentage sur le 16 384 provisoire du moteur. Jamais modifié par l'app :
+    /// seul l'outil de calibration l'écrira (champ OPTIONNEL, valeurs existantes jamais touchées).
+    pub budget_calibre: Option<usize>,
     pub voir_mcp: bool,
     /// State UI transitoire (jamais sérialisé — même précédent que `voir_mcp`) : texte brut en
     /// cours d'édition dans la boîte timeout + indicateur d'édition (commit + clamp 1..=3600 à la
@@ -80,6 +86,7 @@ impl Default for EtatReglages {
             timeout_s: TIMEOUT_DEFAUT_S,
             searxng: false,
             modele: String::new(),
+            budget_calibre: None,
             voir_mcp: false,
             timeout_brut: String::new(),
             timeout_en_edition: false,
@@ -91,7 +98,12 @@ impl EtatReglages {
     /// Les champs persistés sont-ils exactement aux défauts figés du contrat ? (test uniquement)
     #[cfg(test)]
     pub fn est_defaut(&self) -> bool {
-        self.url == URL_DEFAUT && self.cle.is_empty() && self.timeout_s == TIMEOUT_DEFAUT_S && !self.searxng && self.modele.is_empty()
+        self.url == URL_DEFAUT
+            && self.cle.is_empty()
+            && self.timeout_s == TIMEOUT_DEFAUT_S
+            && !self.searxng
+            && self.modele.is_empty()
+            && self.budget_calibre.is_none()
     }
 }
 
@@ -109,12 +121,15 @@ pub fn serialiser(etat: &EtatReglages) -> String {
          cle_api = {}\n\
          timeout_s = {}\n\
          searxng = {}\n\
-         modele = {}\n",
+         modele = {}\n{}",
         etat.url,
         etat.cle,
         etat.timeout_s,
         if etat.searxng { 1 } else { 0 },
         etat.modele,
+        // E06-REQ-04 / AD-6 — champ OPTIONNEL : non sérialisé quand `None` (défaut), le fichier
+        // plat ne porte jamais de `budget_calibre =` fantôme avant la calibration Winston.
+        etat.budget_calibre.map(|b| format!("budget_calibre = {b}\n")).unwrap_or_default(),
     )
 }
 
@@ -141,6 +156,11 @@ pub fn parser(brut: &str) -> EtatReglages {
             }
             "searxng" => etat.searxng = matches!(valeur, "1" | "true"),
             "modele" => etat.modele = valeur.to_owned(),
+            "budget_calibre" => {
+                if let Ok(n) = valeur.parse::<usize>() {
+                    etat.budget_calibre = Some(n);
+                }
+            }
             _ => {} // ligne inconnue : compatibilité forward — n'écrase jamais un champ connu.
         }
     }
@@ -1008,6 +1028,25 @@ mod tests {
         assert_eq!(relu.searxng, e.searxng);
         assert_eq!(relu.modele, e.modele, "E05-REQ-05 DEFAULT_PERSIST : le champ `modele =` survit");
         assert!(!relu.est_defaut());
+    }
+
+    /// E06-REQ-04 / AD-6 — `budget_calibre` OPTIONNEL : absent du fichier par défaut (le
+    /// « · X % du contexte » reste masqué par construction), survit au round-trip quand écrit.
+    #[test]
+    fn budget_calibre_optionnel() {
+        let defaut = EtatReglages::default();
+        assert!(defaut.budget_calibre.is_none());
+        let brut = serialiser(&defaut);
+        assert!(!brut.contains("budget_calibre"), "None : jamais de ligne fantôme");
+        assert!(defaut.est_defaut());
+
+        let mut calibre = EtatReglages::default();
+        calibre.budget_calibre = Some(24_000);
+        let relu = parser(&serialiser(&calibre));
+        assert_eq!(relu.budget_calibre, Some(24_000), "la calibration survit au redémarrage");
+        assert!(!relu.est_defaut());
+        // Valeur invalide : repli honnête sur None (jamais de panic, champ OPTIONNEL).
+        assert!(parser("budget_calibre = pas-un-nombre\n").budget_calibre.is_none());
     }
 
     /// E05-REQ-07 EDGE_CORRUPT_FILE — fichier absent, garbage ou partiel : aucune panique,

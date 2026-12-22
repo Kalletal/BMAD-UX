@@ -31,3 +31,6 @@
 - source_plan: `_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/tickets/story-une-conversation-live-annulable-a-tout-moment-plan.md`
   summary: Embarquer une couverture de fonte (egui extra fonts) pour les glyphes ← (U+2190), ＋ (U+FF0B), → et ▍ (U+258D caret) — rendus en carrés « tofu » sur cet écran ; même famille que les différés graisse tooltip/bold E01-REQ-05/E03.
   evidence: Finding F4 de la revue visuelle E06 S1 (2026-12-21) : wordings corrects dans le code, dégradation d'affichage constatée sur les captures (tofu) ; le correctif = embarquer une famille de police (au-delà d'une correction simple), hors boundary S1 (« aucun nouveau token hors DESIGN.md »).
+- source_plan: `_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/tickets/story-sessions-honnetes-et-cout-visible-plan.md`
+  summary: `bmad-core/src/ledger.rs` se termine sans saut de ligne final (marqueur `\ No newline at end of file` dans chaque diff futur) — ajouter le newline au prochain passage sur le fichier.
+  evidence: Finding E12 de la revue thorough E06 S2 (2026-12-22) : vérifié xxd — la baseline 732331e se termine déjà `}` sans `0a` ; défaut PRÉEXISTANT, non introduit par le changement S2 (d'où defer plutôt que patch). Correctif = un octet.

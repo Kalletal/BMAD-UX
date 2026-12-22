@@ -23,6 +23,11 @@ pub const SESSION_CLE: &str = "principale";
 
 pub const W_RIEN_ENVOYE: &str = "rien n'est envoyé avant ton premier message";
 pub const W_SESSION_EN_COURS: &str = "session en cours · suivie dans Sessions";
+/// 3e temps de l'arc d'honnêteté (S2, contrat EXPERIENCE « Microcopy et voix ») : session
+/// relue depuis le ledger, handle non ouverte (« Reprendre » → K4).
+pub const W_SESSION_TERMINEE: &str = "session terminée · relisible depuis Sessions";
+/// Ligne FAINT de K4 (contrat EXPERIENCE « États de la conversation », mot pour mot).
+pub const W_SESSION_TERMINEE_FIL: &str = "Session terminée — le transcript est relu depuis le ledger à chaque ouverture.";
 pub const W_INTERROMPU: &str = "Réponse interrompue à ta demande.";
 pub const W_PREMIERE_TENTATIVE: &str = "première tentative interrompue";
 pub const W_COUPPE: &str = "La connexion au serveur s'est coupée en pleine réponse — ce qui est arrivé reste affiché.";
@@ -160,6 +165,9 @@ pub struct EtatChat {
     pub phase: Phase,
     /// Le handle moteur est né (premier envoi) — arc d'honnêteté de l'en-tête.
     pub session_creee: bool,
+    /// S2 : le fil vient d'être RELU du ledger (« Reprendre » / redémarrage honnête) — le
+    /// 3e temps de l'arc + la ligne FAINT de K4 vivent tant que le handle n'est pas rouvert.
+    pub relue: bool,
     pub session_id: Option<String>,
     pub tour_courant: u32,
     /// Ligne rouge typée + « Réessayer » (effacée au tour suivant).
@@ -189,6 +197,7 @@ impl EtatChat {
             bulles: Vec::new(),
             phase: Phase::Repos,
             session_creee: false,
+            relue: false,
             session_id: None,
             tour_courant: 0,
             erreur: None,
@@ -201,10 +210,16 @@ impl EtatChat {
         }
     }
 
-    /// Ligne d'honnêteté de l'en-tête — arc en trois temps (E06-REQ-05) ; le 3e temps
-    /// (« session terminée · relisible depuis Sessions ») arrive avec la relecture S2.
+    /// Ligne d'honnêteté de l'en-tête — arc en TROIS temps (E06-REQ-05 + S2) : avant le 1er
+    /// message, session vivante, puis session relue sans handle (« Reprendre » → K4).
     pub fn honnetete(&self) -> &'static str {
-        if self.session_creee { W_SESSION_EN_COURS } else { W_RIEN_ENVOYE }
+        if self.session_creee {
+            W_SESSION_EN_COURS
+        } else if self.relue {
+            W_SESSION_TERMINEE
+        } else {
+            W_RIEN_ENVOYE
+        }
     }
 
     /// Estimation live du compteur tokens : `ceil(caractères/3)` sur la bulle assistant courante
@@ -220,6 +235,49 @@ impl EtatChat {
 pub fn est_tokens(texte: &str) -> usize {
     let n = texte.chars().count();
     (n + 2) / 3
+}
+
+/// Micro-caption tokens de l'en-tête (E06-REQ-04) : « X tok », puis « · X % du contexte »
+/// SEULEMENT quand le budget du tier est chiffré (`budget_calibre` des Réglages — AD-6).
+/// `None` = masquée (0 token, ou compteur éteint) ; un pourcentage sur le 16 384 provisoire
+/// serait un quasi-faux : le gate le rend structurellement impossible tant que la calibration
+/// Winston n'a pas eu lieu.
+pub fn micro_caption(tok: usize, budget: Option<usize>) -> Option<String> {
+    if tok == 0 {
+        return None;
+    }
+    match budget {
+        Some(b) if b > 0 => Some(format!(
+            "{tok} tok · {} % du contexte",
+            ((tok as f64 / b as f64) * 100.0).round() as i64
+        )),
+        _ => Some(format!("{tok} tok")),
+    }
+}
+
+/// S2 — construit l'état d'un chat RELU depuis le ledger (« Reprendre » / ouverture sur une
+/// session existante) : une bulle par ligne `message` (partials → note FAINT), 3e temps de
+/// l'arc, composer actif pour continuer (INV-1 : zéro appel avant `Envoyer`).
+pub fn appliquer_relecture(
+    etat: &mut EtatChat,
+    fil: &[bmad_core::RelectureLigne],
+    session_id: &str,
+) {
+    etat.bulles = fil
+        .iter()
+        .map(|ligne| Bulle {
+            moi: ligne.role == "user",
+            texte: ligne.texte.clone(),
+            note: ligne.note.map(|note| match note {
+                bmad_core::NoteRelecture::Interrompu => NoteBulle::Interrompu,
+                bmad_core::NoteRelecture::PremiereTentative => NoteBulle::PremiereTentative,
+            }),
+        })
+        .collect();
+    etat.relue = true;
+    etat.session_id = Some(session_id.to_owned());
+    etat.phase = Phase::Repos;
+    etat.erreur = None; // la ligne rouge est transitoire : elle ne survit PAS à la relecture.
 }
 
 /// Application des événements moteur au state — SÉMANTIQUE PURE (tests ci-dessous). La règle
@@ -389,6 +447,7 @@ fn galley_avec_caret(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, 
 /// Peint le panneau chat dans `rect` (déjà géométré par le rail). `actif` = couche du dessus
 /// (seule elle est interactive) ; `tween` = progression d'ouverture [0,1] (fade + montée 12 px,
 /// 120–180 ms — SANS face-pop : le radius 20 + overshoot reste la signature des profils).
+/// `budget` = `budget_calibre` des Réglages (Option, AD-6) : gate du « · X % du contexte ».
 pub fn peindre_chat(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -396,6 +455,7 @@ pub fn peindre_chat(
     modele: &str,
     actif: bool,
     tween: f32,
+    budget: Option<usize>,
 ) -> GestesChat {
     let mut gestes = GestesChat::default();
     let p = ui.pixels_per_point();
@@ -426,7 +486,7 @@ pub fn peindre_chat(
     }
 
     // --- En-tête / fil / composer ----------------------------------------------------------------
-    peindre_entete(ui, rect, etat, pad, entree_h, alpha, actif, &mut gestes);
+    peindre_entete(ui, rect, etat, pad, entree_h, alpha, actif, budget, &mut gestes);
 
     let corps_haut = rect.top() + entree_h;
     let pied_h = 18.0 * p; // ligne d'aide « Échap referme · clic hors panneau ».
@@ -483,6 +543,7 @@ fn peindre_entete(
     entree_h: f32,
     alpha: f32,
     actif: bool,
+    budget: Option<usize>,
     gestes: &mut GestesChat,
 ) {
     let p = ui.pixels_per_point();
@@ -530,9 +591,10 @@ fn peindre_entete(
     }
 
     // Micro-caption tokens (E06-REQ-04) : « N tok », masquée tant qu'aucun token n'est dépensé ;
-    // le « · X % du contexte » n'arrive QUAND le budget du tier sera chiffré (fin P3) — pas en P3.
-    if let Some(tok) = etat.tokens_affiches {
-        let g_tok = galley(ui, &format!("{tok} tok"), 10.5, teinte(super::FAINT, alpha));
+    // le « · X % du contexte » n'apparaît QUE via `budget_calibre` chiffré (AD-6) — masqué par
+    // construction tant que la calibration Winston n'a pas eu lieu.
+    if let Some(caption) = micro_caption(etat.tokens_affiches.unwrap_or(0), budget) {
+        let g_tok = galley(ui, &caption, 10.5, teinte(super::FAINT, alpha));
         ui.painter().galley(
             pos2(rect.right() - pad - xbtn - 10.0 * p - g_tok.size().x, rect.top() + 12.0 * p),
             g_tok,
@@ -668,8 +730,25 @@ fn peindre_fin_fil(
     p: f32,
     gestes: &mut GestesChat,
 ) {
+    // K4 relu (S2) : ligne FAINT contractuelle — le transcript est relu depuis le ledger.
+    // Elle survit tant que le handle n'est pas rouvert (premier envoi → `SessionCreee`).
+    if etat.relue && !etat.session_creee {
+        let g = galley(ui, W_SESSION_TERMINEE_FIL, 10.5, teinte(super::FAINT, alpha));
+        let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_size().x, g.size().y));
+        ui.allocate_rect(rangee, Sense::hover());
+        ui.painter().galley(
+            pos2(rangee.center().x - g.size().x * 0.5, rangee.min.y),
+            g,
+            teinte(super::FAINT, alpha),
+        );
+        ui.add_space(8.0 * p);
+        if etat.bulles.is_empty() {
+            return; // fil relu vide : ni salutation canned ni cartes (ce n'est pas une K0).
+        }
+    }
+
     // K0 — salutation CANNED + cartes-suggestions (jamais générées par le modèle, INV-1).
-    if etat.bulles.is_empty() && etat.phase == Phase::Repos {
+    if etat.bulles.is_empty() && etat.phase == Phase::Repos && !etat.relue {
         let g = galley_wrap(ui, &salutation(&etat.agent_name), 13.0, teinte(super::TEXT, alpha), (ui.available_size().x * 0.8).min(520.0 * p));
         let hauteur_g = g.size().y;
         ui.painter().galley(ui.cursor().min, g, teinte(super::TEXT, alpha));
@@ -964,7 +1043,9 @@ mod tests {
         assert!(cartes(true).iter().any(|c| c.titre == "Faire autre chose…" && c.prefill.is_none()));
     }
 
-    /// Arc d'honnêteté : avant le 1er message puis session vivante (E06-REQ-05).
+    /// Arc d'honnêteté en TROIS temps (E06-REQ-05 + S2) : avant le 1er message, session vivante,
+    /// puis session relue sans handle (« Reprendre » → K4), et retour à « en cours » au premier
+    /// envoi de la reprise (`SessionCreee`).
     #[test]
     fn arc_honnetete() {
         let mut etat = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true);
@@ -972,6 +1053,45 @@ mod tests {
         appliquer(&mut etat, &engine_event_cree());
         assert_eq!(etat.honnetete(), "session en cours · suivie dans Sessions");
         assert!(etat.session_creee);
+
+        // S2 : fil relu depuis le ledger, handle non ouverte → 3e temps.
+        let mut relu = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true);
+        appliquer_relecture(
+            &mut relu,
+            &[
+                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None },
+                bmad_core::RelectureLigne {
+                    role: "assistant".into(),
+                    texte: "par".into(),
+                    note: Some(bmad_core::NoteRelecture::Interrompu),
+                },
+            ],
+            "20261221-211848-10f7",
+        );
+        assert_eq!(relu.honnetete(), W_SESSION_TERMINEE, "3e temps de l'arc");
+        assert_eq!(relu.bulles.len(), 2);
+        assert!(relu.bulles[0].moi && !relu.bulles[1].moi);
+        assert_eq!(relu.bulles[1].note, Some(NoteBulle::Interrompu), "partials → note FAINT");
+        assert_eq!(relu.session_id.as_deref(), Some("20261221-211848-10f7"));
+        // Premier envoi de la reprise : le handle renaît → retour au 2e temps.
+        appliquer(&mut relu, &engine_event_cree());
+        assert_eq!(relu.honnetete(), W_SESSION_EN_COURS);
+        assert!(relu.relue, "la relecture ne s'efface pas — elle continue la conversation");
+    }
+
+    /// E06-REQ-04 / AD-6 — gate du pourcentage : « X tok » seul tant que le budget n'est pas
+    /// chiffré ; « · X % du contexte » uniquement avec `budget_calibre` ; masqué à 0.
+    #[test]
+    fn micro_caption_gate_pourcentage() {
+        assert_eq!(micro_caption(0, None), None, "masqué tant qu'aucun token");
+        assert_eq!(micro_caption(0, Some(16_384)), None);
+        assert_eq!(micro_caption(1240, None).as_deref(), Some("1240 tok"), "budget non chiffré : pas de %");
+        assert_eq!(
+            micro_caption(1240, Some(16_000)).as_deref(),
+            Some("1240 tok · 8 % du contexte"),
+            "budget chiffré : pourcentage affiché"
+        );
+        assert_eq!(micro_caption(6, Some(0)).as_deref(), Some("6 tok"), "budget 0 : jamais de division");
     }
 
     /// K1 → K2 → K4 : TourDemarre pose l'attente, les Delta grossissent la bulle au vrai flux
@@ -1195,7 +1315,7 @@ mod tests {
                 egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0);
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None);
                     });
                 },
             );

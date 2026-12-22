@@ -64,7 +64,7 @@ fn envoyer(moteur: &bmad_engine::Moteur, cmd: EngineCommand) {
 
 fn configurer(moteur: &bmad_engine::Moteur, url: &str) {
     envoyer(moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3 });
-    envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
 }
 
 fn est_session_creee(e: &EngineEvent) -> bool {
@@ -426,7 +426,7 @@ fn boot_et_ouverture_ne_produisent_rien() {
     }
     // OuvrirSession ne crée RIEN (pas de session_start, pas de handle) : seul le souscrire suivant
     // répond, avec une vivacité toujours vide.
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     let vivacite = attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
     match vivacite {
@@ -495,7 +495,7 @@ fn ouverture_sans_geste_zero_requete() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
     std::thread::sleep(Duration::from_millis(300));
@@ -517,7 +517,7 @@ fn vivacite_transitions_apres_session_creee() {
     });
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
         EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "snapshot vide avant tout envoi"),
@@ -588,7 +588,7 @@ fn configurer_url_et_bearer_appliques_au_tour_suivant() {
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url: url_ancienne, cle: String::new(), timeout_s: 3 });
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: "cle-test".to_owned(), timeout_s: 3 });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
 
     attendre(&h.moteur, est_session_creee);
@@ -596,6 +596,239 @@ fn configurer_url_et_bearer_appliques_au_tour_suivant() {
     assert_eq!(requetes.load(Ordering::Relaxed), 1, "la nouvelle url reçoit le tour suivant");
     assert_eq!(requetes_anciennes.load(Ordering::Relaxed), 0, "l'ancienne url n'est plus ciblée");
     assert!(bearer.load(Ordering::Relaxed), "clé bearer portée en en-têtes");
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+// --- S2 « Reprendre » : reprise d'un ledger existant (contrat Q1, AD-5) -------------------------------
+
+/// Reprise (S2) : `OuvrirSession{reprise}` ne crée RIEN (zéro requête, zéro écriture avant
+/// `Envoyer` — INV-1) ; le premier envoi CONTINUE le MÊME fichier : historique chargé des lignes
+/// `message` (le stub le prouve), `session_start` réécrit à la renaissance du handle, message
+/// utilisateur appendu sans duplication des lignes précédentes.
+#[test]
+fn reprise_meme_fichier_historique_charge() {
+    let id_fichier = "20260101-000000-abcd";
+    let (url, requetes) = stub(|mut flux, _entetes, corps| {
+        // L'historique relu du ledger doit voyager dans la requête (system prompt exclu, mais
+        // les lignes `message` comprises — contrat Assemblage arch-epic).
+        assert!(corps.contains("salut initial"), "historique chargé des lignes message");
+        assert!(corps.contains("réponse initiale"));
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"suite tenue"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+
+    let h = harnais(None);
+    let dossier = h.racine.join("_bmad-output").join("chat");
+    std::fs::create_dir_all(&dossier).unwrap();
+    std::fs::write(
+        dossier.join(format!("{id_fichier}.jsonl")),
+        concat!(
+            r#"{"v":1,"ts":"2026-01-01T00:00:00+01:00","kind":"session_start","agent":"bmad-agent-architect","modele":"ancien"}"#, "\n",
+            r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"salut initial","tour":1}"#, "\n",
+            r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"réponse initiale","tour":1}"#, "\n",
+            r#"{"v":1,"ts":"t","kind":"session_end","raison":"app_exit"}"#, "\n",
+        ),
+    )
+    .unwrap();
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession {
+        session: CLE.to_owned(),
+        agent: AGENT.to_owned(),
+        modele: MODELE.to_owned(),
+        reprise: Some(id_fichier.to_owned()),
+    });
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
+        EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "la reprise n'ouvre pas de handle (INV-1)"),
+        _ => unreachable!(),
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "zéro appel modèle avant Envoyer (INV-1)");
+
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    match creee {
+        EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_fichier, "le MÊME fichier est repris"),
+        _ => unreachable!(),
+    }
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 1, "UN geste = UN appel");
+
+    let ledger = lire_ledger(&h.racine, id_fichier);
+    let starts: Vec<_> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_start"))
+        .collect();
+    assert_eq!(starts.len(), 2, "session_start réécrit à la renaissance du handle (AD-5)");
+    let messages_user: Vec<_> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("user"))
+        .collect();
+    assert_eq!(messages_user.len(), 2, "aucune duplication : les lignes précédentes tiennent, « suite » est appendu");
+    assert_eq!(messages_user[1]["contenu"], "suite");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Reprise sur un fichier DIFFÉRENT du handle vivant : le geste relâche l'ancien handle avec
+/// `session_end{raison:"user"}` honnête (le ledger garde la trace), puis le nouveau fichier est
+/// repris ; la vivacité suit la transition.
+#[test]
+fn reprise_sur_fichier_différent_relache_l_ancien() {
+    let id_nouveau = "20260101-000000-bbbb";
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}"#],
+            None,
+        )));
+    });
+
+    let h = harnais(None);
+    let dossier = h.racine.join("_bmad-output").join("chat");
+    std::fs::create_dir_all(&dossier).unwrap();
+    std::fs::write(
+        dossier.join(format!("{id_nouveau}.jsonl")),
+        concat!(
+            r#"{"v":1,"ts":"2026-01-01T00:00:00+01:00","kind":"session_start","agent":"a","modele":"m"}"#, "\n",
+            r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"question du fichier repris","tour":1}"#, "\n",
+        ),
+    )
+    .unwrap();
+
+    // 1) Session vivante sur un fichier NEUF (handle ouvert).
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id_vivant = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // 2) Clic sur une ligne terminée → reprise d'un AUTRE fichier.
+    envoyer(&h.moteur, EngineCommand::OuvrirSession {
+        session: CLE.to_owned(),
+        agent: AGENT.to_owned(),
+        modele: MODELE.to_owned(),
+        reprise: Some(id_nouveau.to_owned()),
+    });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    match creee {
+        EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_nouveau),
+        _ => unreachable!(),
+    }
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // 3) L'ancien fichier porte un session_end honnête ; le nouveau un second session_start.
+    let ancien = lire_ledger(&h.racine, &id_vivant);
+    let fin = ancien.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_end"));
+    assert_eq!(fin.expect("session_end écrit sur l'ancien fichier")["raison"], "user");
+    let nouveau = lire_ledger(&h.racine, id_nouveau);
+    let starts = nouveau
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_start"))
+        .count();
+    assert_eq!(starts, 2, "renaissance du handle sur le fichier repris");
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E5 (décision Gilles Q1a 2026-12-22) — reprise PENDANT qu'un autre handle vit et stream :
+/// le clic relâche l'ancien (annulation du tour en vol + `session_end{raison:"user"}`), le
+/// partiel est écrit au vieux ledger (règle d'or), et le handle relâché n'émet PLUS AUCUN
+/// événement UI (garde de contamination : ni Delta, ni TourAnnule, ni TourFini/TourErreur).
+/// Le premier envoi ré-attache ensuite le fichier repris (Q1 : MÊME ledger).
+#[test]
+fn reprise_pendant_tour_vivant_annule_sans_contamination() {
+    let id_nouveau = "20260101-000000-cccc";
+    // Serveur lent : UNE frame puis silence — le tour est encore en vol au relâchement.
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!(
+            "{}{}",
+            reponse_200(),
+            chunk(&format!(
+                "data: {}\n\n",
+                r#"{"choices":[{"index":0,"delta":{"content":"premier fragment"},"finish_reason":null}]}"#
+            ))
+        ));
+        std::thread::sleep(Duration::from_millis(1500)); // le tour attend une frame qui ne viendra pas.
+    });
+
+    let h = harnais(None);
+    let dossier = h.racine.join("_bmad-output").join("chat");
+    std::fs::create_dir_all(&dossier).unwrap();
+    std::fs::write(
+        dossier.join(format!("{id_nouveau}.jsonl")),
+        concat!(
+            r#"{"v":1,"ts":"2026-01-01T00:00:00+01:00","kind":"session_start","agent":"a","modele":"m"}"#, "\n",
+            r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"question du fichier repris","tour":1}"#, "\n",
+        ),
+    )
+    .unwrap();
+
+    // 1) Session vivante sur un fichier NEUF ; le tour stream (Delta observé = preuve).
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id_vivant = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
+
+    // 2) Clic sur une ligne terminée → reprise d'un AUTRE fichier (le geste E5).
+    envoyer(&h.moteur, EngineCommand::OuvrirSession {
+        session: CLE.to_owned(),
+        agent: AGENT.to_owned(),
+        modele: MODELE.to_owned(),
+        reprise: Some(id_nouveau.to_owned()),
+    });
+
+    // 3) Garde de contamination : le snapshot de relâchement part, puis SILENCE — tout événement
+    //    de cycle de tour dans les 300 ms suivantes serait un Delta/acquit d'un handle mort.
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { sessions } if sessions.is_empty()));
+    let deadline = std::time::Instant::now() + Duration::from_millis(300);
+    loop {
+        let Some(reste) = deadline.checked_duration_since(std::time::Instant::now()) else { break };
+        match h.moteur.evenements.recv_timeout(reste.min(Duration::from_millis(50))) {
+            Ok(e) => assert!(
+                !matches!(
+                    e,
+                    EngineEvent::Delta { .. }
+                        | EngineEvent::TourDemarre { .. }
+                        | EngineEvent::TourAnnule { .. }
+                        | EngineEvent::TourFini { .. }
+                        | EngineEvent::TourErreur { .. }
+                        | EngineEvent::SessionCreee { .. }
+                ),
+                "contamination : le handle relâché a émis {e:?}"
+            ),
+            Err(mpsc::RecvTimeoutError::Timeout) => continue, // le deadline decide.
+            Err(_) => break, // canal fermé : plus rien à surveiller.
+        }
+    }
+
+    // 4) Le vieux ledger garde la trace honnête : `session_end{raison:"user"}` + partiel écrit
+    //    (règle d'or — le texte reçu avant relâchement ne disparaît jamais).
+    let ancien = lire_ledger(&h.racine, &id_vivant);
+    let fin = ancien.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("session_end"));
+    assert_eq!(fin.expect("session_end{raison:\"user\"} sur l'ancien fichier")["raison"], "user");
+    let partiel = ancien.iter().find(|l| {
+        l.get("kind").and_then(|k| k.as_str()) == Some("message")
+            && l.get("partiel").and_then(|p| p.as_bool()) == Some(true)
+    });
+    assert!(partiel.is_some(), "le partiel du tour en vol est écrit au vieux ledger (règle d'or)");
+    assert_eq!(partiel.expect("partiel")["interrompu"], "user", "interruption imputée à l'user");
+
+    // 5) Le premier envoi ré-attache le fichier repris (Q1 : MÊME ledger, pas un nouveau).
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    match creee {
+        EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_nouveau, "le fichier repris renaît"),
+        _ => unreachable!(),
+    }
+    // Le tour repris se termine comme le stub le laisse prévoir (EOF sans [DONE] → erreur typée).
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. } | EngineEvent::TourErreur { .. }));
     envoyer(&h.moteur, EngineCommand::Quitter);
     let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
     let _ = std::fs::remove_dir_all(&h.racine);

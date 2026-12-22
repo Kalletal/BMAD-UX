@@ -30,7 +30,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -60,7 +60,10 @@ pub enum EngineCommand {
     Configurer { url: String, cle: String, timeout_s: u64 },
     /// Prépare la session du panneau ; le handle et `session_start` ne naissent qu'AU PREMIER
     /// ENVOI (flux UX étape 5) — l'ouverture du panneau ne crée rien (INV-1).
-    OuvrirSession { session: String, agent: String, modele: String },
+    /// `reprise: Some(<id fichier>)` (S2, contrat « Reprendre ») : le premier envoi CONTINUE le
+    /// MÊME fichier ledger — historique chargé des lignes `message`, append au fichier, nouveau
+    /// `session_start` à la renaissance du handle (AD-5). Zéro appel réseau avant `Envoyer` (INV-1).
+    OuvrirSession { session: String, agent: String, modele: String, reprise: Option<String> },
     /// Un tour : assemblage → gate budget → POST SSE. `texte: None` = « Réessayer » le tour en
     /// cours (même `tour`, `tentative`+1, message utilisateur jamais dupliqué — AD-3).
     Envoyer { session: String, texte: Option<String> },
@@ -202,9 +205,8 @@ impl Default for Config {
 
 /// Une session ouverte : le handle AD-5. Naît au premier envoi, meurt sur `Quitter`.
 struct Session {
-    /// Id ledger `<YYYYMMDD-HHMMSS>-<4hex>` — porté au `SessionCreee` à la naissance ; conservé
-    /// sur le handle (relecture S2, diagnostic) sans lecteur en S1.
-    #[allow(dead_code)]
+    /// Id ledger `<YYYYMMDD-HHMMSS>-<4hex>` — porté au `SessionCreee` à la naissance ; vivant
+    /// depuis S2 : c'est la clé de la reprise (« Reprendre » continue le MÊME fichier, contrat Q1).
     id: String,
     agent: String,
     modele: String,
@@ -214,6 +216,11 @@ struct Session {
     tentative: Mutex<u32>,
     /// Signal d'annulation réelle (AD-3) — `Annuler` pose `true`, le tour en vol le voit en `select!`.
     annulation: tokio::sync::watch::Sender<bool>,
+    /// Relâchement honnête (E5 — décision Gilles Q1a 2026-12-22) : le handle a été remplacé
+    /// par une reprise sur un AUTRE fichier. Désormais ce handle n'émet PLUS AUCUN événement
+    /// UI (garde de contamination du chat relu) ; son ledger, lui, continue de tout tracer
+    /// (règle d'or : partiel + acquits écrits).
+    relache: AtomicBool,
     ledger: Mutex<LedgerWriter>,
 }
 
@@ -222,6 +229,8 @@ struct Session {
 struct AttenteSession {
     agent: String,
     modele: String,
+    /// Id du fichier ledger à reprendre (S2 « Reprendre ») — `None` = session neuve.
+    reprise: Option<String>,
 }
 
 struct Registre {
@@ -342,12 +351,29 @@ async fn boucle_commandes(
             EngineCommand::Souscrire => {
                 publier(&evt_tx, EngineEvent::Vivacite { sessions: registre.vivacite() });
             }
-            EngineCommand::OuvrirSession { session, agent, modele } => {
+            EngineCommand::OuvrirSession { session, agent, modele, reprise } => {
+                // E5 (Q1a) — le clic « Reprendre » EST le geste : si un AUTRE handle vit pour
+                // la même clé, le relâcher MAINTENANT (annulation du tour en vol +
+                // `session_end{raison:"user"}` honnête + garde `relache`) plutôt que d'attendre
+                // le premier envoi — sinon ses Delta (même clé pilote) contamineraient le chat
+                // relu qui vient de s'afficher à l'écran. Zéro appel modèle (INV-1 tient :
+                // rien ne naît, rien ne se ré-attache avant `Envoyer`).
+                if let Some(reprise) = &reprise {
+                    let ancien = {
+                        let sessions = registre.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                        sessions.get(&session).filter(|s| s.id != *reprise).map(|s| Arc::clone(s))
+                    };
+                    if let Some(ancien) = ancien {
+                        relacher_ancien(&ancien);
+                        registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+                        publier(&evt_tx, EngineEvent::Vivacite { sessions: registre.vivacite() });
+                    }
+                }
                 registre
                     .attente
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(session, AttenteSession { agent, modele });
+                    .insert(session, AttenteSession { agent, modele, reprise });
             }
             EngineCommand::Envoyer { session, texte } => {
                 let Some(state) = preparer_envoi(&registre, &session, texte, &evt_tx) else { continue };
@@ -387,8 +413,58 @@ fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
     publier(evt_tx, EngineEvent::Vivacite { sessions: Vec::new() });
 }
 
+/// Charge l'historique d'une reprise (S2 « Reprendre ») depuis les lignes relues du ledger :
+/// lignes `message` SEULES, dans l'ordre du fichier (le system prompt est EXCLU — assemblé à
+/// chaque tour) ; `tour_max` = dernier tour vu (le prochain envoi continue la numérotation).
+/// Lignes corrompues déjà écartées par `lire_lignes` ; message sans rôle écarté isolément.
+fn charger_historique(lignes: &[serde_json::Value]) -> (Vec<MessageWire>, u32) {
+    let mut historique = Vec::new();
+    let mut tour_max = 0u32;
+    for ligne in lignes {
+        if let Some(t) = ligne.get("tour").and_then(|t| t.as_u64()) {
+            tour_max = tour_max.max(t as u32);
+        }
+        // E2 : whitelist rôle (user/assistant seulement) — ignorer system ou autres.
+        if bmad_core::kind(ligne) != Some("message") {
+            continue;
+        }
+        let role = ligne.get("role").and_then(|r| r.as_str()).unwrap_or("");
+        if !matches!(role, "user" | "assistant") {
+            continue;
+        }
+        // E2 : ignorer lignes sans contenu textuel.
+        let contenu = ligne.get("contenu").and_then(|c| c.as_str()).unwrap_or("");
+        if contenu.is_empty() {
+            continue;
+        }
+        historique.push(MessageWire { role: role.to_owned(), content: contenu.to_owned() });
+    }
+    (historique, tour_max)
+}
+
+/// Relâchement honnête d'un handle remplacé par une reprise (E5 — décision Gilles Q1a).
+/// L'ordre compte : (1) poser `relache` + (2) émettre `annulation.send(true)` AVANT tout
+/// relâchement — le `select!` biased du tour en vol le voit au frame suivant : plus aucun
+/// Delta ne quitte ce handle, et l'acquit (`message{partiel:true}` + `turn_abort`) est écrit
+/// au vieux ledger SANS émettre `TourAnnule` (garde de contamination du chat relu). Puis
+/// (3) `session_end{raison:"user"}` — trace honnête du départ. L'appelant retire le handle
+/// du registre et publie le snapshot `Vivacite`. Zéro appel réseau (INV-1 : rien ne naît).
+fn relacher_ancien(ancien: &Arc<Session>) {
+    ancien.relache.store(true, Ordering::Relaxed);
+    let _ = ancien.annulation.send(true); // tour en vol : vu en select! (AD-3).
+    let (ts, _) = maintenant_local();
+    ancien
+        .ledger
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .ecrire(ts, Details::SessionEnd { raison: "user".to_owned() });
+}
+
 /// Prépare un envoi : crée le handle au PREMIER envoi (`session_start` + `SessionCreee`), pose le
 /// message utilisateur (JAMAIS dupliqué au « Réessayer »), incrémente tour/tentative.
+/// Reprise (S2) : `OuvrirSession.reprise` porte l'id du fichier à CONTINUER — le premier envoi
+/// recharge l'historique de ses lignes `message`, append au MÊME fichier et réécrit un
+/// `session_start` (renaissance du handle, AD-5). Zéro appel réseau avant `Envoyer` (INV-1).
 /// `None` = commande ignorée (session inconnue — silence honnête, jamais de panic).
 fn preparer_envoi(
     registre: &Registre,
@@ -396,11 +472,43 @@ fn preparer_envoi(
     texte: Option<String>,
     evt_tx: &mpsc::Sender<EngineEvent>,
 ) -> Option<Arc<Session>> {
+    // Reprise sur un fichier DIFFÉRENT du handle vivant : filet de sécurité — le clic a déjà
+    // relâché l'ancien handle (E5/Q1a dans `OuvrirSession`) ; si un handle vivant a vécu entre
+    // le clic et le premier envoi, on le relâche ici de la même façon honnête. MÊME fichier :
+    // le handle vit, aucune renaissance.
+    let reprise_attendue = registre
+        .attente
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(session)
+        .and_then(|a| a.reprise.clone());
+    if let Some(reprise) = &reprise_attendue {
+        let ancien = {
+            let sessions = registre.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.get(session).filter(|s| s.id != *reprise).map(|s| Arc::clone(s))
+        };
+        if let Some(ancien) = ancien {
+            relacher_ancien(&ancien); // annulation AVANT relâchement + session_end honnête.
+            registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+            publier(evt_tx, EngineEvent::Vivacite { sessions: registre.vivacite() });
+        }
+    }
+
     let deja_ouverte = registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session);
 
     if !deja_ouverte {
         let attente = registre.attente.lock().unwrap_or_else(|e| e.into_inner()).remove(session)?;
-        let id = nouveau_session_id(registre);
+        // Reprise : MÊME fichier — historique chargé des lignes `message`, append au fichier existant.
+        // Fichier absent/corrompu : lignes illisibles écartées honnêtement, jamais de duplication.
+        let (id, historique, tour_init) = match attente.reprise {
+            Some(fid) => {
+                let chemin = registre.racine.join("_bmad-output").join("chat").join(format!("{fid}.jsonl"));
+                let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
+                let (historique, tour_init) = charger_historique(&bmad_core::lire_lignes(&brut));
+                (fid, historique, tour_init)
+            }
+            None => (nouveau_session_id(registre), Vec::new(), 0),
+        };
         let (ts, _) = maintenant_local();
         let chemin = registre.racine.join("_bmad-output").join("chat").join(format!("{id}.jsonl"));
         let chemin_affiche = chemin.display().to_string();
@@ -434,10 +542,11 @@ fn preparer_envoi(
             id: id.clone(),
             agent: attente.agent.clone(),
             modele: attente.modele.clone(),
-            historique: Mutex::default(),
-            tour: Mutex::new(0),
+            historique: Mutex::new(historique),
+            tour: Mutex::new(tour_init),
             tentative: Mutex::new(0),
             annulation: annulation_tx,
+            relache: AtomicBool::new(false),
             ledger, // déjà un `Mutex<LedgerWriter>` (writer sérialisé par session).
         });
         registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_owned(), state.clone());
@@ -537,6 +646,12 @@ async fn tour(
     evt_tx: mpsc::Sender<EngineEvent>,
     idle: Duration,
 ) {
+    // E5 (Q1a) — handle relâché par une reprise AVANT même que le tour ne vive : rien ne quitte
+    // cette tâche vers l'UI (le chat relu à l'écran appartient à un autre fichier) ; le ledger
+    // est déjà honnête (`session_start` + `session_end{raison:"user"}` écrits par le relâchement).
+    if session.relache.load(Ordering::Relaxed) {
+        return;
+    }
     let tour = *session.tour.lock().unwrap_or_else(|e| e.into_inner());
     let tentative = *session.tentative.lock().unwrap_or_else(|e| e.into_inner());
     publier(&evt_tx, EngineEvent::TourDemarre { session: cle.clone(), tour });
@@ -647,11 +762,16 @@ async fn tour(
                                             if ttft_ms.is_none() {
                                                 ttft_ms = Some(debut.elapsed().as_millis() as u64);
                                             }
-                                            texte.push_str(fragment);
-                                            publier(
-                                                &evt_tx,
-                                                EngineEvent::Delta { session: cle.clone(), texte: fragment.to_owned() },
-                                            );
+                                            texte.push_str(fragment); // le partiel s'accumule toujours (règle d'or).
+                                            // E5 garde de contamination : un handle relâché n'émet
+                                            // plus de Delta — le chat relu à l'écran appartient à
+                                            // un autre fichier.
+                                            if !session.relache.load(Ordering::Relaxed) {
+                                                publier(
+                                                    &evt_tx,
+                                                    EngineEvent::Delta { session: cle.clone(), texte: fragment.to_owned() },
+                                                );
+                                            }
                                         }
                                     }
                                     // JSON illisible : frame ignorée (parse défensif, esprit EDGE_CORRUPT).
@@ -703,17 +823,22 @@ async fn tour(
             budget: BUDGET_TOKENS,
         },
     );
-    publier(
-        &evt_tx,
-        EngineEvent::TourFini {
-            session: cle.clone(),
-            tour,
-            usage,
-            tokens_est,
-            ttft_ms: ttft_ms.unwrap_or(0),
-            tok_s,
-        },
-    );
+    // E5 garde de contamination : message + turn_done restent au ledger du vieux fichier
+    // (honnêtes), mais un handle relâché n'émet plus `TourFini` vers l'UI — ni rescan trompeur
+    // côté panneau, ni bulle parasite dans le chat relu.
+    if !session.relache.load(Ordering::Relaxed) {
+        publier(
+            &evt_tx,
+            EngineEvent::TourFini {
+                session: cle.clone(),
+                tour,
+                usage,
+                tokens_est,
+                ttft_ms: ttft_ms.unwrap_or(0),
+                tok_s,
+            },
+        );
+    }
 }
 
 /// Issue d'échec d'un tour (règle d'or) : partiel écrit `message{partiel:true,interrompu:"erreur"}`
@@ -746,7 +871,11 @@ async fn echouer(
         ts,
         Details::TurnError { cause: cause.code(), texte_recu: partiel.chars().count() },
     );
-    publier(evt_tx, EngineEvent::TourErreur { session: cle.to_owned(), tour, cause });
+    // E5 garde de contamination : `turn_error` reste au ledger (honnête), mais un handle
+    // relâché n'émet plus `TourErreur` vers l'UI — la ligne rouge ne se pose pas sur le chat relu.
+    if !session.relache.load(Ordering::Relaxed) {
+        publier(evt_tx, EngineEvent::TourErreur { session: cle.to_owned(), tour, cause });
+    }
 }
 
 /// Acquit d'annulation (AD-3) : partiel écrit `message{partiel:true,interrompu:"user"}` +
@@ -777,7 +906,13 @@ async fn acquitter_annulation(
         ts,
         Details::TurnAbort { texte_recu: partiel.chars().count() },
     );
-    publier(evt_tx, EngineEvent::TourAnnule { session: cle.to_owned(), partiel });
+    // E5 (Q1a) garde de contamination : l'acquit est écrit au vieux ledger (règle d'or), mais
+    // un handle RELÂCHÉ (remplacé par une reprise) n'émet plus `TourAnnule` vers l'UI — le chat
+    // relu à l'écran appartient à un autre fichier. Une annulation classique (`Annuler`) n'est
+    // pas relâchée : son acquit UI part toujours (le bouton ne revient qu'à cet acquit, AD-3).
+    if !session.relache.load(Ordering::Relaxed) {
+        publier(evt_tx, EngineEvent::TourAnnule { session: cle.to_owned(), partiel });
+    }
 }
 
 // --- Helpers de test et de diagnostic ----------------------------------------------------------------

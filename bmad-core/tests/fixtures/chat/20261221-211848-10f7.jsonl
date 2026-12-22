@@ -1,0 +1,4 @@
+{"v":1,"ts":"2026-12-21T21:18:48+01:00","kind":"session_start","agent":"bmad-agent-architect","modele":"qwen4-35b-a3b"}
+{"v":1,"ts":"2026-12-21T21:18:48+01:00","kind":"message","role":"user","contenu":"Dis-moi bonjour en une phrase, merci.","tour":1,"tentative":1}
+{"v":1,"ts":"2026-12-21T21:18:48+01:00","kind":"message","role":"assistant","contenu":"Bonjour, je suis Winston, l'architecte système — dites-moi ce que vous voulez concevoir et nous commençons.","tour":1,"tentative":1}
+{"v":1,"ts":"2026-12-21T21:18:48+01:00","kind":"turn_done","usage":{"prompt":168,"completion":73,"total":241},"tokens_est":36,"ttft_ms":65,"tok_s":165.0425876910664,"budget":16384}

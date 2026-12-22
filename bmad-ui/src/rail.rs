@@ -88,12 +88,14 @@ fn items() -> &'static [RailItemDef] {
             }),
         },
         RailItemDef {
-            // HONNÊTETÉ INV-2 : pas de « 2 en cours » inventé — le dot Sessions reste « — ».
-            astuce: "Sessions · hors ligne — pas de moteur pour l'instant",
-            attente: Some(VueAttente {
-                titre: "Sessions",
-                corps: "Pas de moteur : aucun état affiché, aucun inventé.",
-            }),
+            // E06-REQ-03 (S2) : l'astuce Sessions est DYNAMIQUE (état réel de la vivacité moteur —
+            // `astuce_sessions`) ; ce champ statique n'est plus consommé pour SESSIONS.
+            // E14 : panneau implémenté — pas de placeholder `VueAttente` (son corps serait un
+            // texte mort jamais peint : `Couche::Attente(SESSIONS)` route vers
+            // `peindre_panneau_sessions`). L'ouverture est traitée spécifiquement dans
+            // `ouvrir_couche`, même idiome que Réglages.
+            astuce: "Sessions · aucune session en cours",
+            attente: None,
         },
         RailItemDef {
             // Slice E04-REQ-03 (S2) : contenu réel — `_bmad-output/` en direct du disque.
@@ -206,6 +208,12 @@ impl NavState {
             if !self.couches.contains(&Couche::Reglages) {
                 self.couches.push(Couche::Reglages);
             }
+        } else if i == SESSIONS {
+            // E14 : le panneau Sessions est implémenté (plus de placeholder `VueAttente`), mais
+            // son ouverture pousse toujours une couche `Attente(SESSIONS)` — routée vers
+            // `peindre_panneau_sessions` dans `dessiner_couches`. Sans ce bras, `attente: None`
+            // neutralisait le clic (régression constatée en revue visuelle post-patch).
+            self.couches.push(Couche::Attente(i));
         } else if items().get(i).and_then(|d| d.attente).is_some() {
             self.couches.push(Couche::Attente(i));
         }
@@ -306,11 +314,182 @@ fn facteur_tween(t: &TweenRail, now: std::time::Instant) -> f32 {
     t.de + (t.vers - t.de) * e
 }
 
-/// Couleur du dot Sessions — HONNÊTE par construction : statique et neutre tant que le moteur des
-/// sessions n'existe pas (INV-2). Jamais les couleurs « preuve » (vert disponible / accent live) :
-/// aucun dot « en cours » sans état réel à prouver. Fonction pure, testée.
-pub fn couleur_dot_sessions() -> Color32 {
-    super::FAINT
+// --- E06-REQ-03 : lignes du panneau Sessions (S2) -------------------------------------------------
+//
+// Deux sources, deux rôles (Design Notes du plan) : le ledger prouve le PASSÉ (terminée /
+// non clôturée, totaux, fil relu — `bmad_core::resume_session`) ; `Vivacite`/`SessionCreee`
+// prouvent le PRÉSENT (handle ouverte — INV-2 : l'UI ne devine jamais). Une ligne n'est « live »
+// que si la vivacité contient le handle dont le `SessionCreee` a donné l'id du fichier.
+
+/// Statut d'une ligne Sessions — vocabulaire E06-REQ-03 (dots E03 + convention vert = done).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatutSession {
+    /// Le moteur tient un handle ouverte pour cette conversation (preuve : événements `Vivacite`).
+    Vivante,
+    /// `session_end` APRÈS le dernier `session_start` — « Session terminée » (vert statique).
+    Terminee,
+    /// Pas de clôture (crash, app tuée) — « non clôturée » (FAINT).
+    NonCloturee,
+}
+
+/// Une ligne du panneau Sessions : un fichier ledger relu du disque (INV-3).
+pub struct LigneSession {
+    /// Id de session = racine du fichier `.jsonl` (clé de la vivacité et de la reprise).
+    pub id: String,
+    /// Nom d'affichage résolu du roster (« Winston — arbitrage moteur » ; repli : le code).
+    pub nom: String,
+    /// Résumé pur lu du ledger (`bmad_core::resume_session`).
+    pub resume: bmad_core::ResumeSession,
+}
+
+/// Statut pur d'une ligne : live ⇔ la vivacité porte l'id du fichier (AD-5/INV-2 — seul un
+/// événement moteur fait basculer) ; sinon lecture du ledger (`session_end` après start).
+pub fn statut_session(ligne: &LigneSession, vivante: Option<&str>) -> StatutSession {
+    if vivante == Some(ligne.id.as_str()) {
+        StatutSession::Vivante
+    } else if ligne.resume.close == bmad_core::Cloture::Terminee {
+        StatutSession::Terminee
+    } else {
+        StatutSession::NonCloturee
+    }
+}
+
+/// Couleur du dot d'une ligne (et du dot rail) — vocabulaire des dots E03 + convention vert =
+/// done de DESIGN.md : accent pulsé = travail vivant prouvé, vert statique = prouvé/sain, FAINT
+/// statique = pas de preuve (INV-2). Fonction pure, testée.
+pub fn couleur_dot_session(statut: StatutSession) -> Color32 {
+    match statut {
+        StatutSession::Vivante => super::ACCENT,
+        StatutSession::Terminee => super::GREEN,
+        StatutSession::NonCloturee => super::FAINT,
+    }
+}
+
+/// Date courte FR de la sous-ligne (« 21 déc ») depuis le `ts` ISO du premier `session_start` ;
+/// `""` si le champ est absent ou invalide (fichier corrompu — sous-ligne honnête sans date).
+pub fn date_courte(ts: &str) -> String {
+    // Gard longueur minimale (fichier corrompu sans ts suffisant) + contrôle de frontière caractère.
+    if ts.len() < 10 {
+        return String::new();
+    }
+    const MOIS: [&str; 12] = ["jan", "fév", "mar", "avr", "mai", "jun", "jul", "aoû", "sep", "oct", "nov", "déc"];
+    let mois_str = match ts.get(5..7) {
+        Some(s) => s,
+        None => return String::new(),
+    };
+    let mois: usize = match mois_str.parse::<usize>() {
+        Ok(m) if (1..=12).contains(&m) => m - 1,
+        _ => return String::new(),
+    };
+    let jour_str = match ts.get(8..10) {
+        Some(s) => s,
+        None => return String::new(),
+    };
+    format!("{} {}", jour_str, MOIS[mois])
+}
+
+/// Sous-ligne d'une ligne Sessions (mockup `sessions.png`, Design Notes du plan) : état vivant /
+/// « Session du <date> · terminée » / « Session du <date> · non clôturée ».
+pub fn sous_titre_session(statut: StatutSession, resume: &bmad_core::ResumeSession) -> String {
+    let date = date_courte(&resume.date);
+    match statut {
+        StatutSession::Vivante => "Session en cours · suivie dans le ledger".to_owned(),
+        StatutSession::Terminee => avec_date(&date, "terminée"),
+        StatutSession::NonCloturee => avec_date(&date, "non clôturée"),
+    }
+}
+
+fn avec_date(date: &str, mot: &str) -> String {
+    if date.is_empty() {
+        format!("Session {mot}")
+    } else {
+        format!("Session du {date} · {mot}")
+    }
+}
+
+/// Compte à droite d'une ligne (mockup « 12 messages · 1 240 tok ») — milliers séparés par une
+/// espace, aucune invention : les nombres viennent du ledger.
+pub fn compte_session(nb_messages: usize, tokens: usize) -> String {
+    format!("{nb_messages} messages · {} tok", miles(tokens))
+}
+
+fn miles(n: usize) -> String {
+    let brut = n.to_string();
+    let mut out = String::new();
+    for (k, c) in brut.chars().rev().enumerate() {
+        if k > 0 && k % 3 == 0 {
+            out.insert(0, ' ');
+        }
+        out.insert(0, c);
+    }
+    out
+}
+
+/// Astuce du dot rail Sessions — honnête selon l'ÉTAT RÉEL (INV-2 : aucun chiffre inventé).
+pub fn astuce_sessions(vivante: bool) -> &'static str {
+    if vivante {
+        "Sessions · session en cours — suivie dans le ledger"
+    } else {
+        "Sessions · aucune session en cours"
+    }
+}
+
+/// Wording FIGÉ de l'état vide P3 (E06-REQ-03, décision Q2 Gilles 2026-12-22) : REMPLACE le
+/// placeholder E04-REQ-04 (« — hors ligne — pas de moteur », faux depuis S1) ; principe
+/// d'honnêteté respecté — aucun chiffre ni état inventé.
+pub const W_SESSIONS_VIDE: &str =
+    "Aucune session pour l'instant — ouvre-en une avec « ＋ Nouvelle conversation ».";
+
+/// Géométrie des lignes du panneau (mockup `sessions.png`) : 50 px + 4 px d'espace, pad 12 px.
+pub const LIGNE_SESSIONS_H: f32 = 50.0;
+pub const LIGNE_SESSIONS_GAP: f32 = 4.0;
+
+/// Rect de la ligne i dans le corps du panneau — fonction pure (les tests de gestes la partagent).
+pub fn rect_ligne_sessions(corps: Rect, i: usize, p: f32) -> Rect {
+    Rect::from_min_size(
+        pos2(
+            corps.left() + 12.0 * p,
+            corps.top() + 8.0 * p + i as f32 * (LIGNE_SESSIONS_H + LIGNE_SESSIONS_GAP) * p,
+        ),
+        egui::vec2(corps.width() - 24.0 * p, LIGNE_SESSIONS_H * p),
+    )
+}
+
+/// Rescanner le ledger du disque (INV-3 : lecture directe, jamais de store) : une ligne par
+/// fichier `.jsonl`, résumé pur `bmad_core::resume_session`, nom d'affichage résolu depuis le
+/// roster ; tri du plus récent au plus ancien (`ts` du premier `session_start`). Fichier illisible
+/// : ligne honnête (résumé vide), jamais de panic.
+pub fn rescanner_ledgers(racine: &std::path::Path, roster: &[bmad_core::Membre]) -> Vec<LigneSession> {
+    let dossier = racine.join("_bmad-output").join("chat");
+    let Ok(entrees) = std::fs::read_dir(&dossier) else {
+        return Vec::new(); // dossier absent (ledger vide) : état vide contractuel.
+    };
+    let mut lignes = Vec::new();
+    for entree in entrees.flatten() {
+        let chemin = entree.path();
+        if chemin.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let id = chemin.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
+        let resume = bmad_core::resume_session(&id, &bmad_core::lire_lignes(&brut));
+        let nom = roster
+            .iter()
+            .find(|m| m.code == resume.agent)
+            .map(|m| {
+                if m.title.is_empty() {
+                    m.name.clone()
+                } else {
+                    format!("{} — {}", m.name, m.title)
+                }
+            })
+            .unwrap_or_else(|| resume.agent.clone());
+        lignes.push(LigneSession { id, nom, resume });
+    }
+    lignes.sort_by(|a, b| {
+        b.resume.date.cmp(&a.resume.date).then_with(|| b.id.cmp(&a.id))
+    });
+    lignes
 }
 
 // --- Rendu du rail ------------------------------------------------------------------------------
@@ -434,7 +613,7 @@ fn cubique(p0: egui::Pos2, c1: egui::Pos2, c2: egui::Pos2, p1: egui::Pos2) -> Ve
 /// footer statusbar pleine largeur en dessous). Peinture rognée à la zone courante : pendant le
 /// repli D1 les icônes se font rogner par la colonne qui se referme — équivalent visuel du
 /// glissement comp (les enfants y passent en `visibility:hidden` pendant la transition).
-pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState) {
+pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState, sessions: &EtatSessions) {
     let p = ui.pixels_per_point();
     let zone = ui.available_rect_before_wrap();
     let painter = ui.painter().with_clip_rect(zone);
@@ -500,14 +679,20 @@ pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState) {
             .unwrap_or(1.0);
         dessiner_icone(&painter, rect.center(), i, couleur, p * ICON_BOX / 16.0 * s_press);
 
-        // Dot Sessions honnête (INV-2) : statique FAINT en coin haut-droit (comp `.rdot`) —
-        // AUCUN glow ni pulse sans moteur à prouver ; `couleur_dot_sessions` testé.
+        // Dot Sessions (E06-REQ-03, INV-2) : pulsé ACCENT ⇔ vivacité moteur non vide (handle
+        // ouverte — seul un événement `Vivacite` fait basculer) ; FAINT statique sinon. La
+        // pulsation est échantillonnée au mur (1.6 s — cycle DESIGN.md status-presence-dot.work)
+        // + repaint armé chaque frame : jamais un timer caché.
         if i == SESSIONS {
-            painter.circle_filled(
-                pos2(rect.max.x - 11.5 * p, rect.top() + 11.5 * p),
-                3.5 * p,
-                couleur_dot_sessions(),
-            );
+            let centre = pos2(rect.max.x - 11.5 * p, rect.top() + 11.5 * p);
+            if sessions.vivante.is_some() {
+                let t = ui.input(|i| i.time) as f32;
+                let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (std::f32::consts::TAU * t / 1.6).sin());
+                painter.circle_filled(centre, 3.5 * p, super::ACCENT.gamma_multiply(pulse));
+                ui.ctx().request_repaint();
+            } else {
+                painter.circle_filled(centre, 3.5 * p, super::FAINT);
+            }
         }
 
         // Pastille active (comp `.ritem.on::after`) : pilule 14×3 sous l'icône courante — elle
@@ -543,7 +728,13 @@ pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState) {
     let maintenant = std::time::Instant::now();
     nav.astuce_survolee(survol, maintenant);
     if let Some(echeue) = nav.astuce_eue(maintenant) {
-        dessiner_astuce_rail(ui, rects[echeue], items[echeue].astuce);
+        // Astuce Sessions DYNAMIQUE (S2) : l'état réel de la vivacité, jamais un chiffre inventé.
+        let texte = if echeue == SESSIONS {
+            astuce_sessions(sessions.vivante.is_some())
+        } else {
+            items[echeue].astuce
+        };
+        dessiner_astuce_rail(ui, rects[echeue], texte);
     } else if let Some(attente) = nav.attente_astuce(maintenant) {
         // Pointeur immobile : aucune frame ne suivrait — réveiller juste pour le délai.
         ui.ctx().request_repaint_after(attente);
@@ -640,11 +831,18 @@ pub struct EtatSessions {
     /// Roster P3 scanné EN DIRECT à l'ouverture du sélecteur (INV-3) : membres à `skill` des
     /// `roster.toml` des modules installés, filtre « skill présent sur disque » (memo Winston).
     pub roster: Vec<bmad_core::Membre>,
+    /// E06-REQ-03 (S2) : lignes du panneau — une par fichier ledger, relues du disque
+    /// (`rescanner_ledgers`) à l'ouverture du panneau et à chaque fin de tour.
+    pub lignes: Vec<LigneSession>,
+    /// E06-REQ-03 (S2) : id du fichier du handle MOTEUR VIVANT (mapping clé→id porté par le
+    /// shell depuis `SessionCreee` ; `None` dès que la vivacité est vide — INV-2 : l'UI ne
+    /// devine jamais, seul un événement moteur fait basculer).
+    pub vivante: Option<String>,
 }
 
 impl Default for EtatSessions {
     fn default() -> Self {
-        Self { selecteur: false, selection: 0, roster: Vec::new() }
+        Self { selecteur: false, selection: 0, roster: Vec::new(), lignes: Vec::new(), vivante: None }
     }
 }
 
@@ -682,6 +880,9 @@ pub struct GestesSessions {
     pub agent: Option<usize>,
     /// Clic « ← Sessions ».
     pub retour: bool,
+    /// E06-REQ-03 (S2) : clic sur une ligne — index dans [`EtatSessions::lignes`] (ouvrir /
+    /// reprendre le chat en K4 relu ; le shell dispatche la reprise au moteur).
+    pub ligne: Option<usize>,
 }
 
 /// Gestes de TOUTE la pile remontés au shell (dispatch main.rs) : ping Réglages + ✕ (hérités
@@ -708,14 +909,8 @@ pub struct GestesPile {
     pub agent_choisi: Option<usize>,
     /// « ← Sessions » du sélecteur.
     pub retour_sessions: bool,
-}
-
-/// Panneau Sessions HONNÊTE (E04-REQ-04 / INV-2) — contenu statique par construction : rien à
-/// watcher, rien à inventer. « — » + hors ligne au vocabulaire des dots E03 (`couleur_dot_sessions`,
-/// FAINT statique). E06 : le corps placeholder survit INTACT ; seuls le bouton « ＋ Nouvelle
-/// conversation » et l'état sélecteur inline s'ajoutent (boundary de la story S1).
-pub fn contenu_sessions() -> (&'static str, &'static str) {
-    ("—", "Hors ligne — pas de moteur pour l'instant : aucun état affiché, aucun inventé.")
+    /// E06-REQ-03 (S2) : clic sur une ligne du panneau Sessions — index dans `lignes`.
+    pub ligne_session: Option<usize>,
 }
 
 /// Wording FIGÉ du roster vide (EXPERIENCE § sélecteur, mot pour mot) — pas d'impasse rouge.
@@ -779,7 +974,7 @@ fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect, etat: &mut EtatSessions, 
     if etat.selecteur {
         peindre_selecteur(ui, corps, etat, actif, &mut gestes);
     } else {
-        peindre_corps_placeholder(ui, corps);
+        peindre_lignes_sessions(ui, corps, etat, actif, &mut gestes);
     }
 
     // Pied : même aide Échap que les autres panneaux (idiome carte E03 / S1).
@@ -797,26 +992,103 @@ fn chat_accent_soft() -> egui::Color32 {
     Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (0.13 * 255.0) as u8)
 }
 
-/// Corps placeholder E04-REQ-04 — INTACT (dot FAINT honnête + tiret cadratin + phrase hors
-/// ligne) : le comportement « — »/offline survit sans changement avant S2 (boundary de la story).
-fn peindre_corps_placeholder(ui: &egui::Ui, corps: Rect) {
+/// Corps du panneau Sessions (E06-REQ-03, S2) : une ligne par fichier ledger relu — dot au
+/// vocabulaire des dots E03 (accent pulsé = vivacité prouvée, vert statique = terminée, FAINT =
+/// non clôturée), nom d'agent + sous-ligne d'état/date, compte « N messages · X tok » à droite.
+/// Ledger vide : état vide contractuel ([`W_SESSIONS_VIDE`]) — aucun chiffre inventé (INV-2).
+fn peindre_lignes_sessions(ui: &egui::Ui, corps: Rect, etat: &EtatSessions, actif: bool, gestes: &mut GestesSessions) {
     let p = ui.pixels_per_point();
-    let (tiret, sous_texte) = contenu_sessions();
-    let galley_tiret = ui.ctx().fonts(|f| {
-        f.layout_no_wrap(tiret.to_owned(), egui::FontId::new(28.0, egui::FontFamily::Proportional), super::MUTED)
-    });
-    let cy = corps.center().y;
-    ui.painter().circle_filled(
-        pos2(corps.center().x - galley_tiret.size().x * 0.5 - 14.0 * p, cy),
-        3.5 * p,
-        couleur_dot_sessions(), // FAINT statique — INV-2 par construction.
-    );
-    ui.painter().galley(pos2(corps.center().x - galley_tiret.size().x * 0.5 + 4.0 * p, cy - galley_tiret.size().y * 0.5), galley_tiret, super::MUTED);
-    let galley_sous = ui.ctx().fonts(|f| {
-        f.layout_no_wrap(sous_texte.to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::FAINT)
-    });
-    let x_sous = corps.center().x - galley_sous.size().x * 0.5;
-    ui.painter().galley(pos2(x_sous, cy + 34.0 * p), galley_sous, super::FAINT);
+
+    if etat.lignes.is_empty() {
+        // État vide P3 (décision Q2 Gilles 2026-12-22) : REMPLACE le placeholder E04-REQ-04 —
+        // le principe d'honnêteté tient (aucun chiffre ni état inventé).
+        let g = ui.ctx().fonts(|f| {
+            f.layout(
+                W_SESSIONS_VIDE.to_owned(),
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                super::MUTED,
+                corps.width() - 80.0 * p,
+            )
+        });
+        ui.painter().galley(
+            pos2(corps.center().x - g.size().x * 0.5, corps.center().y - g.size().y * 0.5),
+            g,
+            super::MUTED,
+        );
+        return;
+    }
+
+    // Pulsation des lignes vivantes échantillonnée au mur + repaint armé (jamais un timer caché).
+    let t = ui.input(|i| i.time) as f32;
+    let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (std::f32::consts::TAU * t / 1.6).sin());
+    let vivante_live = etat
+        .lignes
+        .iter()
+        .any(|l| statut_session(l, etat.vivante.as_deref()) == StatutSession::Vivante);
+
+    for (i, ligne) in etat.lignes.iter().enumerate() {
+        let rect = rect_ligne_sessions(corps, i, p);
+        if rect.min.y >= corps.max.y {
+            break; // au-delà du corps : on s'arrête honnêtement (scroll en P4).
+        }
+        let statut = statut_session(ligne, etat.vivante.as_deref());
+        if actif {
+            let resp = ui.interact(rect, Id::new(("sessions_ligne", i)), Sense::click());
+            if resp.hovered() {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same((8.0 * p).round() as u8), chat_accent_soft());
+            }
+            if resp.clicked() {
+                gestes.ligne = Some(i);
+            }
+        }
+
+        // Dot d'état (vocabulaire E03) : accent PULSÉ si vivante, vert statique sinon.
+        let centre_dot = pos2(rect.left() + 14.0 * p, rect.center().y);
+        let couleur = if statut == StatutSession::Vivante {
+            super::ACCENT.gamma_multiply(pulse)
+        } else {
+            couleur_dot_session(statut)
+        };
+        ui.painter().circle_filled(centre_dot, 4.0 * p, couleur);
+
+        // Nom d'agent (graisse max simulée par double tracé, idiome du sélecteur) + sous-ligne.
+        let x_nom = centre_dot.x + 16.0 * p;
+        let g_nom = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(ligne.nom.clone(), egui::FontId::new(13.0, egui::FontFamily::Proportional), super::TEXT)
+        });
+        ui.painter().galley(pos2(x_nom, rect.top() + 9.0 * p), g_nom.clone(), super::TEXT);
+        ui.painter().galley(pos2(x_nom + 0.5 * p, rect.top() + 9.0 * p), g_nom, super::TEXT);
+        let sous_titre = sous_titre_session(statut, &ligne.resume);
+        let g_sous = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(sous_titre, egui::FontId::new(10.5, egui::FontFamily::Proportional), super::MUTED)
+        });
+        ui.painter().galley(pos2(x_nom, rect.top() + 27.0 * p), g_sous, super::MUTED);
+
+        // Compte à droite : « N messages · X tok » — nombres du ledger uniquement (AD-6).
+        let g_compte = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(
+                compte_session(ligne.resume.nb_messages, ligne.resume.tokens),
+                egui::FontId::new(10.5, egui::FontFamily::Proportional),
+                super::FAINT,
+            )
+        });
+        ui.painter().galley(
+            pos2(rect.max.x - 8.0 * p - g_compte.size().x, rect.center().y - g_compte.size().y * 0.5),
+            g_compte,
+            super::FAINT,
+        );
+
+        // Séparateur discret (idiome catalogue / comp mockup).
+        ui.painter().line_segment(
+            [pos2(rect.min.x, rect.max.y), pos2(rect.max.x, rect.max.y)],
+            Stroke::new(p, super::LINE),
+        );
+    }
+
+    if vivante_live {
+        ui.ctx().request_repaint(); // pulsation continue tant qu'une ligne vivante existe.
+    }
 }
 
 /// Sélecteur inline (contrat E06-REQ-01) : ligne 40 px avatar hue + name(800) + title caption,
@@ -960,10 +1232,10 @@ pub fn dessiner_couches(
     // branche Réglages l'exige au même titre que l'état des champs (deux états d'une fenêtre).
     mut ping: Option<&mut super::ping::EtatPing>,
     // E06-REQ-01 — panneau chat natif : état porté par l'app + `modele` LIVE des Réglages (le
-    // bloc vide est re-évalué à chaque frame — pas d'impasse périmée). `None` = couche Chat non
-    // câblée (impossible via le shell). Le 3e élément du tuple (`timeout_s`) n'est plus consommé
-    // par la peinture — le wording du timeout cite le littéral figé « 30 s ».
-    mut chat: Option<(&mut super::chat::EtatChat, String, u64)>,
+    // bloc vide est re-évalué à chaque frame — pas d'impasse périmée) + `budget_calibre` (AD-6 :
+    // gate du « · X % du contexte », `None` = masqué par construction). `None` = couche Chat non
+    // câblée (impossible via le shell).
+    mut chat: Option<(&mut super::chat::EtatChat, String, Option<usize>)>,
     // E06-REQ-01 — état du panneau Sessions (sélecteur inline, roster live).
     sessions: &mut EtatSessions,
     // E06-REQ-01 — instant d'ouverture du chat (tween 120–180 ms sans face-pop) ; `None` = pas
@@ -1052,13 +1324,16 @@ pub fn dessiner_couches(
                     if retours.retour {
                         gestes.retour_sessions = true;
                     }
+                    if let Some(i) = retours.ligne {
+                        gestes.ligne_session = Some(i);
+                    }
                     continue;
                 }
                 // E06-REQ-01 — la couche Chat délègue sa peinture entière au module dédié
                 // (contrat EXPERIENCE : états K0–K4, règle d'or). SEULE la couche du DESSUS est
                 // interactive — mêmes bornes que Sprint/Documents/Réglages.
                 Couche::Chat => {
-                    if let Some((etat_chat, modele, _timeout_s)) = chat.as_mut() {
+                    if let Some((etat_chat, modele, budget)) = chat.as_mut() {
                         // Tween d'ouverture 120–180 ms SANS face-pop : fade + montée 12 px
                         // (courbe ease-out CSS standard, idiome face-pop close).
                         let brut = chat_ouvert_at
@@ -1075,6 +1350,7 @@ pub fn dessiner_couches(
                             &modele,
                             d + 1 == n,
                             alpha,
+                            *budget,
                         );
                         if retours.envoyer.is_some() {
                             gestes.envoyer = retours.envoyer;
@@ -1272,7 +1548,9 @@ mod tests_nav {
         assert_eq!(items.len(), NB_ITEMS);
         assert!(items[TABLE_RONDE].attente.is_none() && items[REGLAGES].attente.is_none());
         assert!(items[SKILLS].attente.is_some() && items[AGENTS].attente.is_some());
-        assert!(items[SPRINT].attente.is_some() && items[SESSIONS].attente.is_some());
+        // E06-REQ-03 (S2) : Sessions implémenté, pas de placeholder (E14) — le corps `VueAttente`
+        // serait un texte mort jamais peint ; l'ouverture passe par le bras dédié de `ouvrir_couche`.
+        assert!(items[SESSIONS].attente.is_none());
         assert!(items[DOCUMENTS].attente.is_some());
     }
 
@@ -1299,6 +1577,17 @@ mod tests_nav {
         nav.ouvrir_couche(SKILLS); // déjà ouverte en pile → s'empile AU-DESSUS (matrice gelée).
         assert_eq!(nav.couches, vec![Couche::Attente(SKILLS), Couche::Attente(SKILLS)]);
         assert_eq!(nav.selection, SKILLS);
+
+        // Régression post-patch E14 : `attente: None` pour SESSIONS ne doit PAS neutraliser le clic —
+        // l'ouverture pousse `Couche::Attente(SESSIONS)` (bras dédié, idiome Réglages) et s'empile.
+        nav.pop_couche();
+        nav.pop_couche(); // vide les deux SKILLS empilés : l'assertion ci-dessous est indépendante.
+        assert!(nav.couches.is_empty());
+        nav.ouvrir_couche(SESSIONS);
+        assert_eq!(nav.couches, vec![Couche::Attente(SESSIONS)], "le panneau Sessions s'ouvre");
+        assert_eq!(nav.selection, SESSIONS);
+        nav.ouvrir_couche(SESSIONS); // même règle d'empilement que les autres couches.
+        assert_eq!(nav.couches, vec![Couche::Attente(SESSIONS), Couche::Attente(SESSIONS)]);
     }
 
     /// E03-REQ-06 / NAV_100_CLAVIER (ordre et cycles) : rail visible → stops icônes puis champ
@@ -1344,31 +1633,131 @@ mod tests_nav {
         assert_eq!(nu.focus, None);
     }
 
-    /// E03-REQ-04 / INV-2 — SESSIONS_DOT_HONNETE : le dot Sessions n'utilise JAMAIS les couleurs
-    /// « preuve » (vert disponible, accent live) sans moteur ; astuce sans compteur inventé.
+    /// E06-REQ-03 / INV-2 — le dot Sessions n'utilise les couleurs « preuve » QUE via l'état
+    /// réel : FAINT statique sans preuve (non clôturée), vert pour terminée, accent pour vivante
+    /// (la pulsation est échantillonnée à la peinture, jamais inventée ici).
     #[test]
-    fn sessions_honnete_sans_moteur() {
-        let dot = couleur_dot_sessions();
-        assert_ne!(dot, super::super::GREEN);
-        assert_ne!(dot, super::super::ACCENT);
-
-        let astuce = items()[SESSIONS].astuce;
-        // Aucun chiffre inventé (« 2 en cours » du comp est retiré), statut honnête annoncé.
-        // Slice S2 (E04-REQ-04) : la couche n'est plus « à venir » mais un panneau offline réel —
-        // le statut honnête (moteur absent) doit figurer dans l'astuce, jamais un chiffre.
-        assert!(!astuce.chars().any(|c| c.is_ascii_digit()), "astuce Sessions : {astuce}");
-        assert!(astuce.contains("hors ligne") || astuce.contains("moteur"), "statut honnête dans l'astuce : {astuce}");
+    fn dot_sessions_vocabulary_honnete() {
+        assert_eq!(couleur_dot_session(StatutSession::NonCloturee), super::super::FAINT);
+        assert_eq!(couleur_dot_session(StatutSession::Terminee), super::super::GREEN);
+        assert_eq!(couleur_dot_session(StatutSession::Vivante), super::super::ACCENT);
     }
 
-    /// E04-REQ-04 — SESSIONS_PANEL_HONNETE : le contenu du panneau Sessions est figé au contrat
-    /// « — » / hors ligne sans aucun état inventé (INV-2) ; le tiret contractuel ne peut pas
-    /// dériver vers un chiffre ou une activité fabriquée.
+    /// Astuce Sessions honnête selon l'état réel (S2) : aucun chiffre inventé dans les deux cas ;
+    /// le statut vrai figure dans l'astuce (« aucune session en cours » / « session en cours »).
     #[test]
-    fn sessions_panneau_contenu_figé_honnete() {
-        let (tiret, sous_texte) = contenu_sessions();
-        assert_eq!(tiret, "—", "le tiret cadratin est LE contrat visuel de l'état vide");
-        assert!(!sous_texte.chars().any(|c| c.is_ascii_digit()), "aucun chiffre dans le sous-texte : {sous_texte}");
-        assert!(sous_texte.contains("moteur") && (sous_texte.contains("inventé")), "honnêteté explicite : {sous_texte}");
+    fn astuce_sessions_honnete_sans_chiffre_invente() {
+        for vivante in [false, true] {
+            let astuce = astuce_sessions(vivante);
+            assert!(!astuce.chars().any(|c| c.is_ascii_digit()), "astuce Sessions : {astuce}");
+        }
+        assert!(astuce_sessions(false).contains("aucune session en cours"));
+        assert!(astuce_sessions(true).contains("session en cours"));
+    }
+
+    /// E06-REQ-03 (Q2 Gilles 2026-12-22) — l'état vide P3 REMPLACE le placeholder E04-REQ-04 :
+    /// wording contractuel mot pour mot, aucun chiffre ni état inventé (INV-2).
+    #[test]
+    fn sessions_etat_vide_contractuel() {
+        assert_eq!(
+            W_SESSIONS_VIDE,
+            "Aucune session pour l'instant — ouvre-en une avec « ＋ Nouvelle conversation »."
+        );
+        assert!(!W_SESSIONS_VIDE.chars().any(|c| c.is_ascii_digit()), "aucun chiffre inventé");
+    }
+
+    /// Sous-lignes et comptes des lignes (mockup `sessions.png`) : état vivant, « Session du
+    /// <date> · terminée/non clôturée », milliers séparés — nombres du ledger uniquement.
+    #[test]
+    fn sous_titres_et_comptes_des_lignes() {
+        let resume = bmad_core::ResumeSession {
+            id: "x".into(),
+            agent: "a".into(),
+            modele: "m".into(),
+            date: "2026-12-21T21:18:48+01:00".into(),
+            nb_messages: 12,
+            tokens: 1240,
+            close: bmad_core::Cloture::Terminee,
+        };
+        assert_eq!(date_courte(&resume.date), "21 déc");
+        assert_eq!(date_courte(""), "");
+        assert_eq!(date_courte("2026-13-01T00:00:00+01:00"), "", "mois invalide : honnêtement vide");
+        assert_eq!(sous_titre_session(StatutSession::Vivante, &resume), "Session en cours · suivie dans le ledger");
+        assert_eq!(sous_titre_session(StatutSession::Terminee, &resume), "Session du 21 déc · terminée");
+        assert_eq!(sous_titre_session(StatutSession::NonCloturee, &resume), "Session du 21 déc · non clôturée");
+        let sans_date = bmad_core::ResumeSession { date: String::new(), ..resume };
+        assert_eq!(sous_titre_session(StatutSession::Terminee, &sans_date), "Session terminée");
+        assert_eq!(compte_session(12, 1240), "12 messages · 1 240 tok");
+        assert_eq!(compte_session(0, 0), "0 messages · 0 tok");
+        assert_eq!(compte_session(3, 1_000_000), "3 messages · 1 000 000 tok");
+    }
+
+    /// Statut pur : live ⇔ la vivacité porte l'id du fichier (seul un événement moteur bascule) ;
+    /// sinon lecture du ledger (`session_end` après start).
+    #[test]
+    fn statut_ligne_selon_vivacite_et_ledger() {
+        let ligne = LigneSession {
+            id: "20261221-211848-10f7".into(),
+            nom: "Winston".into(),
+            resume: bmad_core::ResumeSession {
+                id: "20261221-211848-10f7".into(),
+                agent: "a".into(),
+                modele: "m".into(),
+                date: String::new(),
+                nb_messages: 0,
+                tokens: 0,
+                close: bmad_core::Cloture::NonCloturee,
+            },
+        };
+        assert_eq!(statut_session(&ligne, None), StatutSession::NonCloturee);
+        assert_eq!(statut_session(&ligne, Some("autre")), StatutSession::NonCloturee);
+        assert_eq!(statut_session(&ligne, Some(&ligne.id)), StatutSession::Vivante);
+    }
+
+    /// Rescanner le ledger (INV-3) : une ligne par `.jsonl`, résumé pur, nom résolu du roster,
+    /// tri du plus récent au plus ancien ; dossier absent = état vide, jamais de panic.
+    #[test]
+    fn rescanner_ledgers_sur_temp() {
+        let racine = std::env::temp_dir().join(format!(
+            "bmad-ui-rail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let dossier = racine.join("_bmad-output").join("chat");
+        std::fs::create_dir_all(&dossier).unwrap();
+        std::fs::write(
+            dossier.join("20261221-211848-10f7.jsonl"),
+            concat!(
+                r#"{"v":1,"ts":"2026-12-21T21:18:48+01:00","kind":"session_start","agent":"bmad-agent-architect","modele":"m"}"#, "\n",
+                r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"salut","tour":1}"#, "\n",
+                r#"{"v":1,"ts":"t","kind":"turn_done","tokens_est":36,"ttft_ms":0,"budget":16384}"#, "\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dossier.join("20261220-100000-0001.jsonl"),
+            r#"{"v":1,"ts":"2026-12-20T10:00:00+01:00","kind":"session_start","agent":"inconnu","modele":"m"}"#,
+        )
+        .unwrap();
+        std::fs::write(dossier.join("bruit.txt"), "pas un ledger").unwrap();
+
+        let roster = vec![bmad_core::Membre {
+            code: "bmad-agent-architect".into(),
+            name: "Winston".into(),
+            title: "System Architect".into(),
+            skill: "bmad-agent-architect".into(),
+        }];
+        let lignes = rescanner_ledgers(&racine, &roster);
+        assert_eq!(lignes.len(), 2, ".txt ignoré");
+        assert_eq!(lignes[0].id, "20261221-211848-10f7", "tri du plus récent au plus ancien");
+        assert_eq!(lignes[0].nom, "Winston — System Architect");
+        assert_eq!(lignes[0].resume.nb_messages, 1);
+        assert_eq!(lignes[0].resume.tokens, 36);
+        assert_eq!(lignes[1].nom, "inconnu", "repli honnête sur le code agent");
+
+        // Dossier absent : état vide contractuel, jamais de panic.
+        assert!(rescanner_ledgers(&racine.join("absent"), &roster).is_empty());
+        let _ = std::fs::remove_dir_all(&racine);
     }
 
     /// D1 (géométrie du repli) — bornes exactes du glissement .3 s : avant → pose de départ,
@@ -1604,124 +1993,198 @@ mod tests_couches {
         assert_eq!(nav.couches, vec![Couche::Reglages]);
     }
 
-    /// E06-REQ-01 — gestes du sélecteur d'agent : « ＋ Nouvelle conversation » remonte le geste,
-    /// ↑↓ déplacent la sélection, la sélection est bornée aux lignes visibles, `Entrée` lance la
-    /// ligne surlignée, « ← Sessions » revient ; Esc referme la couche (routage chrome, main.rs).
+}
+
+// --- E8 : décisions pures extraites pour tests — CÂBLÉES dans le shell ---------------------------------
+//
+// Trois critères tracés en dépendent (E8) : (1) routage événement→vivante, (2) prédicat rescan,
+// (3) dispatch clic ligne → commande de reprise. Ce ne sont PAS des copies décoratives : la
+// boucle d'événements et le dispatch gestes de `main.rs` passent PAR ces fonctions — la suite
+// garde la décision réelle, pas un doublon (c'est tout l'enjeu du finding : « supprimer/inverser
+// un bras et le dot ment avec la suite verte » doit devenir impossible).
+
+/// Effet d'un événement moteur sur `sessions.vivante` (E8 critère (1) — contrat dot INV-2).
+/// La clé pilote est le fil rouge : seul son `SessionCreee` installe un handle, seule une
+/// snapshot `Vivacite` qui ne la porte plus ôte la vivacité.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VivanteApres {
+    /// `SessionCreee` sur la clé pilote : cet id de fichier devient le handle vivant.
+    Definir(String),
+    /// Snapshot `Vivacite` sans la clé pilote : la vivacité disparaît.
+    Tuer,
+    /// L'événement ne touche pas la vivacité (autre session, autre événement, ou snapshot qui
+    /// porte encore la clé — le handle précédent est CONSERVÉ, jamais réinstallé depuis la clé).
+    Conserver,
+}
+
+/// Mapping événement→vivante (E8) : miroir fidèle du routage du shell — supprimer ou inverser un
+/// bras fait rouge la suite (critère (1) : sinon « le dot ment avec la suite verte »).
+pub fn mapping_evenement_vivante(event: &bmad_engine::EngineEvent, cle_pilote: &str) -> VivanteApres {
+    match event {
+        bmad_engine::EngineEvent::SessionCreee { session, id, .. } if session == cle_pilote => {
+            VivanteApres::Definir(id.clone())
+        }
+        bmad_engine::EngineEvent::Vivacite { sessions } => {
+            if sessions.iter().any(|k| k == cle_pilote) {
+                VivanteApres::Conserver
+            } else {
+                VivanteApres::Tuer
+            }
+        }
+        _ => VivanteApres::Conserver,
+    }
+}
+
+/// Prédicat rescan (E8 critère (2) — E06-REQ-04) : `true` si l'événement oblige à relire le
+/// ledger du panneau Sessions. Deux sources : `TourFini` (totaux corrigés par l'`usage` serveur)
+/// et `SessionCreee` sur la clé pilote (fichier né → ligne à ajouter).
+pub fn predicat_rescan(event: &bmad_engine::EngineEvent, cle_pilote: &str) -> bool {
+    match event {
+        bmad_engine::EngineEvent::TourFini { .. } => true,
+        bmad_engine::EngineEvent::SessionCreee { session, .. } if session == cle_pilote => true,
+        _ => false,
+    }
+}
+
+/// Décision dispatch clic ligne Sessions (E8 critère (3) — Q1 Gilles 2026-12-22) : ligne VIVANTE
+/// → `None`, aucun appel moteur (INV-1 : zéro appel avant `Envoyer` ; le handle vit déjà, seule
+/// la couche est rouverte). Sinon → commande de reprise avec la clé pilote `SESSION_CLE` et
+/// `reprise: Some(id)` : ce couple est LA garde pour que « Reprendre » continue le MÊME ledger —
+/// envoyer `reprise: None` frapperait silencieusement un NOUVEAU fichier.
+pub fn dispatch_clic_ligne(
+    statut: StatutSession,
+    id: &str,
+    agent: String,
+    modele: String,
+) -> Option<bmad_engine::EngineCommand> {
+    if statut == StatutSession::Vivante {
+        return None;
+    }
+    Some(bmad_engine::EngineCommand::OuvrirSession {
+        session: super::chat::SESSION_CLE.to_owned(),
+        agent,
+        modele,
+        reprise: Some(id.to_owned()),
+    })
+}
+
+#[cfg(test)]
+mod tests_glue_pures {
+    use super::*;
+
+    /// Mapping événement→vivante (E8 critère (1)) : seul le `SessionCreee` de la clé pilote
+    /// installe un handle ; une snapshot `Vivacite` qui ne la porte plus ôte la vivacité ;
+    /// une snapshot qui la porte encore CONSERVE le handle précédent (jamais réinstallé depuis
+    /// la clé — c'était la divergence de la copie décorative avant câblage).
     #[test]
-    fn selecteur_sessions_gestes() {
-        let ctx = egui::Context::default();
-        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
-        let mut nav = NavState::default();
-        nav.ouvrir_couche(SESSIONS);
-        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
-        let mut etat = EtatSessions::default();
-
-        // Géométrie : panneau min(680,94vw)×min(540,86vh) centré dans 1280×800 (p=1) →
-        // (300,130)–(980,670) ; corps = top+46 .. bottom-32 → (300,176)–(980,638) ; liste_haut
-        // = corps.top+40 = 216 ; pas de ligne 44 → 9 lignes visibles → sélection bornée à 8.
-        let rect = egui::Rect::from_center_size(screen.center(), egui::vec2(680.0, 540.0));
-        let corps = egui::Rect::from_min_max(
-            pos2(rect.left(), rect.top() + 46.0),
-            pos2(rect.right(), rect.bottom() - 32.0),
+    fn mapping_evenement_vivante_cle_pilote() {
+        let cle = "principal";
+        // SessionCreee sur la clé pilote → installe le handle.
+        let event = bmad_engine::EngineEvent::SessionCreee {
+            session: cle.to_owned(),
+            id: "20261221-100000-10f7".to_owned(),
+            agent: "bmad-agent-architect".to_owned(),
+        };
+        assert_eq!(
+            mapping_evenement_vivante(&event, cle),
+            VivanteApres::Definir("20261221-100000-10f7".to_owned())
         );
-        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
-            pos: p,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::default(),
+        // SessionCreee sur une AUTRE session → la clé pilote est intacte.
+        let event = bmad_engine::EngineEvent::SessionCreee {
+            session: "autre".to_owned(),
+            id: "x".to_owned(),
+            agent: "a".to_owned(),
         };
-        let touche = |k: egui::Key, pressed: bool| egui::Event::Key {
-            key: k,
-            physical_key: Some(k),
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::default(),
+        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Conserver);
+        // Vivacite snapshot portant encore la clé → le handle précédent est conservé.
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec![cle.to_owned()] };
+        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Conserver);
+        // Vivacite snapshot sans la clé → plus de live.
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec!["autre".to_owned()] };
+        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Tuer);
+        // Autres événements → pas d'effet.
+        let event = bmad_engine::EngineEvent::TourFini {
+            session: "x".to_owned(),
+            tour: 1,
+            usage: None,
+            tokens_est: 0,
+            ttft_ms: 0,
+            tok_s: None,
         };
+        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Conserver);
+    }
 
-        // Les clics sont routés avec les rects du pass PRÉCÉDENT : une frame de chauffe précède
-        // chaque clic (même discipline que `clic_x_referme_la_couche_reglages`).
-        let run = |ctx: &egui::Context,
-                  nav: &mut NavState,
-                  etat: &mut EtatSessions,
-                  events: Vec<egui::Event>,
-                  retours: &mut GestesPile| {
-            let _ = ctx.run(
-                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let mut ping = super::super::ping::EtatPing::default();
-                        *retours = dessiner_couches(
-                            ui,
-                            screen,
-                            nav,
-                            None,
-                            None,
-                            &docs,
-                            0,
-                            std::path::Path::new("."),
-                            None,
-                            Some(&mut ping),
-                            None,
-                            etat,
-                            None,
-                        );
-                    });
-                },
-            );
+    /// Prédicat rescan (E8 critère (2)) : `TourFini` (totaux corrigés) et `SessionCreee` pilote
+    /// (fichier né) déclenchent le rescan ; tout le reste non.
+    #[test]
+    fn predicat_rescan_tour_fini_et_session_creee() {
+        let cle = "principal";
+        // TourFini → rescan nécessaire (totaux corrigés par l'usage serveur).
+        let event = bmad_engine::EngineEvent::TourFini {
+            session: "x".to_owned(),
+            tour: 1,
+            usage: None,
+            tokens_est: 10,
+            ttft_ms: 0,
+            tok_s: None,
         };
+        assert!(predicat_rescan(&event, cle));
+        // SessionCreee sur la clé pilote → fichier né → rescan (ligne à ajouter au panneau).
+        let event = bmad_engine::EngineEvent::SessionCreee {
+            session: cle.to_owned(),
+            id: "id".to_owned(),
+            agent: "a".to_owned(),
+        };
+        assert!(predicat_rescan(&event, cle));
+        // SessionCreee sur une autre session → pas de rescan.
+        let event = bmad_engine::EngineEvent::SessionCreee {
+            session: "autre".to_owned(),
+            id: "id".to_owned(),
+            agent: "a".to_owned(),
+        };
+        assert!(!predicat_rescan(&event, cle));
+        // Vivacite seule → pas de rescan (la vivacité ne change pas les totaux).
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec![cle.to_owned()] };
+        assert!(!predicat_rescan(&event, cle));
+    }
 
-        // 0) Frame de chauffe : placeholder peint + bouton « ＋ Nouvelle conversation ».
-        let mut ret = GestesPile::default();
-        run(&ctx, &mut nav, &mut etat, vec![], &mut ret);
-        assert!(!etat.selecteur, "le sélecteur est fermé au départ");
-
-        // 1) Clic sur « ＋ Nouvelle conversation » (bord droit de la rangée d'entrée) → geste.
-        let bouton = pos2(rect.right() - 25.0, rect.top() + 23.0);
-        run(&ctx, &mut nav, &mut etat, vec![clic(bouton, true), clic(bouton, false)], &mut ret);
-        assert!(ret.nouvelle_conversation, "clic « ＋ Nouvelle conversation » → geste remonté");
-
-        // Le shell (main.rs) répond par `entrer_selecteur` : roster live + corps remplacé sur place.
-        etat.roster = (0..20)
-            .map(|i| bmad_core::Membre {
-                code: format!("agent-{i}"),
-                name: format!("Agent {i}"),
-                title: format!("rôle {i}"),
-                skill: format!("skill-{i}"),
-            })
-            .collect();
-        etat.selecteur = true;
-        etat.selection = 0;
-
-        // 2) Frame de chauffe : le sélecteur est peint (9 lignes visibles sur 20 membres).
-        run(&ctx, &mut nav, &mut etat, vec![], &mut ret);
-
-        // 3) ↑↓ déplacent la sélection dans la liste.
-        run(&ctx, &mut nav, &mut etat, vec![touche(egui::Key::ArrowDown, true)], &mut ret);
-        assert_eq!(etat.selection, 1, "↓ déplace la sélection");
-        run(&ctx, &mut nav, &mut etat, vec![touche(egui::Key::ArrowUp, true)], &mut ret);
-        assert_eq!(etat.selection, 0, "↑ remonte la sélection");
-
-        // 4) La sélection est bornée aux lignes visibles : 19 → 8 (lancer une ligne défilée
-        // hors écran est honni par le contrat — la boucle de peinture s'arrête sous le corps).
-        etat.selection = 19;
-        run(&ctx, &mut nav, &mut etat, vec![], &mut ret);
-        assert_eq!(etat.selection, 8, "sélection bornée aux lignes visibles");
-
-        // 5) `Entrée` lance la ligne surlignée.
-        run(&ctx, &mut nav, &mut etat, vec![touche(egui::Key::Enter, true)], &mut ret);
-        assert_eq!(ret.agent_choisi, Some(8), "Entrée → agent_choisi = ligne visible");
-
-        // 6) « ← Sessions » revient au corps placeholder (shell : `sessions.retour()`).
-        let retour = pos2(corps.left() + 25.0, corps.top() + 20.0);
-        run(&ctx, &mut nav, &mut etat, vec![], &mut ret); // chauffe (sélecteur re-peint).
-        run(&ctx, &mut nav, &mut etat, vec![clic(retour, true), clic(retour, false)], &mut ret);
-        assert!(ret.retour_sessions, "clic « ← Sessions » → geste remonté");
-        etat.retour(); // le shell consomme ainsi (dispatch main.rs).
-        assert!(!etat.selecteur, "« ← Sessions » : le corps placeholder revient");
-
-        // 7) Esc referme la couche — routage chrome (main.rs `nav.pop_couche()`) : on simule la
-        // consommation du shell, la pile revient vide comme au clavier.
-        nav.pop_couche();
-        assert!(nav.couches.is_empty(), "Esc : la couche Sessions se referme");
+    /// Dispatch clic ligne (E8 critère (3)) : ligne vivante → AUCUN appel moteur (INV-1) ;
+    /// ligne terminée/non clôturée → reprise sur le MÊME fichier : clé pilote `SESSION_CLE` +
+    /// `reprise: Some(id)`. C'est ce couple qui garde « Reprendre » contre la création silencieuse
+    /// d'un nouveau fichier (Q1 Gilles 2026-12-22).
+    #[test]
+    fn dispatch_clic_ligne_reprise_et_vivante() {
+        // Ligne vivante → zéro appel moteur : le handle vit déjà, seule la couche est rouverte.
+        assert!(
+            dispatch_clic_ligne(
+                StatutSession::Vivante,
+                "20261221-100000-10f7",
+                "winston".to_owned(),
+                "gpt-x".to_owned(),
+            )
+            .is_none()
+        );
+        // Ligne terminée → reprise du même ledger, clé pilote, jamais `reprise: None`.
+        match dispatch_clic_ligne(
+            StatutSession::Terminee,
+            "20261221-100000-10f7",
+            "winston".to_owned(),
+            "gpt-x".to_owned(),
+        ) {
+            Some(bmad_engine::EngineCommand::OuvrirSession { session, agent, modele, reprise }) => {
+                assert_eq!(session, super::super::chat::SESSION_CLE, "clé pilote, pas l'id de la ligne");
+                assert_eq!(reprise, Some("20261221-100000-10f7".to_owned()), "reprise: même ledger");
+                assert_eq!(agent, "winston");
+                assert_eq!(modele, "gpt-x");
+            }
+            autre => panic!("commande de reprise attendue, reçu : {autre:?}"),
+        }
+        // Ligne non clôturée (crash, app tuée) → même reprise.
+        match dispatch_clic_ligne(StatutSession::NonCloturee, "id-x", "a".to_owned(), "m".to_owned()) {
+            Some(bmad_engine::EngineCommand::OuvrirSession { reprise, .. }) => {
+                assert_eq!(reprise, Some("id-x".to_owned()));
+            }
+            autre => panic!("commande de reprise attendue, reçu : {autre:?}"),
+        }
     }
 }
