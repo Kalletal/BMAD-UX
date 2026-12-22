@@ -4,11 +4,6 @@ type: feature
 ticket: 2
 created: '2026-12-21'
 status: built
-
-## Decision Gilles
-
-- Q1 (collision reprise) : **(a) relâchement honnête** confirmé — `session_end{raison:"user"}` + annulation tour en vol + garde contamination.
-- Q2 (débordement Sessions) : **P3 accepté** (consigné, scroll P4).
 baseline_revision: 732331e001a77c7354924a5691de2d727487ff64
 route: full
 route_source: auto
@@ -23,6 +18,13 @@ context:
   - _bmad-output/prototypes/bmad-studio/DESIGN.md
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/mockups/captures/sessions.png
 ---
+
+## Decision Gilles
+
+> Bloc restauré du frontmatter YAML corrompu le 2026-12-22 (session build E07 S1) — contenu identique, repositionné dans le corps.
+
+- Q1 (collision reprise) : **(a) relâchement honnête** confirmé — `session_end{raison:"user"}` + annulation tour en vol + garde contamination.
+- Q2 (débordement Sessions) : **P3 accepté** (consigné, scroll P4).
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
 
