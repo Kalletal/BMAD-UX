@@ -402,11 +402,40 @@ pub fn hauteur_composer(nb_lignes: usize, p: f32) -> f32 {
 }
 
 pub fn rayon_composer(nb_lignes: usize, hauteur: f32, p: f32) -> CornerRadius {
+    // Même plafond que la hauteur : le rayon ne dépend jamais d'un compte non borné.
+    let nb_lignes = nb_lignes.clamp(1, 6);
     if nb_lignes < 2 {
         CornerRadius::same((hauteur / 2.0).round() as u8) // pill (rounded.pill).
     } else {
         CornerRadius::same((12.0 * p).round() as u8) // rounded.md.
     }
+}
+
+/// Police du composer : source unique pour le TextEdit et le galley mesure — le cadre doit
+/// suivre exactement l'enveloppe de l'editeur, pas une police de comptage differente.
+const TAILLE_COMPOSER: f32 = 13.0;
+
+/// Largeur du bloc composer (champ + entourage), partagee entre le calcul de hauteur et la
+/// peinture pour que le galley mesure ait la meme largeur que l'editeur reel.
+fn largeur_bloc_composer(rect: Rect, p: f32) -> f32 {
+    rect.width() - 2.0 * (20.0 * p) - 96.0 * p - 8.0 * p
+}
+
+/// Enveloppe textuelle du composer : largeur du bloc moins ses marges internes (shrink 8 px par
+/// côté + marge par défaut du TextEdit — en points egui NON mis à l'échelle, le widget les ajoute
+/// de lui-même). Source unique : la mesure du cadre, le réglage de l'editeur et le test de
+/// regression doivent rester strictement d'accord, sinon le bug backlog 1 revient en silence.
+fn largeur_enveloppe_composer(rect: Rect, p: f32) -> f32 {
+    largeur_bloc_composer(rect, p) - 16.0 * p - 8.0
+}
+
+/// Nombre de lignes « vues » du composer : les retours explicites ET l'enveloppe visuelle de
+/// l'editeur a la largeur du champ — le cadre suit le galley, pas seulement les `\n`.
+fn lignes_vues(ui: &egui::Ui, texte: &str, largeur_enveloppe: f32) -> usize {
+    if texte.is_empty() {
+        return 1;
+    }
+    galley_wrap(ui, texte, TAILLE_COMPOSER, Color32::WHITE, largeur_enveloppe).rows.len().max(1)
 }
 
 fn galley(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32) -> std::sync::Arc<egui::Galley> {
@@ -490,11 +519,17 @@ pub fn peindre_chat(
 
     let corps_haut = rect.top() + entree_h;
     let pied_h = 18.0 * p; // ligne d'aide « Échap referme · clic hors panneau ».
-    let lignes = etat.composer.lines().count().max(1);
+    // Le cadre suit les lignes « vues » (retours explicites + enveloppe visuelle de l'editeur),
+    // pas seulement les `\n` : un bloc long sans saut s'enveloppe et doit pousser le cadre.
+    let lignes = if modele_vide {
+        1
+    } else {
+        lignes_vues(ui, &etat.composer, largeur_enveloppe_composer(rect, p))
+    };
     let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer(lignes, p) };
     let composer_haut = rect.bottom() - pied_h - hauteur_compo - 8.0 * p;
 
-    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, &mut gestes);
+    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes, &mut gestes);
 
     // Ligne muted du collage non-texte (au-dessus du composer, s'efface à la saisie réelle).
     if let Some(mutee) = &etat.ligne_mutee {
@@ -851,13 +886,14 @@ fn peindre_composer(
     rect: Rect,
     composer_haut: f32,
     hauteur_compo: f32,
+    lignes: usize,
     gestes: &mut GestesChat,
 ) {
     let pad = 20.0 * p;
     let bouton_l = 96.0 * p;
     let rect_compo = Rect::from_min_size(
         pos2(rect.left() + pad, composer_haut),
-        egui::vec2(rect.width() - 2.0 * pad - bouton_l - 8.0 * p, hauteur_compo),
+        egui::vec2(largeur_bloc_composer(rect, p), hauteur_compo),
     );
 
     if modele_vide {
@@ -892,8 +928,8 @@ fn peindre_composer(
     }
 
     // Boîte d'édition : remplissage SOFT + contour 1 px LINE, ring accent pendant la composition
-    // (idiome v2, même discipline que `reglages::boite_champ`).
-    let lignes = etat.composer.lines().count().max(1);
+    // (idiome v2, même discipline que `reglages::boite_champ`). `lignes` = lignes « vues » du
+    // compose (enveloppe visuelle incluse) : le radius suit le texte reellement affiche.
     let rayon = rayon_composer(lignes, hauteur_compo, p);
     ui.painter().rect_filled(rect_compo, rayon, teinte(super::SOFT, alpha));
     let focuse = ui.memory(|m| m.has_focus(Id::new("chat_composer")));
@@ -904,16 +940,35 @@ fn peindre_composer(
         egui::StrokeKind::Inside,
     );
 
+    // Le ScrollArea du compose : au-dela du plafond (6 lignes) le contenu depasse le cadre —
+    // il clippe le texte (plus aucune collision avec le hint de pied de panneau). Le defilement
+    // vers la derniere ligne vient du TextEdit egui lui-meme : `scroll_to_rect` sur chaque saisie
+    // focusée (frappe, collage) — la vue suit donc le curseur pendant la composition ; au repos
+    // sans saisie (etat amorce sans evenement), la vue montre le haut du bloc.
+    let inner = rect_compo.shrink2(egui::vec2(8.0 * p, 5.0 * p));
     let edit = egui::TextEdit::multiline(&mut etat.composer)
         .id(Id::new("chat_composer"))
-        .font(egui::FontId::new(13.0, egui::FontFamily::Proportional))
+        .font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional))
         .text_color(teinte(super::TEXT, alpha))
         .hint_text(W_HINT_COMPOSER)
         .frame(false)
         .desired_rows(1)
+        // Sémantique textarea native : l'enveloppe suit la largeur du champ, pas le défaut
+        // `spacing.text_edit_width` (280 px) — sinon le texte s'enveloppe plus étroit que le
+        // cadre mesure et déborde dessous (bug backlog 1).
+        .desired_width(largeur_enveloppe_composer(rect, p))
         .lock_focus(true);
     ui.allocate_rect(rect_compo, Sense::click());
-    let reponse = ui.put(rect_compo.shrink2(egui::vec2(8.0 * p, 5.0 * p)), edit);
+    let reponse = ui
+        .allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("chat_composer_scroll")
+                .max_height(inner.height())
+                .auto_shrink([false, false])
+                .show(ui, |ui| ui.add(edit))
+        })
+        .inner
+        .inner;
     if reponse.changed() {
         // Saisie réelle : la ligne muted du collage s'efface (frontière honnête, pas une panne).
         etat.ligne_mutee = None;
@@ -1242,6 +1297,40 @@ mod tests {
         let md = rayon_composer(2, hauteur_composer(2, p), p);
         assert_eq!(md.nw, 12, "rounded.md 12 px à partir de deux lignes");
         assert!(pill.nw > md.nw, "pill sous deux lignes");
+    }
+
+    /// Regression (bug backlog 1) : le cadre suit l'enveloppe VISUELLE du texte, pas seulement
+    /// les `\n` — un bloc long sans saut de ligne doit pousser le cadre au-dela d'une ligne ;
+    /// Maj+Entrée garde la croissance ligne à ligne ; au-dela de six lignes le plafond tient.
+    #[test]
+    fn composer_suite_le_wrapping_visuel() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
+        let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
+        let largeur = largeur_enveloppe_composer(rect, 1.0);
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let (mut vues, mut vues_explicites, mut vues_plafond) = (0, 0, 0);
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    etat.composer = "mot ".repeat(200); // bloc long, AUCUN saut de ligne explicite.
+                    vues = lignes_vues(ui, &etat.composer, largeur);
+                    etat.composer = "ligne un\nligne deux".to_owned(); // Maj+Entrée.
+                    vues_explicites = lignes_vues(ui, &etat.composer, largeur);
+                    etat.composer = "mot ".repeat(2000); // bien au-dela du plafond six lignes.
+                    vues_plafond = lignes_vues(ui, &etat.composer, largeur);
+                });
+            },
+        );
+        // BUG-01 : texte enveloppe sans saut → le cadre doit depasser une ligne.
+        assert!(vues >= 2, "texte enveloppe sans saut de ligne compte >= 2 lignes (obtenu : {vues})");
+        assert!(hauteur_composer(vues, 1.0) > hauteur_composer(1, 1.0), "le cadre pousse ligne à ligne");
+        // BUG-05 : Maj+Entrée continue de croitre ligne à ligne (E06 S1).
+        assert_eq!(vues_explicites, 2, "Maj+Entrée = deux lignes vues");
+        // BUG-02 : au-dela de six lignes enveloppees, hauteur plafonnee.
+        assert!(vues_plafond > 6, "le texte depasse bien le plafond (obtenu : {vues_plafond})");
+        assert_eq!(hauteur_composer(vues_plafond, 1.0), hauteur_composer(6, 1.0), "plafond six lignes");
     }
 
     /// Hue avatar : déterministe, couleur stable (régression FNV-1a figée au core).
