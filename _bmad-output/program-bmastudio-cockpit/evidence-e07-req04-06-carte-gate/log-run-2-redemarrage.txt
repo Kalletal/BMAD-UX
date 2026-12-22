@@ -1,0 +1,5 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running `target/debug/bmad-ui`
+[bmad-watch] v1 — snapshot initial au démarrage (.agents/skills)
+[bmad-watch] v1 — snapshot initial au démarrage (_bmad-output)
+[bmad-watch] v1 — snapshot initial au démarrage (_bmad-output)

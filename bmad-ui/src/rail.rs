@@ -893,6 +893,9 @@ pub struct GestesPile {
     pub clic_ping: bool,
     /// ✕ d'un panneau (Réglages ou chat) — pop du haut de pile, comme Esc.
     pub fermer: bool,
+    /// E07-REQ-04 — « Évaluer le modèle » de la carte gate (Réglages) : le shell lance le
+    /// harnais S1 via `gate::lancer_evaluation` (config construite depuis l'`EtatReglages` en mémoire).
+    pub clic_evaluer: bool,
     /// « Envoyer » du chat : texte du composer.
     pub envoyer: Option<String>,
     /// « ■ Arrêter » du chat.
@@ -1231,6 +1234,8 @@ pub fn dessiner_couches(
     // E05-REQ-03/04 (slice S2) — état du ping « Tester la connexion », porté par l'app ; la
     // branche Réglages l'exige au même titre que l'état des champs (deux états d'une fenêtre).
     mut ping: Option<&mut super::ping::EtatPing>,
+    // E07-REQ-06 — état de la carte gate capacité, porté par l'app (même fenêtre Réglages).
+    mut carte_gate: Option<&mut super::reglages::EtatCarteGate>,
     // E06-REQ-01 — panneau chat natif : état porté par l'app + `modele` LIVE des Réglages (le
     // bloc vide est re-évalué à chaque frame — pas d'impasse périmée) + `budget_calibre` (AD-6 :
     // gate du « · X % du contexte », `None` = masqué par construction). `None` = couche Chat non
@@ -1376,17 +1381,22 @@ pub fn dessiner_couches(
                 // au module dédié (contrat figé + persistance). SEULE la couche du DESSUS est
                 // interactive — mêmes bornes que Sprint/Documents.
                 Couche::Reglages => {
-                    if let (Some(etat), Some(ping)) = (reglages.as_deref_mut(), ping.as_deref_mut()) {
+                    if let (Some(etat), Some(ping), Some(carte)) =
+                        (reglages.as_deref_mut(), ping.as_deref_mut(), carte_gate.as_deref_mut())
+                    {
                         // Slice S3 (E05-REQ-08) : le retour porte le clic ping ET le clic ✕ —
-                        // propagé au shell qui pop la pile sur `fermer`.
+                        // propagé au shell qui pop la pile sur `fermer`. E07-REQ-04 : + le clic
+                        // « Évaluer le modèle » de la carte gate (geste INV-1 du harnais S1).
                         let retours = super::reglages::peindre_panneau(
                             ui,
                             geom_couche(screen, d, p, *couche),
                             etat,
                             ping,
+                            carte,
                             d + 1 == n,
                         );
                         gestes.clic_ping |= retours.clic_ping;
+                        gestes.clic_evaluer |= retours.clic_evaluer;
                         gestes.fermer |= retours.fermer;
                         continue;
                     }
@@ -1865,6 +1875,7 @@ mod tests_couches {
                         Some(&mut etat),
                         Some(&mut ping),
                         None,
+                        None,
                         &mut sessions,
                         None,
                     );
@@ -1896,6 +1907,7 @@ mod tests_couches {
                         Some(&mut etat),
                         Some(&mut ping),
                         None,
+                        None,
                         &mut sessions,
                         None,
                     );
@@ -1914,6 +1926,8 @@ mod tests_couches {
         let mut nav = NavState::default();
         nav.ouvrir_couche(REGLAGES);
         let mut etat = super::super::reglages::EtatReglages::default();
+        // E07-REQ-06 — la branche Réglages exige les TROIS états (champs + ping + carte gate).
+        let mut carte_gate = super::super::reglages::EtatCarteGate::default();
         let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
         let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
             pos: p,
@@ -1930,6 +1944,7 @@ mod tests_couches {
         let run = |ctx: &egui::Context,
                   nav: &mut NavState,
                   etat: &mut super::super::reglages::EtatReglages,
+                  carte_gate: &mut super::super::reglages::EtatCarteGate,
                   docs: &super::super::documents_view::DocsDisque,
                   events: Vec<egui::Event>,
                   retours: &mut GestesPile| {
@@ -1954,6 +1969,7 @@ mod tests_couches {
                             std::path::Path::new("."),
                             Some(etat),
                             Some(&mut ping),
+                            Some(carte_gate),
                             None,
                             &mut sessions,
                             None,
@@ -1965,13 +1981,14 @@ mod tests_couches {
 
         // 0) Frame de chauffe : pose les rects du pass précédent pour le routage des clics.
         let mut ret = GestesPile::default();
-        run(&ctx, &mut nav, &mut etat, &docs, vec![], &mut ret);
+        run(&ctx, &mut nav, &mut etat, &mut carte_gate, &docs, vec![], &mut ret);
 
         // 1) Clic sur le ✕ → fermer remonté ; le shell (même pop qu'Esc) referme la couche.
         run(
             &ctx,
             &mut nav,
             &mut etat,
+            &mut carte_gate,
             &docs,
             vec![clic(xbtn.center(), true), clic(xbtn.center(), false)],
             &mut ret,
@@ -1983,18 +2000,108 @@ mod tests_couches {
 
         // 2) Clic ailleurs dans l'en-tête (zone titre) → pas de fermeture.
         nav.ouvrir_couche(REGLAGES);
-        run(&ctx, &mut nav, &mut etat, &docs, vec![], &mut ret); // chauffe (pile re-ouverte).
+        run(&ctx, &mut nav, &mut etat, &mut carte_gate, &docs, vec![], &mut ret); // chauffe (pile re-ouverte).
         ret = GestesPile::default();
         run(
             &ctx,
             &mut nav,
             &mut etat,
+            &mut carte_gate,
             &docs,
             vec![clic(pos2(carte.left() + 60.0, carte.top() + 20.0), true), clic(pos2(carte.left() + 60.0, carte.top() + 20.0), false)],
             &mut ret,
         );
         assert!(!ret.fermer, "clic hors ✕ : la couche reste");
         assert_eq!(nav.couches, vec![Couche::Reglages]);
+    }
+
+    /// E07-REQ-04 — le bouton « Évaluer le modèle » de la carte gate remonte `clic_evaluer`
+    /// (le shell dispatchera `gate::lancer_evaluation`) ; EnCours et avec `modele` vide le
+    /// bouton est DÉSACTIVÉ : le clic ne remonte RIEN (jamais d'évaluation aveugle — même
+    /// principe que l'exit 2 du binaire). Même idiome que `clic_x_referme_la_couche_reglages` :
+    /// frame de chauffe (le rect peint est miroir dans `EtatCarteGate.rect_bouton`) +
+    /// `Event::PointerButton`.
+    #[test]
+    fn clic_bouton_evaluer_remonte_le_geste() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let run = |ctx: &egui::Context,
+                  nav: &mut NavState,
+                  etat: &mut super::super::reglages::EtatReglages,
+                  carte: &mut super::super::reglages::EtatCarteGate,
+                  events: Vec<egui::Event>,
+                  retours: &mut GestesPile| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut ping = super::super::ping::EtatPing::default();
+                        let mut sessions = EtatSessions::default();
+                        *retours = dessiner_couches(
+                            ui,
+                            screen,
+                            nav,
+                            None,
+                            None,
+                            &docs,
+                            0,
+                            std::path::Path::new("."),
+                            Some(etat),
+                            Some(&mut ping),
+                            Some(carte),
+                            None,
+                            &mut sessions,
+                            None,
+                        );
+                    });
+                },
+            );
+        };
+
+        // 1) Modele résolu : frame de chauffe (peint le bouton, miroir du rect), puis clic → geste.
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(REGLAGES);
+        let mut etat = super::super::reglages::EtatReglages::default();
+        etat.modele = "qwen4-test".to_owned();
+        let mut carte = super::super::reglages::EtatCarteGate::default();
+        let mut ret = GestesPile::default();
+        run(&ctx, &mut nav, &mut etat, &mut carte, vec![], &mut ret);
+        let bouton = carte.rect_bouton.expect("bouton peint à la frame de chauffe");
+        run(&ctx, &mut nav, &mut etat, &mut carte, vec![clic(bouton.center(), true), clic(bouton.center(), false)], &mut ret);
+        assert!(ret.clic_evaluer, "clic sur « Évaluer le modèle » → signal du geste");
+        assert!(!ret.clic_ping, "le geste gate ne touche pas au ping");
+        assert!(!ret.fermer, "le geste gate ne ferme pas la couche");
+
+        // 2) Évaluation EnCours : garde du bouton désactivé — le clic ne remonte RIEN (INV-1 :
+        //    zéro appel supplémentaire ; la garde du dispatch main.rs se double ici).
+        carte.en_cours = true;
+        run(&ctx, &mut nav, &mut etat, &mut carte, vec![], &mut ret); // chauffe (bouton re-peint désactivé).
+        let bouton = carte.rect_bouton.expect("bouton re-peint EnCours");
+        ret = GestesPile::default();
+        run(&ctx, &mut nav, &mut etat, &mut carte, vec![clic(bouton.center(), true), clic(bouton.center(), false)], &mut ret);
+        assert!(!ret.clic_evaluer, "second clic EnCours : ignoré (bouton désactivé)");
+
+        // 3) `modele` vide : bouton désactivé — jamais d'évaluation aveugle.
+        let mut nav2 = NavState::default();
+        nav2.ouvrir_couche(REGLAGES);
+        let mut etat2 = super::super::reglages::EtatReglages::default(); // modele vide (défaut).
+        let mut carte2 = super::super::reglages::EtatCarteGate::default();
+        run(&ctx, &mut nav2, &mut etat2, &mut carte2, vec![], &mut ret);
+        let bouton2 = carte2.rect_bouton.expect("bouton peint (modele vide)");
+        ret = GestesPile::default();
+        run(&ctx, &mut nav2, &mut etat2, &mut carte2, vec![clic(bouton2.center(), true), clic(bouton2.center(), false)], &mut ret);
+        assert!(!ret.clic_evaluer, "modele vide : le clic ne part jamais (bouton désactivé)");
     }
 
 }

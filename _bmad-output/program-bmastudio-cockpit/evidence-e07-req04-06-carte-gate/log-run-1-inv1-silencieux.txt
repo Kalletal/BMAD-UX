@@ -1,0 +1,16 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running `target/debug/bmad-ui`
+[bmad-watch] v1 — snapshot initial au démarrage (.agents/skills)
+[bmad-watch] v1 — snapshot initial au démarrage (_bmad-output)
+[bmad-watch] v1 — snapshot initial au démarrage (_bmad-output)
+[bmad-watch] v2 — 2 event(s) consolidé(s), recompute complet livré
+[bmad-watch] v2 — 2 event(s) consolidé(s), recompute complet livré
+usage serveur (probe 1 (détection)) : prompt_tokens=366 completion_tokens=169 total_tokens=535
+chemin évalué : natif
+usage serveur (probe outil) : prompt_tokens=377 completion_tokens=127 total_tokens=504
+usage serveur (probe outil) : prompt_tokens=371 completion_tokens=312 total_tokens=683
+critère outil (3/3 probes conformes au schéma) : PASSÉ
+usage serveur (long-contexte) : prompt_tokens=26321 completion_tokens=1382 total_tokens=27703
+critère long-contexte (needles verbatim + doc ≥ 32000 tokens estimés) : PASSÉ
+[bmad-watch] v3 — 1 event(s) consolidé(s), recompute complet livré
+[bmad-watch] v3 — 1 event(s) consolidé(s), recompute complet livré

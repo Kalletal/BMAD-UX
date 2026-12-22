@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use bmad_engine::est_tokens;
 use bmad_engine::gate::{
-    charger_corpus, chemin_verdict, conformite_arguments, ecrire_verdict, evaluer, extraire_appel_json,
-    lire_config_plate, needles_presents, slug_modele, ConfigGate, CorpusGate, URL_DEFAUT, TIMEOUT_DEFAUT_S,
+    charger_corpus, chemin_verdict, conformite_arguments, corpus_defaut, ecrire_verdict, evaluer,
+    extraire_appel_json, lancer_evaluation, lire_config_plate, needles_presents, slug_modele, ConfigGate,
+    CorpusGate, EchecEvaluation, URL_DEFAUT, TIMEOUT_DEFAUT_S,
 };
 use bmad_engine::{CauseEchec, IDLE_PAR_FRAME};
 
@@ -562,6 +563,162 @@ fn extraction_appel_deux_passes() {
 #[test]
 fn idle_contractuel_gate() {
     assert_eq!(IDLE_PAR_FRAME, Duration::from_secs(30));
+}
+
+// --- Matrice `lancer_evaluation` (E07-REQ-04 — carte gate des Réglages, story S2) --------------------------
+
+/// E07-REQ-04 succès : verdict reçu par le canal typé ET fichier écrit sous `<racine>` temporaire
+/// (INV-3 « relecture directe ») ; UN seul geste = une série d'appels, pas une de plus (INV-1).
+#[test]
+fn lancer_evaluation_succes_verdict_et_fichier() {
+    let racine = racine_test();
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+    let resume = frames_resume(&corpus);
+    let (url, requetes) = stub(move |mut flux, corps| {
+        if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), &resume));
+        }
+    });
+    let config = ConfigGate { url: url.clone(), cle_api: String::new(), timeout_s: 3, modele: MODELE.to_owned() };
+
+    // corpus: None = résolution partagée `corpus_defaut()` (cwd puis repli compile-time du crate).
+    let rx = lancer_evaluation(&config, None, racine.clone());
+    let verdict = rx.recv().unwrap().expect("évaluation terminée : verdict attendu");
+
+    assert_eq!(verdict.modele, MODELE);
+    assert_eq!(verdict.verdict, "conforme");
+    assert_eq!(requetes.load(Ordering::Relaxed), 4, "3 probes + 1 long-contexte, zéro retry");
+    // Le fichier verdict existe sous la racine temporaire et relu = le verdict du canal.
+    let chemin = chemin_verdict(&racine, MODELE);
+    assert_eq!(chemin, racine.join("_bmad-output").join("gate-capacite").join("qwen4-test.json"));
+    let relu: bmad_engine::gate::Verdict = serde_json::from_str(&std::fs::read_to_string(&chemin).unwrap()).unwrap();
+    assert_eq!(relu, verdict);
+    let _ = std::fs::remove_dir_all(&racine);
+}
+
+/// E07-REQ-04 échec transport : `Err(EchecEvaluation::Transport)` citable, AUCUN verdict écrit —
+/// le fichier précédent reste INTACT octet pour octet (« dernier fait foi », INV-2).
+#[test]
+fn lancer_evaluation_echec_transport_fichier_precedent_intact() {
+    let racine = racine_test();
+    let ancien = bmad_engine::gate::Verdict {
+        modele: MODELE.to_owned(),
+        date: "2026-01-01T00:00:00+00:00".to_owned(),
+        chemin: "natif".to_owned(),
+        tests: vec![bmad_engine::gate::VerdictTest { id: "outil".to_owned(), type_: "outil".to_owned(), pass: true }],
+        verdict: "conforme".to_owned(),
+    };
+    let chemin = ecrire_verdict(&racine, &ancien).unwrap();
+    let brut_avant = std::fs::read_to_string(&chemin).unwrap();
+
+    // Port libre garanti (bind puis drop) : serveur éteint.
+    let port_libre = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let config =
+        ConfigGate { url: format!("http://127.0.0.1:{port_libre}/v1"), cle_api: String::new(), timeout_s: 3, modele: MODELE.to_owned() };
+    let rx = lancer_evaluation(&config, Some(corpus_fixtures()), racine.clone());
+    let erreur = rx.recv().unwrap().expect_err("serveur éteint : échec attendu");
+
+    assert_eq!(erreur, EchecEvaluation::Transport(CauseEchec::ServeurEteint));
+    assert!(erreur.message().contains("serveur_eteint"), "cause citable : {}", erreur.message());
+    // Rien n'a été écrit : le verdict précédent fait foi, intact octet pour octet.
+    assert_eq!(std::fs::read_to_string(&chemin).unwrap(), brut_avant);
+    let _ = std::fs::remove_dir_all(&racine);
+}
+
+/// E07-REQ-04 corpus invalide : `Err(EchecEvaluation::Corpus)`, RIEN d'évalué ni d'écrit —
+/// même le dossier gate-capacite n'est pas créé (pas de verdict à écrire).
+#[test]
+fn lancer_evaluation_corpus_invalide_rien_ecrit() {
+    let racine = racine_test();
+    let config = config_stub("http://127.0.0.1:1/v1");
+    let corpus_absent = std::env::temp_dir().join(format!("bmad-gate-corpus-inexistant-{}", std::process::id()));
+    let rx = lancer_evaluation(&config, Some(corpus_absent), racine.clone());
+    let erreur = rx.recv().unwrap().expect_err("corpus absent : échec attendu");
+
+    assert!(matches!(erreur, EchecEvaluation::Corpus(_)), "variante Corpus attendue, reçu {erreur:?}");
+    assert!(!chemin_verdict(&racine, MODELE).exists(), "aucun verdict sur corpus invalide");
+    assert!(std::fs::read_dir(racine.join("_bmad-output").join("gate-capacite")).is_err());
+    let _ = std::fs::remove_dir_all(&racine);
+}
+
+/// Re-run → écrasement propre (INV-3 « le dernier fait foi ») : premier run conforme puis
+/// re-run non conforme (needles absents) — le fichier porte le DERNIER verdict.
+#[test]
+fn lancer_evaluation_re_run_ecrase_le_verdict() {
+    let racine = racine_test();
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+
+    // Run 1 : conforme (probes natives conformes + needles au résumé).
+    let resume = frames_resume(&corpus);
+    let (url_ok, _) = stub(move |mut flux, corps| {
+        if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), &resume));
+        }
+    });
+    let config_ok = ConfigGate { url: url_ok.clone(), cle_api: String::new(), timeout_s: 3, modele: MODELE.to_owned() };
+    lancer_evaluation(&config_ok, Some(corpus_fixtures()), racine.clone()).recv().unwrap().unwrap();
+    let chemin = chemin_verdict(&racine, MODELE);
+    let relu_1: bmad_engine::gate::Verdict = serde_json::from_str(&std::fs::read_to_string(&chemin).unwrap()).unwrap();
+    assert_eq!(relu_1.verdict, "conforme");
+
+    // Run 2 : needles ABSENTS du résumé → « non conforme » — même fichier, ÉCRASÉ.
+    let (url_ko, _) = stub(move |mut flux, corps| {
+        if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames(&[&frame_texte("Résumé sans aucun code de suivi.")])));
+        }
+    });
+    let config_ko = ConfigGate { url: url_ko, cle_api: String::new(), timeout_s: 3, modele: MODELE.to_owned() };
+    lancer_evaluation(&config_ko, Some(corpus_fixtures()), racine.clone()).recv().unwrap().unwrap();
+    let relu_2: bmad_engine::gate::Verdict = serde_json::from_str(&std::fs::read_to_string(&chemin).unwrap()).unwrap();
+    assert_eq!(relu_2.verdict, "non conforme", "le DERNIER verdict fait foi (écrasement, jamais doublonné)");
+    let _ = std::fs::remove_dir_all(&racine);
+}
+
+/// Évaluation TERMINÉE mais écriture du verdict impossible (racine sabotée : `_bmad-output` est
+/// un fichier ORDINAIRE → le `create_dir_all` d'`ecrire_verdict` échoue) : le canal porte
+/// `Err(EchecEvaluation::Ecriture)` avec sa cause citable — JAMAIS un faux `Ok` sur un verdict
+/// non persisté ; aucun artefact de verdict sous la racine sabotée.
+#[test]
+fn lancer_evaluation_ecriture_impossible_erreur_citable() {
+    let racine = racine_test();
+    // Sabotage : `_bmad-output` devient un fichier ordinaire — le dossier gate-capacite ne peut
+    // pas être créé dessous.
+    std::fs::write(racine.join("_bmad-output"), "pas un dossier").unwrap();
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+    let resume = frames_resume(&corpus);
+    let (url, _) = stub(move |mut flux, corps| {
+        if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), &resume));
+        }
+    });
+    let config = ConfigGate { url, cle_api: String::new(), timeout_s: 3, modele: MODELE.to_owned() };
+
+    let resultat = lancer_evaluation(&config, Some(corpus_fixtures()), racine.clone()).recv().unwrap();
+    let erreur = resultat.expect_err("écriture impossible : jamais d'Ok sur un verdict non persisté");
+    match &erreur {
+        EchecEvaluation::Ecriture(_) => {}
+        autre => panic!("variante Ecriture attendue, reçu {autre:?}"),
+    }
+    assert!(erreur.message().contains("écriture du verdict impossible"), "cause citable : {}", erreur.message());
+    // Aucun artefact de verdict : ni le fichier attendu, ni même le dossier gate-capacite.
+    assert!(!chemin_verdict(&racine, MODELE).exists());
+    let _ = std::fs::remove_dir_all(&racine);
+}
+
+/// La résolution partagée `corpus_defaut()` livre un dossier chargeable — une seule source entre
+/// le binaire et `lancer_evaluation` (cwd d'abord, repli compile-time sinon).
+#[test]
+fn corpus_defaut_chargeable() {
+    let corpus = charger_corpus(&corpus_defaut()).expect("corpus par défaut chargeable");
+    assert_eq!(corpus.probes.len(), 3);
 }
 
 // --- Runtime local (les tests gate sont synchrones comme integration.rs) -------------------------------

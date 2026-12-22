@@ -639,3 +639,117 @@ fn tracer_usage(etape: &str, usage: Option<Usage>) {
         );
     }
 }
+
+// --- Entrée `lancer_evaluation` (E07-REQ-04, carte gate des Réglages) -----------------------------------
+
+/// Échec TYPÉ d'une évaluation lancée — trois cas nommés, chacun avec sa cause citable (matrice
+/// E07-REQ-04) : transport ([`CauseEchec`]), corpus ([`ErreurGate`]), écriture disque
+/// (`std::io::Error`). Pas de quatrième cas : l'évaluation se termine (verdict `Ok`, ÉCRIT à
+/// complétion — INV-3) ou échoue avec sa cause ; un échec est signalé, jamais masqué (INV-2).
+#[derive(Debug)]
+pub enum EchecEvaluation {
+    /// Échec transport en cours d'évaluation — AUCUN verdict écrit (« jamais testé » reste
+    /// jamais testé ; le verdict précédent fait foi — « dernier fait foi »).
+    Transport(CauseEchec),
+    /// Corpus absent/corrompu — rien n'est évalué, rien n'est écrit.
+    Corpus(ErreurGate),
+    /// Évaluation TERMINÉE mais écriture du verdict impossible sur le disque — l'échec est cité
+    /// honnêtement (le verdict n'est pas persisté ; « dernier fait foi » conserve l'ancien).
+    Ecriture(std::io::Error),
+}
+
+/// Égalité par cas nommés et charge utile comparable (`std::io::Error` n'est ni `Clone` ni `Eq` :
+/// comparaison par `kind()` — suffisante pour la matrice de tests).
+impl PartialEq for EchecEvaluation {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (EchecEvaluation::Transport(a), EchecEvaluation::Transport(b)) => a == b,
+            (EchecEvaluation::Corpus(a), EchecEvaluation::Corpus(b)) => a == b,
+            (EchecEvaluation::Ecriture(a), EchecEvaluation::Ecriture(b)) => a.kind() == b.kind(),
+            _ => false,
+        }
+    }
+}
+
+impl EchecEvaluation {
+    /// Cause citable (ligne d'échec des Réglages / stderr) — honnête, jamais inventée.
+    pub fn message(&self) -> String {
+        match self {
+            EchecEvaluation::Transport(cause) => {
+                let detail = match cause {
+                    CauseEchec::ServeurEteint => "le serveur ne répond pas (connexion refusée ou URL invalide)".to_owned(),
+                    CauseEchec::Timeout => "aucune réponse dans les bornes (connexion ou idle par frame)".to_owned(),
+                    CauseEchec::Http(code) => format!("réponse HTTP {code} hors 200 avant streaming"),
+                    CauseEchec::ErreurFlux { message, .. } => message.clone(),
+                    CauseEchec::CoupeInattendue => "connexion coupée en pleine réponse".to_owned(),
+                };
+                format!("transport [{}] — {}", cause.code(), detail)
+            }
+            EchecEvaluation::Corpus(e) => e.message.clone(),
+            EchecEvaluation::Ecriture(e) => format!("écriture du verdict impossible : {e}"),
+        }
+    }
+}
+
+/// Résolution du corpus par défaut — SOURCE UNIQUE partagée par le binaire `gate-capacite` et
+/// [`lancer_evaluation`] (une seule résolution, comportement inchangé) : cwd d'abord
+/// (`<cwd>/bmad-engine/tests/fixtures/gate-capacite`), sinon le chemin compile-time du crate.
+pub fn corpus_defaut() -> PathBuf {
+    let depuis_cwd = std::env::current_dir()
+        .map(|d| d.join("bmad-engine").join("tests").join("fixtures").join("gate-capacite"))
+        .unwrap_or_default();
+    if depuis_cwd.is_dir() {
+        depuis_cwd
+    } else {
+        // Repli compile-time : le corpus vit dans le crate même.
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("gate-capacite")
+    }
+}
+
+/// L'UNIQUE geste qui lance une évaluation depuis l'UI (E07-REQ-04, INV-1) : thread std +
+/// runtime tokio current-thread TENUS PAR LE MOTEUR (AD-2 — `bmad-ui` reste synchrone), chaîne
+/// `charger_corpus` → [`evaluer`] → [`ecrire_verdict`](racine) SEULEMENT à complétion, résultat
+/// typé renvoyé par canal std (jamais de serde dans le flux).
+///
+/// `corpus: None` = [`corpus_defaut`] ; `racine` = racine du projet sous laquelle le verdict est
+/// écrit (`<racine>/_bmad-output/gate-capacite/<modele-slug>.json`). Zéro retry interne : un
+/// échec remonte typé, AUCUN verdict n'est écrit ; la garde « pas d'évaluation concurrente »
+/// (INV-1) vit côté appelant — ce helper lance UNE série d'appels par invocation.
+pub fn lancer_evaluation(
+    config: &ConfigGate,
+    corpus: Option<PathBuf>,
+    racine: PathBuf,
+) -> std::sync::mpsc::Receiver<Result<Verdict, EchecEvaluation>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let config = config.clone(); // possédée par le thread spawné ('static) — l'appelant garde la sienne.
+    std::thread::spawn(move || {
+        let envoyer = |res: Result<Verdict, EchecEvaluation>| {
+            let _ = tx.send(res); // canal fermé (appelant mort) : silencieux.
+        };
+        // AD-2 — le runtime vit dans engine ; un échec de construction est citable, pas une panique.
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+            envoyer(Err(EchecEvaluation::Transport(CauseEchec::ErreurFlux {
+                code: "runtime_indisponible".to_owned(),
+                message: "runtime tokio indisponible dans le process".to_owned(),
+            })));
+            return;
+        };
+        let dossier_corpus = corpus.unwrap_or_else(corpus_defaut);
+        let corpus = match charger_corpus(&dossier_corpus) {
+            Ok(c) => c,
+            Err(e) => {
+                envoyer(Err(EchecEvaluation::Corpus(e)));
+                return;
+            }
+        };
+        match runtime.block_on(evaluer(&config, &corpus, None)) {
+            Ok(verdict) => match ecrire_verdict(&racine, &verdict) {
+                // Verdict persisté SEULEMENT à complétion (INV-3) ; un échec disque est cité.
+                Ok(_) => envoyer(Ok(verdict)),
+                Err(e) => envoyer(Err(EchecEvaluation::Ecriture(e))),
+            },
+            Err(cause) => envoyer(Err(EchecEvaluation::Transport(cause))),
+        }
+    });
+    rx
+}

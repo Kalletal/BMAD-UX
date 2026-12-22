@@ -285,11 +285,15 @@ fn valider_timeout(brut: &str, courant: u64) -> u64 {
 }
 
 /// Gestes de la fenêtre remontés au shell (dispatch main.rs) : clic ping « Tester la connexion » /
-/// « Réessayer » (3.2) et clic ✕ de l'en-tête du comp (E05-REQ-08 CLOSE_X — même effet qu'Esc).
+/// « Réessayer » (3.2), clic ✕ de l'en-tête du comp (E05-REQ-08 CLOSE_X — même effet qu'Esc) et
+/// clic « Évaluer le modèle » de la carte gate (E07-REQ-04 — le SEUL geste consommant des tokens).
 #[derive(Debug, Default, PartialEq)]
 pub struct Gestes {
     pub clic_ping: bool,
     pub fermer: bool,
+    /// E07-REQ-04 — clic sur « Évaluer le modèle » de la carte gate ; le shell construit un
+    /// `ConfigGate` depuis l'`EtatReglages` EN MÉMOIRE et appelle `gate::lancer_evaluation`.
+    pub clic_evaluer: bool,
 }
 
 /// Rect du bouton ✕ dans l'en-tête du comp (`.xbtn` : haut droite) — exposé pour le test
@@ -311,6 +315,7 @@ pub fn peindre_panneau(
     rect: Rect,
     etat: &mut EtatReglages,
     ping: &mut super::ping::EtatPing,
+    carte: &mut EtatCarteGate,
     interactive: bool,
 ) -> Gestes {
     let p = ui.pixels_per_point();
@@ -399,7 +404,7 @@ pub fn peindre_panneau(
     if etat.voir_mcp {
         peindre_corps_mcp_vide(ui, corps);
     } else {
-        peindre_corps_serveur(ui, corps, etat, ping, interactive, p, &mut gestes);
+        peindre_corps_serveur(ui, corps, etat, ping, carte, interactive, p, &mut gestes);
     }
     gestes
 }
@@ -492,6 +497,7 @@ fn peindre_corps_serveur(
     corps: Rect,
     etat: &mut EtatReglages,
     ping: &mut super::ping::EtatPing,
+    carte: &mut EtatCarteGate,
     interactive: bool,
     p: f32,
     gestes: &mut Gestes,
@@ -504,7 +510,7 @@ fn peindre_corps_serveur(
     );
     let zone_form = Rect::from_min_max(pos2(corps.left(), corps.top()), pos2(x_div, corps.bottom()));
     let zone_droit = Rect::from_min_max(pos2(x_div, corps.top()), pos2(corps.right(), corps.bottom()));
-    peindre_champs_serveur(ui, zone_form, etat, ping, interactive, p, gestes);
+    peindre_champs_serveur(ui, zone_form, etat, ping, carte, interactive, p, gestes);
     peindre_panneau_droit(ui, zone_droit, p);
 }
 
@@ -516,11 +522,13 @@ fn peindre_champs_serveur(
     zone: Rect,
     etat: &mut EtatReglages,
     ping: &mut super::ping::EtatPing,
+    carte: &mut EtatCarteGate,
     interactive: bool,
     p: f32,
     gestes: &mut Gestes,
 ) {
     let mut clic_ping = false;
+    let mut clic_evaluer = false;
     // Sous-UI bornée à la colonne gauche (idiome egui pour les widgets de saisie).
     let interne = zone.shrink2(egui::vec2(26.0 * p, 20.0 * p));
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(interne), |enfant| {
@@ -620,8 +628,15 @@ fn peindre_champs_serveur(
         );
         enfant.add_space(14.0);
         peindre_section_modeles(enfant, etat, ping, interactive, p);
+
+        // E07-REQ-06 — carte gate capacité en bout de colonne gauche : le verdict porte SUR le
+        // modèle de la section au-dessus, elle le suit donc (Design Notes du plan).
+        if peindre_carte_gate(enfant, carte, &etat.modele, interactive, p) {
+            clic_evaluer = true;
+        }
     });
     gestes.clic_ping |= clic_ping;
+    gestes.clic_evaluer |= clic_evaluer;
 }
 
 /// Ligne d'action (E05-REQ-03/04) : bouton accent UNIQUE « Tester la connexion » — désactivé
@@ -865,6 +880,217 @@ fn peindre_face_select(ui: &mut egui::Ui, affichage: &str, p: f32) -> Rect {
     rect
 }
 
+// --- Carte gate capacité (E07-REQ-04/06) — le verdict du modèle configuré, jamais silencieux ------------
+
+/// Les TROIS états de la carte — vocabulaire des dots FIGÉ (sally-brief « pas de quatrième
+/// état ») : vert « Conforme », rouge « Non conforme », FAINT « Jamais testé ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EtatCarte {
+    #[default]
+    JamaisTeste,
+    Conforme,
+    NonConforme,
+}
+
+/// État mémoire de la carte gate (E07-REQ-04/06) — state UI transitoire (jamais persisté,
+/// même précédent que `timeout_brut`) : verdict relu du fichier, évaluation en cours, modèle
+/// suivi (relecture directe au changement — fraîcheur INV-3), cause citable d'un échec, miroir
+/// du rect du bouton peint (hit-test des tests de clic synthétiques — la peinture est en flux,
+/// pas de géométrie fixe comme `rect_fermer`).
+#[derive(Debug, Default)]
+pub struct EtatCarteGate {
+    /// Évaluation en cours — bouton désactivé + garde du second clic (INV-1 : zéro appel
+    /// supplémentaire ; la garde structurelle vit au dispatch main.rs).
+    pub en_cours: bool,
+    /// Verdict du modèle suivi, relu directement du disque (`None` ⇒ « Jamais testé »).
+    pub verdict: Option<bmad_engine::gate::Verdict>,
+    /// Modèle dont la dernière lecture a été faite — au changement, relecture directe.
+    pub modele_suivi: String,
+    /// Cause citable d'une évaluation échouée (matrice E07-REQ-04 : un échec est signalé,
+    /// jamais masqué) ; `None` = pas d'échec à afficher.
+    pub erreur: Option<String>,
+    /// Miroir du rect peint du bouton « Évaluer le modèle » (tests de clic synthétiques uniquement).
+    pub rect_bouton: Option<Rect>,
+}
+
+/// Mapping PUR verdict fichier → état de la carte (INV-2 : jamais de faux vert — le vert n'exige
+/// que le fichier porte EXACTEMENT `verdict: "conforme"` ; absent/illisible/inconnu ⇒ FAINT
+/// « Jamais testé »). Pas de quatrième état par construction.
+pub fn mapper_carte(verdict: Option<&bmad_engine::gate::Verdict>) -> EtatCarte {
+    match verdict.map(|v| v.verdict.as_str()) {
+        Some("conforme") => EtatCarte::Conforme,
+        Some("non conforme") => EtatCarte::NonConforme,
+        _ => EtatCarte::JamaisTeste,
+    }
+}
+
+/// Parse PUR du fichier verdict (schéma JSON exact de l'arch-epic) — garbage, structure attendue
+/// absente ⇒ `None` (⇒ FAINT « Jamais testé », jamais de faux vert ; esprit EDGE_CORRUPT).
+pub fn parser_verdict(brut: &str) -> Option<bmad_engine::gate::Verdict> {
+    serde_json::from_str::<bmad_engine::gate::Verdict>(brut).ok()
+}
+
+/// Wrapper fs fin : relecture directe de `<racine>/_bmad-output/gate-capacite/<slug>.json`
+/// (INV-3 « relecture directe » ; ~300 o — coût négligeable devant la frame egui). Fichier
+/// absent/illisible ⇒ `None` (un fichier corrompu = pas de verdict, jamais vert).
+pub fn lire_verdict_file(racine: &Path, modele: &str) -> Option<bmad_engine::gate::Verdict> {
+    let brut = std::fs::read_to_string(bmad_engine::gate::chemin_verdict(racine, modele)).ok()?;
+    parser_verdict(&brut)
+}
+
+/// Identifiant de test → mot français (« ✓/✗ tombent en tofu dans la police embarquée —
+/// précédent tag « Vérifié » tracé à la main : les mots gagnent toujours). Un id inconnu est
+/// cité tel quel — jamais inventé.
+fn mot_test(id: &str) -> String {
+    match id {
+        "outil" => "sondes outil".to_owned(),
+        "long-contexte" => "long contexte".to_owned(),
+        autre => autre.to_owned(),
+    }
+}
+
+/// Subline pure de la carte (factuelle, vocabulaire figé réutilisé) :
+/// — Conforme : « évalué le {date} · chemin {chemin} » (FAINT) ;
+/// — Non conforme : le(s) test(s) échoué(s) cité(s) EN MOTS ;
+/// — Jamais testé + `modele` vide : note honnête (jamais d'évaluation aveugle — même principe
+///   que l'exit 2 du binaire) ; sinon rien (le label dit déjà tout).
+pub fn subline_carte(carte: EtatCarte, verdict: Option<&bmad_engine::gate::Verdict>, modele_vide: bool) -> String {
+    match carte {
+        EtatCarte::Conforme => verdict
+            .map(|v| format!("évalué le {} · chemin {}", v.date, v.chemin))
+            .unwrap_or_default(),
+        EtatCarte::NonConforme => {
+            let echoues: Vec<String> = verdict
+                .map(|v| v.tests.iter().filter(|t| !t.pass).map(|t| mot_test(&t.id)).collect())
+                .unwrap_or_default();
+            if echoues.is_empty() {
+                String::new()
+            } else {
+                format!("tests échoués : {}", echoues.join(" · "))
+            }
+        }
+        EtatCarte::JamaisTeste => {
+            if modele_vide {
+                "choisis un modèle dans la liste vérifiée".to_owned()
+            } else {
+                String::new()
+            }
+        }
+    }
+}
+
+/// Wording FIGÉ de l'échec d'évaluation (matrice E07-REQ-04 / INV-2) : cause typée citable +
+/// « Aucun verdict écrit ; le verdict précédent fait foi » — le même bouton redevient alors
+/// le geste de nouvelle tentative (wording chaud, jamais d'impasse silencieuse).
+pub fn wording_echec_carte(cause: &str) -> String {
+    format!("Évaluation échouée — {cause}. Aucun verdict écrit ; le verdict précédent fait foi.")
+}
+
+/// Carte gate capacité (E07-REQ-04/06), sous la section modèles : séparateur + micro-label,
+/// dot au vocabulaire FIGÉ (GREEN « Conforme » / RED « Non conforme » / FAINT « Jamais testé », 
+/// pulsation accent EnCours — même idiome `peindre_dot_busy` que le ping), subline factuelle,
+/// bouton UNIQUE « Évaluer le modèle » (le SEUL geste consommant des tokens — INV-1 ; désactivé
+/// EnCours et modèle vide), ligne d'échec. Retourne le clic sur le bouton.
+fn peindre_carte_gate(
+    ui: &mut egui::Ui,
+    carte: &mut EtatCarteGate,
+    modele: &str,
+    interactive: bool,
+    p: f32,
+) -> bool {
+    let modele_vide = modele.is_empty();
+    let etat_carte = mapper_carte(carte.verdict.as_ref());
+
+    // Séparateur + micro-label (vocabulaire micro existant — la carte suit le choix vérifié
+    // des Réglages, Design Notes du plan).
+    ui.add_space(14.0);
+    let y_sep = ui.cursor().min.y;
+    ui.painter().line_segment(
+        [pos2(ui.cursor().min.x, y_sep), pos2(ui.cursor().min.x + ui.available_width(), y_sep)],
+        Stroke::new(p, super::LINE),
+    );
+    ui.add_space(12.0);
+    let g_lab = galley(ui, "GATE CAPACITÉ DU MODÈLE", 10.0, super::FAINT);
+    let lab_rect = Rect::from_min_size(ui.cursor().min, g_lab.size());
+    ui.painter().galley(ui.cursor().min, g_lab, super::FAINT);
+    ui.advance_cursor_after_rect(lab_rect);
+    ui.add_space(8.0);
+
+    // Rangée dot + label + subline — même idiome que la ligne d'action (`peindre_label_statut`).
+    let y_ligne = ui.cursor().min.y;
+    let h_ligne = 34.0 * p;
+    let cy = y_ligne + h_ligne * 0.5;
+    let x_dot = ui.cursor().min.x + 5.0 * p;
+    let x_txt = x_dot + 16.0 * p;
+    if carte.en_cours {
+        // « Test en cours… » — wording figé réutilisé tel quel (ping) ; pulsation phase au mur.
+        peindre_dot_busy(ui, pos2(x_dot, cy), p);
+        peindre_label_statut(ui, pos2(x_txt, cy), "Test en cours…", None);
+    } else {
+        match etat_carte {
+            EtatCarte::Conforme => {
+                ui.painter().circle_filled(pos2(x_dot, cy), 5.0 * p, super::GREEN);
+            }
+            EtatCarte::NonConforme => {
+                ui.painter().circle_filled(pos2(x_dot, cy), 5.0 * p, super::RED);
+            }
+            EtatCarte::JamaisTeste => {
+                ui.painter().circle_filled(pos2(x_dot, cy), 5.0 * p, super::FAINT);
+            }
+        }
+        let label = match etat_carte {
+            EtatCarte::Conforme => "Conforme",
+            EtatCarte::NonConforme => "Non conforme",
+            EtatCarte::JamaisTeste => "Jamais testé",
+        };
+        let sub = subline_carte(etat_carte, carte.verdict.as_ref(), modele_vide);
+        peindre_label_statut(ui, pos2(x_txt, cy), label, (!sub.is_empty()).then_some(sub.as_str()));
+    }
+    // Réserve la rangée pour le curseur (la suite du corps se pose dessous).
+    ui.allocate_rect(
+        Rect::from_min_size(pos2(ui.cursor().min.x, y_ligne), egui::vec2(ui.available_width(), h_ligne + 6.0)),
+        Sense::empty(),
+    );
+
+    // Bouton UNIQUE « Évaluer le modèle » (INV-1) — désactivé EnCours (accent éteint 0.40, même
+    // rendu que « Tester la connexion ») et modèle vide (jamais d'évaluation aveugle).
+    let g_btn = galley(ui, "Évaluer le modèle", 12.5, super::TEXT);
+    let bouton = Rect::from_min_size(pos2(ui.cursor().min.x, ui.cursor().min.y), egui::vec2(g_btn.size().x + 28.0 * p, 34.0 * p));
+    carte.rect_bouton = Some(bouton);
+    let desactive = carte.en_cours || modele_vide;
+    let clic = interactive && !desactive && ui.interact(bouton, Id::new("reglages_evaluer"), Sense::click()).clicked();
+    let (fond, texte) = if desactive {
+        (super::ACCENT.gamma_multiply(0.40), super::TEXT.gamma_multiply(0.55))
+    } else {
+        (super::ACCENT, super::TEXT)
+    };
+    let r = CornerRadius::same((8.0 * p).round() as u8);
+    ui.painter().rect_filled(bouton, r, fond);
+    ui.painter().galley(
+        pos2(bouton.center().x - g_btn.size().x * 0.5, bouton.center().y - g_btn.size().y * 0.5),
+        g_btn,
+        texte,
+    );
+    ui.advance_cursor_after_rect(bouton);
+
+    // Ligne d'échec (un échec est signalé, jamais masqué — INV-2) : dot RED au début de ligne,
+    // wording figé enveloppé. Le verdict précédent, lui, fait foi — affiché tel quel au-dessus.
+    if let Some(cause) = carte.erreur.as_ref() {
+        ui.add_space(10.0);
+        let texte_echec = wording_echec_carte(cause);
+        let g_txt = galley_wrap(ui, &texte_echec, 11.0, super::MUTED, (ui.available_width() - 14.0 * p).max(80.0));
+        let rect_echec = Rect::from_min_size(pos2(ui.cursor().min.x + 14.0 * p, ui.cursor().min.y), g_txt.size());
+        ui.painter().circle_filled(pos2(ui.cursor().min.x + 4.0 * p, rect_echec.center().y), 4.0 * p, super::RED);
+        ui.painter().galley(rect_echec.min, g_txt, super::MUTED);
+        ui.advance_cursor_after_rect(Rect::from_min_size(
+            pos2(ui.cursor().min.x, rect_echec.min.y),
+            egui::vec2(rect_echec.width() + 14.0 * p, rect_echec.height()),
+        ));
+    }
+    ui.add_space(6.0);
+    clic
+}
+
 /// Panneau droit explicatif du comp (.regright) — STATIQUE : « Ce que fait le test » (3 étapes
 /// numérotées) + « Les trois états — pas un quatrième » (3 lignes dot ; « Test en cours » pulsé
 /// à l'idiome phase-mur). Rien n'y est interactif.
@@ -1102,5 +1328,104 @@ mod tests {
         assert!(carte.contains(xbtn.center()), "le ✕ doit tomber dans la carte");
         assert!(xbtn.top() < carte.top() + 62.0, "le ✕ vit dans l'en-tête (62 px)");
         assert!(xbtn.right() > carte.right() - 60.0, "le ✕ est à droite du comp");
+    }
+
+    // --- Carte gate capacité (E07-REQ-04/06) — sémantique pure, testée -------------------------------
+
+    fn verdict_test(verdict: &str) -> bmad_engine::gate::Verdict {
+        bmad_engine::gate::Verdict {
+            modele: "qwen4-test".to_owned(),
+            date: "2026-12-22T10:00:00+01:00".to_owned(),
+            chemin: "natif".to_owned(),
+            tests: vec![
+                bmad_engine::gate::VerdictTest { id: "outil".to_owned(), type_: "outil".to_owned(), pass: false },
+                bmad_engine::gate::VerdictTest { id: "long-contexte".to_owned(), type_: "long-contexte".to_owned(), pass: true },
+            ],
+            verdict: verdict.to_owned(),
+        }
+    }
+
+    /// E07-REQ-06 / INV-2 — mapping pur : JAMAIS de vert sans `verdict: "conforme"` EXACT au
+    /// fichier ; inconnu, casse différente, absent ⇒ FAINT « Jamais testé » (pas de quatrième état).
+    #[test]
+    fn mapping_carte_jamais_de_faux_vert() {
+        assert_eq!(mapper_carte(Some(&verdict_test("conforme"))), EtatCarte::Conforme);
+        assert_eq!(mapper_carte(Some(&verdict_test("non conforme"))), EtatCarte::NonConforme);
+        assert_eq!(mapper_carte(Some(&verdict_test("CONFORME"))), EtatCarte::JamaisTeste, "la casse EST le contrat");
+        assert_eq!(mapper_carte(Some(&verdict_test("conforme "))), EtatCarte::JamaisTeste, "espaces : pas d'égalité floue");
+        assert_eq!(mapper_carte(Some(&verdict_test("peut-etre"))), EtatCarte::JamaisTeste, "verdict inconnu ⇒ FAINT");
+        assert_eq!(mapper_carte(None), EtatCarte::JamaisTeste);
+    }
+
+    /// Parse pur du fichier verdict : schéma exact ⇒ Some ; garbage / champ manquant ⇒ None
+    /// (⇒ FAINT — un fichier corrompu = pas de verdict, jamais vert).
+    #[test]
+    fn parser_verdict_defensif() {
+        let v = verdict_test("conforme");
+        let brut = serde_json::to_string(&v).unwrap();
+        assert_eq!(parser_verdict(&brut), Some(v));
+        assert!(parser_verdict("").is_none());
+        assert!(parser_verdict("pas du json").is_none());
+        assert!(parser_verdict(r#"{"modele":"x"}"#).is_none(), "champs du schéma manquants");
+        // Verdict INCONNU mais schéma valide : parsé, c'est le MAPPING qui retombe sur FAINT.
+        let inconnu = verdict_test("bizarre");
+        let relu = parser_verdict(&serde_json::to_string(&inconnu).unwrap()).unwrap();
+        assert_eq!(mapper_carte(Some(&relu)), EtatCarte::JamaisTeste);
+    }
+
+    /// Wrapper fs fin : aller-retour écriture (engine) → relecture directe (INV-3) ; fichier
+    /// absent ou corrompu ⇒ None — jamais de vert sur rien.
+    #[test]
+    fn lire_verdict_file_allee_retour() {
+        let racine = std::env::temp_dir().join(format!("bmad-ui-gate-{}", std::process::id()));
+        let v = verdict_test("non conforme");
+        let chemin = bmad_engine::gate::ecrire_verdict(&racine, &v).unwrap();
+        assert_eq!(lire_verdict_file(&racine, "qwen4-test"), Some(v), "relecture directe du fichier écrit");
+        // Modèle différent (autre slug) : pas de verdict ⇒ None.
+        assert!(lire_verdict_file(&racine, "autre-modele").is_none());
+        // Fichier corrompu : None (jamais vert).
+        std::fs::write(&chemin, "{corrompu").unwrap();
+        assert!(lire_verdict_file(&racine, "qwen4-test").is_none());
+        // Fichier absent : None.
+        let _ = std::fs::remove_dir_all(&racine);
+        assert!(lire_verdict_file(&racine, "qwen4-test").is_none());
+    }
+
+    /// Sublines factuelles : Conforme cite date + chemin évalué ; Non conforme cite le(s) test(s)
+    /// échoué(s) EN MOTS (pas de glyphe — tofu de la police embarquée) ; modele vide ⇒ note
+    /// honnête (jamais d'évaluation aveugle).
+    #[test]
+    fn sublines_carte_factuelles() {
+        let v = verdict_test("non conforme"); // outil échoué, long-contexte passé.
+        assert_eq!(
+            subline_carte(EtatCarte::Conforme, Some(&v), false),
+            "évalué le 2026-12-22T10:00:00+01:00 · chemin natif"
+        );
+        assert_eq!(subline_carte(EtatCarte::NonConforme, Some(&v), false), "tests échoués : sondes outil");
+        // Les deux tests échoués sont cités, en mots, dans l'ordre du fichier.
+        let les_deux = bmad_engine::gate::Verdict {
+            tests: vec![
+                bmad_engine::gate::VerdictTest { id: "outil".to_owned(), type_: "outil".to_owned(), pass: false },
+                bmad_engine::gate::VerdictTest { id: "long-contexte".to_owned(), type_: "long-contexte".to_owned(), pass: false },
+            ],
+            ..verdict_test("non conforme")
+        };
+        assert_eq!(
+            subline_carte(EtatCarte::NonConforme, Some(&les_deux), false),
+            "tests échoués : sondes outil · long contexte"
+        );
+        // Jamais testé : rien par défaut, note honnête si modele vide.
+        assert_eq!(subline_carte(EtatCarte::JamaisTeste, None, false), "");
+        assert_eq!(subline_carte(EtatCarte::JamaisTeste, None, true), "choisis un modèle dans la liste vérifiée");
+    }
+
+    /// Wording FIGÉ de l'échec (matrice E07-REQ-04 / INV-2) : cause citable + « Aucun verdict
+    /// écrit ; le verdict précédent fait foi » — tel quel, contrat gagné.
+    #[test]
+    fn wording_echec_carte_figé() {
+        assert_eq!(
+            wording_echec_carte("transport [serveur_eteint] — le serveur ne répond pas"),
+            "Évaluation échouée — transport [serveur_eteint] — le serveur ne répond pas. Aucun verdict écrit ; le verdict précédent fait foi."
+        );
     }
 }

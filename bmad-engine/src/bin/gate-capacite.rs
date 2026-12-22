@@ -74,7 +74,7 @@ fn lire_surcharges(args: &[String]) -> Result<Option<Surcharges>, ExitCode> {
     Ok(Some(s))
 }
 
-use bmad_engine::gate::{charger_corpus, config_app_lue, ecrire_verdict, evaluer};
+use bmad_engine::gate::{charger_corpus, config_app_lue, corpus_defaut, ecrire_verdict, evaluer};
 
 const AIDE: &str = "\
 gate-capacite — évaluation rejouable du modèle configuré (gate capacité E07)
@@ -130,18 +130,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    // --- Corpus : dossier explicite, sinon fixtures versionnées du crate ---------------------------
-    let corpus_dir = corpus.unwrap_or_else(|| {
-        let depuis_cwd = std::env::current_dir()
-            .map(|d| d.join("bmad-engine").join("tests").join("fixtures").join("gate-capacite"))
-            .unwrap_or_default();
-        if depuis_cwd.is_dir() {
-            depuis_cwd
-        } else {
-            // Repli compile-time : le corpus vit dans le crate même.
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("gate-capacite")
-        }
-    });
+    // --- Corpus : dossier explicite, sinon la résolution PARTAGÉE du crate (même source que
+    // `gate::lancer_evaluation` — une seule résolution ; comportement et exit codes inchangés). ---
+    let corpus_dir = corpus.unwrap_or_else(corpus_defaut);
     let corpus = match charger_corpus(&corpus_dir) {
         Ok(c) => c,
         Err(e) => {

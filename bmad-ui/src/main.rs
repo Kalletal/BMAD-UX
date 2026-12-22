@@ -465,6 +465,12 @@ struct BmaStudioApp {
     /// Slice S2 — extrémité réceptrice : le résultat du ping en vol y attend d'être pompé
     /// (idiome `pending_*` — sans pompage aucune frame ne suivrait la réponse en veille).
     ping_rx: std::sync::mpsc::Receiver<ping::ResultatPing>,
+    /// E07-REQ-04/06 — état de la carte gate capacité (verdict relu du disque + évaluation en
+    /// cours) ; la sémantique vit dans `reglages`, le shell ne fait que pomper et peindre.
+    gate: reglages::EtatCarteGate,
+    /// E07-REQ-04 — extrémité réceptrice du canal typé de l'évaluation en vol (`None` = rien en
+    /// vol) ; miroir des champs ping — `gate::lancer_evaluation` spawn un thread par clic (AD-2).
+    gate_rx: Option<std::sync::mpsc::Receiver<Result<bmad_engine::gate::Verdict, bmad_engine::gate::EchecEvaluation>>>,
     /// Loopback 1 (EDIT_INVALIDATION) — snapshot `(url, cle, timeout_s)` pris au lancement du
     /// ping : un résultat ne prouve que la configuration qu'au moment du clic. Divergence
     /// champs↔snapshot avec état `Repondu` → retour « jamais testé » (INV-2 stricte : pas de
@@ -533,7 +539,7 @@ impl BmaStudioApp {
             timeout_s: reglages.timeout_s,
         });
         let _ = engine_tx.send(EngineCommand::Souscrire);
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee }
     }
 }
 
@@ -723,6 +729,39 @@ impl eframe::App for BmaStudioApp {
             ctx.request_repaint();
         }
 
+        // E07-REQ-04 — carte gate capacité : pompage du canal typé de l'évaluation en vol
+        // (verdict appliqué / cause citable affichée — un échec est signalé, jamais masqué, INV-2),
+        // repaint continu tant qu'EnCours (la pulsation est échantillonnée au mur).
+        if self.gate.en_cours {
+            let resultat = self.gate_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+            if let Some(resultat) = resultat {
+                match resultat {
+                    Ok(verdict) => self.gate.verdict = Some(verdict),
+                    Err(cause) => self.gate.erreur = Some(cause.message()),
+                }
+                self.gate.en_cours = false;
+                self.gate_rx = None;
+            }
+            ctx.request_repaint();
+        }
+        // E07-REQ-06 — fraîcheur de la carte : relecture directe du fichier verdict chaque frame
+        // où la couche Réglages est ouverte + au changement de `modele` (INV-3 « relecture
+        // directe » ; ~300 o — coût négligeable devant la frame egui). Un run CLI externe pendant
+        // que l'app est ouverte se réaffiche sans geste ; fichier corrompu = pas de verdict.
+        {
+            let couche_reglages_ouverte = self.nav.couches.contains(&rail::Couche::Reglages);
+            let modele_change = self.gate.modele_suivi != self.reglages.modele;
+            if couche_reglages_ouverte || modele_change {
+                if modele_change {
+                    // Un échec survenu sur le modèle A ne traîne pas à côté du verdict fraîchement
+                    // relu du modèle B — l'erreur porte sur un geste lancé SUR un modèle donné.
+                    self.gate.erreur = None;
+                }
+                self.gate.verdict = reglages::lire_verdict_file(&self.racine_projet, &self.reglages.modele);
+                self.gate.modele_suivi = self.reglages.modele.clone();
+            }
+        }
+
         // E05-REQ-07 — persistance de la config (premier writer runtime du cockpit) : l'état
         // Réglages est sérialisé chaque frame ; écriture disque UNIQUEMENT quand il diverge de
         // la référence chargée — aucune écrasature avant une édition explicite, et jamais sous
@@ -828,7 +867,7 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, .. } = self;
+        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, .. } = self;
         // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
         // geste derrière le voile modifierait la liste hors champ de vision (même raison
         // que le blocage face-pop E01, finding F3 slice REQ-06).
@@ -893,6 +932,7 @@ impl eframe::App for BmaStudioApp {
                         racine_projet,
                         Some(reglages),
                         Some(ping),
+                        Some(gate),
                         // E06 — panneau chat : état porté par l'app + `modele` LIVE + `timeout_s`
                         // pour le wording figé du timeout (capturés ci-dessus).
                         chat_args,
@@ -907,6 +947,22 @@ impl eframe::App for BmaStudioApp {
             // toute édition ultérieure de url/clé/timeout_s invalide le résultat affiché.
             *ping_snapshot = Some((reglages.url.clone(), reglages.cle.clone(), reglages.timeout_s));
             ping::lancer_ping(ctx, ping_tx, ping, &reglages.url, &reglages.cle, reglages.timeout_s);
+        }
+        if gestes.clic_evaluer && !gate.en_cours && !reglages.modele.is_empty() {
+            // E07-REQ-04 — LE SEUL geste consommant des tokens (INV-1) : `ConfigGate` construit
+            // depuis l'`EtatReglages` EN MÉMOIRE (décision S1 : aucun lecteur de config dans l'UI)
+            // + harnais S1 lancé par canal typé (AD-2). Garde : EnCours ou modele vide → le clic
+            // ne part RIEN (le bouton est déjà désactivé peinture — garde structurelle doublée).
+            let config = bmad_engine::gate::ConfigGate {
+                url: reglages.url.clone(),
+                cle_api: reglages.cle.clone(),
+                timeout_s: reglages.timeout_s,
+                modele: reglages.modele.clone(),
+            };
+            *gate_rx = Some(bmad_engine::gate::lancer_evaluation(&config, None, racine_projet.clone()));
+            gate.en_cours = true;
+            gate.erreur = None; // nouvelle tentative : l'ancien échec ne traîne pas à l'écran.
+            ctx.request_repaint();
         }
         // --- E06 — dispatch des gestes du chat et du sélecteur Sessions : le shell ne fait que
         // traduire en `EngineCommand` ou en gestes de pile (logique métier interdite ici) ---------
