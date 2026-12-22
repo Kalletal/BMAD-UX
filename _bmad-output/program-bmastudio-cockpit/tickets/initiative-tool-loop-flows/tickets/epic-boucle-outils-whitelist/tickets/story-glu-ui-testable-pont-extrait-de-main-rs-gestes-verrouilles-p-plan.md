@@ -3,7 +3,7 @@ title: 'Glu UI testable : pont extrait de main.rs, gestes verrouillés par tests
 type: feature
 ticket: '2'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: '3a8d2e4'
 route: 'full'
 route_source: 'auto'

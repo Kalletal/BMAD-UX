@@ -3,7 +3,7 @@ title: 'Un tour moteur qui ne se fige ni ne meurt : annulation à tout pas, conn
 type: feature
 ticket: '1'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: 'ec21e2d'
 route: 'full'
 route_source: 'auto'
