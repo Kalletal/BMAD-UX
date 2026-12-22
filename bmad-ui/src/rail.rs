@@ -2147,12 +2147,18 @@ pub fn mapping_evenement_vivante(event: &bmad_engine::EngineEvent, cle_pilote: &
 }
 
 /// Prédicat rescan (E8 critère (2) — E06-REQ-04) : `true` si l'événement oblige à relire le
-/// ledger du panneau Sessions. Deux sources : `TourFini` (totaux corrigés par l'`usage` serveur)
-/// et `SessionCreee` sur la clé pilote (fichier né → ligne à ajouter).
+/// ledger du panneau Sessions. Sources : `TourFini` (totaux corrigés par l'`usage` serveur),
+/// `SessionCreee` sur la clé pilote (fichier né → ligne à ajouter) et — AI-6 fondu (E08 S2,
+/// rétro E06 VF-9) — `TourAnnule`/`TourErreur` : annulation et erreur écrivent aussi au ledger
+/// (`turn_abort`/`turn_error` + partiel), les comptes du panneau ne restent jamais périmés.
+/// Gardé par `predicat_rescan_annulation_et_erreur` et, au call site réel du pont,
+/// par `pompage_tour_annule_ou_erreur_leve_rescan` (AGG-7).
 pub fn predicat_rescan(event: &bmad_engine::EngineEvent, cle_pilote: &str) -> bool {
     match event {
         bmad_engine::EngineEvent::TourFini { .. } => true,
         bmad_engine::EngineEvent::SessionCreee { session, .. } if session == cle_pilote => true,
+        bmad_engine::EngineEvent::TourAnnule { .. } => true,
+        bmad_engine::EngineEvent::TourErreur { .. } => true,
         _ => false,
     }
 }
@@ -2297,5 +2303,81 @@ mod tests_glue_pures {
             }
             autre => panic!("commande de reprise attendue, reçu : {autre:?}"),
         }
+    }
+
+    /// AI-6 fondu (E08-REQ-26) : `TourAnnule` et `TourErreur` exigent le rescan — les comptes
+    /// du panneau ne restent jamais périmés après annulation ou erreur (le partiel et la ligne
+    /// d'erreur écrits au ledger sont relus). Les bras E06 existants sont inchangés.
+    #[test]
+    fn predicat_rescan_annulation_et_erreur() {
+        let cle = "principal";
+        let annule = bmad_engine::EngineEvent::TourAnnule { session: "x".to_owned(), partiel: String::new() };
+        assert!(predicat_rescan(&annule, cle), "l'annulation écrit au ledger (turn_abort)");
+        let erreur = bmad_engine::EngineEvent::TourErreur {
+            session: "x".to_owned(),
+            tour: 2,
+            cause: bmad_engine::CauseEchec::Timeout,
+        };
+        assert!(predicat_rescan(&erreur, cle), "l'erreur écrit au ledger (turn_error)");
+        // Bras E06 inchangés : TourFini (totaux corrigés par l'usage serveur).
+        let fini = bmad_engine::EngineEvent::TourFini {
+            session: "x".to_owned(),
+            tour: 1,
+            usage: None,
+            tokens_est: 0,
+            ttft_ms: 0,
+            tok_s: None,
+        };
+        assert!(predicat_rescan(&fini, cle));
+        // Tout le reste non : le prédicat ne devient pas un rescan par frame.
+        let delta = bmad_engine::EngineEvent::Delta { session: "x".to_owned(), texte: "t".to_owned() };
+        assert!(!predicat_rescan(&delta, cle));
+    }
+
+    /// E08-REQ-26 — comptes FRAIS : le rescan relit le disque (INV-3) ; un ledger porteur d'un
+    /// message partiel produit une ligne honnête — les comptes affichés comptent les partiels et
+    /// la ligne reste NonCloturee sans `session_end`. GARDE EXACTE de ce test (revue quick S2,
+    /// finding 4) : les kinds `turn_abort`/`turn_error` du fixture sont des traces que
+    /// `resume_session` ignore par design (AD-4) — leur fraîcheur après annulation/erreur passe
+    /// par le déclencheur de rescan, gardé par `predicat_rescan_annulation_et_erreur` et
+    /// `pompage_tour_annule_ou_erreur_leve_rescan`. Fixture réaliste (un vrai ledger
+    /// post-annulation+erreur), assemblé avec le sérialiseur du core (`Ligne::nouvelle` +
+    /// `ecrire_ligne`) — aucun JSON écrit à la main. Dossier temporaire unique, nettoyé en
+    /// sortie (pas de dépendance `tempfile`).
+    #[test]
+    fn rescanner_ledgers_comptes_frais_partiel_et_erreur() {
+        use bmad_core::ledger::{ecrire_ligne, Details, Ligne};
+        let base = std::env::temp_dir().join(format!(
+            "bmad-ui-rescan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let dossier = base.join("_bmad-output").join("chat");
+        std::fs::create_dir_all(&dossier).unwrap();
+        let id = "20261222-210000-ab12";
+        let lignes = [
+            Ligne::nouvelle("2026-12-22T21:00:00", Details::SessionStart { agent: "winston".to_owned(), modele: "m".to_owned() }),
+            Ligne::nouvelle("2026-12-22T21:00:01", Details::Message { role: "user".to_owned(), contenu: "un".to_owned(), tour: 1, tentative: None, partiel: None, interrompu: None }),
+            Ligne::nouvelle("2026-12-22T21:00:02", Details::Message { role: "assistant".to_owned(), contenu: "deux".to_owned(), tour: 1, tentative: Some(1), partiel: Some(true), interrompu: Some("user".to_owned()) }),
+            Ligne::nouvelle("2026-12-22T21:00:03", Details::TurnAbort { texte_recu: 4 }),
+            Ligne::nouvelle("2026-12-22T21:00:04", Details::Message { role: "user".to_owned(), contenu: "trois".to_owned(), tour: 2, tentative: None, partiel: None, interrompu: None }),
+            Ligne::nouvelle("2026-12-22T21:00:05", Details::TurnError { cause: "timeout".to_owned(), texte_recu: 0 }),
+        ];
+        let brut: String = lignes.iter().map(ecrire_ligne).collect();
+        std::fs::write(dossier.join(format!("{id}.jsonl")), brut).unwrap();
+
+        let roster = bmad_core::scanner_roster(&base.join(".agents").join("skills")).membres;
+        let lignes_panneau = rescanner_ledgers(&base, &roster);
+        std::fs::remove_dir_all(&base).ok();
+
+        assert_eq!(lignes_panneau.len(), 1, "une ligne par fichier ledger");
+        let ligne = &lignes_panneau[0];
+        assert_eq!(ligne.id, id);
+        assert_eq!(ligne.resume.agent, "winston");
+        // Comptes frais : les messages PARTIELS sont comptés (le ledger est la vérité) ; les
+        // kinds turn_abort/turn_error du fixture sont des traces ignorées par resume_session
+        // (AD-4) — leur fraîcheur passe par le déclencheur de rescan, gardé ailleurs.
+        assert_eq!(ligne.resume.nb_messages, 3, "partials compris");
+        assert_eq!(ligne.resume.close, bmad_core::Cloture::NonCloturee, "pas de session_end ici");
     }
 }

@@ -43,6 +43,11 @@ mod ping;
 // transmet des intentions (EngineCommand/EngineEvent — logique métier interdite dans bmad-ui).
 mod chat;
 
+// E08 S2 (AD-19) : pont moteur↔UI extrait de ce fichier — pompage ordonné des événements et
+// traduction gestes chat → commandes, à canaux injectables ; chaque garantie du pont est gardée
+// par un test de `pont.rs` (la suite garde LE call site réel, pas une copie — VF-1/VF-2).
+mod pont;
+
 // E06 : contrats mpsc typés UI↔moteur (AD-2) — zéro sérialisation intra-process.
 use bmad_engine::{EngineCommand, EngineEvent};
 
@@ -639,38 +644,24 @@ impl eframe::App for BmaStudioApp {
             }
         }
 
-        // E06 — pompage des EngineEvents du thread de réveil : appliqués à l'état du chat par la
-        // sémantique PURE de `chat::appliquer` (règle d'or : aucune branche n'efface une bulle).
-        // Le repaint est armé par le thread à la réception ; celui-ci est un filet de sécurité.
+        // E06 — pompage des EngineEvents du thread de réveil : la glu du pompage vit dans le pont
+        // testé (`pont::pomper_evenements`, AD-19) — ordre de la file préservé, règle d'or
+        // (`chat::appliquer`), mapping vivacité (INV-2) et flag rescan (AI-6 fondu) gardés par
+        // `tests_pont`. Le repaint est armé par le thread à la réception ; celui-ci est un filet.
         let recu_engine: Vec<EngineEvent> = self
             .pending_events
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .drain(..)
             .collect();
-        for evenement in &recu_engine {
-            if let Some(etat_chat) = self.chat.as_mut() {
-                chat::appliquer(etat_chat, evenement);
-            }
-            // E06-REQ-03 (S2) — routage vers l'état Sessions MÊME SANS chat ouvert (INV-2 : la
-            // vivacité n'est connue que par les événements moteur, l'UI ne devine jamais).
-            // E8 : la décision vit dans les fonctions pures `rail::mapping_evenement_vivante` /
-            // `rail::predicat_rescan` — la suite garde LE routage réel, pas une copie.
-            match rail::mapping_evenement_vivante(evenement, chat::SESSION_CLE) {
-                rail::VivanteApres::Definir(id) => self.sessions.vivante = Some(id),
-                rail::VivanteApres::Tuer => {
-                    self.sessions.vivante = None;
-                    // E5 (Q1a) — un handle vient d'être relâché : son ledger porte désormais
-                    // `session_end{raison:"user"}` (+ acquit du partiel). Relire le panneau pour
-                    // que la ligne reflète cet état honnête au lieu du snapshot périmé.
-                    self.sessions_a_rescanner = true;
-                }
-                rail::VivanteApres::Conserver => {}
-            }
-            if rail::predicat_rescan(evenement, chat::SESSION_CLE) {
-                self.sessions_a_rescanner = true; // totaux corrigés / fichier né → rescan du panneau.
-            }
-        }
+        pont::pomper_evenements(
+            &mut pont::EtatPompage {
+                chat: self.chat.as_mut(),
+                vivante: &mut self.sessions.vivante,
+                a_rescanner: &mut self.sessions_a_rescanner,
+            },
+            &recu_engine,
+        );
         if !recu_engine.is_empty() {
             ctx.request_repaint();
         }
@@ -964,28 +955,13 @@ impl eframe::App for BmaStudioApp {
             gate.erreur = None; // nouvelle tentative : l'ancien échec ne traîne pas à l'écran.
             ctx.request_repaint();
         }
-        // --- E06 — dispatch des gestes du chat et du sélecteur Sessions : le shell ne fait que
-        // traduire en `EngineCommand` ou en gestes de pile (logique métier interdite ici) ---------
-        if let Some(texte) = gestes.envoyer {
-            // La bulle utilisateur est une PRÉSENCE d'écran : le moteur ne la renvoie jamais
-            // (aucun event ne porte le texte envoyé) — le shell la pousse au geste, même tour.
-            // « Réessayer » (`texte: None` moteur) n'en pousse JAMAIS une deuxième (AD-3).
-            if let Some(etat_chat) = chat.as_mut() {
-                etat_chat.bulles.push(chat::Bulle { moi: true, texte: texte.clone(), note: None });
-            }
-            let _ = engine_tx.send(EngineCommand::Envoyer { session: chat::SESSION_CLE.to_owned(), texte: Some(texte) });
-        }
-        if gestes.annuler {
-            if let Some(etat_chat) = chat.as_mut() {
-                etat_chat.phase = chat::Phase::ArretEnCours; // « Arrêt en cours… » jusqu'à l'acquit.
-            }
-            let _ = engine_tx.send(EngineCommand::Annuler { session: chat::SESSION_CLE.to_owned() });
-        }
-        if gestes.reessayer {
-            // `texte: None` = MÊME tour, `tentative`+1 (AD-3) — le message utilisateur n'est
-            // JAMAIS dupliqué au ledger ni à l'écran.
-            let _ = engine_tx.send(EngineCommand::Envoyer { session: chat::SESSION_CLE.to_owned(), texte: None });
-        }
+        // --- E08 S2 (AD-19) — les gestes chat sont traduits par le pont testé :
+        // `pont::traduire_gestes_chat` pousse la bulle utilisateur exactement une fois à
+        // « Envoyer », ZÉRO à « Réessayer » (AD-3) et passe le chat en `Phase::ArretEnCours` à
+        // « Annuler » — chaque garantie gardée par `tests_pont` (AGG-7). Le reste du dispatch
+        // (sélecteur Sessions, lignes, ping, gate, prefill) reste ici : navigation de pile, pas
+        // glu moteur (hors couverture E08-REQ-25/26).
+        pont::traduire_gestes_chat(&gestes, &mut *chat, &mut pont::PorteeMoteur(&mut *engine_tx));
         if let Some(texte) = gestes.prefill {
             // Clic carte-suggestion = PRÉ-REMPLIT + focus du composer, JAMAIS d'envoi auto (INV-1).
             if let Some(etat_chat) = chat.as_mut() {
