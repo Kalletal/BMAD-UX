@@ -12,6 +12,7 @@ sources:
 companions:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md   # contrat du gate : section « AI and probabilistic boundaries » + AD-7 (Winston, 2026-12-21)
 after: [epic-chat-streaming-fenetre]
+status: done
 refined: true
 risk: medium   # réutilise le client d'E06 ; risque produit = Qwen4 non conforme, risque technique faible
 ---
@@ -61,11 +62,11 @@ Contrat replié du arch-epic-chat-moteur-texte (section « AI and probabilistic 
 
 ## Done when
 
-- [ ] Corpus fixtures présents (probes outil + doc ≥ 32k avec needles) et évaluation rejouable contre le LM Studio réel de Gilles.
-- [ ] Critères déterministes appliqués : 3/3 probes outil conformes au schéma + needles présents dans le résumé ; chemin natif ou JSON deux passes selon ce que le modèle prend.
-- [ ] Verdict persisté dans `_bmad-output/gate-capacite/<modele-slug>.json` et affiché dans les Réglages au vocabulaire des dots (Conforme / Non conforme / Jamais testé) derrière le bouton explicite « Évaluer le modèle ».
-- [ ] Un modèle non évalué ou non conforme est signalé, jamais utilisé comme si de rien n'était (règle produit du doc).
-- [ ] Revue visuelle selon la règle du repo (`AGENTS.md`, 2026-12-17) : carte gate dans les trois états, captures dans le plan.
+- [x] Corpus fixtures présents (probes outil + doc ≥ 32k avec needles) et évaluation rejouable contre le LM Studio réel de Gilles. Passé : commit 5c9adca (S1) — corpus `bmad-engine/tests/fixtures/gate-capacite/` (3 probes outil, doc ~40k tokens à needles profonds) ; run réel sur le LM Studio de Gilles, verdict `_bmad-output/gate-capacite/qwen4-35b-a3b.json` chemin « natif » ; re-run = écrasement propre (INV-3), dernier run frais 1a7b42f du 2026-12-22 14:43.
+- [x] Critères déterministes appliqués : 3/3 probes outil conformes au schéma + needles présents dans le résumé ; chemin natif ou JSON deux passes selon ce que le modèle prend. Passé : verdict JSON tests outil✓ + long-contexte✓, aucun juge LLM ; chemin natif prouvé sur le modèle réel, repli JSON deux passes testé stub (curl « constrained decoding » consigné en Implementation Notes du plan S1, grammar: true).
+- [x] Verdict persisté dans `_bmad-output/gate-capacite/<modele-slug>.json` et affiché dans les Réglages au vocabulaire des dots (Conforme / Non conforme / Jamais testé) derrière le bouton explicite « Évaluer le modèle ». Passé : fichier persisté écrasé à chaque évaluation (INV-3) ; carte S2 commit 6c2b3b0 — bouton unique seul geste consommant des tokens (INV-1 prouvée par log-run-1-inv1-silencieux.txt : zéro POST sans clic), captures 01–04.
+- [x] Un modèle non évalué ou non conforme est signalé, jamais utilisé comme si de rien n'était (règle produit du doc). Passé : FAINT « Jamais testé » par défaut (capture 01), rouge « Non conforme » (capture 02), mapping strict INV-2 sans quatrième état ; le correctif P1 de la revue thorough teste la branche d'écriture échouée — aucun vert transitoire sur un verdict non persisté.
+- [x] Revue visuelle selon la règle du repo (`AGENTS.md`, 2026-12-17) : carte gate dans les trois états, captures dans le plan. Passé : evidence-e07-req04-06-carte-gate — 8 captures (trois états de la carte, test en cours pulsé, non-régression ping, relecture au redémarrage, phrase d'explication 07) + NOTES.md + logs, consignés au plan de la story 2.2.
 
 ## Boundaries
 
@@ -84,6 +85,7 @@ Contrat replié du arch-epic-chat-moteur-texte (section « AI and probabilistic 
 
 - Decision: 2026-12-21 — contrat du gate hébergé dans le doc arch-epic d'E06 (Winston) plutôt qu'un run séparé : une seule source de vérité pour client + gate ; ce epic le référence en companion.
 - Decision: 2026-12-21 — critères déterministes validés Gilles (AD-7) : 3/3 probes + needles, pas de juge LLM ; geste explicite pour l'évaluation (INV-1) ; verdict persisté écrasé à chaque passage.
-- Open question: constrained decoding (grammaire) du LM Studio pour le repli JSON du gate — à vérifier au build (Winston/Amelia) ; le design survit en chemin natif seul.
-- Open question: microcopy de la carte gate dans l'onglet Réglages figé — micro-passe Sally non bloquant (vocabulaire dots existant réutilisable).
+- Decision: 2026-12-22 — open question « constrained decoding » résolue au build S1 : curl réel vers le LM Studio de Gilles consigné en Implementation Notes du plan (grammar: true, schéma honoré) ; le chemin natif suffit au verdict, le repli JSON deux passes existe et est testé stub.
+- Decision: 2026-12-22 — open question « microcopy de la carte » résolue à S2 : la carte réutilise le vocabulaire des dots figé de sally-brief sans aucun token ni couleur inventés (revue intent-alignment) ; une phrase d'explication factuelle a été ajoutée à la demande post-build de Gilles (commit f595cef, capture 07) — micro-passe Sally non nécessaire, disponible si Gilles le demande.
 - Decision: 2026-12-21 — raffinage sans prd-epic : le contrat du gate est réglé par le arch-epic-chat-moteur-texte (corpus, chemins, critères déterministes, persistance, carte aux Réglages — AD-7 validé Gilles) et le vocabulaire des dots figé de Sally ; E07-REQ-01..06 mintés ici au raffinage ; découpe 2 stories au choix de Sofia (S1 harnais ∥ S2 carte), à valider Gilles.
+- Clôture vérifiée par Sofia le 2026-12-22 contre les preuves d'implémentation, confirmation utilisateur (« Tu peux clôturer la E07 je pense aussi », Gilles) : E07-REQ-01..06 livrés — S1 harnais (commit 5c9adca : client appel-unique `tour_unique`, corpus fixtures versionné, critères déterministes sans juge LLM, verdict écrasé INV-3, binaire explicite config app en défaut INV-1) et S2 carte (commits 6c2b3b0 + f595cef : trois états au vocabulaire figé mapping strict INV-2, geste explicite unique INV-1 prouvé par log silencieux, phrase d'explication sur demande Gilles post-build). Revue thorough 4 lentilles Bionic indépendantes (3 findings patchés dont le test de la branche d'écriture anti faux-vert, 1 différé pré-existant tracé au deferred-work.md, 17 rejetés sur réfutation), 190 tests verts, 0 warning ; preuves visuelles evidence-e07-req04-06-carte-gate (8 captures + NOTES.md + logs). INV-3 prouvée par le run réel frais de Gilles de 14:43 (1a7b42f). Les deux open questions du epic sont closes (Decisions ci-dessus). Conséquence : les 4 stories de l'initiative-engine-text-chat sont done — l'initiative est prêt à être clôturée. Rétro de l'epic non lancée — proposition bmad-retrospective valable si Gilles le demande.

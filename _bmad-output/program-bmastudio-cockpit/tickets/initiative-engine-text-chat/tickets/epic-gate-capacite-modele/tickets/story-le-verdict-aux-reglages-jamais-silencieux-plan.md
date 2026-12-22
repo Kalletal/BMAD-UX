@@ -3,7 +3,7 @@ title: 'Le verdict aux Réglages, jamais une configuration silencieusement inapt
 type: feature
 ticket: 2
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: c3a15b66b7136d019931fd1751417dff7d8ae04b
 route: full
 route_source: auto
