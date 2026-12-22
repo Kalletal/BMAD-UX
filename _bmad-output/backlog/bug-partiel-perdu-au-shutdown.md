@@ -11,7 +11,7 @@ context:
   - bmad-engine/src/lib.rs
 after: []
 assignee: ""
-refined: false
+refined: true
 hitl: false
 risk: low
 severity: P2

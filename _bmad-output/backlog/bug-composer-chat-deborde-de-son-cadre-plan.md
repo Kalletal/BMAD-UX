@@ -16,6 +16,7 @@ context:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/mockups/captures/chat-multiline.png
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/tickets/story-une-conversation-live-annulable-a-tout-moment.md
+  - bmad-ui/src/chat.rs   # ajouté 2026-12-22 (trace backlog) : context déclaré par le ticket, absent du frontmatter du plan — alignement mécanique
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">
