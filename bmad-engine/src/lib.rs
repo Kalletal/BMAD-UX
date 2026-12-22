@@ -28,6 +28,8 @@
 //! 2026-12-21 (chunk final `choices:[]` + `usage`) ; mode estimation-seule si absent — jamais de
 //! faux usage au ledger.
 
+pub mod gate;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

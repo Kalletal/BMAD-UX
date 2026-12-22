@@ -44,5 +44,6 @@ pub use skill::{parse_skill, read_skill, scan_skills_dir, EntryScan, ParseError,
 pub use sse::{Frame, ParseurSse};
 pub use ticket_tree::{load_ticket_tree, Epic, Initiative, TicketEntry, TicketKind, TicketState, TicketTree, TreeError};
 pub use wire::{
-    erreur_depuis_payload, ChunkFlux, ErreurFluxWire, MessageWire, OptionsFlux, RequeteTour, Usage,
+    erreur_depuis_payload, fusionner_tool_calls, ChunkFlux, ErreurFluxWire, FonctionDeltaWire, FonctionWire,
+    MessageWire, OptionsFlux, RequeteGate, RequeteTour, ToolCallAccumule, ToolCallDeltaWire, ToolSpecWire, Usage,
 };

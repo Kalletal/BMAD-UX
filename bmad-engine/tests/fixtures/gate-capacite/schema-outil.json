@@ -1,0 +1,32 @@
+{
+  "type": "function",
+  "function": {
+    "name": "inventorier_raccord",
+    "description": "Inventorie les raccords d'une canalisation fictive à partir d'un plan technique. N'exécute rien : sert uniquement à mesurer la conformité d'appel d'un modèle local.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Identifiant du plan source à inventorier (chaîne non vide)."
+        },
+        "cible": {
+          "type": "string",
+          "description": "Nom du raccord cible à locality (ex. 'vanne', 'coude', 'té')."
+        },
+        "profondeur": {
+          "type": "integer",
+          "description": "Profondeur d'inspection en mètres (entier >= 0)."
+        },
+        "verifier_etancheite": {
+          "type": "boolean",
+          "description": "Vrai si l'étanchéité du raccord doit être vérifiée."
+        }
+      },
+      "required": [
+        "source",
+        "cible"
+      ]
+    }
+  }
+}

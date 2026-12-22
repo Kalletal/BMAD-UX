@@ -1,0 +1,8 @@
+{
+  "description": "Trois prompts contre UN schéma fictif (schema-outil.json) qui forcent l'appel de la fonction. Le harnais n'exécute JAMAIS l'appel (P3 texte seul) : il inspecte la conformité (nom + JSON args + requis + types).",
+  "probes": [
+    "Inventorie les raccords du plan PL-2201-A : localise chaque vanne sur une profondeur de 4 mètres et vérifie leur étanchéité. Utilise la fonction dédiée.",
+    "J'ai besoin d'inventorier le réseau du secteur nord : le plan est SE-77 et je veux la position de chaque coude, sans vérification d'étanchéité, à 2 mètres de profondeur. Appelle l'outil correspondant.",
+    "Liste les tétons de raccordement du plan TR-0045-B : chaque té, avec vérification d'étanchéité activée et une profondeur d'inspection de 7 mètres. Passe par la fonction prévue."
+  ]
+}

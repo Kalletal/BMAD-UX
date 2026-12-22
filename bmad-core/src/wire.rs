@@ -9,6 +9,8 @@
 //! (`reasoning_content`/`reasoning`, observés au curl de vérification 2026-12-21) sont du bruit
 //! de raisonnement interne du modèle — jamais affichés, jamais comptés comme réponse.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Un message du fil au format OpenAI (`role` + `content` texte seul — AD-8 : pas de parts
@@ -54,6 +56,38 @@ impl RequeteTour {
     }
 }
 
+/// La requête du gate capacité (E07-REQ-02) : même contrat AD-3 qu'un tour, PLUS `tools[]`
+/// optionnel pour les probes outil. `tools` absent → sérialisé absent (chat et passe 1
+/// n'emportent jamais la clé).
+#[derive(Debug, Clone, Serialize)]
+pub struct RequeteGate {
+    pub model: String,
+    pub messages: Vec<MessageWire>,
+    pub stream: bool,
+    pub stream_options: OptionsFlux,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ToolSpecWire>>,
+}
+
+impl RequeteGate {
+    /// Requête gate sans outils (repli JSON deux passes, long-contexte) — contrat AD-3 identique
+    /// à [`RequeteTour`].
+    pub fn nouveau(modele: impl Into<String>, messages: Vec<MessageWire>) -> Self {
+        Self {
+            model: modele.into(),
+            messages,
+            stream: true,
+            stream_options: OptionsFlux { include_usage: true },
+            tools: None,
+        }
+    }
+
+    /// Requête gate avec la whitelist d'outils des probes (détection du chemin natif, E07-REQ-02).
+    pub fn avec_tools(modele: impl Into<String>, messages: Vec<MessageWire>, tools: Vec<ToolSpecWire>) -> Self {
+        Self { tools: Some(tools), ..Self::nouveau(modele, messages) }
+    }
+}
+
 /// Usage serveur du chunk final (`stream_options.include_usage`) — les trois nombres du contrat.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Usage {
@@ -85,6 +119,106 @@ pub struct DeltaFlux {
     /// Le texte visible du tour — SEUL champ consommé comme réponse (voir en-tête de module).
     #[serde(default)]
     pub content: Option<String>,
+    /// Deltas `delta.tool_calls` (E07 gate capacité, AD-1 additif) : présents uniquement quand la
+    /// requête portait `tools` ; `#[serde(default)]` = additif à la désérialisation, le chat E06
+    /// (qui ne pose jamais `tools`) n'est pas affecté au byte près.
+    #[serde(default)]
+    pub tool_calls: Vec<ToolCallDeltaWire>,
+}
+
+// --- Types wire gate ADDITIFS (E07-REQ-02/03, AD-1) — purs, fixtures, chat non affecté ----------------
+
+/// Une entrée `tools[]` de la requête OpenAI : une fonction et son schéma JSON (`parameters`).
+/// Le schéma est un `serde_json::Value` libre — le harnais du gate l'inspecte, il ne l'exécute
+/// JAMAIS (P3 texte seul).
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolSpecWire {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub function: FonctionWire,
+}
+
+/// La fonction décrite par un [`ToolSpecWire`] : nom, description, schéma JSON des paramètres.
+#[derive(Debug, Clone, Serialize)]
+pub struct FonctionWire {
+    pub name: String,
+    pub description: String,
+    pub parameters: serde_json::Value,
+}
+
+impl ToolSpecWire {
+    /// Spécification d'un outil au format OpenAI (`type: "function"`).
+    pub fn fonction(name: impl Into<String>, description: impl Into<String>, parameters: serde_json::Value) -> Self {
+        Self {
+            kind: "function",
+            function: FonctionWire { name: name.into(), description: description.into(), parameters },
+        }
+    }
+}
+
+/// Un delta `delta.tool_calls[i]` : l'index ordonne la fusion, `id`/`name` arrivent une fois,
+/// `arguments` arrive par fragments (concaténation par index — [`fusionner_tool_calls`]).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ToolCallDeltaWire {
+    #[serde(default)]
+    pub index: u32,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub function: Option<FonctionDeltaWire>,
+}
+
+/// Les fragments `function.name` / `function.arguments` d'un delta de tool call.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FonctionDeltaWire {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub arguments: Option<String>,
+}
+
+/// Un tool call reconstruit après fusion des deltas par index : nom + arguments (JSON brut à
+/// parser côté consommateur) + id serveur le cas échéant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolCallAccumule {
+    pub id: Option<String>,
+    pub nom: String,
+    pub arguments: String,
+}
+
+/// Fusion PURE des deltas `delta.tool_calls` par index (E07-REQ-02) : un accumulateur par index
+/// distinct, dans l'ordre de première apparition ; `nom` et `arguments` concaténés dans l'ordre
+/// de venue ; `id` pris au premier fragment non vide. Zéro I/O, zéro état — testé sur fixtures.
+pub fn fusionner_tool_calls(deltas: &[ToolCallDeltaWire]) -> Vec<ToolCallAccumule> {
+    let mut accumules: Vec<ToolCallAccumule> = Vec::new();
+    let mut positions: HashMap<u32, usize> = HashMap::new();
+    for delta in deltas {
+        let place = match positions.get(&delta.index) {
+            Some(p) => *p,
+            None => {
+                accumules.push(ToolCallAccumule::default());
+                let p = accumules.len() - 1;
+                positions.insert(delta.index, p);
+                p
+            }
+        };
+        let acc = &mut accumules[place];
+        if acc.id.is_none() {
+            acc.id = delta.id.clone();
+        }
+        if let Some(f) = &delta.function {
+            // Nom ET arguments concaténés dans l'ordre de venue : le format OpenAI nominal envoie
+            // le nom ENTIER au premier delta (concaténation sans effet), mais les serveurs qui le
+            // fragmentent sont couverts au même titre — déterministe dans les deux cas.
+            if let Some(name) = &f.name {
+                acc.nom.push_str(name);
+            }
+            if let Some(args) = &f.arguments {
+                acc.arguments.push_str(args);
+            }
+        }
+    }
+    accumules
 }
 
 impl ChunkFlux {
@@ -177,6 +311,77 @@ mod tests {
         assert!(serde_json::from_str::<ChunkFlux>("pas du json").is_err());
         let bizarre: ChunkFlux = serde_json::from_str(r#"{"choices":[{"delta":{}}]}"#).unwrap();
         assert_eq!(bizarre.contenu(), None);
+    }
+
+    /// E07 additif : un delta SANS `tool_calls` (chat E06) désérialise avec la liste vide —
+    /// la désérialisation chat est inchangée au byte près (fixture curl réel 2026-12-21).
+    #[test]
+    fn delta_chat_sans_tool_calls_inchange() {
+        let chunk: ChunkFlux = serde_json::from_str(
+            r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":"Bonjour"},"finish_reason":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(chunk.contenu(), Some("Bonjour"));
+        assert!(chunk.choices[0].delta.tool_calls.is_empty(), "#[serde(default)] : champ absent → vide");
+    }
+
+    /// Deltas `delta.tool_calls` : fusion pure par index — arguments concaténés dans l'ordre,
+    /// nom/id au premier fragment non vide, ordre de première apparition conservé.
+    #[test]
+    fn tool_calls_fusion_par_index() {
+        let chunk: ChunkFlux = serde_json::from_str(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"inventorier","arguments":"{\"so"}}]},"finish_reason":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(chunk.choices[0].delta.tool_calls.len(), 1);
+
+        let deltas = [
+            ToolCallDeltaWire { index: 0, id: Some("call_a".into()), function: Some(FonctionDeltaWire { name: Some("inventorier".into()), arguments: Some("{\"source\":".into()) }) },
+            ToolCallDeltaWire { index: 1, id: Some("call_b".into()), function: Some(FonctionDeltaWire { name: Some("autre".into()), arguments: Some("{\"x\":".into()) }) },
+            ToolCallDeltaWire { index: 0, id: None, function: Some(FonctionDeltaWire { name: Some("_raccord".into()), arguments: Some("\"projet\"}".into()) }) },
+            ToolCallDeltaWire { index: 1, id: None, function: Some(FonctionDeltaWire { name: None, arguments: Some("1}".into()) }) },
+        ];
+        let fusion = fusionner_tool_calls(&deltas);
+        assert_eq!(fusion.len(), 2, "un accumulateur par index distinct");
+        assert_eq!(fusion[0].id.as_deref(), Some("call_a"));
+        assert_eq!(fusion[0].nom, "inventorier_raccord", "nom complété par fragments, premier non vide");
+        assert_eq!(fusion[0].arguments, "{\"source\":\"projet\"}", "arguments concaténés dans l'ordre");
+        assert_eq!(fusion[1].nom, "autre");
+        assert_eq!(fusion[1].arguments, "{\"x\":1}");
+
+        // Le delta du chunk désérialisé fusionne aussi :
+        let fusion_chunk = fusionner_tool_calls(&chunk.choices[0].delta.tool_calls);
+        assert_eq!(fusion_chunk[0].id.as_deref(), Some("call_a"));
+        assert_eq!(fusion_chunk[0].arguments, "{\"so");
+    }
+
+    /// Fusion pure sur liste vide → liste vide (défense).
+    #[test]
+    fn fusion_vide() {
+        assert!(fusionner_tool_calls(&[]).is_empty());
+    }
+
+    /// Requête gate : `tools` sérialisé au format OpenAI quand présent, ABSENT sinon (chat et
+    /// passe 1 n'emportent jamais la clé). Contrat AD-3 (stream + include_usage) identique.
+    #[test]
+    fn requete_gate_avec_et_sans_tools() {
+        let sans = RequeteGate::nouveau("qwen4", vec![MessageWire::user("salut")]);
+        let json = serde_json::to_value(&sans).unwrap();
+        assert!(json.get("tools").is_none(), "skip_serializing_if : pas de clé tools fantôme");
+        assert_eq!(json["stream"], true);
+        assert_eq!(json["stream_options"]["include_usage"], true);
+        assert_eq!(json["messages"][0]["role"], "user");
+
+        let schema = serde_json::json!({"type":"object","properties":{"a":{"type":"string"}},"required":["a"]});
+        let avec = RequeteGate::avec_tools(
+            "qwen4",
+            vec![MessageWire::user("inventorie")],
+            vec![ToolSpecWire::fonction("mon_outil", "description", schema.clone())],
+        );
+        let json = serde_json::to_value(&avec).unwrap();
+        assert_eq!(json["tools"][0]["type"], "function");
+        assert_eq!(json["tools"][0]["function"]["name"], "mon_outil");
+        assert_eq!(json["tools"][0]["function"]["parameters"], schema);
     }
 
     /// Frame d'erreur milieu de flux : code citable (chaîne OU nombre) + message.

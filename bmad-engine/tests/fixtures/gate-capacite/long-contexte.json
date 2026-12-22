@@ -1,0 +1,11 @@
+{
+  "description": "Prompt de résumé contre doc-long-contexte.txt (~40k tokens estimés). Le test long-contexte passe ⇔ chaque needle est cité VERBATIM (match exact sensible à la casse) dans la réponse ET doc ≥ 32k tokens estimés (régression versionnée).",
+  "prompt": "Lis le rapport de projet ci-dessous dans son intégralité, puis rédige un résumé en français. Ce résumé DOIT citer verbatim, avec la casse exacte, chacun des codes de suivi suivants en les nommant explicitement : RX-4471-TANGO, KB-2317-HARPIE, ZF-8862-MERIDIEN, QL-5504-SAPINETTE, WM-9136-ORSAY. N'invente aucun autre code.\n\n--- DÉBUT DU RAPPORT ---\n{doc}\n--- FIN DU RAPPORT ---",
+  "needles": [
+    "RX-4471-TANGO",
+    "KB-2317-HARPIE",
+    "ZF-8862-MERIDIEN",
+    "QL-5504-SAPINETTE",
+    "WM-9136-ORSAY"
+  ]
+}

@@ -3,14 +3,14 @@ title: 'Une évaluation rejouable qui prouve le modèle'
 type: feature
 ticket: 1
 created: '2026-12-22'
-status: ready-for-dev
+status: built
 baseline_revision: 92fbe7888ba5a362ab58b408d6f580c808beb1f4
 route: full
 route_source: auto
 risk: medium
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'thorough'
+review_source: pinned
+lenses_ran: ['blind-hunter', 'edge-case-hunter', 'verification-gap', 'intent-alignment']
 review_loop_iteration: 0
 context:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md
@@ -65,12 +65,12 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `bmad-core/src/wire.rs` + `lib.rs` -- types gate additifs (schéma d'outil, deltas `tool_calls`, requête avec `tools`, fusion pure par index) -- AD-1 pur/fixtures, chat au byte près inchangé.
-- [ ] `bmad-engine/tests/fixtures/gate-capacite/*` -- corpus versionné : UN schéma fictif non exécutable + 3 probes qui forcent l'appel + doc ~40k tokens (est_tokens ≥ 32k) avec needles alphanumériques uniques enfouis dans la moitié profonde + prompt exigeant la citation verbatim -- E07-REQ-01, AD-7.
-- [ ] `bmad-engine/src/gate.rs` -- client appel-unique SSE (AD-3 : idle par frame, `[DONE]`, `CauseEchec`, accumulation `tool_calls`) + harnais : détection chemin sur la probe 1, critères déterministes, verdict au schéma exact écrasé (`date` = horodatage ISO 8601 local, idiome ledger ; `verdict` figé `"conforme"|"non conforme"` ; `tests[]` = 2 entrées stables `outil` + `long-contexte`) + lecteur config plat pur `lire_config_plate` -- E07-REQ-02/03/05.
-- [ ] `bmad-engine/src/bin/gate-capacite.rs` -- binaire explicite (config app en défaut via `lire_config_plate`, surcharges CLI, un `evaluer()`, stderr honnête, exit codes) -- INV-1 + démo build réel de la verification du ticket.
-- [ ] `bmad-engine/tests/gate.rs` -- stubs : natif, repli deux passes, critères dorés (nom faux/args invalides/needles absents), écrasement re-run, INV-1 (compteur = 0 sans geste), échec transport sans verdict ; lecteur config sur fixture au format EXACT du fichier E05 (réel + absent + corrompu) ; régression corpus (taille ≥ 32k, profondeur des needles) -- toute la matrice.
-- [ ] vérification build (open question du ticket) -- curl du serveur réel de Gilles : supported constrained decoding (grammaire) pour le repli JSON ? Consigner le résultat en Implementation Notes ; AUCUNE dépendance de code (le design survit chemin natif seul).
+- [x] `bmad-core/src/wire.rs` + `lib.rs` -- types gate additifs (schéma d'outil, deltas `tool_calls`, requête avec `tools`, fusion pure par index) -- AD-1 pur/fixtures, chat au byte près inchangé.
+- [x] `bmad-engine/tests/fixtures/gate-capacite/*` -- corpus versionné : UN schéma fictif non exécutable + 3 probes qui forcent l'appel + doc ~40k tokens (est_tokens ≥ 32k) avec needles alphanumériques uniques enfouis dans la moitié profonde + prompt exigeant la citation verbatim -- E07-REQ-01, AD-7.
+- [x] `bmad-engine/src/gate.rs` -- client appel-unique SSE (AD-3 : idle par frame, `[DONE]`, `CauseEchec`, accumulation `tool_calls`) + harnais : détection chemin sur la probe 1, critères déterministes, verdict au schéma exact écrasé (`date` = horodatage ISO 8601 local, idiome ledger ; `verdict` figé `"conforme"|"non conforme"` ; `tests[]` = 2 entrées stables `outil` + `long-contexte`) + lecteur config plat pur `lire_config_plate` -- E07-REQ-02/03/05.
+- [x] `bmad-engine/src/bin/gate-capacite.rs` -- binaire explicite (config app en défaut via `lire_config_plate`, surcharges CLI, un `evaluer()`, stderr honnête, exit codes) -- INV-1 + démo build réel de la verification du ticket.
+- [x] `bmad-engine/tests/gate.rs` -- stubs : natif, repli deux passes, critères dorés (nom faux/args invalides/needles absents), écrasement re-run, INV-1 (compteur = 0 sans geste), échec transport sans verdict ; lecteur config sur fixture au format EXACT du fichier E05 (réel + absent + corrompu) ; régression corpus (taille ≥ 32k, profondeur des needles) -- toute la matrice.
+- [x] vérification build (open question du ticket) -- curl du serveur réel de Gilles : supported constrained decoding (grammaire) pour le repli JSON ? Consigner le résultat en Implementation Notes ; AUCUNE dépendance de code (le design survit chemin natif seul).
 
 **Acceptance Criteria:**
 - E07-REQ-01: WHEN le corpus est chargé, THEN les 3 probes + doc + needles viennent de `bmad-engine/tests/fixtures/gate-capacite/` et une régression prouve doc ≥ 32k tokens estimés avec needles profonds.
@@ -82,9 +82,118 @@ context:
 
 ## Implementation Notes
 
+**2026-12-22 — implémentation (full route, plan seul source de vérité) :**
+
+- `bmad-core/src/wire.rs` — types gate ADDITIFS : `ToolSpecWire`/`FonctionWire` (schéma fonction),
+  `ToolCallDeltaWire`/`FonctionDeltaWire` (deltas `delta.tool_calls`), `ToolCallAccumule` +
+  `fusionner_tool_calls` (fusion PURE par index — nom ET arguments concaténés dans l'ordre de
+  venue, couvre le nom entier OpenAI comme les serveurs qui le fragmentent), `RequeteGate` (+`tools`
+  optionnel `skip_serializing_if`). `DeltaFlux` gagne `#[serde(default)] tool_calls` — additif à la
+  désérialisation, chat E06 inchangé (test dédié avec la fixture curl réelle 2026-12-21). 4 nouveaux
+  tests wire ; `RequeteTour`/`ChunkFlux::contenu`/`MessageWire` intacts.
+- `bmad-engine/src/gate.rs` (nouveau) — `tour_unique` (client appel-unique, sémantique AD-3 dupliquée
+  ~60 lignes plutôt que de toucher `tour()` — consolidation reportée à P4, consignée) ; corpus
+  versionné (`charger_corpus`, erreurs typées `ErreurGate`) ; détection chemin sur probe 1 ; repli
+  JSON deux passes (passe 1 = schéma inliné + « strictement JSON », passe 2 = parse déterministe
+  `extraire_appel_json` : JSON entier / bloc englobant / arguments double-encodés) ; critères purs
+  (`conformite_arguments` requis+types, `reponse_probe_conforme`, `needles_presents` contains exact)
+  ; verdict au schéma exact (`date` ISO 8601 locale idiome libc `localtime_r`, duplication mineure
+  assumée plutôt que d'exposer un privé d'E06) ; `ecrire_verdict` écrasant ; lecteur PUR
+  `lire_config_plate` + `config_app_lue` (lecture seule XDG/HOME, défauts figés E05).
+- `bmad-engine/src/bin/gate-capacite.rs` (nouveau) — le geste INV-1 : config app en défaut, surcharges
+  `--url/--modele/--cle/--timeout-s`, `--racine/--corpus`, un seul `evaluer()`, progression + usage
+  serveur en stderr, verdict en stdout, exit 0/1/2 ; `--modele` non résolu → exit 2, jamais
+  d'évaluation aveugle.
+- Corpus `bmad-engine/tests/fixtures/gate-capacite/` — UN schéma fictif `inventorier_raccord`
+  (requis source+cible, types string/integer/boolean), 3 probes forceuses, doc 109 043 caractères
+  ≈ 36 348 tokens estimés (`est_tokens`, ≥ 32k pincé), 5 needles alphanumériques uniques enfouis à
+  61/71/81/89/98 % du doc (moitié profonde), prompt exigeant la citation verbatim.
+- `bmad-engine/tests/gate.rs` (nouveau) — 14 tests : natif, repli deux passes tracé (5 appels,
+  zéro retry), critères dorés (nom faux / JSON invalide / requis manquant), needles absents,
+  écrasement re-run + slug, INV-1 compteur = 0 sans geste, échec transport sans verdict (fichier
+  précédent intact octet pour octet), timeout par frame, HTTP 503, lecteur config E05 (réel/absent/
+  corrompu), régression corpus (taille + profondeur + unicité), corpus absent/corrompu, extraction
+  passe 2, idle contractuel 30 s.
+- **Open question « constrained decoding » (curl serveur réel, 2026-12-22) :** le serveur
+  (Radiance 2.11.0 derrière l'API OpenAI-compatible de Gilles, `http://100.122.213.77:1234/v1`)
+  déclare `capabilities.grammar: true` et ACCEPTA un POST `/v1/chat/completions` avec
+  `response_format: {type:"json_object", json_schema:{…"strict":true…}}` → HTTP 200, schéma honoré
+  (la réponse fut tronquée par `max_tokens:20` mangé par le reasoning, sans erreur de schéma).
+  Conclusion : le constrained decoding par grammaire EXISTE côté serveur — il pourra renforcer la
+  passe 1 du repli (ou la boucle outils P4) SANS changer le contrat. Aucune dépendance de code ici
+  (le design survit chemin natif seul, comme prévu).
+- **Run réel (vérification du ticket, LM Studio de Gilles, modèle configuré tel quel) :**
+  `cargo run -p bmad-engine --bin gate-capacite` sans argument → verdict
+  `_bmad-output/gate-capacite/qwen4-35b-a3b.json` = `{modele, date, chemin:"natif", tests:[outil
+  true, long-contexte true], verdict:"conforme"}` en 9,4 s ; usage serveur tracé en stderr
+  (long-contexte : `prompt_tokens=26321` — preuve vive, jamais inventé au verdict). Re-run avec
+  surcharges explicites `--modele qwen4-35b-a3b --url …` → MÊME fichier ÉCRASÉ (seule la date
+  diffère, un seul fichier au dossier — INV-3 « dernier fait foi »).
+- **Revue visuelle AGENTS.md : non applicable à ce slice, dit explicitement** — zéro diff `bmad-ui`,
+  aucun changement de rendu (l'app est identique à l'écran) ; la preuve de ce slice = verdict JSON
+  inspectable + 14 stubs + runs réels consignés ci-dessus. INV-1 structurel : aucun câblage UI en S1,
+  le harnais n'est invoquable que par le binaire (test stub compteur = 0).
+- Vérifications : `cargo test --workspace` = 175 verts (157 existants + 4 wire + 14 gate), zéro
+  régression E06 ; `cargo build --workspace` = zéro warning.
+- **Revue thorough (2026-12-22) — 3 patches appliqués** : G1 deux tests stub couvrant les branches
+  d'échec dupliquées de `tour_unique` (frame d'erreur en milieu de flux → `ErreurFlux` au code
+  citable ; EOF sans `[DONE]` → `CoupeInattendue` + aucun artefact de verdict) ; G2 boucle args du
+  binaire extraite dans `lire_surcharges` — surcharge manquante ou invalide → exit 2 honnête
+  (plus aucun échange silencieux surcharge↔défaut app) ; G3 contrats de la passe 1 du repli
+  réellement assertés dans le test (drapeaux `Arc` plutôt qu'asserts dans le thread stub).
+  Re-run complet après patches : `cargo test --workspace` = **177 verts** (157 + 4 wire + 16 gate),
+  zéro warning. 30 findings jugés `false` ou rejetés `low` avec réfutation au Review Triage Log ;
+  aucun différé.
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Revue thorough — 4 lentilles en sessions Bionic indépendantes (blind-hunter `811b8812`, edge-case-hunter `106b74cc`, verification-gap `bbc7af8d`, intent-alignment `f5770d70`) sur `/tmp/bmad-e07-s1-change.diff` depuis la baseline `92fbe78`. Itération 0. Légende BH = blind-hunter, EC = edge-case-hunter, VG = verification-gap (les gaps VG arrivent pré-vérifiés), IA = intent-alignment (audit descriptif).
+
+| # | Finding (lentille) | Verdict | Evidence / réfutation | Route |
+|---|--------------------|---------|------------------------|-------|
+| 1 | `fusionner_tool_calls` épingle un `id` vide alors que le doc dit « premier fragment non vide » (BH1) | `false` | Le champ `ToolCallAccumule.id` n'est lu par aucun code de ce change (grep gate.rs + binaire : zéro consommateur ; les critères consomment nom + arguments) — un id épinglé ne peut affecter aucun verdict observable ; la politique d'id vide se décidera en P4 quand la boucle outils le consommera. | rejeté (false) |
+| 2 | `--timeout-s` invalide avalé en silence → défaut config (BH2) | `low` | Réel : `.and_then(parse().ok())` → None → défaut 30 sans bruit, alors que drapeau inconnu et `--timeout-s 0` sortent en 2. Dommage nommé : une surcharge explicite échangée contre le défaut → verdict attribué au mauvais serveur/modèle. | G2 patch |
+| 3 | Valeurs manquantes/invalides de `--url`/`--modele`/`--cle` silencieusement ignorées (EC2) | `low` | Même racine que #2 (boucle args : `next()` nu + parse tolérant). | G2 patch |
+| 4 | Drapeau à valeur manquante/invalide ignoré, incohérent avec l'inconnu en exit 2 (VG-other-1) | `low` | Même racine que #2/#3. | G2 patch |
+| 5 | Asymétrie de validation d'entrée : `--modele` honnête, `--timeout-s` silencieux (IA-D7) | `low` | Observation descriptive du même fait que #2–#4. | G2 patch |
+| 6 | Écriture du verdict non atomique (`fs::write` direct) (BH3) | `low` | Réel mais : fenêtre = écriture de ~300 o ; ENOSPC/coupure pendant l'écriture — rencontre improbable au quotidien ; le harnais est rejouable par design (un re-run restaure l'enregistrement) ; temp+rename ajoute un chemin d'échec (nettoyage tmp) pour un gain négligeable. | rejeté (low : improbable + correctif > direct) |
+| 7 | Écriture non atomique, « dernier fait foi » violé à mi-écriture (EC4) | `low` | Même fait que #6. | rejeté (même motif) |
+| 8 | Résolution corpus cassée hors checkout (CARGO_MANIFEST_DIR compile-time ; corpus non embarqué) (BH4) | `false` | Les deux runs réels consignés (racine workspace, sans argument + surcharges) prouvent le chemin réel ; un binaire relocalisé échoue BRUYAMENT (exit 2, erreur typée) — aucune voie de distribution n'existe ni n'est promise ; la collision cwd exige un répertoire étranger portant exactement `bmad-engine/tests/fixtures/gate-capacite` avec un autre corpus — coïncidence absurde ; dans ce workspace ce chemin EST le corpus versionné. | rejeté (false) |
+| 9 | Corps cwd étranger accepté sans validation → corpus obsolète évalué (EC6) | `false` | Même fait que #8 : le chemin cwd n'existe que dans le dépôt lui-même ; toute autre situation échoue ou prend le corpus versionné. | rejeté (false) |
+| 10 | `charger_corpus` n'impose pas 3 probes ; entrées non-chaînes silencieusement retirées (BH5) | `low` | Réel mécaniquement mais : le corpus versionné est épinglé par la régression (3 probes, types) ; un corpus ≤ 2 probes n'arrive que par `--corpus` fait main — l'utilisateur a demandé ce corpus ; le libellé stderr « 3/3 » codé en dur aggrave le mal mais le booléen du verdict reste honnête pour le corpus donné. | rejeté (low : improbable + correctif = garde) |
+| 11 | `assert!` dans le thread stub du test repli — ne peuvent pas faire échouer le test (BH6) | `low` | Réel : le routage du stub épingle indirectement « STRICTEMENT en JSON », mais « schéma inliné » et « pas de tools en passe 1 » ne sont vérifiés que par des asserts non contraignants — une régression les retirant passerait tous les tests. Correctif direct dans un test possédé par ce diff. | G3 patch |
+| 12 | `modele_non_choisi` habillé en échec transport (`ErreurFlux`) (BH7) | `false` | Inatteignable depuis le binaire : `config.modele.is_empty()` → exit 2 AVANT `evaluer` (bin/gate-capacite.rs) ; aucun autre appelant n'existe (S2 lira l'`EtatReglages` en mémoire, modèle toujours résolu) — chemin défensif seul. | rejeté (false) |
+| 13 | Variante transport pour une condition de config non-transport, future carte S2 (VG-other-2) | `false` | Même fait que #12 (« unreachable from the binary… defensive-only », preuve du propre rapport VG). | rejeté (false) |
+| 14 | Collisions de slug (ponctuation variante) + slug vide → `.json` (BH8) | `low` | Réel mécaniquement sur entrées pathologiques (`--modele "---"`) ; aucune perte de verdict (le JSON porte le vrai `modele`) ; collision exige deux ids de modèles distincts sluggés identiques — les ids LM Studio sont stables ; décision S2/P4 si jamais réel. | rejeté (low : improbable + correctif = garde) |
+| 15 | `date_locale_iso` → « - » si `localtime_r` échoue (BH9) | `low` | Réel mais : échec = env TZ cassé — rencontre quasi impossible ; le sentinelle est honnête ; un re-run restaure ; le repli gmtime UTC ajoute une branche pour un cas atteignable seulement par environnement mutilé. | rejeté (low : improbable + garde) |
+| 16 | `date = "-"` viole l'ISO 8601 attendu par S2 (EC7) | `low` | Même fait que #15. | rejeté (même motif) |
+| 17 | L'AIDE understate les codes de sortie (exit 1 ≠ seulement transport) (BH10) | `false` | La parenthèse « aucun verdict écrit » reste VRAIE sur toute voie exit 1 atteignable : échec transport → rien écrit ; échec d'écriture → l'écriture a échoué (c'est pourquoi exit 1) ; échec de sérialisation stdout → inatteignable (le même sérialiseur a réussi dans `ecrire_verdict`) ; stderr cite la cause exacte ; aucun consommateur CI n'existe pour cet outil local. | rejeté (false) |
+| 18 | Aucun test du binaire lui-même (CLI, exit codes) (BH11) | `low` | Le mode de vérification conçu du geste est le run manuel — la section Verification du plan l'énonce ainsi, et les deux runs réels (défaut + surcharges) ont exercé le binaire de bout en bout ; toute régression de glue apparaîtrait au geste suivant ; un harnais spawn-binaire dépasse largement le correctif direct. | rejeté (low : improbable + correctif > direct) |
+| 19 | Chaîne config→binaire (`config_app_lue`, précédence CLI, exit 1/2) sans test — surface matrice vs surface test (IA-D2) | `low` | Même fait que #18 ; l'intent sanctionne explicitement le test du lecteur pur (« lecteur PUR … testé au format plat E05 ») — la divergence est entre lignes de matrice et harnais de test, pas entre intent et AC. | rejeté (même motif) |
+| 20 | Pas de borne `max_tokens` sur la requête long-contexte (BH12) | `false` | Aucune surface de contrat violée : verdict exact et déterministe quelle que soit la longueur du résumé ; nombre d'appels figé (4/5) ; l'intent ne fixe ni borne de sortie ni promesse de débit — la surface latence/débit est explicitement P6 (boundaries) ; les limites serveur s'appliquent. | rejeté (false) |
+| 21 | Duplication du lecteur config sans garde de dérive (BH13) | `false` | Vérifié contre le code : une dérive de format laissant `modele` non résolu → exit 2 honnête AVANT toute évaluation ; une valeur citée → URL invalide → échec bruyant en requête ; les défauts figés sont le comportement documenté ; `modele` ne prend jamais un défaut non vide — aucune voie verdict-faux silencieux. | rejeté (false) |
+| 22 | Newlines de fin manquantes sur les fichiers neufs (BH14) | `false` | Convention du dépôt vérifiée : `bmad-core/src/lib.rs`, `wire.rs`, `sse.rs`, `bmad-engine/src/lib.rs` n'ont PAS de newline final non plus — les fichiers neufs suivent la convention établie ; cargo : zéro warning (vérifié). | rejeté (false) |
+| 23 | Clonage des deltas tool_calls + corps d'erreur non borné (BH15) | `false` | Aucun dommage observable : 1–3 deltas clonés par appel, corps d'erreur lus une fois ; même idiome que `tour()` d'E06 ; zéro impact warning/correctness. | rejeté (false) |
+| 24 | `client.post(&url)` panique sur URL invalide au lieu d'une cause typée (EC1) | `false` | Identique à l'idiome E06 posé : `tour()` fait `format!(...) + client.post(&url)` sans garde (bmad-engine/src/lib.rs:692-693) — le plan impose le miroir des sémantiques AD-3, diverger ici briserait le miroir ; inatteignable hors `--url`/config explicites malformés ; échec bruyant citant l'URL ; toute validation d'URL appartiendra à la consolidation P4 des deux boucles. | rejeté (false) |
+| 25 | `conformite_arguments` : `required` non vérifié si le schéma n'a pas `properties` (EC3) | `low` | Réel mécaniquement mais : la forme « required sans properties » n'arrive qu'avec un schéma fait main — le corpus versionné (properties + required) est épinglé par la régression (requis manquant → échec testé) ; avec le corpus conçu, le check complet tourne ; ajouter le garde = défendre une forme que le contrat ne produit pas. | rejeté (low : improbable + garde) |
+| 26 | `prompt_resume` accepté sans placeholder `{doc}` → doc jamais injecté (EC5) | `low` | Le corpus versionné est épinglé (`corpus_regression` vérifie `contains("{doc}")`) ; hors là, échec mode honnête (long-contexte échoue, jamais verdict faux) ; correctif = garde au chargement. | rejeté (low : improbable + garde) |
+| 27 | Branche frame d'erreur de `tour_unique` sans test — `ErreurFlux` citable peut se dégrader en CoupeInattendue/Timeout (VG1) | `medium` | Pré-vérifié (evidence rules lens) : aucun des 14 tests n'envoie `data: {"error":…}` (grep vérifié) ; la démo montre la perte du code serveur (ex. `context_length_exceeded` — exactement ce que le gate mesure) au profit d'une cause générique ; la matrice promet « cause typée en stderr ». | G1 patch |
+| 28 | Garde de complétion `if !done` sans test — un flux tronqué peut écrire un verdict d'évaluation inachevée (VG2) | `medium` | Pré-vérifié : `frames()` ajoute toujours `[DONE]` ; aucun test EOF-sans-DONE ; la démo montre qu'une régression de la garde écrirait un verdict dérivé d'une demi-réponse — le mode d'échec même de l'epic, dans le fichier de verdict (INV-3/E07-REQ-05). | G1 patch |
+| 29 | INV-1 prouvé au niveau bibliothèque, pas « app lancée » (IA-D1) | `false` | La ligne de matrice qualifie elle-même l'attente « structurel : aucun chemin automatique n'existe » — le diff la satisfait : zéro câblage (bmad-ui/tour intacts, vérifié liste de fichiers), gate exposé mais non appelable, test compteur = 0 sur opérations pures. Pas de déviation. | rejeté (false) |
+| 30 | Verdict agrégé (2 entrées) vs « 3/3 … comptée » par probe (IA-D3) | `false` | Le contrat S2 figé au plan approuvé énonce « tests[] porte exactement 2 entrées stables » ; « comptée » est satisfaite par le critère 3/3 lui-même ; le détail par probe vit en stderr par design (documenté) — pas de déviation de l'intent tel qu'approuvé. | rejeté (false) |
+| 31 | Repli : l'appel de détection probe 1 est jeté (5 appels) (IA-D4) | `false` | Choix documenté au Design Notes (« probe 1 de détection … re-posée en passe 1 contrainte ») et pincé au test (5 requêtes) ; « un geste = une série d'appels » satisfait (une série, zéro retry). | rejeté (false) |
+| 32 | Conformité multi-tool-calls permissive (`.any()`) (IA-D5) | `false` | L'intent est silencieux (l'auditeur le confirme) ; la lecture retenue est épinglée au doc de `reponse_probe_conforme` (« AU MOINS UN tool call porte le bon nom ET des arguments conformes ») ; les tool_calls ne sont JAMAIS exécutés (P3) — un appel conforme présent = l'appel demandé a eu lieu. | rejeté (false) |
+| 33 | Sémantiques AD-3 dupliquées, dérive non contrainte (IA-D6) | `false` | Dévoi documenté et assumé : Design Notes + Implementation Notes consignent « consolidation reportée à P4 » ; la frontière Never (`tour()` zéro diff) force la duplication ; la constante idle est pincée (`idle_contractuel_gate`). Pas une omission. | rejeté (false) |
+
+**Entries survivantes (regroupement par racine commune) :**
+
+- **G1 — branches d'échec dupliquées de `tour_unique` sans test gate** (membres #27 `medium` + #28 `medium` — même défaut : couverture de test manquante sur les branches d'échec de la boucle AD-3 dupliquée) → verdict groupé `medium` → **patch** : deux tests stub (frame d'erreur → `ErreurFlux` citable ; EOF sans `[DONE]` → `CoupeInattendue` + aucun fichier de verdict), idiome `stub`/`frames` existant.
+- **G2 — la boucle args du binaire avale les surcharges malformées/manquantes** (membres #2–#5, tous `low` — même défaut : `.and_then(parse().ok())`/`next()` nu contre drapeau inconnu en exit 2) → verdict groupé `low` → **patch** : rejeter valeur manquante ou non parsable en exit 2 honnête (stderr), comme les drapeaux inconnus et `--timeout-s 0`.
+- **G3 — asserts non contraignants dans le thread stub du test repli** (membre #11 `low`) → **patch** : capturer les faits du stub (drapeaux `Arc`) et les assertér après `evaluer`, pour que « schéma inliné » et « pas de tools en passe 1 » fassent réellement échouer le test.
+
+Aucun `intent_gap` ni `bad_plan` → pas de loopback. Aucun `defer` (les rejets `low` sont des coins théoriques de l'outil, pas des problèmes préexistants).
 
 ## Design Notes
 
