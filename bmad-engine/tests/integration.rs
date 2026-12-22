@@ -41,7 +41,7 @@ fn harnais(idle: Option<Duration>) -> Harnais {
     std::fs::create_dir_all(&racine).unwrap();
     let moteur = demarrer_options(
         racine.clone(),
-        OptionsMoteur { idle_par_frame: idle },
+        OptionsMoteur { idle_par_frame: idle, ..Default::default() },
     );
     Harnais { moteur, racine }
 }
@@ -125,7 +125,10 @@ fn ecrire(flux: &mut TcpStream, texte: &str) {
 }
 
 fn reponse_200() -> &'static str {
-    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n"
+    // `connection: close` : le stub ferme après chaque réponse — la boucle outil E08 S3 fait
+    // N POST par tour ; sans ce drapeau, reqwest poolerait la connexion et la réutiliserait
+    // après la fermeture du stub (erreur fantôme sur le second appel interne).
+    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n"
 }
 
 /// Corps chunked minimal (reqwest décode) : une frame par chunk HTTP.
@@ -1558,5 +1561,925 @@ fn second_envoyer_pendant_tour_pas_acquit_fantome() {
     assert_eq!(partiel["interrompu"], "user");
     assert_eq!(requetes.load(Ordering::Relaxed), 2, "deux gestes = deux appels");
     drop(tx2); // le stub se débloque et se termine.
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+// --- E08 S3 : boucle d'outils bornée (whitelist Annexe A appliquée, refus typés tracés) ------------------------
+//
+// Matrice S3 sur le harnais stub existant : tour `tool_calls` bout en bout, matrice de refus
+// (schéma, hors_racine, hors_whitelist_ecriture, script_non_whiteliste, mutation_interdite,
+// approbation_requise) avec relecture ledger, refus rendus au modèle, plafonds + marqueurs,
+// borne 16 (surcharge) et budget (surcharge), scripts factices `uv run` sous racine temp +
+// annulation en plein script, test négatif REQ-02 (commande UI = zéro outil).
+
+use serde_json::json;
+
+/// Frame SSE d'un tool call complet (un delta par appel — la fusion E07 est exercée bout en
+/// bout par `tests/gate.rs` ; ici la forme conforme suffit à la boucle).
+fn data_tool_call(index: u32, id: &str, nom: &str, arguments: &serde_json::Value) -> String {
+    json!({
+        "choices": [{
+            "index": 0,
+            "delta": {"tool_calls": [{
+                "index": index,
+                "id": id,
+                "function": {"name": nom, "arguments": arguments.to_string()}
+            }]},
+            "finish_reason": serde_json::Value::Null
+        }]
+    })
+    .to_string()
+}
+
+/// Réponse SSE portant N tool calls (id/name/arguments) + usage optionnel.
+fn reponse_tool_calls(appels: &[(&str, &str, serde_json::Value)], usage: Option<&str>) -> String {
+    let data: Vec<String> = appels
+        .iter()
+        .enumerate()
+        .map(|(i, (id, nom, args))| data_tool_call(i as u32, id, nom, args))
+        .collect();
+    let refs: Vec<&str> = data.iter().map(String::as_str).collect();
+    frames_sse(&refs, usage)
+}
+
+fn reponse_texte(texte: &str, usage: Option<&str>) -> String {
+    let echappe = texte.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+    frames_sse(&[&format!(r#"{{"choices":[{{"index":0,"delta":{{"content":"{echappe}"}},"finish_reason":null}}]}}"#)], usage)
+}
+
+/// Harnais avec options complètes (surcharges E08 S3 : borne, budget, whitelist, timeout script).
+fn harnais_avec(options: OptionsMoteur) -> Harnais {
+    let racine = std::env::temp_dir().join(format!(
+        "bmad-engine-it-{}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        compteur_test()
+    ));
+    std::fs::create_dir_all(&racine).unwrap();
+    let moteur = demarrer_options(racine.clone(), options);
+    Harnais { moteur, racine }
+}
+
+fn kinds(ledger: &[serde_json::Value]) -> Vec<String> {
+    ledger.iter().filter_map(|l| l.get("kind").and_then(|k| k.as_str()).map(str::to_owned)).collect()
+}
+
+/// E08-REQ-01/13/19 : tour stub avec `tool_calls` — appel → résultat `role:"tool"` au fil
+/// (re-POSTé) → texte final ; `turn_done` porte l'usage CUMULÉ + le nombre d'appels modèle ;
+/// couples `tool_call`/`tool_result` corrélés `{tour, appel}` au ledger ; contenu du fichier
+/// ABSENT du ledger (cible + octets seulement) ; envelope `v:1` tenue.
+#[test]
+fn tour_outil_nominal_read_file() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/notes.md"), "PREMIERE-LINE\nCONTENU-SECRET-LIGNE2").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            // Second appel interne : le fil porte le résultat — réponse texte finale.
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("voici-le-contenu", Some(USAGE_FIXTURE))));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("call_abc", "read_file", json!({"chemin": "_bmad-output/notes.md"}))],
+                        Some(USAGE_FIXTURE)
+                    )
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis la note".to_owned()) });
+
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee {
+        EngineEvent::SessionCreee { id, .. } => id,
+        _ => unreachable!(),
+    };
+    let appele = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { nom, .. } if nom == "read_file"));
+    match &appele {
+        EngineEvent::OutilAppele { tour, appel, cible, .. } => {
+            assert_eq!(*tour, 1);
+            assert_eq!(*appel, 1);
+            assert_eq!(cible, "_bmad-output/notes.md", "cible citable = chemin confiné");
+        }
+        _ => unreachable!(),
+    }
+    let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
+    assert!(matches!(termine, EngineEvent::OutilTermine { appel: 1, .. }));
+    let fini = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    match fini {
+        EngineEvent::TourFini { usage, .. } => {
+            let u = usage.expect("usage CUMULÉ des deux appels internes");
+            assert_eq!(u.total_tokens, 64, "somme des deux chunks d'usage (32 + 32) — AD-20");
+        }
+        _ => unreachable!(),
+    }
+    assert_eq!(requetes.load(Ordering::Relaxed), 2, "deux appels modèle internes pour un tour (N POST bornés)");
+
+    // Refus/RÉSULTAT rendu au modèle : le second POST porte le message `role:"tool"` clé par
+    // `tool_call_id` (E08-REQ-09 — jamais un silence).
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("\"role\":\"tool\""), "le résultat d'outil rejoint le fil re-POSTé");
+    assert!(vus[1].contains("call_abc"), "appariement par tool_call_id serveur");
+    assert!(vus[1].contains("PREMIERE-LINE"), "la sortie bornée est rendue au modèle");
+
+    let ledger = lire_ledger(&h.racine, &id);
+    let ks = kinds(&ledger);
+    assert!(ks.contains(&"tool_call".to_owned()) && ks.contains(&"tool_result".to_owned()));
+    let tool_call = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).unwrap();
+    let tool_result = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    // Corrélation {tour, appel} (AD-14) + envelope v:1 (E08-REQ-19).
+    assert_eq!((tool_call["tour"].as_u64(), tool_call["appel"].as_u64()), (Some(1), Some(1)));
+    assert_eq!((tool_result["tour"].as_u64(), tool_result["appel"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(tool_call["id"], "call_abc", "tool_call_id serveur consigné si présent");
+    assert_eq!(tool_call["nom"], "read_file");
+    assert_eq!(tool_result["statut"], "ok");
+    assert_eq!(tool_call["v"], 1, "envelope v:1 conservée");
+    // REQ-13 : turn_done porte l'usage cumulé + le nombre d'appels modèle internes.
+    let done = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_done")).unwrap();
+    assert_eq!(done["appels"], 2, "nombre d'appels modèle internes du tour");
+    assert_eq!(done["usage"]["total"], 64);
+    // E08-REQ-19 : le CONTENU lu n'entre jamais AU-DELÀ de l'extrait borné d'une ligne (AD-14)
+    // — la deuxième ligne du fichier ne doit atteindre NI le ledger NI nulle part ailleurs.
+    let brut = std::fs::read_to_string(h.racine.join("_bmad-output/chat").join(format!("{id}.jsonl"))).unwrap();
+    assert!(!brut.contains("CONTENU-SECRET-LIGNE2"), "contenu au-delà de l'extrait : jamais au ledger");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Matrice de refus BOUT EN BOUT (E08-REQ-03..08) : un seul pas modèle portant SIX appels —
+/// schéma inconnu, hors racine, hors whitelist d'écriture, script non whitelisté, `tickets.py`
+/// mutation, `update_state` destructeur. Chaque refus : tracé `tool_result` avec son code,
+/// JAMAIS exécuté, ET rendu au modèle comme résultat d'outil (E08-REQ-09).
+#[test]
+fn matrice_refus_bout_en_bout() {
+    let h = harnais(None);
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("compris", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[
+                            ("c1", "read_file", json!({"chemin": "a.md", "flag_inconnu": true})),
+                            ("c2", "read_file", json!({"chemin": "../../etc/passwd"})),
+                            ("c3", "write_artifact", json!({"chemin": "src/x.rs", "contenu": "x"})),
+                            ("c4", "run_script", json!({"script": "outillage/inconnu.py"})),
+                            ("c5", "run_script", json!({"script": "_bmad/method/scripts/tickets.py", "args": ["mark", "x"]})),
+                            ("c6", "update_state", json!({"dossier": "d", "ticket": "3", "etat": "done"})),
+                        ],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Refus RENDUS au modèle (E08-REQ-09) : six messages `role:"tool"`, codes citables.
+    for code in ["schema_invalide", "hors_racine", "hors_whitelist_ecriture", "script_non_whiteliste", "mutation_interdite", "approbation_requise"] {
+        assert!(vus[1].contains(code), "refus {code} rendu au modèle comme résultat d'outil");
+    }
+    assert_eq!(vus[1].matches("\"role\":\"tool\"").count(), 6, "un message tool par appel — protocole intact");
+
+    // Relecture ledger : six couples corrélés, statuts `refus_garde_fou`, causes citables.
+    let fichiers = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap();
+    let fichier = fichiers.map(|f| f.unwrap().path()).next().expect("un fichier ledger");
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultats: Vec<(u32, String, Option<String>)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| {
+            (
+                l.get("appel").and_then(|a| a.as_u64()).unwrap() as u32,
+                l.get("statut").and_then(|s| s.as_str()).unwrap().to_owned(),
+                l.get("cause").and_then(|c| c.as_str()).map(str::to_owned),
+            )
+        })
+        .collect();
+    assert_eq!(
+        resultats,
+        vec![
+            (1, "refus_garde_fou".to_owned(), Some("schema_invalide".to_owned())),
+            (2, "refus_garde_fou".to_owned(), Some("hors_racine".to_owned())),
+            (3, "refus_garde_fou".to_owned(), Some("hors_whitelist_ecriture".to_owned())),
+            (4, "refus_garde_fou".to_owned(), Some("script_non_whiteliste".to_owned())),
+            (5, "refus_garde_fou".to_owned(), Some("mutation_interdite".to_owned())),
+            (6, "refus_garde_fou".to_owned(), Some("approbation_requise".to_owned())),
+        ],
+        "couple tool_call+tool_result par appel soumis, causes citables, `appel` croissant"
+    );
+    let nb_appels = ledger.iter().filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).count();
+    assert_eq!(nb_appels, 6, "CHAQUE appel soumis est tracé — refus compris (E08-REQ-19)");
+    // JAMAIS exécuté : aucun fichier créé hors whitelist.
+    assert!(!h.racine.join("src").exists(), "hors_whitelist_ecriture jamais exécuté");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// `write_artifact` fichier NEUF : exécuté (fichier sur disque), ledger cible + octets, contenu
+/// JAMAIS au ledger ; `write_artifact` cible EXISTANTE : destructeur S3 → refus typé
+/// `approbation_requise`, JAMAIS exécuté (AD-13 — le fichier d'origine survit intact).
+#[test]
+fn write_artifact_neuf_execite_existante_refuse() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/existe.md"), "ORIGINAL").unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[
+                            ("w1", "write_artifact", json!({"chemin": "_bmad-output/neuf.md", "contenu": "TEXTE-ARTEFACT"})),
+                            ("w2", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU"})),
+                        ],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écris".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Fichier neuf écrit sur disque (la preuve watch, INV-3) ; cible existante INTACTE.
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/neuf.md")).unwrap(), "TEXTE-ARTEFACT");
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "ORIGINAL", "destructeur jamais exécuté en S3");
+
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultats: Vec<(String, String, Option<String>)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| {
+            (
+                l.get("nom").and_then(|s| s.as_str()).unwrap().to_owned(),
+                l.get("statut").and_then(|s| s.as_str()).unwrap().to_owned(),
+                l.get("cause").and_then(|c| c.as_str()).map(str::to_owned),
+            )
+        })
+        .collect();
+    assert_eq!(resultats[0], ("write_artifact".to_owned(), "ok".to_owned(), None));
+    assert_eq!(resultats[1], ("write_artifact".to_owned(), "refus_garde_fou".to_owned(), Some("approbation_requise".to_owned())));
+    // Contenu JAMAIS au ledger (E08-REQ-19) — cible + octets seulement.
+    let brut = std::fs::read_to_string(&fichier).unwrap();
+    assert!(!brut.contains("TEXTE-ARTEFACT") && !brut.contains("NOUVEAU"));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-10 : lecture au-delà de 256 KiB → troncature avec marqueur EXPLICITE (jamais
+/// silencieuse) ; la sortie retenue reste sous le plafond.
+#[test]
+fn plafond_lecture_marqueur_explicite() {
+    // Budget surchargé : la sortie bornée 256 KiB (≈ 87k tokens) doit tenir dans le fil re-POSTé
+    // pour observer le marqueur — le gate budget sous sortie volumineuse est testé séparément.
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(200_000), ..Default::default() });
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/gros.md"), "x".repeat(300_000)).unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("r1", "read_file", json!({"chemin": "_bmad-output/gros.md"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("[tronqué : 256 KiB atteints]"), "marqueur explicite rendu au modèle");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    // Colonne ledger stable (octets LUS avant marqueur) : exactement le plafond.
+    assert_eq!(resultat["octets"].as_u64().unwrap(), 256 * 1024, "sortie retenue bornée au plafond");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-11 : tour dépassant la borne d'appels (surcharge `borne_appels_outils = 1`) → arrêt
+/// typé `limite_outils` + `turn_error` tracé — jamais un hang.
+#[test]
+fn borne_appels_arret_type_limite_outils() {
+    let h = harnais_avec(OptionsMoteur { borne_appels_outils: Some(1), ..Default::default() });
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        // Le modèle INSISTE : toujours un tool call (fichier absent → erreur, mais l'appel compte).
+        ecrire(
+            &mut flux,
+            &format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("k", "read_file", json!({"chemin": "_bmad-output/absent.md"}))], None)
+            ),
+        );
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "limite_outils"),
+        _ => unreachable!(),
+    }
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let turn_error = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_error")).unwrap();
+    assert_eq!(turn_error["cause"], "flux_limite_outils", "arrêt typé tracé au ledger");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-12 : budget 16 384 vérifié à CHAQUE appel interne — résultat d'outil volumineux →
+/// dépassement au pas suivant → arrêt typé `budget` tracé (surcharge `budget_tokens`).
+#[test]
+fn budget_depassement_arret_type() {
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(60), ..Default::default() });
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/gros.md"), "x".repeat(6_000)).unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(
+            &mut flux,
+            &format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("b1", "read_file", json!({"chemin": "_bmad-output/gros.md"}))], None)
+            ),
+        );
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "budget"),
+        _ => unreachable!(),
+    }
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let turn_error = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_error")).unwrap();
+    assert_eq!(turn_error["cause"], "flux_budget");
+    // L'échange en vol a bien eu lieu (tracé) avant l'arrêt typé.
+    assert!(ledger.iter().any(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-12 (échanges entiers) : sous budget serré, les paires ANCIENTES sont tronquées mais
+/// les échanges outils EN VOL restent ENTIERS au fil re-POSTé (jamais coupés — protocole).
+#[test]
+fn budget_echanges_en_vol_entiers_paires_anciennes_tronquees() {
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(120), ..Default::default() });
+    // Reprise : historique ancien volumineux (2 messages de 3 000 caractères).
+    std::fs::create_dir_all(h.racine.join("_bmad-output/chat")).unwrap();
+    let fid = "20260101-000000-aaaa";
+    let gros = "H".repeat(3_000);
+    std::fs::write(
+        h.racine.join("_bmad-output/chat").join(format!("{fid}.jsonl")),
+        format!(
+            "{{\"v\":1,\"ts\":\"t\",\"kind\":\"session_start\",\"agent\":\"{AGENT}\",\"modele\":\"{MODELE}\"}}\n{{\"v\":1,\"ts\":\"t\",\"kind\":\"message\",\"role\":\"user\",\"contenu\":\"HISTORIQUE-ANCIEN-{gros}\",\"tour\":1}}\n{{\"v\":1,\"ts\":\"t\",\"kind\":\"message\",\"role\":\"assistant\",\"contenu\":\"REP-ANCIEN-{gros}\",\"tour\":1}}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/petit.md"), "PETIT-RESULTAT-ENTIER").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("e1", "read_file", json!({"chemin": "_bmad-output/petit.md"}))], None)
+                ),
+            );
+        }
+    });
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3 });
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("PETIT-RESULTAT-ENTIER"), "échange en vol CONSERVÉ ENTIER");
+    assert!(!vus[1].contains("HISTORIQUE-ANCIEN"), "paire ancienne tronquée par le gate (idiome existant)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-07 : `run_script` sain exécuté en `uv run` argv array sous racine temp (whitelist
+/// surchargée par `OptionsMoteur` — script factice) ; la sortie bornée rejoint le fil.
+#[test]
+fn run_script_uv_run_sain() {
+    let h = harnais_avec(OptionsMoteur {
+        whitelist_scripts: Some(vec!["script_test.py".to_owned()]),
+        ..Default::default()
+    });
+    std::fs::write(h.racine.join("script_test.py"), "print(\"SALUT-DU-SCRIPT\")\n").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("s1", "run_script", json!({"script": "script_test.py"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("SALUT-DU-SCRIPT"), "sortie du script rendue au modèle");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let appel = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).unwrap();
+    assert_eq!(appel["cible"], "script_test.py", "argv joiné en texte — « every command leaves as text »");
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AD-12/AD-15 : annulation EN PLEIN script — le tour est acquitté borné (`TourAnnule`, règle
+/// d'or) ; le script a bien démarré (marqueur écrit avant le sommeil). Le kill du processus
+/// (`kill_on_drop`) est mono-niveau par conception (limitation documentée AD-12).
+#[test]
+fn annulation_en_plein_script_acquit_borne() {
+    let h = harnais_avec(OptionsMoteur {
+        whitelist_scripts: Some(vec!["lent.py".to_owned()]),
+        ..Default::default()
+    });
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(
+        h.racine.join("lent.py"),
+        "import pathlib, time\npathlib.Path(\"_bmad-output/demarre.txt\").write_text(\"TOURNE\")\ntime.sleep(30)\n",
+    )
+    .unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(
+            &mut flux,
+            &format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("l1", "run_script", json!({"script": "lent.py"}))], None)
+            ),
+        );
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { .. }));
+    // Preuve que le script a bien été spawné sous `uv run` : son marqueur (écrit avant le
+    // sommeil) apparaît — ATTENDU avant l'annulation (annuler plus tôt tuerait `uv` avant que
+    // Python ne démarre : l'annulation efficace à tout pas est déjà le contrat AD-15).
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !h.racine.join("_bmad-output/demarre.txt").exists() {
+        assert!(std::time::Instant::now() < deadline, "le script factice a démarré sous uv run");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    let acquit = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { .. }));
+    assert!(matches!(acquit, EngineEvent::TourAnnule { .. }), "acquit borné en plein script — jamais un hang");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-02 (négatif) : commande UI / reprise HORS tour geste → AUCUN appel d'outil — seuls
+/// les `tool_calls` du modèle ouvrent un appel. Ici : tour texte seul → zéro ligne d'outil.
+#[test]
+fn commande_ui_hors_tour_geste_zero_outil() {
+    let h = harnais(None);
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("réponse texte", Some(USAGE_FIXTURE))));
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let ks = kinds(&ledger);
+    assert!(!ks.iter().any(|k| k == "tool_call" || k == "tool_result"), "aucun appel d'outil hors tool_calls du modèle");
+    assert!(!ks.iter().any(|k| k == "tool_call"));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-10 (glob) : motif matchant au-delà de 500 entrées → plafond 500 + marqueur EXPLICITE
+/// rendu au modèle (jamais silencieux). 501 fichiers factices sous racine temp.
+#[test]
+fn plafond_glob_marqueur_explicite() {
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(200_000), ..Default::default() });
+    let dossier = h.racine.join("_bmad-output");
+    std::fs::create_dir_all(&dossier).unwrap();
+    for i in 0..501 {
+        std::fs::write(dossier.join(format!("f{i:03}.md")), "x").unwrap();
+    }
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("g1", "glob", json!({"motif": "_bmad-output/**"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("liste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("[tronqué : 500 entrées atteintes]"), "marqueur explicite rendu au modèle");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-10 (sortie script) : stdout au-delà de 64 KiB → troncature + marqueur EXPLICITE
+/// (script factice imprimant 100 000 octets, whitelist surchargée sous racine temp).
+#[test]
+fn plafond_sortie_script_marqueur_explicite() {
+    let h = harnais_avec(OptionsMoteur {
+        whitelist_scripts: Some(vec!["gros.py".to_owned()]),
+        budget_tokens: Some(200_000),
+        ..Default::default()
+    });
+    std::fs::write(h.racine.join("gros.py"), "print(\"x\" * 100_000)\n").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("s1", "run_script", json!({"script": "gros.py"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("[tronqué : 64 KiB atteints]"), "marqueur explicite rendu au modèle");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok");
+    assert!(resultat["octets"].as_u64().unwrap() <= 64 * 1024 + 64, "sortie retenue bornée au plafond");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// REQ-10 (discriminant, revue) : script écrivant BIEN AU-DELÀ du tube (4 millions d'octets) →
+/// troncature + marqueur, statut `ok` — JAMAIS `timeout_script` (le tube est drainé après
+/// troncature ; sans ça, l'écrivain se bloque sur le tube plein et le faux timeout tombe au
+/// délai de `timeout_script`).
+#[test]
+fn run_script_depassant_le_tube_tronque_pas_timeout() {
+    let h = harnais_avec(OptionsMoteur {
+        whitelist_scripts: Some(vec!["tide.py".to_owned()]),
+        timeout_script: Some(Duration::from_secs(10)),
+        budget_tokens: Some(200_000),
+        ..Default::default()
+    });
+    std::fs::write(h.racine.join("tide.py"), "print(\"x\" * 4_000_000)\n").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("t1", "run_script", json!({"script": "tide.py"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("[tronqué : 64 KiB atteints]"), "marqueur explicite — jamais un timeout");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok", "drain du tube : statut ok, jamais timeout_script");
+    assert!(resultat.get("cause").and_then(|c| c.as_str()) != Some("timeout_script"));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// INV-2 « jamais de faux vert » (revue) : sortie NON NULLE d'un script (`raise SystemExit(2)`) →
+/// statut « erreur », cause « exit_2 » au ledger, texte rendu au modèle signalant le CODE DE
+/// SORTIE — le stdout n'est jamais présenté comme un succès.
+#[test]
+fn run_script_sortie_non_nulle_erreur_pas_faux_vert() {
+    let h = harnais_avec(OptionsMoteur {
+        whitelist_scripts: Some(vec!["rate.py".to_owned()]),
+        ..Default::default()
+    });
+    std::fs::write(h.racine.join("rate.py"), "print(\"AVANT-LE-RATE\")\nraise SystemExit(2)\n").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("x1", "run_script", json!({"script": "rate.py"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "erreur"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("code 2"), "le modèle voit le CODE DE SORTIE, pas un succès");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "erreur");
+    assert_eq!(resultat["cause"], "exit_2", "cause citable au ledger");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Le chemin `timeout` de `run_script` exercé (revue) : script dormant + surcharge
+/// `timeout_script` → `TourFini` (jamais un hang), statut « timeout », cause « timeout_script ».
+#[test]
+fn run_script_dort_timeout_script_borne() {
+    let h = harnais_avec(OptionsMoteur {
+        whitelist_scripts: Some(vec!["dort.py".to_owned()]),
+        timeout_script: Some(Duration::from_millis(500)),
+        ..Default::default()
+    });
+    std::fs::write(h.racine.join("dort.py"), "import time\ntime.sleep(30)\n").unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        let reponse = if corps.contains("\"role\":\"tool\"") {
+            reponse_texte("fin", None)
+        } else {
+            reponse_tool_calls(&[("d1", "run_script", json!({"script": "dort.py"}))], None)
+        };
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse));
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("dors".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "timeout"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "timeout");
+    assert_eq!(resultat["cause"], "timeout_script", "cause citable au ledger");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-02 (négatif, reprise — revue) : un ledger portant des lignes `tool_call`/
+/// `tool_result` est relu à la reprise — la whitelist de kinds de `charger_historique` les
+/// ignore : le fil re-POSTé ne contient AUCUN `"role":"tool"` et le nouveau tour n'écrit
+/// AUCUNE nouvelle ligne outil.
+#[test]
+fn reprise_ledger_portant_lignes_outil_ignores() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output/chat")).unwrap();
+    let fid = "20260101-000000-toolu";
+    std::fs::write(
+        h.racine.join("_bmad-output/chat").join(format!("{fid}.jsonl")),
+        format!(
+            "{{\"v\":1,\"ts\":\"t\",\"kind\":\"session_start\",\"agent\":\"{AGENT}\",\"modele\":\"{MODELE}\"}}\n{{\"v\":1,\"ts\":\"t\",\"kind\":\"message\",\"role\":\"user\",\"contenu\":\"salut\",\"tour\":1}}\n{{\"v\":1,\"ts\":\"t\",\"kind\":\"tool_call\",\"tour\":1,\"appel\":1,\"id\":\"c1\",\"nom\":\"read_file\",\"cible\":\"a.md\",\"octets\":20}}\n{{\"v\":1,\"ts\":\"t\",\"kind\":\"tool_result\",\"tour\":1,\"appel\":1,\"nom\":\"read_file\",\"statut\":\"ok\",\"octets\":5}}\n{{\"v\":1,\"ts\":\"t\",\"kind\":\"message\",\"role\":\"assistant\",\"contenu\":\"reponse\",\"tour\":1}}\n",
+        ),
+    )
+    .unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("bonjour", None)));
+    });
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3 });
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(!vus[0].contains("\"role\":\"tool\""), "aucun role tool au fil re-POSTé après reprise");
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(h.racine.join("_bmad-output/chat").join(format!("{fid}.jsonl"))).unwrap());
+    let ks = kinds(&ledger);
+    assert_eq!(ks.iter().filter(|k| *k == "tool_call").count(), 1, "aucune NOUVELLE ligne tool_call");
+    assert_eq!(ks.iter().filter(|k| *k == "tool_result").count(), 1, "aucune NOUVELLE ligne tool_result");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Cycle de vie du compteur d'appels (revue) : deux tours outil consécutifs → l'`appel` du
+/// second repart de 1 ; « Réessayer » après un tour outil → l'`appel` continue de croître et
+/// les nouvelles lignes portent `tentative: 2` (corrélation `{tour, appel}` du ledger).
+#[test]
+fn cycle_de_vie_compteur_appels_tours_consutatifs_et_reessai() {
+    let h = harnais(None);
+    let requetes = Arc::new(AtomicUsize::new(0));
+    let cpt = Arc::clone(&requetes);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        // Un PAS « premier d'une salve » (index pair) porte le tool call ; l'impair rend le texte.
+        let n = cpt.fetch_add(1, Ordering::Relaxed);
+        let reponse = if n % 2 == 0 {
+            reponse_tool_calls(&[("c", "read_file", json!({"chemin": "_bmad-output/absent.md"}))], None)
+        } else {
+            reponse_texte("fin", None)
+        };
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse));
+    });
+
+    configurer(&h.moteur, &url);
+    // Tour 1 — outil.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("un".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    // Tour 2 — outil : l'appel repart de 1 (compteur réinitialisé au nouveau tour).
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("deux".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    // Tour 3 — outil puis « Réessayer » : appel continue de croître, tentative 2.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("trois".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let calls: Vec<(u32, u32, u32)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call"))
+        .map(|l| {
+            (
+                l["tour"].as_u64().unwrap() as u32,
+                l["appel"].as_u64().unwrap() as u32,
+                l["tentative"].as_u64().unwrap() as u32,
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        vec![(1, 1, 1), (2, 1, 1), (3, 1, 1), (3, 2, 2)],
+        "compteur par tour ; « Réessayer » fait croître `appel` sous `tentative: 2`"
+    );
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Repli d'id déterministe `call_<tour>_<appel>` (revue) : frame SANS `id` serveur → l'id
+/// déterministe au `tool_call_id` du fil re-POSTé ET au `tool_call.id` du ledger.
+#[test]
+fn tool_call_sans_id_server_repli_deterministe() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/notes.md"), "CONTENU").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            let frame_sans_id = json!({
+                "choices": [{
+                    "index": 0,
+                    "delta": {"tool_calls": [{
+                        "index": 0,
+                        "function": {"name": "read_file", "arguments": r#"{"chemin":"_bmad-output/notes.md"}"#}
+                    }]},
+                    "finish_reason": serde_json::Value::Null
+                }]
+            })
+            .to_string();
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(&[&frame_sans_id], None)));
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("\"tool_call_id\":\"call_1_1\""), "id déterministe au fil re-POSTé");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let tool_call = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).unwrap();
+    assert_eq!(tool_call["id"], "call_1_1", "id déterministe au ledger aussi");
     let _ = std::fs::remove_dir_all(&h.racine);
 }

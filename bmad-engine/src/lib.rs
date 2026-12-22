@@ -29,6 +29,7 @@
 //! faux usage au ledger.
 
 pub mod gate;
+pub mod outils;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,9 +39,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bmad_core::{
-    ecrire_ligne, erreur_depuis_payload, read_skill, ParseurSse, ChunkFlux, Details, Frame,
-    Ligne, MessageWire, RequeteTour, Usage,
+    ecrire_ligne, erreur_depuis_payload, fusionner_tool_calls, read_skill, ParseurSse, ChunkFlux, Details,
+    Frame, Ligne, MessageToolCallWire, MessageWire, RequeteTour, ToolCallDeltaWire, Usage,
 };
+use bmad_core::outils::{cible_pour_ledger, specs_outils, WHITELIST_SCRIPTS};
 use futures_util::StreamExt;
 
 /// Budget de contexte provisoire par tier (AD-6) — sous les 32k que le gate valide ; calibration
@@ -139,13 +141,38 @@ pub enum EngineEvent {
     TourErreur { session: String, tour: u32, cause: CauseEchec },
     /// Vivacité — SEULE source de vérité INV-2 : ids (clés de panneau) des sessions ouvertes.
     Vivacite { sessions: Vec<String> },
+    /// E08 S3 (AD-14, additif) — un appel d'outil soumis au dispatch (avant exécution). En P4
+    /// `chat::appliquer` l'ignore (V6 [ADOPTED] : la preuve reste le watch — testé).
+    OutilAppele { session: String, tour: u32, appel: u32, nom: String, cible: String },
+    /// E08 S3 (AD-14, additif) — résultat/refus d'un appel d'outil. `statut` : `ok` /
+    /// `refus_garde_fou` / `refus_utilisateur` / `erreur` / `timeout` ; `extrait` borné, une ligne.
+    OutilTermine { session: String, tour: u32, appel: u32, nom: String, statut: String, extrait: String },
+    /// E08 S3 (AD-13/AD-14) — sortie destructrice en attente d'approbation explicite.
+    /// Variant AJOUTÉ en S3 (REQ-20 verbatim + surface AD-14) mais NON ÉMIS en S3 : le mécanisme
+    /// d'approbation EST la story S4 — en S3 un destructeur est refusé typé `approbation_requise`
+    /// (tracé `tool_result`, rendu au modèle, jamais exécuté). Émis par S4.
+    ApprobationRequise { session: String, tour: u32, appel: u32, nom: String, cible: String, resume: String },
 }
+
+/// Borne d'appels d'outils par tour utilisateur (AD-10 — valeur PROPOSÉE, tous appels internes
+/// et refus compris ; recalibrage en fin de pilote). Surcharge de test : [`OptionsMoteur`].
+pub const BORNE_APPELS_OUTILS_PAR_TOUR: u32 = 16;
 
 /// Options de test/dev — les bornes contractuelles tiennent par défaut.
 #[derive(Debug, Clone, Default)]
 pub struct OptionsMoteur {
     /// Surcharge de l'idle timeout par frame (AD-3) ; `None` = [`IDLE_PAR_FRAME`] (30 s).
     pub idle_par_frame: Option<Duration>,
+    /// Surcharge de la borne d'appels d'outils par tour (AD-10) ; `None` =
+    /// [`BORNE_APPELS_OUTILS_PAR_TOUR`] (16).
+    pub borne_appels_outils: Option<u32>,
+    /// Surcharge du timeout PAR exécution de script (AD-12) ; `None` = 120 s.
+    pub timeout_script: Option<Duration>,
+    /// Surcharge de la whitelist de scripts (tests : scripts factices sous racine temp) ; `None`
+    /// = [`WHITELIST_SCRIPTS`] (liste statique auditable en revue, AD-12).
+    pub whitelist_scripts: Option<Vec<String>>,
+    /// Surcharge du budget de contexte (AD-6/AD-20) ; `None` = [`BUDGET_TOKENS`] (16 384).
+    pub budget_tokens: Option<usize>,
 }
 
 /// Les deux canaux du moteur + l'acquit de fin de thread (shutdown vérifiable : `fini` ne se
@@ -224,6 +251,10 @@ struct Session {
     historique: Mutex<Vec<MessageWire>>,
     tour: Mutex<u32>,
     tentative: Mutex<u32>,
+    /// E08 S3 (AD-14) — compteur d'appels d'outils du tour EN COURS : `appel` croît dans le tour
+    /// À TRAVERS les tentatives (« Réessayer » ne le remet pas à zéro) ; remis à zéro au premier
+    /// message utilisateur d'un NOUVEAU tour (`preparer_envoi`).
+    compteur_appels: Mutex<u32>,
     /// Émetteur d'annulation du tour courant (AD-15/E08-REQ-22) — watch FRAIS par tour, créé au
     /// traitement de `Envoyer` AVANT le premier poll possible de la tâche (EC-1 ne peut plus
     /// l'écraser) ; `Annuler`/`shutdown`/relâchement le posent. `None` = aucun tour en vol →
@@ -371,8 +402,6 @@ async fn boucle_commandes(
     mut cmd_rx: tokio::sync::mpsc::Receiver<EngineCommand>,
     options: OptionsMoteur,
 ) {
-    let idle = options.idle_par_frame.unwrap_or(IDLE_PAR_FRAME);
-
     while let Some(commande) = cmd_rx.recv().await {
         match commande {
             EngineCommand::Configurer { url, cle, timeout_s } => {
@@ -416,7 +445,7 @@ async fn boucle_commandes(
                 let generation = state.generation_annulation.fetch_add(1, Ordering::Relaxed) + 1;
                 let (annulation_tx, annulation_rx) = tokio::sync::watch::channel(false);
                 *state.annulation_tour.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, annulation_tx));
-                tokio::spawn(tour(state, session, config, registre.racine.clone(), evt_tx.clone(), idle, annulation_rx, generation));
+                tokio::spawn(tour(state, session, config, registre.racine.clone(), evt_tx.clone(), options.clone(), annulation_rx, generation));
             }
             EngineCommand::Annuler { session } => {
                 // AD-15/VF-8 — pose l'émetteur du tour courant : pas de tour = pas d'émetteur =
@@ -505,7 +534,7 @@ fn charger_historique(lignes: &[serde_json::Value]) -> (Vec<MessageWire>, u32) {
         if contenu.is_empty() {
             continue;
         }
-        historique.push(MessageWire { role: role.to_owned(), content: contenu.to_owned() });
+        historique.push(MessageWire { role: role.to_owned(), content: contenu.to_owned(), tool_calls: None, tool_call_id: None });
     }
     (historique, tour_max)
 }
@@ -635,6 +664,7 @@ fn preparer_envoi(
             historique: Mutex::new(historique),
             tour: Mutex::new(tour_init),
             tentative: Mutex::new(0),
+            compteur_appels: Mutex::new(0),
             annulation_tour: Mutex::new(None), // AD-15 : émetteur créé par tour (branche Envoyer).
             generation_annulation: AtomicU64::new(0),
             relache: AtomicBool::new(false),
@@ -708,36 +738,57 @@ fn system_prompt(racine: &Path, agent: &str) -> String {
     }
 }
 
-/// Assemblage + gate budget (AD-6) : `None` = system prompt seul au-dessus du budget (erreur
-/// honnête, cas quasi impossible en P3) ; sinon (messages, historique tronqué par paires les
-/// plus anciennes d'abord — system prompt et message courant JAMAIS lâchés).
-fn assembler(historique: &[MessageWire], system: &str) -> Option<Vec<MessageWire>> {
-    let est = |m: &MessageWire| est_tokens(&m.content);
+/// Assemblage E08 S3 (AD-20) : system + historique tronqué par paires anciennes + ÉCHANGES
+/// OUTILS EN VOL TOUJOURS ENTIERS (jamais tronqués — couper un `assistant{tool_calls}` de ses
+/// résultats `tool` violerait le protocole OpenAI). `None` = fil complet (échanges compris) au-
+/// dessus du budget → arrêt typé `budget` à l'appelant. Le gate s'applique à CHAQUE appel interne.
+fn assembler_tour(historique: &[MessageWire], system: &str, en_vol: &[MessageWire], budget: usize) -> Option<Vec<MessageWire>> {
+    // Revue E08 S3 : le gate budget doit VOIR les `arguments` des `tool_calls` (jusqu'à 256 KiB
+    // chacun) — sinon un `write_artifact` volumineux en vol n'entre jamais dans `total` et
+    // l'arrêt typé `budget` (AD-20/REQ-12) ne se déclencherait pas.
+    let est = |m: &MessageWire| {
+        let args: usize =
+            m.tool_calls.as_ref().map(|calls| calls.iter().map(|c| est_tokens(&c.function.arguments)).sum()).unwrap_or(0);
+        est_tokens(&m.content) + args
+    };
     let mut historique = historique.to_vec();
-    let mut total = est_tokens(system) + historique.iter().map(est).sum::<usize>();
-    while total > BUDGET_TOKENS && historique.len() >= 2 {
+    let total_en_vol: usize = en_vol.iter().map(est).sum();
+    let mut total = est_tokens(system) + total_en_vol + historique.iter().map(est).sum::<usize>();
+    while total > budget && historique.len() >= 2 {
         let a = historique.remove(0);
         let b = historique.remove(0);
         total -= est(&a) + est(&b);
     }
-    if est_tokens(system) + est(historique.last()?) > BUDGET_TOKENS {
+    // Dépassé même après troncature (system seul, échanges en vol seuls, ou message courant
+    // seul au-dessus du budget) : arrêt honnête — idiom E06 préservé (test
+    // `branche_budget_tour_echoue_type`).
+    if total > budget {
         return None;
     }
-    let mut messages = vec![MessageWire { role: "system".to_owned(), content: system.to_owned() }];
+    let mut messages =
+        vec![MessageWire { role: "system".to_owned(), content: system.to_owned(), tool_calls: None, tool_call_id: None }];
     messages.extend(historique);
+    messages.extend(en_vol.iter().cloned());
     Some(messages)
 }
 
-/// Un tour complet : TourDemarre → POST SSE → Delta… → TourFini/TourAnnule/TourErreur.
+
+/// Un tour complet : TourDemarre → boucle interne bornée (AD-9) → TourFini/TourAnnule/TourErreur.
 /// La règle d'or tient ici : à l'annulation comme à l'erreur, le partiel est ÉCRIT au ledger et
-/// conservé — il ne disparaît jamais.
+/// conservé — il ne disparaît jamais. UN `Envoyer` = UN tour utilisateur = N appels modèle
+/// internes bornés (AD-9) : chaque POST porte `tools[]` (whitelist Annexe A) ; les `tool_calls`
+/// sont dispatchés SÉQUENTIELLEMENT dans l'ordre de venue (déterminisme du ledger, coût assumé) ;
+/// refus et résultats sont rendus au modèle comme `role:"tool"` — JAMAIS un silence
+/// (E08-REQ-09). Arrêts typés : `limite_outils` (AD-10), `budget` (AD-20), annulation (AD-15),
+/// erreur transport (AD-3). Un seul geste (`Envoyer`) ouvre des appels d'outils (INV-1) : aucune
+/// commande UI ni reprise n'exécute d'outil (test négatif REQ-02).
 async fn tour(
     session: Arc<Session>,
     cle: String,
     config: Config,
     racine: PathBuf,
     evt_tx: mpsc::Sender<EngineEvent>,
-    idle: Duration,
+    options: OptionsMoteur,
     mut annulation: tokio::sync::watch::Receiver<bool>,
     generation: u64,
 ) {
@@ -753,25 +804,41 @@ async fn tour(
     // « verrou tenu ⇒ tour en vol certain ».
     let _verrou = session.verrou_tour.lock().await;
     // AD-15 — la session porte l'émetteur de CE tour ; effacé à la sortie UNIQUEMENT si c'est
-    // toujours le nôtre (tous chemins terminaux couverts par RAII) : entre deux tours aucun
-    // signal ne subsiste, `Annuler` sur une session au repos est un no-op honnête (VF-8), et un
-    // émetteur successeur déjà installé n'est jamais effacé par la garde du tour remplacé.
+    // toujours le nôtre (tous chemins terminaux couverts par RAII).
     let _garde_annulation = GardeEmetteurAnnulation { session: session.clone(), generation };
     let tour = *session.tour.lock().unwrap_or_else(|e| e.into_inner());
     let tentative = *session.tentative.lock().unwrap_or_else(|e| e.into_inner());
+    // E08 S3 (revue) : reset du compteur d'appels ICI — sous le verrou de tour, PAS dans
+    // `preparer_envoi` (sinon un second `Envoyer` texte pendant un tour outil en vol remettrait
+    // la compta de borne à zéro EN PLEIN tour). « Réessayer » (`tentative > 1`) le conserve :
+    // `appel` croît à travers les tentatives (corrélation `{tour, appel}` du ledger).
+    if tentative == 1 {
+        *session.compteur_appels.lock().unwrap_or_else(|e| e.into_inner()) = 0;
+    }
     publier(&evt_tx, EngineEvent::TourDemarre { session: cle.clone(), tour });
 
     let debut = Instant::now();
+    let idle = options.idle_par_frame.unwrap_or(IDLE_PAR_FRAME);
+    let borne = options.borne_appels_outils.unwrap_or(BORNE_APPELS_OUTILS_PAR_TOUR);
+    let budget = options.budget_tokens.unwrap_or(BUDGET_TOKENS);
+    let timeout_script = options.timeout_script.unwrap_or(crate::outils::TIMEOUT_SCRIPT_DEFAUT);
+    let whitelist: Vec<String> = options
+        .whitelist_scripts
+        .clone()
+        .unwrap_or_else(|| WHITELIST_SCRIPTS.iter().map(|s| (*s).to_string()).collect());
+
     let system = system_prompt(&racine, &session.agent);
     let historique = session.historique.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let Some(messages) = assembler(&historique, &system) else {
+    // AD-20 : gate budget sur le fil complet DÉJÀ avant le premier POST (system prompt seul au-
+    // dessus du budget = erreur honnête, cas quasi impossible en P3 — idiom existant préservé).
+    if assembler_tour(&historique, &system, &[], budget).is_none() {
         let cause = CauseEchec::ErreurFlux {
             code: "budget".to_owned(),
-            message: format!("le contexte dépasse le budget provisoire de {BUDGET_TOKENS} tokens estimés"),
+            message: format!("le contexte dépasse le budget provisoire de {budget} tokens estimés"),
         };
         echouer(&session, &cle, &evt_tx, tour, cause, String::new()).await;
         return;
-    };
+    }
 
     if session.modele.is_empty() {
         let cause = CauseEchec::ErreurFlux {
@@ -789,113 +856,147 @@ async fn tour(
         return;
     };
     let url = format!("{}/chat/completions", config.url.trim_end_matches('/'));
-    let mut requete = client.post(&url).json(&RequeteTour::nouveau(session.modele.clone(), messages));
-    if !config.cle.is_empty() {
-        requete = requete.bearer_auth(&config.cle);
-    }
 
-    // AE-4/AD-16 — phase connexion bornée : enveloppe `timeout_s` des Réglages ET annulable en
-    // `select!`. Biased : l'annulation (ou le shutdown) gagne si les deux sont prêtes — l'acquit
-    // EDGE-hang reste rapide. Timeout → `CauseEchec::Timeout` typé ; annulation avant en-têtes →
-    // partiel vide honnête (`texte_recu: 0`).
-    let borne_connexion = Duration::from_secs(config.timeout_s.max(1));
-    let sortie_envoi = tokio::select! {
-        biased;
-        _ = annulation_pose(&mut annulation) => None, // annulation gagne : la requête est droppée (TCP fermé).
-        sortie = tokio::time::timeout(borne_connexion, requete.send()) => Some(sortie),
-    };
-    let Some(sortie) = sortie_envoi else {
-        // Annulation avant les en-têtes de réponse (E08-REQ-23) : rien reçu — partiel vide honnête.
-        acquitter_annulation(&session, &cle, &evt_tx, tour, String::new()).await;
-        return;
-    };
-    let reponse = match sortie {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => {
-            let cause = if e.is_timeout() { CauseEchec::Timeout } else { CauseEchec::ServeurEteint };
-            echouer(&session, &cle, &evt_tx, tour, cause, String::new()).await;
-            return;
-        }
-        // `timeout_s` écoulé en attendant les en-têtes (AD-16) — erreur typée, jamais un hang.
-        Err(_) => {
-            echouer(&session, &cle, &evt_tx, tour, CauseEchec::Timeout, String::new()).await;
-            return;
-        }
-    };
-
-    if reponse.status().as_u16() != 200 {
-        let code = reponse.status().as_u16();
-        let corps = reponse.text().await.unwrap_or_default();
-        let cause = match erreur_depuis_payload(&corps) {
-            Some(e) => CauseEchec::ErreurFlux { code: e.code, message: e.message },
-            None => CauseEchec::Http(code),
-        };
-        echouer(&session, &cle, &evt_tx, tour, cause, String::new()).await;
-        return;
-    }
-
-    // --- Flux SSE : idle timeout PAR frame (remis à zéro à chaque frame), annulation en select!.
-    let mut flux = reponse.bytes_stream();
-    let mut parseur = ParseurSse::new();
-    let mut texte = String::new();
+    // État de la boucle interne bornée (AD-9) : texte visible accumulé À TRAVERS le tour
+    // (règle d'or — une seule ligne `message{assistant}` en fin de tour), échanges outils en vol
+    // (TOUJOURS entiers, AD-20), usage cumulé et nombre d'appels modèle internes (AD-20/REQ-13).
+    let mut texte_tour = String::new();
+    let mut en_vol: Vec<MessageWire> = Vec::new();
+    let mut usage_cumule: Option<Usage> = None;
     let mut ttft_ms: Option<u64> = None;
-    let mut usage: Option<Usage> = None;
-    let mut done = false;
-    let mut erreur: Option<CauseEchec> = None;
+    let mut appels_modele = 0u32;
 
-    'flux: loop {
-        tokio::select! {
+    loop {
+        // AD-20 : gate budget sur le fil complet à CHAQUE appel interne — les échanges en vol
+        // sont conservés ENTIERS par `assembler_tour` (jamais tronqués) ; dépassement = arrêt
+        // typé `budget` (idiome existant, code déjà citable) — jamais un hang.
+        let Some(messages) = assembler_tour(&historique, &system, &en_vol, budget) else {
+            let cause = CauseEchec::ErreurFlux {
+                code: "budget".to_owned(),
+                message: format!("le contexte dépasse le budget provisoire de {budget} tokens estimés (échanges outils en vol compris)"),
+            };
+            echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
+            return;
+        };
+        appels_modele += 1;
+
+        // Chaque appel interne ré-entre en phase connexion bornée (AD-16) — et porte `tools[]`
+        // (AD-9 : whitelist Annexe A, uniquement ces 5 outils, E08-REQ-03).
+        let mut requete = client.post(&url).json(&RequeteTour::avec_tools(session.modele.clone(), messages, specs_outils()));
+        if !config.cle.is_empty() {
+            requete = requete.bearer_auth(&config.cle);
+        }
+
+        // AE-4/AD-16 — phase connexion bornée : enveloppe `timeout_s` des Réglages ET annulable
+        // en `select!`. Biased : l'annulation (ou le shutdown) gagne si les deux sont prêtes.
+        let borne_connexion = Duration::from_secs(config.timeout_s.max(1));
+        let sortie_envoi = tokio::select! {
             biased;
-            _ = annulation_pose(&mut annulation) => {
-                // Annulation réelle (AD-3) : drop de la réponse = fermeture du TCP, aucun retry.
-                drop(flux);
-                acquitter_annulation(&session, &cle, &evt_tx, tour, texte).await;
+            _ = annulation_pose(&mut annulation) => None, // annulation gagne : la requête est droppée (TCP fermé).
+            sortie = tokio::time::timeout(borne_connexion, requete.send()) => Some(sortie),
+        };
+        let Some(sortie) = sortie_envoi else {
+            // Annulation avant les en-têtes de réponse (E08-REQ-23) : rien reçu de plus — partiel
+            // du tour conservé honnêtement (règle d'or).
+            acquitter_annulation(&session, &cle, &evt_tx, tour, texte_tour).await;
+            return;
+        };
+        let reponse = match sortie {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                let cause = if e.is_timeout() { CauseEchec::Timeout } else { CauseEchec::ServeurEteint };
+                echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
                 return;
             }
-            frame = tokio::time::timeout(idle, flux.next()) => {
-                match frame {
-                    Err(_) => {
-                        erreur = Some(CauseEchec::Timeout); // idle écoulé PAR frame (AD-3).
-                        break 'flux;
-                    }
-                    Ok(None) => break 'flux, // EOF : [DONE] absent → coupe inattendue honnête.
-                    Ok(Some(Err(_))) => {
-                        erreur = Some(CauseEchec::CoupeInattendue); // corps tronqué en pleine réponse.
-                        break 'flux;
-                    }
-                    Ok(Some(Ok(octets))) => {
-                        for f in parseur.pousser(&octets) {
-                            match f {
-                                Frame::Done => {
-                                    done = true;
-                                    break 'flux;
-                                }
-                                Frame::Data(payload) => {
-                                    if let Some(e) = erreur_depuis_payload(&payload) {
-                                        erreur = Some(CauseEchec::ErreurFlux { code: e.code, message: e.message });
+            // `timeout_s` écoulé en attendant les en-têtes (AD-16) — erreur typée, jamais un hang.
+            Err(_) => {
+                echouer(&session, &cle, &evt_tx, tour, CauseEchec::Timeout, texte_tour).await;
+                return;
+            }
+        };
+
+        if reponse.status().as_u16() != 200 {
+            let code = reponse.status().as_u16();
+            let corps = reponse.text().await.unwrap_or_default();
+            let cause = match erreur_depuis_payload(&corps) {
+                Some(e) => CauseEchec::ErreurFlux { code: e.code, message: e.message },
+                None => CauseEchec::Http(code),
+            };
+            echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
+            return;
+        }
+
+        // --- Flux SSE de CET appel interne : idle timeout PAR frame (remis à zéro à chaque
+        // frame), annulation en select! — châssis S1 inchangé (AD-3).
+        let mut flux = reponse.bytes_stream();
+        let mut parseur = ParseurSse::new();
+        let mut texte_pas = String::new();
+        let mut deltas: Vec<ToolCallDeltaWire> = Vec::new();
+        let mut usage_pas: Option<Usage> = None;
+        let mut done = false;
+        let mut erreur: Option<CauseEchec> = None;
+
+        'flux: loop {
+            tokio::select! {
+                biased;
+                _ = annulation_pose(&mut annulation) => {
+                    // Annulation réelle (AD-3) : drop de la réponse = fermeture du TCP, aucun retry.
+                    drop(flux);
+                    acquitter_annulation(&session, &cle, &evt_tx, tour, texte_tour).await;
+                    return;
+                }
+                frame = tokio::time::timeout(idle, flux.next()) => {
+                    match frame {
+                        Err(_) => {
+                            erreur = Some(CauseEchec::Timeout); // idle écoulé PAR frame (AD-3).
+                            break 'flux;
+                        }
+                        Ok(None) => break 'flux, // EOF : [DONE] absent → coupe inattendue honnête.
+                        Ok(Some(Err(_))) => {
+                            erreur = Some(CauseEchec::CoupeInattendue); // corps tronqué en pleine réponse.
+                            break 'flux;
+                        }
+                        Ok(Some(Ok(octets))) => {
+                            for f in parseur.pousser(&octets) {
+                                match f {
+                                    Frame::Done => {
+                                        done = true;
                                         break 'flux;
                                     }
-                                    if let Ok(chunk) = serde_json::from_str::<ChunkFlux>(&payload) {
-                                        if chunk.usage.is_some() {
-                                            usage = chunk.usage;
+                                    Frame::Data(payload) => {
+                                        if let Some(e) = erreur_depuis_payload(&payload) {
+                                            erreur = Some(CauseEchec::ErreurFlux { code: e.code, message: e.message });
+                                            break 'flux;
                                         }
-                                        if let Some(fragment) = chunk.contenu() {
-                                            if ttft_ms.is_none() {
-                                                ttft_ms = Some(debut.elapsed().as_millis() as u64);
+                                        if let Ok(chunk) = serde_json::from_str::<ChunkFlux>(&payload) {
+                                            if chunk.usage.is_some() {
+                                                usage_pas = chunk.usage;
                                             }
-                                            texte.push_str(fragment); // le partiel s'accumule toujours (règle d'or).
-                                            // E5 garde de contamination : un handle relâché n'émet
-                                            // plus de Delta — le chat relu à l'écran appartient à
-                                            // un autre fichier.
-                                            if !session.relache.load(Ordering::Relaxed) {
-                                                publier(
-                                                    &evt_tx,
-                                                    EngineEvent::Delta { session: cle.clone(), texte: fragment.to_owned() },
-                                                );
+                                            // Deltas `tool_calls` (E07, chemin natif uniquement —
+                                            // AD-9) : fusionnés par index en fin de pas.
+                                            for choix in &chunk.choices {
+                                                deltas.extend(choix.delta.tool_calls.iter().cloned());
+                                            }
+                                            if let Some(fragment) = chunk.contenu() {
+                                                if ttft_ms.is_none() {
+                                                    // AD-20 : premier token CONTENT du tour — premier
+                                                    // appel interne inclus.
+                                                    ttft_ms = Some(debut.elapsed().as_millis() as u64);
+                                                }
+                                                texte_tour.push_str(fragment); // règle d'or : le partiel s'accumule toujours.
+                                                texte_pas.push_str(fragment);
+                                                // E5 garde de contamination : un handle relâché
+                                                // n'émet plus de Delta.
+                                                if !session.relache.load(Ordering::Relaxed) {
+                                                    publier(
+                                                        &evt_tx,
+                                                        EngineEvent::Delta { session: cle.clone(), texte: fragment.to_owned() },
+                                                    );
+                                                }
                                             }
                                         }
+                                        // JSON illisible : frame ignorée (parse défensif, esprit EDGE_CORRUPT).
                                     }
-                                    // JSON illisible : frame ignorée (parse défensif, esprit EDGE_CORRUPT).
                                 }
                             }
                         }
@@ -903,68 +1004,198 @@ async fn tour(
                 }
             }
         }
+
+        if let Some(cause) = erreur {
+            echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
+            return;
+        }
+        if !done {
+            // EOF sans `data: [DONE]` : connexion coupée en pleine réponse — partiel conservé.
+            echouer(&session, &cle, &evt_tx, tour, CauseEchec::CoupeInattendue, texte_tour).await;
+            return;
+        }
+        // Usage de CET appel interne cumulé honnêtement (AD-20 : chaque POST renvoie son prompt —
+        // `turn_done.usage` = SOMME ; mode estimation-seule si aucun serveur ne l'émet, AD-6).
+        if let Some(u) = usage_pas {
+            usage_cumule = Some(match usage_cumule {
+                None => u,
+                Some(c) => Usage {
+                    prompt_tokens: c.prompt_tokens + u.prompt_tokens,
+                    completion_tokens: c.completion_tokens + u.completion_tokens,
+                    total_tokens: c.total_tokens + u.total_tokens,
+                },
+            });
+        }
+
+        let tool_calls = fusionner_tool_calls(&deltas);
+        if tool_calls.is_empty() {
+            // Texte final SANS tool_calls : fin du tour utilisateur.
+            break;
+        }
+
+        // --- Dispatch des tool_calls — interrupteur dur AD-10 : total des appels d'outils soumis
+        // par tour (tous appels internes ET refus compris) ; dépassement = arrêt typé
+        // `limite_outils` + `turn_error`, jamais un hang.
+        let depart_appels = *session.compteur_appels.lock().unwrap_or_else(|e| e.into_inner());
+        if depart_appels.saturating_add(tool_calls.len() as u32) > borne {
+            let cause = CauseEchec::ErreurFlux {
+                code: "limite_outils".to_owned(),
+                message: format!("ce tour dépasse la borne de {borne} appels d'outils"),
+            };
+            echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
+            return;
+        }
+
+        // `tool_call_id` serveur si présent, sinon id déterministe `call_<tour>_<appel>` : le
+        // protocole OpenAI exige un `tool_call_id` par appel — un refus produit QUAND MÊME son
+        // message `role:"tool"`, donc le fil re-POSTé reste valide.
+        let ids: Vec<String> = tool_calls
+            .iter()
+            .enumerate()
+            .map(|(i, call)| call.id.clone().unwrap_or_else(|| format!("call_{tour}_{}", depart_appels + i as u32 + 1)))
+            .collect();
+
+        // `assistant{tool_calls}` rejoint le fil EN VOL — jamais l'historique de session (celui-ci
+        // ne porte que le texte final du tour ; la reprise relit des lignes `message` texte).
+        en_vol.push(MessageWire::assistant_outils(
+            texte_pas.clone(),
+            tool_calls
+                .iter()
+                .zip(ids.iter())
+                .map(|(call, id)| MessageToolCallWire::fonction(id.clone(), call.nom.clone(), call.arguments.clone()))
+                .collect(),
+        ));
+
+        // Exécution SÉQUENTIELLE dans l'ordre de venue (AD-9 : déterminisme du ledger, pas de
+        // contention fs/process — coût assumé).
+        for (i, call) in tool_calls.iter().enumerate() {
+            let appel = depart_appels + i as u32 + 1;
+            let id = ids[i].clone();
+            let nom = call.nom.clone();
+            let cible = cible_pour_ledger(&nom, &call.arguments);
+            // E08-REQ-19 : `tool_call` AVANT exécution — Y COMPRIS les appels refusés par les
+            // garde-fous : le couple `{tour, appel}` trace le refus. Le CONTENU n'entre jamais au
+            // ledger : cible + tailles seulement (INV-3 — la trace vit sur disque, directement).
+            let (ts, _) = maintenant_local();
+            session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
+                ts,
+                Details::ToolCall {
+                    tour,
+                    appel,
+                    tentative: Some(tentative),
+                    // Revue E08 S3 : l'id EFFECTIF est consigné — repli déterministe
+                    // `call_<tour>_<appel>` compris (serveur sans `id`), comme au fil re-POSTé.
+                    id: Some(ids[i].clone()),
+                    nom: nom.clone(),
+                    cible: cible.clone(),
+                    octets: Some(call.arguments.len() as u64),
+                },
+            );
+            if !session.relache.load(Ordering::Relaxed) {
+                publier(
+                    &evt_tx,
+                    EngineEvent::OutilAppele { session: cle.clone(), tour, appel, nom: nom.clone(), cible: cible.clone() },
+                );
+            }
+
+            // Point d'exécution UNIQUE (AD-11) : validation pure + garde-fous + exécution bornée.
+            // `None` = annulation en plein script (AD-15) : le processus est tué (kill_on_drop).
+            let sortie =
+                crate::outils::executer_appel(&racine, &nom, &call.arguments, &whitelist, timeout_script, &mut annulation).await;
+            *session.compteur_appels.lock().unwrap_or_else(|e| e.into_inner()) = appel;
+            let Some(sortie) = sortie else {
+                acquitter_annulation(&session, &cle, &evt_tx, tour, texte_tour).await;
+                return;
+            };
+
+            // `tool_result` APRÈS exécution/refus (AD-14) : la trace complète d'un appel = ses
+            // DEUX lignes corrélées. Extrait borné, une ligne — jamais le contenu d'artefact.
+            let extrait: String = sortie.texte_modele.lines().next().unwrap_or("").chars().take(200).collect();
+            let (ts, _) = maintenant_local();
+            session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
+                ts,
+                Details::ToolResult {
+                    tour,
+                    appel,
+                    tentative: Some(tentative),
+                    nom: nom.clone(),
+                    statut: sortie.statut.as_str().to_owned(),
+                    cause: sortie.code.clone(),
+                    octets: sortie.octets,
+                    extrait: (!extrait.is_empty()).then(|| extrait.clone()),
+                },
+            );
+            if !session.relache.load(Ordering::Relaxed) {
+                publier(
+                    &evt_tx,
+                    EngineEvent::OutilTermine {
+                        session: cle.clone(),
+                        tour,
+                        appel,
+                        nom: nom.clone(),
+                        statut: sortie.statut.as_str().to_owned(),
+                        extrait,
+                    },
+                );
+            }
+            // E08-REQ-09 : le résultat OU le refus typé est rendu au modèle comme résultat
+            // d'outil — jamais un silence (le modèle peut corriger chemin/arguments).
+            en_vol.push(MessageWire::tool_result(id, sortie.texte_pour_modele()));
+        }
+        // Re-POST avec les échanges — le fil re-assemblé est re-gaté au pas suivant (AD-20).
     }
 
-    if let Some(cause) = erreur {
-        echouer(&session, &cle, &evt_tx, tour, cause, texte).await;
-        return;
-    }
-    if !done {
-        // EOF sans `data: [DONE]` : connexion coupée en pleine réponse — partiel conservé.
-        echouer(&session, &cle, &evt_tx, tour, CauseEchec::CoupeInattendue, texte).await;
-        return;
-    }
-
-    // Tour sain : usage serveur si le chunk final le portait (AD-6), sinon estimation-seule —
-    // jamais de faux usage au ledger.
+    // --- Fin de tour saine : UNE SEULE ligne `message{assistant}` avec TOUT le texte accumulé
+    // à travers les appels internes (règle d'or) ; usage CUMULÉ + nombre d'appels (REQ-13).
     let duree = debut.elapsed().as_secs_f64().max(0.001);
-    let tokens_est = est_tokens(&texte);
-    let tok_s = usage.map(|u| u.completion_tokens as f64 / duree);
+    let tokens_est = est_tokens(&texte_tour);
+    // AD-20 : `tok_s` = completion CUMULÉE ÷ durée totale du tour ; le compteur UI garde la
+    // quantité « completion seule » (décision E06 n°3 — la somme ne change pas cette sémantique).
+    let tok_s = usage_cumule.map(|u| u.completion_tokens as f64 / duree);
     let (ts, _) = maintenant_local();
     session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
         ts.clone(),
         Details::Message {
             role: "assistant".to_owned(),
-            contenu: texte.clone(),
+            contenu: texte_tour.clone(),
             tour,
             tentative: Some(tentative),
             partiel: None,
             interrompu: None,
         },
     );
-    // AE-1 : la réponse assistant rejoint l'historique de la session vivante au même titre
-    // qu'au ledger — sinon le tour suivant repart sans les réponses du modèle ([system, user1,
-    // user2]) et la reprise (qui relit tout du ledger) diverge de la session vivante. Vide ignoré,
-    // comme `charger_historique` écarte les contenus vides à la relecture (esprit E2).
-    if !texte.is_empty() {
+    // AE-1 : la réponse assistant rejoint l'historique de la session vivante au même titre qu'au
+    // ledger — sinon le tour suivant repart sans les réponses du modèle. Vide ignoré, comme
+    // `charger_historique` écarte les contenus vides à la relecture (esprit E2).
+    if !texte_tour.is_empty() {
         session
             .historique
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(MessageWire::assistant(texte.clone()));
+            .push(MessageWire::assistant(texte_tour.clone()));
     }
     session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
         ts,
         Details::TurnDone {
-            usage: usage.map(|u| {
+            usage: usage_cumule.map(|u| {
                 bmad_core::UsageLedger { prompt: u.prompt_tokens, completion: u.completion_tokens, total: u.total_tokens }
             }),
             tokens_est,
             ttft_ms: ttft_ms.unwrap_or(0),
             tok_s,
-            budget: BUDGET_TOKENS,
+            budget,
+            appels: Some(appels_modele),
         },
     );
     // E5 garde de contamination : message + turn_done restent au ledger du vieux fichier
-    // (honnêtes), mais un handle relâché n'émet plus `TourFini` vers l'UI — ni rescan trompeur
-    // côté panneau, ni bulle parasite dans le chat relu.
+    // (honnêtes), mais un handle relâché n'émet plus `TourFini` vers l'UI.
     if !session.relache.load(Ordering::Relaxed) {
         publier(
             &evt_tx,
             EngineEvent::TourFini {
                 session: cle.clone(),
                 tour,
-                usage,
+                usage: usage_cumule,
                 tokens_est,
                 ttft_ms: ttft_ms.unwrap_or(0),
                 tok_s,
@@ -972,7 +1203,6 @@ async fn tour(
         );
     }
 }
-
 /// AD-15 — efface l'émetteur du tour courant à la sortie de la tâche `tour` : entre deux tours la
 /// session ne porte plus d'émetteur (`Annuler` = no-op honnête, VF-8) et plus aucun signal
 /// résiduel ne peut subsister. RAII : tous les chemins terminaux le déclenchent. La génération
@@ -1121,14 +1351,14 @@ mod tests {
             historique.push(MessageWire::assistant(format!("{gros}{i}")));
         }
         historique.push(MessageWire::user("question courante".to_owned()));
-        let messages = assembler(&historique, system).expect("system seul tient sous le budget");
+        let messages = assembler_tour(&historique, system, &[], BUDGET_TOKENS).expect("system seul tient sous le budget");
         assert_eq!(messages[0].role, "system");
         assert_eq!(messages.last().unwrap().content, "question courante", "message courant jamais lâché");
         assert!(messages.len() < historique.len() + 1, "les paires anciennes sont lâchées");
 
         // System prompt seul au-dessus du budget : honnêtement impossible.
         let system_geant = "x".repeat(BUDGET_TOKENS * 3 * 2);
-        assert!(assembler(&[MessageWire::user("q".repeat(30))], &system_geant).is_none());
+        assert!(assembler_tour(&[MessageWire::user("q".repeat(30))], &system_geant, &[], BUDGET_TOKENS).is_none());
     }
 
     /// Session-id : format `<YYYYMMDD-HHMMSS>-<4hex>`, unique au sein du process (compteur).

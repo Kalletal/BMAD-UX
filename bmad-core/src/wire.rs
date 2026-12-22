@@ -14,20 +14,68 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 /// Un message du fil au format OpenAI (`role` + `content` texte seul — AD-8 : pas de parts
-/// multimodales en P3).
+/// multimodales en P3). E08 S3 (additif, discipline E07) : les champs d'échanges outils
+/// (`tool_calls` côté assistant, `tool_call_id` côté tool) sont OPTIONNELS et sérialisés
+/// seulement quand présents — un message texte E06 reste byte-identique au byte près.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MessageWire {
     pub role: String,
     pub content: String,
+    /// `tool_calls` d'un message assistant (E08 S3) — présent uniquement sur un assistant qui
+    /// appelle des outils ; absent (jamais `null`) sur un message texte.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<MessageToolCallWire>>,
+    /// `tool_call_id` d'un message `role:"tool"` (E08 S3) — la clé OpenAI appariant le résultat
+    /// à son appel ; absent sur user/assistant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 impl MessageWire {
     pub fn user(contenu: impl Into<String>) -> Self {
-        Self { role: "user".to_owned(), content: contenu.into() }
+        Self { role: "user".to_owned(), content: contenu.into(), tool_calls: None, tool_call_id: None }
     }
     pub fn assistant(contenu: impl Into<String>) -> Self {
-        Self { role: "assistant".to_owned(), content: contenu.into() }
+        Self { role: "assistant".to_owned(), content: contenu.into(), tool_calls: None, tool_call_id: None }
     }
+    /// Assistant E08 S3 porteur d'appels d'outils (AD-9) : le texte éventuel du pas interne
+    /// (souvent vide) + les tool calls fusionnés (E07) sérialisés au format OpenAI.
+    pub fn assistant_outils(contenu: impl Into<String>, tool_calls: Vec<MessageToolCallWire>) -> Self {
+        Self { role: "assistant".to_owned(), content: contenu.into(), tool_calls: Some(tool_calls), tool_call_id: None }
+    }
+    /// Résultat d'outil rendu au modèle (E08-REQ-09 : le refus comme le succès sont des
+    /// résultats d'outils — jamais un silence) : `role:"tool"` + `tool_call_id` de l'appel.
+    pub fn tool_result(tool_call_id: impl Into<String>, contenu: impl Into<String>) -> Self {
+        Self { role: "tool".to_owned(), content: contenu.into(), tool_calls: None, tool_call_id: Some(tool_call_id.into()) }
+    }
+}
+
+/// Un tool call complet d'un message assistant sérialisé (E08 S3, additif) — le format OpenAI
+/// `tool_calls[i] = {id, type:"function", function:{name, arguments}}`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageToolCallWire {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub function: MessageFonctionWire,
+}
+
+impl MessageToolCallWire {
+    pub fn fonction(id: impl Into<String>, name: impl Into<String>, arguments: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: "function".to_owned(),
+            function: MessageFonctionWire { name: name.into(), arguments: arguments.into() },
+        }
+    }
+}
+
+/// La fonction d'un [`MessageToolCallWire`] : nom + arguments JSON bruts (concaténés par
+/// [`fusionner_tool_calls`] avant re-sérialisation).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageFonctionWire {
+    pub name: String,
+    pub arguments: String,
 }
 
 /// `stream_options` de la requête — `include_usage: true` demande le chunk final d'usage (AD-6).
@@ -37,12 +85,17 @@ pub struct OptionsFlux {
 }
 
 /// La requête d'un tour : modèle effectif, fil complet, streaming activé, usage demandé.
+/// E08 S3 (AD-9, additif) : `tools` optionnel — la boucle de `tour()` le porte (whitelist
+/// Annexe A) ; absent → sérialisé ABSENT (byte-identique E06/E07, discipline prouvée par
+/// `RequeteGate.avec_tools`).
 #[derive(Debug, Clone, Serialize)]
 pub struct RequeteTour {
     pub model: String,
     pub messages: Vec<MessageWire>,
     pub stream: bool,
     pub stream_options: OptionsFlux,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ToolSpecWire>>,
 }
 
 impl RequeteTour {
@@ -52,7 +105,13 @@ impl RequeteTour {
             messages,
             stream: true,
             stream_options: OptionsFlux { include_usage: true },
+            tools: None,
         }
+    }
+
+    /// Requête de tour portant la whitelist d'outils (E08 S3, AD-9) — contrat AD-3 identique.
+    pub fn avec_tools(modele: impl Into<String>, messages: Vec<MessageWire>, tools: Vec<ToolSpecWire>) -> Self {
+        Self { tools: Some(tools), ..Self::nouveau(modele, messages) }
     }
 }
 
@@ -382,6 +441,56 @@ mod tests {
         assert_eq!(json["tools"][0]["type"], "function");
         assert_eq!(json["tools"][0]["function"]["name"], "mon_outil");
         assert_eq!(json["tools"][0]["function"]["parameters"], schema);
+    }
+
+    /// E08 S3 non-régression (discipline additive E07/E06) : une requête de tour SANS `tools`
+    /// sérialise EXACTEMENT le contrat E06 — aucune clé `tools` fantôme, messages texte
+    /// byte-identiques (`role` + `content` seuls).
+    #[test]
+    fn requete_tour_sans_tools_byte_identique_e06() {
+        let req = RequeteTour::nouveau("qwen4", vec![MessageWire::user("bonjour"), MessageWire::assistant("salut")]);
+        let json = serde_json::to_value(&req).unwrap();
+        assert!(json.get("tools").is_none(), "skip_serializing_if : pas de clé tools fantôme");
+        // Byte-identity stricte : sérialisation DIRECTE du message (un `Value` trierait les clés).
+        assert_eq!(serde_json::to_string(&req.messages[0]).unwrap(), r#"{"role":"user","content":"bonjour"}"#);
+        assert_eq!(serde_json::to_string(&req.messages[1]).unwrap(), r#"{"role":"assistant","content":"salut"}"#);
+
+        let schema = serde_json::json!({"type":"object","properties":{},"required":[]});
+        let avec = RequeteTour::avec_tools(
+            "qwen4",
+            vec![MessageWire::user("x")],
+            vec![ToolSpecWire::fonction("mon_outil", "description", schema)],
+        );
+        let json = serde_json::to_value(&avec).unwrap();
+        assert_eq!(json["tools"][0]["function"]["name"], "mon_outil");
+    }
+
+    /// E08 S3 : échanges outils sérialisés au format OpenAI — assistant porteur de `tool_calls`
+    /// et message `role:"tool"` clé par `tool_call_id` (le protocole exige l'appariement).
+    #[test]
+    fn message_outils_format_openai() {
+        let assistant = MessageWire::assistant_outils(
+            "",
+            vec![MessageToolCallWire::fonction("call_1", "read_file", r#"{"chemin":"a.md"}"#)],
+        );
+        let json = serde_json::to_value(&assistant).unwrap();
+        assert_eq!(json["role"], "assistant");
+        assert_eq!(json["tool_calls"][0]["id"], "call_1");
+        assert_eq!(json["tool_calls"][0]["type"], "function");
+        assert_eq!(json["tool_calls"][0]["function"]["name"], "read_file");
+        assert_eq!(json["tool_calls"][0]["function"]["arguments"], r#"{"chemin":"a.md"}"#);
+        assert!(json.get("tool_call_id").is_none());
+
+        let outil = MessageWire::tool_result("call_1", "contenu");
+        let json = serde_json::to_value(&outil).unwrap();
+        assert_eq!(json["role"], "tool");
+        assert_eq!(json["tool_call_id"], "call_1");
+        assert!(json.get("tool_calls").is_none());
+
+        // Aller-retour désérialisation défensive : un fil avec échanges outils parse.
+        let brut = serde_json::to_string(&assistant).unwrap();
+        let relu: MessageWire = serde_json::from_str(&brut).unwrap();
+        assert_eq!(relu, assistant);
     }
 
     /// Frame d'erreur milieu de flux : code citable (chaîne OU nombre) + message.

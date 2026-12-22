@@ -16,7 +16,11 @@ edition = "2021"
 [dependencies]
 bmad-core = { path = "../bmad-core" }
 # Runtime current-thread d'engine (AD-2) — déjà tiré par reqwest dans l'arbre verrouillé.
-tokio = { version = "1", features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+# E08 S3 : feature `process` ajoutée (AD-12) — spawn async de `uv run` + `kill_on_drop` pour
+# l'annulation en plein script. Tokio déjà verrouillé (1.54.2) : aucun paquet de premier niveau
+# neuf — la feature ajoute UN paquet transitif (`signal-hook-registry`, +11 lignes Cargo.lock,
+# écart consigné au plan de ticket).
+tokio = { version = "1", features = ["rt", "time", "macros", "sync", "net", "io-util", "process"] }
 # Client HTTP async + flux SSE — pas de TLS au premier jet (cibles http LAN, même décision que
 # bmad-ui ; features json + stream seulement).
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }

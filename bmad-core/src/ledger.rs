@@ -63,6 +63,10 @@ pub enum Details {
         #[serde(skip_serializing_if = "Option::is_none")]
         tok_s: Option<f64>,
         budget: usize,
+        /// E08 S3 (additif, AD-14) : nombre d'appels modèle internes du tour — absent sur un
+        /// `turn_done` sans boucle outil (discipline additive : aucune clé fantôme).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        appels: Option<u32>,
     },
     /// Annulation acquittée — longueur du texte reçu à l'arrêt.
     TurnAbort { texte_recu: usize },
@@ -70,6 +74,40 @@ pub enum Details {
     TurnError { cause: String, texte_recu: usize },
     /// Shutdown propre uniquement (`"app_exit"` / `"user"`).
     SessionEnd { raison: String },
+    /// E08 S3 (AD-14, additif) — UN appel d'outil SOUMIS au dispatch, AVANT exécution : le
+    /// couple `{tour, appel}` corrèle avec sa ligne `ToolResult`. `cible` = chemin confiné
+    /// lexicalement ou argv joiné en texte (« every command leaves as text »), tracée AVANT
+    /// exécution ; `octets` = taille des arguments
+    /// validés — le CONTENU d'artefact n'y entre JAMAIS (E08-REQ-19).
+    ToolCall {
+        tour: u32,
+        appel: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tentative: Option<u32>,
+        /// `tool_call_id` serveur consigné si présent (sinon absent — id déterministe porté au fil).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        nom: String,
+        cible: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        octets: Option<u64>,
+    },
+    /// E08 S3 (AD-14, additif) — APRÈS exécution, refus ou décision d'approbation : la trace
+    /// complète d'un appel = ses deux lignes. `statut` : ok / refus_garde_fou / refus_utilisateur
+    /// / erreur / timeout ; `cause` = code citable ; `extrait` borné, une ligne.
+    ToolResult {
+        tour: u32,
+        appel: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tentative: Option<u32>,
+        nom: String,
+        statut: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<String>,
+        octets: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        extrait: Option<String>,
+    },
 }
 
 /// Usage serveur du chunk final (contrat OpenAI `stream_options.include_usage`).
@@ -288,18 +326,38 @@ mod tests {
         let lignes = [
             Details::Message { role: "user".to_owned(), contenu: "bonjour".to_owned(), tour: 1, tentative: None, partiel: None, interrompu: None },
             Details::Message { role: "assistant".to_owned(), contenu: "par".to_owned(), tour: 1, tentative: Some(1), partiel: Some(true), interrompu: Some("user".to_owned()) },
-            Details::TurnDone { usage: Some(Usage { prompt: 27, completion: 5, total: 32 }), tokens_est: 4, ttft_ms: 21, tok_s: Some(148.9), budget: 16384 },
-            Details::TurnDone { usage: None, tokens_est: 9, ttft_ms: 0, tok_s: None, budget: 16384 }, // estimation-seule : JAMAIS de faux usage.
+            Details::TurnDone { usage: Some(Usage { prompt: 27, completion: 5, total: 32 }), tokens_est: 4, ttft_ms: 21, tok_s: Some(148.9), budget: 16384, appels: None },
+            Details::TurnDone { usage: None, tokens_est: 9, ttft_ms: 0, tok_s: None, budget: 16384, appels: None }, // estimation-seule : JAMAIS de faux usage.
+            Details::TurnDone { usage: Some(Usage { prompt: 90, completion: 12, total: 102 }), tokens_est: 4, ttft_ms: 30, tok_s: None, budget: 16384, appels: Some(3) }, // E08 S3 : usage cumulé + appels.
+            Details::ToolCall { tour: 1, appel: 1, tentative: Some(1), id: Some("call_1".to_owned()), nom: "read_file".to_owned(), cible: "_bmad-output/a.md".to_owned(), octets: Some(28) },
+            Details::ToolResult { tour: 1, appel: 1, tentative: Some(1), nom: "read_file".to_owned(), statut: "ok".to_owned(), cause: None, octets: 120, extrait: Some("première ligne".to_owned()) },
+            Details::ToolResult { tour: 1, appel: 2, tentative: None, nom: "run_script".to_owned(), statut: "refus_garde_fou".to_owned(), cause: Some("mutation_interdite".to_owned()), octets: 0, extrait: None },
             Details::TurnAbort { texte_recu: 42 },
             Details::TurnError { cause: "http_503".to_owned(), texte_recu: 0 },
             Details::SessionEnd { raison: "app_exit".to_owned() },
         ];
-        let attendus = ["message", "message", "turn_done", "turn_done", "turn_abort", "turn_error", "session_end"];
+        let attendus = ["message", "message", "turn_done", "turn_done", "turn_done", "tool_call", "tool_result", "tool_result", "turn_abort", "turn_error", "session_end"];
         for (details, attendu) in lignes.iter().zip(attendus) {
             let json = ecrire_ligne(&Ligne::nouvelle("ts", details.clone()));
             let v: serde_json::Value = serde_json::from_str(&json).unwrap();
             assert_eq!(v["kind"], attendu);
         }
+        // E08 S3 : corrélation {tour, appel} + champs optionnels absents quand None ; envelope v:1 tenue.
+        let tool_call = ecrire_ligne(&Ligne::nouvelle("ts", lignes[5].clone()));
+        let v: serde_json::Value = serde_json::from_str(&tool_call).unwrap();
+        assert_eq!(v["v"], 1);
+        assert_eq!(v["tour"], 1);
+        assert_eq!(v["appel"], 1);
+        assert_eq!(v["nom"], "read_file");
+        assert!(!tool_call.contains("contenu"), "le contenu d'artefact n'entre jamais au ledger");
+        let refus = ecrire_ligne(&Ligne::nouvelle("ts", lignes[7].clone()));
+        assert!(refus.contains("mutation_interdite"));
+        assert!(!refus.contains("tentative"), "optionnel absent quand None");
+        // TurnDone sans boucle : aucune clé `appels` fantôme (discipline additive).
+        let simple_done = ecrire_ligne(&Ligne::nouvelle("ts", lignes[2].clone()));
+        assert!(!simple_done.contains("appels"));
+        let avec_appels = ecrire_ligne(&Ligne::nouvelle("ts", lignes[4].clone()));
+        assert!(avec_appels.contains("\"appels\":3"));
         // Estimation-seule : ni `usage` ni `tok_s` dans la ligne (jamais de faux).
         let estimation = ecrire_ligne(&Ligne::nouvelle("ts", lignes[3].clone()));
         assert!(!estimation.contains("usage"));
@@ -308,6 +366,29 @@ mod tests {
         let simple = ecrire_ligne(&Ligne::nouvelle("ts", lignes[0].clone()));
         assert!(!simple.contains("tentative"));
         assert!(!simple.contains("partiel"));
+    }
+
+    /// E08 S3 (REQ-20, readers intacts) : `resume_session` et `relire_fil` IGNORENT les kinds
+    /// outil (`tool_call`/`tool_result`) comme les kinds inconnus — zéro changement reader E06.
+    #[test]
+    fn readers_ignorent_les_kinds_outil() {
+        let lignes = vec![
+            v(r#"{"v":1,"ts":"t","kind":"session_start","agent":"a","modele":"m"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"salut","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"tool_call","tour":1,"appel":1,"nom":"read_file","cible":"a.md","octets":20}"#),
+            v(r#"{"v":1,"ts":"t","kind":"tool_result","tour":1,"appel":1,"nom":"read_file","statut":"ok","octets":120}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"voici","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"turn_done","tokens_est":3,"ttft_ms":0,"budget":16384,"appels":2}"#),
+            v(r#"{"v":1,"ts":"t","kind":"session_end","raison":"user"}"#),
+        ];
+        let resume = resume_session("id", &lignes);
+        assert_eq!(resume.nb_messages, 2, "seules les lignes message comptent");
+        assert_eq!(resume.tokens, 3, "turn_done compté — `appels` additionnel ignoré");
+        assert_eq!(resume.close, Cloture::Terminee);
+        let fil = relire_fil(&lignes);
+        assert_eq!(fil.len(), 2, "les kinds outil ne deviennent JAMAIS des bulles");
+        assert_eq!(fil[0].role, "user");
+        assert_eq!(fil[1].role, "assistant");
     }
 
     /// Relecture défensive : garbage écarté ligne à ligne, valides conserves dans l'ordre.

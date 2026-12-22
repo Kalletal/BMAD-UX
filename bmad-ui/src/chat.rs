@@ -1505,4 +1505,49 @@ mod tests {
         );
         assert!(ret_carte.envoyer.is_none(), "clic carte → JAMAIS d'envoi auto (INV-1)");
     }
+
+    /// E08 S3 (E08-REQ-21, V6 [ADOPTED] — watch seul en P4) : le chat IGNORE les événements
+    /// outils (`OutilAppele`/`OutilTermine`/`ApprobationRequise`) — aucune bulle, aucune chip,
+    /// phase et compteur inchangés. La preuve reste le watch ; le rendu chips est le run Sally.
+    #[test]
+    fn evenements_outils_ignores_par_le_chat_v6() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        appliquer(&mut etat, &delta("texte visible"));
+        let bulles_avant: Vec<(bool, String)> = etat.bulles.iter().map(|b| (b.moi, b.texte.clone())).collect();
+        let tokens_avant = etat.tokens_affiches;
+        let phase_avant = etat.phase;
+
+        appliquer(
+            &mut etat,
+            &EngineEvent::OutilAppele { session: SESSION_CLE.into(), tour: 1, appel: 1, nom: "read_file".into(), cible: "a.md".into() },
+        );
+        appliquer(
+            &mut etat,
+            &EngineEvent::OutilTermine {
+                session: SESSION_CLE.into(),
+                tour: 1,
+                appel: 1,
+                nom: "read_file".into(),
+                statut: "ok".into(),
+                extrait: "première ligne".into(),
+            },
+        );
+        appliquer(
+            &mut etat,
+            &EngineEvent::ApprobationRequise {
+                session: SESSION_CLE.into(),
+                tour: 1,
+                appel: 2,
+                nom: "write_artifact".into(),
+                cible: "_bmad-output/a.md".into(),
+                resume: "écraser l'artefact".into(),
+            },
+        );
+
+        let bulles_apres: Vec<(bool, String)> = etat.bulles.iter().map(|b| (b.moi, b.texte.clone())).collect();
+        assert_eq!(bulles_apres, bulles_avant, "aucune bulle d'outil (V6)");
+        assert_eq!(etat.phase, phase_avant, "Phase inchangée en P4 — l'activité vit dans les événements");
+        assert_eq!(etat.tokens_affiches, tokens_avant, "compteur « completion seule » inchangé");
+    }
+
 }
