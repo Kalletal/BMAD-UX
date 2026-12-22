@@ -7,7 +7,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use bmad_engine::{
@@ -201,6 +201,74 @@ fn flux_nominal_avec_usage() {
     assert_eq!(ledger[1]["role"], "user");
     assert_eq!(ledger[2]["role"], "assistant");
     assert_eq!(ledger[3]["usage"]["total"], 32);
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// RÉGRESSION AE-1 (bug backlog historique assistant, P1) : deux tours consécutifs sur le MÊME
+/// handle — la requête du tour 2 shall porter la réponse assistant du tour 1 (BUG-01/02). Sans
+/// le correctif, l'historique live ne contient que des messages utilisateur : le tour 2 part avec
+/// [system, user1, user2] et le modèle perd ses propres réponses. Le contenu du ledger relu par
+/// le chemin de reprise doit correspondre à l'historique live, sans divergence (BUG-04).
+#[test]
+fn deux_tours_meme_handle() {
+    let h = harnais(None);
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps);
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(
+            &[r#"{"choices":[{"index":0,"delta":{"content":"reponse-du-tour"},"finish_reason":null}]}"#],
+            Some(USAGE_FIXTURE),
+        )));
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question-du-tour-1".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee {
+        EngineEvent::SessionCreee { id, .. } => id,
+        _ => unreachable!(),
+    };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
+
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question-du-tour-2".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 2, "deux gestes = deux appels (INV-1)");
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // BUG-05 : les requêtes capturées sont imprimées (preuve consignée dans les Notes du plan).
+    println!("REQUETE tour 1 : {}", vus[0]);
+    println!("REQUETE tour 2 : {}", vus[1]);
+    assert!(vus[0].contains("question-du-tour-1"), "le tour 1 porte son message utilisateur");
+    assert!(!vus[0].contains("reponse-du-tour"), "le tour 1 n'a pas d'historique assistant pré-existant");
+    // BUG-01/BUG-02 : la requête du tour 2 contient la réponse du tour 1, dans l'ordre
+    // user → assistant → user (celui du ledger — ce que charger_historique rechargerait).
+    assert!(vus[1].contains("question-du-tour-1"), "l'utilisateur du tour 1 tient en contexte");
+    assert!(vus[1].contains("reponse-du-tour"), "BUG-01 — la réponse assistant du tour 1 est poussée en historique");
+    let p_u1 = vus[1].find("question-du-tour-1").expect("user1 dans la requête du tour 2");
+    let p_a1 = vus[1].find("reponse-du-tour").expect("assistant1 dans la requête du tour 2");
+    let p_u2 = vus[1].find("question-du-tour-2").expect("user2 dans la requête du tour 2");
+    assert!(p_u1 < p_a1 && p_a1 < p_u2, "ordre du contexte : user1 → assistant1 → user2");
+
+    // BUG-04 : le ledger relu par le chemin de reprise porte exactement ces lignes `message` —
+    // l'historique live et la relecture ne divergent plus.
+    let ledger = lire_ledger(&h.racine, &id);
+    let messages: Vec<(String, String)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message"))
+        .map(|l| (
+            l.get("role").and_then(|r| r.as_str()).unwrap_or("").to_owned(),
+            l.get("contenu").and_then(|c| c.as_str()).unwrap_or("").to_owned(),
+        ))
+        .collect();
+    // Après deux tours sains : user1, assistant1, user2, assistant2 — le prefixe des trois
+    // premieres lignes est exactement ce que l'historique live portait au depart du tour 2.
+    assert_eq!(messages, vec![
+        ("user".to_owned(), "question-du-tour-1".to_owned()),
+        ("assistant".to_owned(), "reponse-du-tour".to_owned()),
+        ("user".to_owned(), "question-du-tour-2".to_owned()),
+        ("assistant".to_owned(), "reponse-du-tour".to_owned()),
+    ], "ledger == historique live (BUG-04 : reprise sans divergence)");
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 

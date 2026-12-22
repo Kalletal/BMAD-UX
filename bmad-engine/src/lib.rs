@@ -813,6 +813,17 @@ async fn tour(
             interrompu: None,
         },
     );
+    // AE-1 : la réponse assistant rejoint l'historique de la session vivante au même titre
+    // qu'au ledger — sinon le tour suivant repart sans les réponses du modèle ([system, user1,
+    // user2]) et la reprise (qui relit tout du ledger) diverge de la session vivante. Vide ignoré,
+    // comme `charger_historique` écarte les contenus vides à la relecture (esprit E2).
+    if !texte.is_empty() {
+        session
+            .historique
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MessageWire::assistant(texte.clone()));
+    }
     session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
         ts,
         Details::TurnDone {
