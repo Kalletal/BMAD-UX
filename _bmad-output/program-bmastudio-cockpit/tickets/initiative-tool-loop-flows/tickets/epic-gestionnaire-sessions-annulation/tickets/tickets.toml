@@ -30,7 +30,7 @@ id = 2
 type = "story"
 title = "Panneau Sessions honnête à N : dots par preuve, rescan et reprise par clé, chat lié à sa session"
 description = "L'état du gestionnaire passe d'une session vivante à N partout où l'UI le lit : un dot par ligne sur preuve (handle ouverte), badge et astuce fidèles, rescan frais par clé. Le panneau chat n'affiche et n'agit que sur la session pour laquelle il est ouvert — la généralisation V8 nommée vers E09, dans la glu testée (AD-19)."
-verify = "Tests de fonctions pures à canaux injectables (idiom S2 E08) : deux clés vivantes → deux dots allumés, annuler l'une n'éteint que la sienne ; rescan et reprise ciblent la clé de la ligne (reprise = ledger de cette ligne, jamais celui d'une autre) ; les événements d'une session n'arrivent jamais au panneau d'une autre ; retirer ou inverser un bras rend la suite rouge."
+verify = "Tests de fonctions pures à canaux injectables (idiom S2 E08) : deux clés vivantes → deux dots allumés, annuler l'une n'éteint que la sienne ; rescan et reprise ciblent la clé de la ligne (reprise = ledger de cette ligne, jamais celui d'une autre) ; les événements d'une session n'arrivent jamais au panneau d'une autre ; astuce_sessions(n) pure — f(0) « aucune session en cours », f(1) « 1 session en cours », f(N≥2) « {N} sessions en cours », nombre tel quel sans plafond ; retirer ou inverser un bras rend la suite rouge."
 covers = ["E09-REQ-07", "E09-REQ-08", "E09-REQ-09", "E09-REQ-10", "E09-REQ-11", "E09-REQ-12"]
 invariants = ["INV-1", "INV-2", "INV-3"]
 after = []

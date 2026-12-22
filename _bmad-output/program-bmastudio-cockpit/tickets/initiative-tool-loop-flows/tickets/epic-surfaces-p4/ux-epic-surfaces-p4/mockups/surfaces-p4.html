@@ -8,7 +8,8 @@
   Simule les idiomes natifs contractuels : rail 64 px, panneaux overlay radius 14 sur backdrop .ovl (chat, palette),
   panneau flottant sans backdrop (Documents — la table ronde reste le fond permanent), barre de statut 26 px,
   tokens DESIGN.md, pile Esc. États via ?etat=apercu-markdown|apercu-disparu|chat-markdown|chat-stream-brut|
-  palette-reelle|palette-sans-resultat|palette-copie|budget-depasse|watch-preuve|approbation-attente|approbation-update-state|approbation-refus (V8 — approbation destructrice, AD-13).
+  palette-reelle|palette-sans-resultat|palette-copie|budget-depasse|watch-preuve|approbation-attente|approbation-update-state|approbation-refus (V8 — approbation destructrice, AD-13)|
+  sessions-n0|sessions-n1|sessions-n3|sessions-grand (V9 — badge/astuce Sessions comptés sous N, E09-REQ-09, décision Gilles « option B »).
   Contrat porteur : ../EXPERIENCE.md (ce comp) ; spine système : prototypes/bmad-studio-native/EXPERIENCE.md (gelé).
 -->
 <style>
@@ -39,9 +40,13 @@ body{background:var(--bg);color:var(--text);font:14px/1.5 'Inter','SF Pro Displa
 .ritem svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .ritem.on{color:var(--accent)}
 .ritem.on::after{content:"";position:absolute;bottom:2px;left:50%;transform:translateX(-50%);width:14px;height:3px;border-radius:2px;background:var(--accent)}
-.rdot{position:absolute;top:6px;right:8px;width:6px;height:6px;border-radius:50%}
+.rdot{position:absolute;top:6px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--faint)}
 .rdot.pulse{background:var(--accent);box-shadow:0 0 8px rgba(90,162,255,.8)}
 .rspacer{flex:1}
+/* V9 — astuce rail Sessions (comptée) : même popup que le rail vivant (P2 + liseré line, 11 px, +12 px à droite,
+   centré) ; peint au-dessus de tout comme côté app (clip screen_rect) — d'où le z-index du rail dans ces états. */
+.rtip{position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:5px 11px;font-size:11px;color:var(--text);white-space:nowrap;z-index:9}
+body[data-etat^="sessions-"] .rail{z-index:7}
 
 .cockpit{flex:1;position:relative;overflow:hidden;background:var(--bg)}
 .table-zone{position:absolute;inset:90px 60px 60px 60px;display:flex;align-items:center;justify-content:center;opacity:.5}
@@ -147,6 +152,22 @@ body{background:var(--bg);color:var(--text);font:14px/1.5 'Inter','SF Pro Displa
 .pts i:nth-child(2){animation-delay:.25s}
 .pts i:nth-child(3){animation-delay:.5s}
 
+/* ---- panneau Sessions (reflet du vivant E06 : en-tête pastille+titre+pilule, lignes 50 px) + V9 ---- */
+.spanel{width:680px;height:540px}
+.sp-head{display:flex;align-items:center;gap:10px;height:46px;flex:0 0 46px;padding:0 20px}
+.sp-head .spd0{width:12px;height:12px;border-radius:50%;background:var(--accent)}
+.sp-head b{font-size:15px;font-weight:700}
+.sp-btn{margin-left:auto;background:var(--accent-soft);border:1px solid rgba(90,162,255,.55);color:var(--text);border-radius:var(--r-pill);padding:5px 12px;font-size:11.5px}
+.sp-corps{flex:1;overflow:hidden;padding:4px 12px 0}
+.sp-row{height:50px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--line)}
+.sp-row .spd{width:8px;height:8px;border-radius:50%;flex:0 0 8px;margin-left:2px}
+.sp-row .spd.live{background:var(--accent);box-shadow:0 0 8px rgba(90,162,255,.8)}
+.sp-row .spd.done{background:var(--green)}
+.sp-row .spd.faint{background:var(--faint)}
+.sp-row .snm{font-size:13px;font-weight:700}
+.sp-row .ssub{font-size:10.5px;color:var(--muted);margin-top:2px}
+.sp-row .scompte{margin-left:auto;font-size:10.5px;color:var(--faint)}
+
 /* ---- palette (couches E03) ---- */
 .palette{width:680px;height:540px}
 .pchamp{margin:16px 26px 0;height:36px;background:var(--bg);border:1px solid var(--line);border-radius:10px;display:flex;align-items:center;padding:0 14px;font-size:12px;position:relative}
@@ -181,7 +202,7 @@ body[data-vue] .vue{display:none}
       <div class="ritem"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></div>
       <div class="ritem"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 15.2c2.9.1 5.2 1.7 6 4.8"/></svg></div>
       <div class="ritem"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5"/></svg></div>
-      <div class="ritem" id="railSessions"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><div class="rdot pulse" id="railDot"></div></div>
+      <div class="ritem" id="railSessions"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><div class="rdot pulse" id="railDot"></div><div class="rtip" id="railTip" style="display:none"></div></div>
       <div class="ritem"><svg viewBox="0 0 24 24"><path d="M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2zm0 0a2 2 0 0 1 2-2h13"/></svg></div>
       <div class="rspace rspacer"></div>
       <div class="ritem"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.06-.4.1-.8.1-1.2z"/></svg></div>
@@ -407,6 +428,46 @@ fn apercu(md: &amp;str) -&gt; Galley {
         </div></div>
       </div>
 
+      <!-- ============ VUE V9 : N=0 — panneau non vide mais aucune session vivante : compte 0, dot FAINT ============ -->
+      <div class="vue" id="vue-sessions-n0">
+        <div class="ovl"><div class="panel spanel">
+          <div class="sp-head"><div class="spd0"></div><b>Sessions</b><div class="sp-btn">＋ Nouvelle conversation</div></div>
+          <div class="sp-corps">
+            <div class="sp-row"><div class="spd done"></div><div><div class="snm">Mary</div><div class="ssub">Session du 21 déc · terminée</div></div><div class="scompte">12 messages · 1 240 tok</div></div>
+            <div class="sp-row"><div class="spd faint"></div><div><div class="snm">Sofia</div><div class="ssub">Session du 20 déc · non clôturée</div></div><div class="scompte">8 messages · 960 tok</div></div>
+          </div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE V9 : N=1 — une session vivante (dot pulsé), une terminée non comptée ============ -->
+      <div class="vue" id="vue-sessions-n1">
+        <div class="ovl"><div class="panel spanel">
+          <div class="sp-head"><div class="spd0"></div><b>Sessions</b><div class="sp-btn">＋ Nouvelle conversation</div></div>
+          <div class="sp-corps">
+            <div class="sp-row"><div class="spd live"></div><div><div class="snm">Winston</div><div class="ssub">Session en cours · suivie dans le ledger</div></div><div class="scompte">12 messages · 1 240 tok</div></div>
+            <div class="sp-row"><div class="spd done"></div><div><div class="snm">Mary</div><div class="ssub">Session du 21 déc · terminée</div></div><div class="scompte">34 messages · 5 120 tok</div></div>
+          </div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE V9 : N=3 — trois dots pulsés, une terminée hors compte : l'astuce compte exactement les preuves ============ -->
+      <div class="vue" id="vue-sessions-n3">
+        <div class="ovl"><div class="panel spanel">
+          <div class="sp-head"><div class="spd0"></div><b>Sessions</b><div class="sp-btn">＋ Nouvelle conversation</div></div>
+          <div class="sp-corps">
+            <div class="sp-row"><div class="spd live"></div><div><div class="snm">Winston</div><div class="ssub">Session en cours · suivie dans le ledger</div></div><div class="scompte">12 messages · 1 240 tok</div></div>
+            <div class="sp-row"><div class="spd live"></div><div><div class="snm">Sofia</div><div class="ssub">Session en cours · suivie dans le ledger</div></div><div class="scompte">6 messages · 720 tok</div></div>
+            <div class="sp-row"><div class="spd live"></div><div><div class="snm">Sally</div><div class="ssub">Session en cours · suivie dans le ledger</div></div><div class="scompte">9 messages · 1 080 tok</div></div>
+            <div class="sp-row"><div class="spd done"></div><div><div class="snm">Mary</div><div class="ssub">Session du 21 déc · terminée</div></div><div class="scompte">34 messages · 5 120 tok</div></div>
+          </div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE V9 : N très grand — le nombre se rend tel quel, jamais de « 9+ » ni de suspension (badge seul, pas de panneau) ============ -->
+
       <!-- ============ VUE : palette sur données réelles ============ -->
       <div class="vue" id="vue-palette-reelle">
         <div class="ovl"><div class="panel palette">
@@ -477,6 +538,7 @@ fn apercu(md: &amp;str) -&gt; Galley {
 <script>
 // Routeur d'états : ?etat=… montre une seule vue ; le rail et la barre de statut suivent l'état.
 const etat = new URLSearchParams(location.search).get('etat') || 'apercu-markdown';
+document.body.dataset.etat = etat;
 const vue = document.getElementById('vue-' + etat);
 if (vue) vue.style.display = 'block';
 // Preuve watch : dot rail pulsé accent + statut vivant (INV-2 — la preuve est là où elle est).
@@ -489,6 +551,25 @@ if (etat === 'watch-preuve' || etat.indexOf('approbation') === 0) {
   document.getElementById('railDot').classList.add('pulse');
 } else {
   document.getElementById('railDot').classList.remove('pulse');
+}
+// V9 — badge/astuce Sessions sous N sessions vivantes (E09-REQ-09, décision Gilles « option B ») :
+// l'astuce porte le compte — seules les sessions à handle moteur ouverte (INV-2, jamais de faux
+// vert) ; le dot garde sa sémantique gelée (pulsé ⇔ ≥1 preuve, FAINT ⇔ 0). Une seule source : le
+// compte = le même état que les dots du panneau, jamais en déviation.
+const TIPS_SESSIONS_V9 = {
+  'sessions-n0':    ['Sessions · aucune session en cours', false],
+  'sessions-n1':    ['Sessions · 1 session en cours', true],
+  'sessions-n3':    ['Sessions · 3 sessions en cours', true],
+  'sessions-grand': ['Sessions · 47 sessions en cours', true],
+};
+if (etat in TIPS_SESSIONS_V9) {
+  const [texte, pulse] = TIPS_SESSIONS_V9[etat];
+  const tip = document.getElementById('railTip');
+  tip.textContent = texte;
+  tip.style.display = 'block';
+  const dot = document.getElementById('railDot');
+  dot.classList.remove('pulse');
+  if (pulse) { dot.classList.add('pulse'); } // sinon : .rdot FAINT par défaut (miroir du rail vivant)
 }
 document.title = 'BMAStudio v2 — comp surfaces P4 — ' + etat;
 </script>

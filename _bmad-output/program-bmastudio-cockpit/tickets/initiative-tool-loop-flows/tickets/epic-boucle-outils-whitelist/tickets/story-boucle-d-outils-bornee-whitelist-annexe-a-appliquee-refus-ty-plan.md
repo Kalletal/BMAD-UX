@@ -3,7 +3,7 @@ title: "Boucle d'outils bornée : whitelist Annexe A appliquée, refus typés tr
 type: feature
 ticket: '3'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: 'f785c28'
 route: full
 route_source: auto

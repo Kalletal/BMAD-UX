@@ -1,7 +1,7 @@
 ---
 name: "BMAStudio — contrat UX des surfaces P4 (epic E10 epic-surfaces-p4)"
 template: ux-epic
-status: final — verdicts V1…V8 [ADOPTED] Gilles le 2026-12-22 (« Je valide » pour V1..V7, « Oui, je valide » pour V8) ; compagnon d'E10 ; addendum V8 (approbation destructrice, AD-13) livré et adopté le 2026-12-22
+status: final — verdicts V1…V9 [ADOPTED] Gilles le 2026-12-22 (« Je valide » pour V1..V7, « Oui, je valide » pour V8, « Ok, alors je valide » pour V9) ; compagnon d'E10 ; addendum V8 (approbation destructrice, AD-13) livré et adopté le 2026-12-22 ; addendum V9 (badge/astuce Sessions sous N — wording compté, E09-REQ-09) livré et adopté le 2026-12-22
 created: 2026-12-22
 updated: 2026-12-22
 companions: [ux-epic-surfaces-p4.md]
@@ -12,14 +12,16 @@ sources:
   - ../../../../../../solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md             # « La preview markdown depuis toute surface entre au périmètre produit (P4) »
   - ../../../../../../prototypes/bmad-studio-native/EXPERIENCE.md                                        # spine v2 GELÉ — contrats C-1/C-3 non rouverts ; ce fichier AJOUTE, il ne modifie pas
   - ../../../../../../prototypes/bmad-studio/DESIGN.md                                                   # tokens hérités en lecture seule — aucun nouveau token
-  - ../../../../initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md  # contrat E06 — règle d'or, géométrie chat, gate « · X % du contexte », barre de budget différée P4
+  - ../../../../initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md  # contrat E06 — règle d'or, géométrie chat, gate « · X % du contexte », barre de budget différée P4 ; vocabulaire des dots gelé
+  - ../../epic-gestionnaire-sessions-annulation/epic-gestionnaire-sessions-annulation.md                                        # E09 — E09-REQ-09, INV-2, Done when 2 (repli V9 après verdict)
+  - ../../epic-gestionnaire-sessions-annulation/tickets/story-panneau-sessions-honnete-a-n-dots-par-preuve-rescan-et-repri.md    # E09 S2 — repli du wording compté (critères/verify) après verdict
   - ../../../../../../backlog/spike-chiffrage-budgets-contexte.md                                        # budget_calibre = 16384 calibré (AD-6), caption prouvée en app réelle
 mockups: [mockups/surfaces-p4.html, mockups/captures/]
 ---
 
 # Contrat UX — surfaces P4 (epic E10)
 
-Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquable, palette Ctrl+K sur données réelles, budget affiché — plus l'arbitrage « activité des outils dans le chat » que E08 a tracé en open question, plus en addendum **V8** la surface d'approbation des sorties destructrices (AD-13). Hérite de `DESIGN.md` en lecture seule ; ne repose aucune règle globale. Les stories de l'epic E10 s'ancrent sur les sections `##` ci-dessous ; les IDs `E10-REQ-01…06` sont déclarés ici (`E10-REQ-06` proposé par l'addendum V8) ; Sofia les repliera dans le fichier epic au raffinage, après verdict [ADOPTED] de Gilles.
+Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquable, palette Ctrl+K sur données réelles, budget affiché — plus l'arbitrage « activité des outils dans le chat » que E08 a tracé en open question, plus en addendum **V8** la surface d'approbation des sorties destructrices (AD-13), plus en addendum **V9** le badge/astuce comptés de l'entrée Sessions du rail sous N sessions vivantes (E09-REQ-09 — repli après verdict). Hérite de `DESIGN.md` en lecture seule ; ne repose aucune règle globale. Les stories de l'epic E10 s'ancrent sur les sections `##` ci-dessous ; les IDs `E10-REQ-01…06` sont déclarés ici (`E10-REQ-06` proposé par l'addendum V8) ; Sofia les repliera dans le fichier epic au raffinage, après verdict [ADOPTED] de Gilles.
 
 **Nature de ce run : AJOUT, pas modification.** Les contrats gelés ne sont pas rouverts — spine v2 (palette « Fuzzy skills/agents ; Enter copie la commande », barre de statut 26 px, pile Esc) et contrat E06 (règle d'or, géométrie chat, capabilités composer) restent valables tels quels. Chaque section ci-dessous étend un contrat existant ou comble un silence ; les ajouts proposés au spine sont listés en fin de fichier, à replier à l'adoption — jamais appliqués par ce run.
 
@@ -34,6 +36,7 @@ Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquabl
 - [Budget — caption et barre](#budget--caption-et-barre) (E10-REQ-04)
 - [Activité des outils — arbitrage watch seul](#activité-des-outils--arbitrage-watch-seul) (E10-REQ-05)
 - [Approbation destructrice — surface du geste](#approbation-destructrice--surface-du-geste) (E10-REQ-06, proposé — addendum V8)
+- [Sessions vivantes à N — badge et astuce comptés](#sessions-vivantes-à-n--badge-et-astuce-comptés) (E09-REQ-09 — addendum V9)
 - [Microcopy et voix](#microcopy-et-voix)
 - [Clavier et accessibilité](#clavier-et-accessibilité)
 - [Mockups et références visuelles](#mockups-et-références-visuelles)
@@ -72,6 +75,7 @@ Aucune surface nouvelle au sens IA — trois surfaces existantes passent sur don
 | Panneau chat — en-tête | Comme E06 | Barre de budget 3 px + caption existante débloquée | E10-REQ-04 |
 | Preuve d'exécution (barre de statut, Documents, dot Sessions) | Comme E03/E06 | **Rien n'ajoute** — l'activité des outils reste prouvée par le watch en P4 | E10-REQ-05 |
 | Panneau chat — bandeau d'approbation *(addendum V8)* | Session dont un tour est suspendu par `ApprobationRequise` (AD-13) | Surface du geste explicite : approuver / refuser une sortie destructrice — annulable, sans minuteur | E10-REQ-06 (proposé) |
+| Rail Sessions — badge + astuce *(addendum V9)* | Rail (toujours visible) | Lecture honnête comptée des sessions vivantes — l'astuce compte, le dot reste gelé | E09-REQ-09 (repli — [ADOPTED]) |
 
 ## Preview markdown — Documents
 
@@ -300,9 +304,76 @@ Le dot pulsé pendant l'attente est la même preuve que pendant un travail (le m
 
 **Mécanique au build (Amelia)** : `chat::appliquer` consomme `ApprobationRequise` (la garde `_ => {}` est additive et testée — AD-14) ; le bandeau rend le payload verbatim ; les deux boutons dispatchent `RepondreApprobation{session, approbation, decision}`. L'observable est le contrat : où vit le bandeau, quoi au `Esc`, quels wordings, quelles preuves.
 
-**Verdict V8 — approbation destructrice** : bandeau du panneau chat entre fil et composer (ni bulle, ni modal, pas de couche nouvelle) ; « Approuver l'écrasement »/« Approuver la mise à jour » + « Refuser » ; attente statique honnête (dot pulsé = preuve, pas de minuteur) ; « ■ Arrêter » gelé = annulation (règle d'or, K3a mot pour mot) ; refus = ligne FAINT nommée, pas rouge ; pile Esc et clavier gelés intacts. **⏳ À valider — Gilles tranche.**
+**Verdict V8 — approbation destructrice** : bandeau du panneau chat entre fil et composer (ni bulle, ni modal, pas de couche nouvelle) ; « Approuver l'écrasement »/« Approuver la mise à jour » + « Refuser » ; attente statique honnête (dot pulsé = preuve, pas de minuteur) ; « ■ Arrêter » gelé = annulation (règle d'or, K3a mot pour mot) ; refus = ligne FAINT nommée, pas rouge ; pile Esc et clavier gelés intacts. **[ADOPTED] — Gilles 2026-12-22 (« Oui, je valide ») — marqueur resynchronisé ici à l'adoption déjà consignée au tableau, aucun changement de fond.**
 
 Captures : [mockups/captures/approbation-attente.png](mockups/captures/approbation-attente.png) (attente — `write_artifact` écrasant un fichier existant), [mockups/captures/approbation-update-state.png](mockups/captures/approbation-update-state.png) (branche `update_state`), [mockups/captures/approbation-refus.png](mockups/captures/approbation-refus.png) (refus → ligne nommée FAINT + K1).
+
+## Sessions vivantes à N — badge et astuce comptés
+
+Handle court : **compte Sessions**. Exige : `E09-REQ-09` (existant, raffiné E09). Addendum **V9** (2026-12-22) : contracte le badge + l'astuce de l'entrée « Sessions » du rail sous N sessions vivantes. Décision Gilles (option B, 2026-12-22) : le boolean figé E06 (« au moins une vivante », sans chiffre) cède la place à un comptage honnête des sessions vivantes. Cet addendum contracte le microcopy et le rendu. Verdict [ADOPTED] Gilles le 2026-12-22 (« Ok, alors je valide ») : Sofia replie le wording figé dans `E09-REQ-09` + la story S2 (critères/verify) — ce run n'écrit rien hors de son dossier.
+
+**Ce que le code vivant montre aujourd'hui (`rail.rs`, lecture seule)** : boolean `EtatSessions.vivante: Option<String>` ; dot rail pulsé accent ⇔ `vivante.is_some()`, sinon FAINT statique ; `astuce_sessions(vivante: bool)` = « Sessions · session en cours — suivie dans le ledger » / « Sessions · aucune session en cours ». E09 généralise `EtatSessions` à N clés (AD-18) — cette section fixe ce qu'on affiche sous N. Rien n'est rouvert : V1…V8 [ADOPTED], vocabulaire des dots par ligne E06, géométrie spine v2, barre de statut 26 px.
+
+### Où vit le chiffre — l'astuce, pas l'icône
+
+**Recommandation unique : le chiffre vit dans l'astuce au survol (tooltip custom) seulement ; le badge reste le dot gelé — aucun nombre sur l'icône.**
+
+| Option | Pourquoi rejetée |
+|---|---|
+| Nombre/badge sur l'icône Sessions | Rouvre la géométrie gelée du spine v2 (« dot live sur Sessions ») : un nombre exige une pilule plus large que le dot 6 px — zone nouvelle au rail, collision avec la pastille active sous l'icône ; il casserait le vocabulaire des dots (dot = preuve, jamais compteur) et exigerait une taille/token absents de `DESIGN.md`. |
+| **Astuce comptée (tooltip)** | **Retenue** — le tooltip est déjà le slot texte dynamique de Sessions (`astuce_sessions`) ; géométrie gelée (popup +12 px à droite de l'icône, 150 ms, idiome P1), la voix y tient, la largeur s'adapte à la phrase. |
+
+| Règle | Contrat |
+|---|---|
+| Badge (dot) — inchangé | Pulsé accent ⇔ au moins une session vivante (handle moteur ouverte), FAINT statique ⇔ zéro. Sémantique du pulse préservée : le pulse veut dire « il y a une preuve de vie », pas une intensité ∝ N (cycle 1,6 s gelé, `DESIGN.md` status-presence-dot.work). Le comptage n'ajoute aucun état de dot, aucune couleur. |
+| Source unique (REQ-09) | Dot rail, astuce et dots par ligne du panneau lisent le **même** état — `EtatSessions` en clés par handle (E09-REQ-07). Le compte ne dénombre pas les lignes visibles, il dénombre les **handles ouverts du gestionnaire** : l'astuce n'est pas un deuxième compteur, c'est le même état rendu en phrase. Jamais en déviation du panneau. |
+| Population comptée (INV-2) | Le compte ne dénombre que les sessions à handle moteur ouverte — les vivantes. Les lignes `terminée` (vert) et `non clôturée` (FAINT) existent sans être vivantes : jamais comptées. Un « 3 » est prouvé par trois handles ouverts, rien de plus — pas de faux vert. |
+| Forme du nombre | Tel quel, jamais bridé ; séparateur de milliers identique au reste de l'app (idiome `miles` : « 1 024 ») — le N réel de P4 reste petit (démo concurrence 2–3 ; aucune borne numérique contractée, assumption E09). |
+
+### Wording figé — une seule formule f(N), aucun état boolean
+
+Voix = E06 : français chaud, dit le fait → dit où vit la preuve. Le wording N=0 gelé est réutilisé mot pour mot (compter n'ajoute rien à l'absence) ; N≥1 affiche toujours le chiffre — aucun état où le boolean revient.
+
+| N | Badge rail (gelé) | Astuce rail (figée par ce contrat) |
+|---|---|---|
+| **0** | FAINT statique | « **Sessions · aucune session en cours** » (E06 mot pour mot) |
+| **1** | accent pulsé | « **Sessions · 1 session en cours** » |
+| **≥ 2** | accent pulsé | « **Sessions · {N} sessions en cours** » |
+
+- N=0 : pas de chiffre « 0 » — « aucune » est le zéro honnête en français ; le panneau garde son wording vide « Aucune session pour l'instant — ouvre-en une avec « ＋ Nouvelle conversation ». » inchangé (E06 Q2). L'astuce nomme l'absence, le panneau nomme le geste.
+- N=1 : la phrase gelée sans sa queue — singulier préservé.
+- N≥2 : pluriel simple.
+- **Queue « suivie dans le ledger » retirée au rail (2026-12-22, remarque Gilles)** : le « où vit la preuve » est une information de **panneau** — elle vit dans le sous-titre de ligne vivante « Session en cours · suivie dans le ledger » (E06, inchangé) et dans la relecture du ledger à l'ouverture. Au rail, le survol nomme l'entrée et son état, pas l'archivage ; une queue multipliée par N n'était que du bruit, et elle cassait la cohérence avec le N=0 gelé qui n'en a pas. Le fait seul est honnête et complet au rail — la famille n'a plus de queue à aucun N (amende autorisée par l'option B : wording compté = microcopy neuve).
+
+### États en attente et limites
+
+| Moment | Contrat |
+|---|---|
+| Redémarrage de l'app | Plus de handle moteur → N=0 : dot FAINT + « aucune session en cours » (E06 — les sessions redeviennent relisibles, pas vivantes). |
+| Panneau avec seulement des lignes terminée/non clôturée | N=0 malgré un panneau non vide — le compte lit la vivacité, jamais l'existence. Badge FAINT ; les lignes gardent leurs dots vert/FAINT (vocabulaire inchangé). |
+| Annulation de la dernière session vivante (`TourAnnule`) | Tant que l'acquit n'arrive pas, le handle reste ouvert → compte inchangé (honnête : le tour tourne encore). Acquit → rescan frais par clé (E08 S2 `predicat_rescan`, E09-REQ-10) → N baisse sur preuve ; dot et astuce basculent sur le **même** événement que le dot de ligne. Jamais de décrément optimiste. |
+| Erreur (`TourErreur`) ou fin normale (`TourFini`) | Idem — le handle se ferme sur preuve, le compte suit. Pas de rouge au badge : l'erreur est typée sur la ligne/le panneau (E06), le badge ne parle que de vivacité. |
+| N très grand (ex. 47) | Le nombre se rend tel quel — pas de « 9+ », pas de suspension, pas de plafond : un nombre bridé mentirait. Le popup grandit, clamp viewport existant (idiome gelé). |
+| Panneau chat ouvert sur la session A, B vivante aussi | Le rail dit la vérité du gestionnaire (N=2), quel que soit le panneau ouvert — l'isolation du chat E09-REQ-12 (aucun événement croisé) ne s'applique pas au rail : il lit `EtatSessions`, pas le panneau ouvert. |
+| Approbation pendante (V8 [ADOPTED]) | Le tour suspendu détient son handle → session comptée, pulse préservé. Le comptage hérite de la même preuve ; V8 inchangé. |
+
+**Do / Don't (V9)**
+
+| Do | Don't |
+|---|---|
+| Compter les handles ouverts — une ligne pulsée = un au compte (INV-2) | Compter les lignes `terminée` (vert) ou `non clôturée` (FAINT) — elles existent, elles ne vivent pas |
+| Une seule formule f(N) partagée par dot, astuce et panneau | Un deuxième compteur dans le tooltip — risque de déviation (REQ-09) |
+| Faire basculer badge + astuce sur le même événement que les dots de ligne | Décrément optimiste avant acquit/rescan — un compte périmé est un mente |
+| « aucune session en cours » à N=0 (gelé) | « 0 session en cours » — un chiffre froid là où un mot honnête existe |
+| Nombre tel quel à N grand | « 9+ » ou suspension — un nombre bridé ment (INV-2) |
+| Pulse invariant : ≥1 preuve → pulse | Pulse qui varie avec N (intensité ∝ compte) — cycle 1,6 s gelé, le pulse veut dire preuve, pas quantité |
+| Dire le fait seul au rail — le « où vit la preuve » appartient au panneau (sous-titre de ligne E06) | Porter au survol du rail une information d'archivage (« suivie dans le ledger ») |
+
+**Mécanique au build (Amelia)** : `astuce_sessions(vivante: bool)` devient `astuce_sessions(n: usize)` — fonction pure, testable dans la glu extraite (AD-19) ; `EtatSessions` porte N clés (E09-REQ-07) ; le dot rail pulse ⇔ n ≥ 1 (le boolean gelé = projection du compte, même source). L'observable est le contrat : quelle phrase à quel N, quoi basculer quand.
+
+**Verdict V9 — badge/astuce comptés** : le chiffre vit dans l'astuce seule (l'icône garde le dot gelé) ; f(0) = « aucune session en cours », f(1) = « 1 session en cours », f(N≥2) = « {N} sessions en cours » ; le compte = handles ouverts seulement = même état que les dots du panneau (source unique, REQ-09) ; pas de plafond, pas de token neuf, pas de géométrie neuve. **[ADOPTED] — Gilles 2026-12-22 (« Ok, alors je valide »).**
+
+Captures : [mockups/captures/sessions-n0.png](mockups/captures/sessions-n0.png) (N=0 — panneau non vide, compte 0, dot FAINT + astuce gelée), [mockups/captures/sessions-n1.png](mockups/captures/sessions-n1.png) (N=1 — singulier compté, ligne terminée hors compte), [mockups/captures/sessions-n3.png](mockups/captures/sessions-n3.png) (N=3 — compte = trois dots pulsés, source unique REQ-09), [mockups/captures/sessions-grand.png](mockups/captures/sessions-grand.png) (N=47 — nombre tel quel, badge seul, pas de plafond).
 
 ## Microcopy et voix
 
@@ -322,6 +393,9 @@ Handle court : **voix P4**. Exige : `E10-REQ-01…06`. Français chaud, verbe-fi
 | Ligne d'honnêteté du bandeau (V8) | « Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste. » |
 | Hint du composer pendant l'attente (V8) | « Le tour attend ton accord — l'envoi reviendra à la décision du bandeau. » |
 | Refus nommé (V8) | « Refus transmis au modèle — l'appel n'a pas été exécuté. » (FAINT — jamais rouge : un refus est un succès de garde-fou, pas une erreur) |
+| Astuce rail Sessions — N=0 (V9) | « Sessions · aucune session en cours » (E06 mot pour mot) |
+| Astuce rail Sessions — N=1 (V9) | « Sessions · 1 session en cours » |
+| Astuce rail Sessions — N≥2 (V9) | « Sessions · {N} sessions en cours » |
 
 | Do | Don't |
 |---|---|
@@ -331,6 +405,7 @@ Handle court : **voix P4**. Exige : `E10-REQ-01…06`. Français chaud, verbe-fi
 | Lien externe en texte accentué sans geste | Lien externe cliquable qui ne fait rien (faux geste) |
 | Barre masquée sans `budget_calibre` | Jauge sur un budget provisoire non gravé (quasi-faux, gate AD-6) |
 | Bandeau statique + dot pulsé — deux preuves honnêtes, deux rôles (V8) | Bandeau qui pulse : ferait croire que le moteur travaille alors qu'il est suspendu |
+| Compte = handles ouverts seulement, même source que les dots du panneau (V9) | Compter des lignes qui existent sans vivre, ou bridler le nombre en « 9+ » |
 
 ## Clavier et accessibilité
 
@@ -358,14 +433,21 @@ Comp d'exploration (technologie de validation seulement — le shipped se constr
 | `approbation-attente.png` | E10-REQ-06 (V8) — attente d'approbation : bandeau `write_artifact` écrasant, dot rail pulsé, composer en traitement streaming |
 | `approbation-update-state.png` | E10-REQ-06 (V8) — branche `update_state` : bouton « Approuver la mise à jour » |
 | `approbation-refus.png` | E10-REQ-06 (V8) — refus : ligne FAINT nommée + K1 (le modèle reprend la main) |
+| `sessions-n0.png` | V9 — N=0 : panneau non vide (terminée + non clôturée), compte 0, dot FAINT + astuce gelée |
+| `sessions-n1.png` | V9 — N=1 : « 1 session en cours », ligne terminée hors compte |
+| `sessions-n3.png` | V9 — N=3 : compte = trois dots pulsés, source unique REQ-09 |
+| `sessions-grand.png` | V9 — N=47 : nombre tel quel, pas de plafond (badge seul) |
 
 **Finding comp, daté 2026-12-22 (addendum V8)** : `.rdot.pulse` n'avait aucune règle de fond — le dot rail Sessions ne se rendait dans **aucune** capture, y compris `watch-preuve.png` (V6, adopté — sa preuve « dot pulsé » n'était portée que par la barre de statut). Règle ajoutée (miroir de `.sdot.pulse`), captures V8 générées avec le dot visible, et `watch-preuve.png` regénéré pour être conforme à sa propre description. Aucun contrat touché — défaut de technologie d'exploration uniquement (règle v2).
+
+**Finding comp, daté 2026-12-22 (addendum V9)** : `.rdot` **sans** pulsation n'avait aucune règle de fond non plus (même famille que le finding V8) — FAINT par défaut ajouté, miroir du `circle_filled(FAINT)` du rail vivant ; les captures V9 rendent le dot FAINT visible à N=0 et pulsé accent à N≥1 (vérifié au pixel). Aucun contrat touché — défaut de technologie d'exploration uniquement (règle v2).
 
 Références : contrat E06 ([EXPERIENCE.md](../../../../initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md)) pour la géométrie chat et les états ; comp v1 `chat.png` pour l'ambiance bulles ; captures du spike budget pour la caption réelle.
 
 ## Impacts système et différé
 
-- **Aucun nouveau token** : tout est servi par `DESIGN.md` (progress fill dégradé existant, `accent-soft`, `bg-dark` pour le code, ramp typo) ; le bandeau d'approbation V8 n'y échappe pas (`panel-2-dark` + liseré `line-dark` en idioome bulle, `button-primary` pour le geste qui agit).
+- **Aucun nouveau token** : tout est servi par `DESIGN.md` (progress fill dégradé existant, `accent-soft`, `bg-dark` pour le code, ramp typo) ; le bandeau d'approbation V8 n'y échappe pas (`panel-2-dark` + liseré `line-dark` en idioome bulle, `button-primary` pour le geste qui agit) ; le badge/astuce V9 non plus (popup existant idiome P1, dot au vocabulaire gelé — le comptage est une projection de `EtatSessions`, pas un état neuf).
+- **Repli V9 après verdict [ADOPTED]** : Sofia replie le wording figé dans `E09-REQ-09` + la story S2 (critères/verify) — ce run n'écrit rien hors de son dossier, ni les fichiers E09/E10.
 - **Ajouts proposés au spine v2** (à replier par le propriétaire du spine à l'adoption — **ce run n'écrit rien hors de son dossier**) :
   1. Ligne IA « Documents » : préciser « aperçu markdown rendu depuis P4 — contrat [epic E10](../epic-surfaces-p4.md) » ;
   2. Ligne IA « Command palette Ctrl+K » : conserver le wording gelé, ajouter le pointeur vers la sortie exacte `/{slug}` de ce contrat ;
@@ -386,6 +468,7 @@ Chaque décision de ce contrat est marquée pour arbitrage ; le run ne devient c
 | V6 | Arbitrage activité outils (E10-REQ-05) | **Watch seul en P4** ; chips = slice différé nommé P5 ; enjeu produit monté en OQ4 | [ADOPTED] — Gilles 2026-12-22 |
 | V7 | Compagnon + ajouts spine | Ce contrat devient compagnon d'E10 au [ADOPTED] ; les 3 ajouts spine sont proposés, pas appliqués | [ADOPTED] — Gilles 2026-12-22 |
 | V8 | Approbation destructrice — surface du geste (E10-REQ-06 proposé, AD-13) | Bandeau entre fil et composer (ni bulle, ni modal, pas de couche nouvelle) ; « Approuver l'écrasement »/« Approuver la mise à jour » + « Refuser » ; attente statique honnête (dot pulsé = preuve, pas de minuteur) ; « ■ Arrêter » gelé = annulation (règle d'or, K3a mot pour mot) ; refus = ligne FAINT nommée, pas rouge ; pile Esc et clavier gelés intacts | **[ADOPTED] — Gilles 2026-12-22** |
+| V9 | Badge/astuce comptés — rail Sessions sous N (E09-REQ-09, option B Gilles) | Le chiffre vit dans l'astuce seule (l'icône garde le dot gelé) ; f(0) = « aucune session en cours », f(1) = « 1 session en cours », f(N≥2) = « {N} sessions en cours » ; compte = handles ouverts seulement = même état que les dots du panneau (source unique, REQ-09) ; pas de plafond, pas de token/géométrie neufs | **[ADOPTED] — Gilles 2026-12-22** |
 
 ## Open questions
 
@@ -397,3 +480,4 @@ Chaque décision de ce contrat est marquée pour arbitrage ; le run ne devient c
 | Seams de stories pour E10 (proposition non lieuse : S1 = preview + bulles (lane `documents_view.rs` + corps `chat.rs`), S2 = palette + budget (lane `rail.rs` + en-tête `chat.rs`), E10-REQ-05 = zéro code, preuve par revue visuelle) | Sofia | Non |
 | Enjeu produit : accepter le silence du chat pendant une exécution d'outils en P4 (V6) — le dot + la fraîcheur + Documents suffisent-ils au « projet vivant » ressenti ? → **accepté (« Je valide », 2026-12-22)** | Gilles | **Tranché** — watch seul tient |
 | Surface du bouton d'approbation destructrice (`ApprobationRequise` — AD-13 [ADOPTED]) : **addendum V8 livré 2026-12-22** — section ancrable « Approbation destructrice — surface du geste » + 3 captures au comp ; `E10-REQ-06` proposé | Gilles — [ADOPTED] 2026-12-22 (« Oui, je valide ») | Oui pour la story E08 « sortie destructrice » — pas pour le reste d'E10 |
+| Wording de l'astuce/badge du rail sous N sessions vivantes : **addendum V9 livré 2026-12-22** — option B (wording compté) tranchée par Gilles ; section ancrable « Sessions vivantes à N » + 4 captures au comp ; repli `E09-REQ-09` + story S2 après verdict | Gilles — [ADOPTED] 2026-12-22 (« Ok, alors je valide ») | Tranché — contrat livré avant le build d'E09 S2 |
