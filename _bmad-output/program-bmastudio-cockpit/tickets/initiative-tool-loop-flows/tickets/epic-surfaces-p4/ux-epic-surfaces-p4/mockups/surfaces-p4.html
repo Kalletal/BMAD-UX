@@ -8,7 +8,7 @@
   Simule les idiomes natifs contractuels : rail 64 px, panneaux overlay radius 14 sur backdrop .ovl (chat, palette),
   panneau flottant sans backdrop (Documents — la table ronde reste le fond permanent), barre de statut 26 px,
   tokens DESIGN.md, pile Esc. États via ?etat=apercu-markdown|apercu-disparu|chat-markdown|chat-stream-brut|
-  palette-reelle|palette-sans-resultat|palette-copie|budget-depasse|watch-preuve.
+  palette-reelle|palette-sans-resultat|palette-copie|budget-depasse|watch-preuve|approbation-attente|approbation-update-state|approbation-refus (V8 — approbation destructrice, AD-13).
   Contrat porteur : ../EXPERIENCE.md (ce comp) ; spine système : prototypes/bmad-studio-native/EXPERIENCE.md (gelé).
 -->
 <style>
@@ -40,6 +40,7 @@ body{background:var(--bg);color:var(--text);font:14px/1.5 'Inter','SF Pro Displa
 .ritem.on{color:var(--accent)}
 .ritem.on::after{content:"";position:absolute;bottom:2px;left:50%;transform:translateX(-50%);width:14px;height:3px;border-radius:2px;background:var(--accent)}
 .rdot{position:absolute;top:6px;right:8px;width:6px;height:6px;border-radius:50%}
+.rdot.pulse{background:var(--accent);box-shadow:0 0 8px rgba(90,162,255,.8)}
 .rspacer{flex:1}
 
 .cockpit{flex:1;position:relative;overflow:hidden;background:var(--bg)}
@@ -129,6 +130,22 @@ body{background:var(--bg);color:var(--text);font:14px/1.5 'Inter','SF Pro Displa
 .composer .hint{flex:1;font-size:11.5px;color:var(--faint)}
 .envoyer{background:linear-gradient(135deg,var(--accent-deep),var(--accent));color:#F4FAFF;border-radius:var(--r-sm);padding:6px 14px;font-size:11.5px;font-weight:700;box-shadow:0 6px 18px rgba(74,140,240,.35)}
 .arreter{background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:var(--r-sm);padding:6px 14px;font-size:11.5px;font-weight:700}
+
+/* ---- bandeau d'approbation destructrice (V8 — AD-13) : entre fil et composer, statique ---- */
+.approb{flex:0 0 auto;margin:0 18px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px}
+.approb .atitre{font-size:12.5px;font-weight:800;margin-bottom:6px}
+.approb .anum{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:11px;color:var(--accent);overflow-wrap:anywhere}
+.approb .acible{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:11px;color:var(--muted);overflow-wrap:anywhere;margin-top:2px}
+.approb .aresume{font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.45}
+.approb .ahon{font-size:10.5px;color:var(--faint);margin-top:8px}
+.approb .abtns{display:flex;gap:8px;margin-top:8px;justify-content:flex-end}
+.btnapprouver{background:linear-gradient(135deg,var(--accent-deep),var(--accent));color:#F4FAFF;border-radius:var(--r-sm);padding:6px 14px;font-size:11.5px;font-weight:700;box-shadow:0 6px 18px rgba(74,140,240,.35)}
+.btnrefuser{background:var(--panel);border:1px solid var(--line);color:var(--muted);border-radius:var(--r-sm);padding:6px 14px;font-size:11.5px;font-weight:700}
+/* trois points accent (K1 — E06) réutilisés après refus */
+.pts{display:inline-flex;gap:4px;align-items:center;padding:3px 0}
+.pts i{width:5px;height:5px;border-radius:50%;background:var(--accent);animation:pulse 1.6s infinite}
+.pts i:nth-child(2){animation-delay:.25s}
+.pts i:nth-child(3){animation-delay:.5s}
 
 /* ---- palette (couches E03) ---- */
 .palette{width:680px;height:540px}
@@ -306,6 +323,90 @@ fn apercu(md: &amp;str) -&gt; Galley {
         </div></div>
       </div>
 
+      <!-- ============ VUE : approbation destructrice en attente (V8 — AD-13, write_artifact écrasant) ============ -->
+      <div class="vue" id="vue-approbation-attente">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">2 548 tok · 16 % du contexte</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:16%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Réécris le rapport P4 avec les findings de la revue.</div>
+            <div class="bulle ai md">
+              <p>J'ai relu la version existante — je la remplace par la version revue :</p>
+            </div>
+          </div>
+          <div class="approb">
+            <div class="atitre">Sortie destructrice — l'agent attend ton accord</div>
+            <div class="anum">write_artifact</div>
+            <div class="acible">_bmad-output/program-bmastudio-cockpit/tickets/epic-surfaces-p4/rapport-p4.md</div>
+            <div class="aresume">Le fichier existe déjà — je l'écrase avec la version revue, findings de la revue inclus.</div>
+            <div class="ahon">Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste.</div>
+            <div class="abtns"><div class="btnapprouver">Approuver l'écrasement</div><div class="btnrefuser">Refuser</div></div>
+          </div>
+          <div class="composer"><div class="hint">Le tour attend ton accord — l'envoi reviendra à la décision du bandeau.</div><div class="arreter">■ Arrêter</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : approbation — branche update_state (V8) ============ -->
+      <div class="vue" id="vue-approbation-update-state">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">3 105 tok · 19 % du contexte</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:19%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Passe la story E10-REQ-02 en done — le contrat est adopté.</div>
+            <div class="bulle ai md">
+              <p>La story est prête à passer « done » — mutation d'état du ticket tree, elle passe par toi :</p>
+            </div>
+          </div>
+          <div class="approb">
+            <div class="atitre">Sortie destructrice — l'agent attend ton accord</div>
+            <div class="anum">update_state</div>
+            <div class="acible">tickets/epic-surfaces-p4/E10-REQ-02.md → mark done</div>
+            <div class="aresume">Je marque la story comme terminée — la mutation passe par tickets.py, médiatisée par le moteur (AD-13).</div>
+            <div class="ahon">Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste.</div>
+            <div class="abtns"><div class="btnapprouver">Approuver la mise à jour</div><div class="btnrefuser">Refuser</div></div>
+          </div>
+          <div class="composer"><div class="hint">Le tour attend ton accord — l'envoi reviendra à la décision du bandeau.</div><div class="arreter">■ Arrêter</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : refus transmis — ligne nommée FAINT + K1 (V8) ============ -->
+      <div class="vue" id="vue-approbation-refus">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">2 610 tok · 16 % du contexte</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:16%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Réécris le rapport P4 avec les findings de la revue.</div>
+            <div class="bulle ai md">
+              <p>J'ai relu la version existante — je la remplace par la version revue :</p>
+            </div>
+            <div class="lignefaint">Refus transmis au modèle — l'appel n'a pas été exécuté.</div>
+            <div class="bulle ai"><span class="pts"><i></i><i></i><i></i></span></div>
+          </div>
+          <div class="composer"><div class="hint">Le modèle reprend la main — le fil suit le flux.</div><div class="arreter">■ Arrêter</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
       <!-- ============ VUE : palette sur données réelles ============ -->
       <div class="vue" id="vue-palette-reelle">
         <div class="ovl"><div class="panel palette">
@@ -380,8 +481,12 @@ const vue = document.getElementById('vue-' + etat);
 if (vue) vue.style.display = 'block';
 // Preuve watch : dot rail pulsé accent + statut vivant (INV-2 — la preuve est là où elle est).
 if (etat === 'watch-preuve') {
-  document.getElementById('railDot').classList.add('pulse');
   document.getElementById('sbDot').classList.add('pulse');
+}
+// Session vivante pendant l'attente d'approbation (V8 — AD-13) : le tour suspendu détient son handle
+// (verrou_tour) → dot rail pulsé accent = preuve honnête (INV-2), le bandeau reste statique.
+if (etat === 'watch-preuve' || etat.indexOf('approbation') === 0) {
+  document.getElementById('railDot').classList.add('pulse');
 } else {
   document.getElementById('railDot').classList.remove('pulse');
 }

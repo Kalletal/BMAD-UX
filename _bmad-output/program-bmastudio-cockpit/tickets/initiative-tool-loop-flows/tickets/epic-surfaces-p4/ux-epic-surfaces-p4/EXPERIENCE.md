@@ -1,7 +1,7 @@
 ---
 name: "BMAStudio — contrat UX des surfaces P4 (epic E10 epic-surfaces-p4)"
 template: ux-epic
-status: final — verdicts V1…V7 [ADOPTED] Gilles le 2026-12-22 (« Je valide ») ; compagnon d'E10 ; V8 (surface bouton d'approbation destructrice) en attente d'addendum
+status: final — verdicts V1…V8 [ADOPTED] Gilles le 2026-12-22 (« Je valide » pour V1..V7, « Oui, je valide » pour V8) ; compagnon d'E10 ; addendum V8 (approbation destructrice, AD-13) livré et adopté le 2026-12-22
 created: 2026-12-22
 updated: 2026-12-22
 companions: [ux-epic-surfaces-p4.md]
@@ -19,7 +19,7 @@ mockups: [mockups/surfaces-p4.html, mockups/captures/]
 
 # Contrat UX — surfaces P4 (epic E10)
 
-Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquable, palette Ctrl+K sur données réelles, budget affiché — plus l'arbitrage « activité des outils dans le chat » que E08 a tracé en open question. Hérite de `DESIGN.md` en lecture seule ; ne repose aucune règle globale. Les stories de l'epic E10 s'ancrent sur les sections `##` ci-dessous ; les IDs `E10-REQ-01…05` sont déclarés ici ; Sofia les repliera dans le fichier epic au raffinage, après verdict [ADOPTED] de Gilles.
+Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquable, palette Ctrl+K sur données réelles, budget affiché — plus l'arbitrage « activité des outils dans le chat » que E08 a tracé en open question, plus en addendum **V8** la surface d'approbation des sorties destructrices (AD-13). Hérite de `DESIGN.md` en lecture seule ; ne repose aucune règle globale. Les stories de l'epic E10 s'ancrent sur les sections `##` ci-dessous ; les IDs `E10-REQ-01…06` sont déclarés ici (`E10-REQ-06` proposé par l'addendum V8) ; Sofia les repliera dans le fichier epic au raffinage, après verdict [ADOPTED] de Gilles.
 
 **Nature de ce run : AJOUT, pas modification.** Les contrats gelés ne sont pas rouverts — spine v2 (palette « Fuzzy skills/agents ; Enter copie la commande », barre de statut 26 px, pile Esc) et contrat E06 (règle d'or, géométrie chat, capabilités composer) restent valables tels quels. Chaque section ci-dessous étend un contrat existant ou comble un silence ; les ajouts proposés au spine sont listés en fin de fichier, à replier à l'adoption — jamais appliqués par ce run.
 
@@ -33,6 +33,7 @@ Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquabl
 - [Palette Ctrl+K sur données réelles](#palette-ctrlk-sur-données-réelles) (E10-REQ-03)
 - [Budget — caption et barre](#budget--caption-et-barre) (E10-REQ-04)
 - [Activité des outils — arbitrage watch seul](#activité-des-outils--arbitrage-watch-seul) (E10-REQ-05)
+- [Approbation destructrice — surface du geste](#approbation-destructrice--surface-du-geste) (E10-REQ-06, proposé — addendum V8)
 - [Microcopy et voix](#microcopy-et-voix)
 - [Clavier et accessibilité](#clavier-et-accessibilité)
 - [Mockups et références visuelles](#mockups-et-références-visuelles)
@@ -61,7 +62,7 @@ Méthode de mesure des tokens = contrat AD-6 (Winston) : estimation pour gouvern
 
 ## Surfaces et IA
 
-Aucune surface nouvelle au sens IA — trois surfaces existantes passent sur données réelles, plus une surface qui **reste** où elle est (l'arbitrage E10-REQ-05).
+Aucune surface nouvelle au sens IA — trois surfaces existantes passent sur données réelles, plus une surface qui **reste** où elle est (l'arbitrage E10-REQ-05). L'addendum V8 ajoute un **état de surface** au panneau chat — le bandeau d'approbation des sorties destructrices (AD-13) — pas une destination de navigation.
 
 | Surface | Reached from | Purpose this epic adds | Covers REQ |
 |---|---|---|---|
@@ -70,6 +71,7 @@ Aucune surface nouvelle au sens IA — trois surfaces existantes passent sur don
 | Palette Ctrl+K | Global (raccourci toujours visible barre de statut) | Fuzzy sur skills/agents réels du snapshot watch ; `Enter` copie la commande | E10-REQ-03 |
 | Panneau chat — en-tête | Comme E06 | Barre de budget 3 px + caption existante débloquée | E10-REQ-04 |
 | Preuve d'exécution (barre de statut, Documents, dot Sessions) | Comme E03/E06 | **Rien n'ajoute** — l'activité des outils reste prouvée par le watch en P4 | E10-REQ-05 |
+| Panneau chat — bandeau d'approbation *(addendum V8)* | Session dont un tour est suspendu par `ApprobationRequise` (AD-13) | Surface du geste explicite : approuver / refuser une sortie destructrice — annulable, sans minuteur | E10-REQ-06 (proposé) |
 
 ## Preview markdown — Documents
 
@@ -207,9 +209,104 @@ Pourquoi :
 
 Capture : [mockups/captures/watch-preuve.png](mockups/captures/watch-preuve.png) (la preuve watch : dot + fraîcheur + Documents vN+1).
 
+## Approbation destructrice — surface du geste
+
+Handle court : **approbation**. Exige : `E10-REQ-06` (proposé — Sofia replie au raffinage, dans E10 ou la story E08). Addendum **V8** (2026-12-22) : il contracte la surface UI d'`ApprobationRequise` — le mécanisme moteur AD-13 [ADOPTED] (Winston) est acté, cette section **rend, elle ne redesigne pas**. Elle comble le gap constaté à l'adoption de V1…V7 : la surface du bouton d'approbation destructrice n'était pas couverte par ce run.
+
+**Distinction avec V6 [ADOPTED] — les deux ne se recouvrent pas.** V6 a tranché l'**activité des outils** : `OutilAppele`/`OutilTermine` ne se rendent pas dans le chat en P4 (watch seul). L'approbation est une autre classe d'événement : un **geste obligatoire posé par le moteur**, pas une activité affichée. Une boucle suspendue ne se prouve pas par le watch — Documents vN+1 n'apparaît qu'*après* exécution, alors que la décision est demandée *avant*. La surface d'approbation existe donc **même en watch seul** : ce n'est pas une chip, c'est le seul élément lié aux outils qui demande Gilles — parce que le seul qui arrête la boucle. `OutilAppele`/`OutilTermine` restent ignorés par `chat::appliquer` (V6 inchangé) ; seul `ApprobationRequise` est consommé.
+
+**Ce que le moteur émet (payloads exacts — section « Story seam contracts » de l'arch-epic, repris verbatim).** `ApprobationRequise{session, tour, appel, nom, cible, resume}` — tout en texte ; la décision revient par `EngineCommand::RepondreApprobation{session, approbation (id émis), decision: bool}`. Destructeur = `write_artifact` sur cible EXISTANTE + tout `update_state` (AD-13) ; les appels non destructeurs s'exécutent sans approbation. L'UI rend ce qui est émis ; elle ne devine jamais un champ manquant (INV-2) : payload incomplet = ligne honnête à la place du bandeau (« approbation indisponible — le moteur a émis un appel incomplet »), jamais un bouton fabriqué.
+
+### Où vit l'approbation — un bandeau dans le panneau chat
+
+**Recommandation unique : un bandeau pleine largeur ancré en pied du fil, entre le fil et le composer** — ni bulle dans le fil, ni modal, ni couche nouvelle dans la pile Esc.
+
+| Option | Pourquoi rejetée |
+|---|---|
+| Bulle dans le fil | Le fil défile : un geste obligatoire qui peut être repoussé hors de vue, c'est un hang déguisé en message. Une bulle est une forme de message ; l'approbation est un état du tour. Et elle réintroduirait visuellement dans le fil ce que V6 en a sorti (optique — fussent-elles d'une autre classe d'événement). |
+| Modal / couche nouvelle | Ajoute une profondeur à la pile E03 gelée (non rouvrable), cache le fil que Gilles doit lire pour décider, et contredit la voix E06 : « panneau intact, jamais de dialog OS ». Couche neuve = surface neuve à construire et tester en E08 pour aucun gain. |
+| **Bandeau entre fil et composer** | **Retenue** — toujours visible tant que le panneau est ouvert (jamais scrollée), ne bloque ni la lecture du fil ni la caption budget, ne touche pas à la pile : `Esc` et clic backdrop gardent leur sens gelé (fermer le panneau ; la décision reste pendante, dot pulsé). |
+
+| Règle | Contrat |
+|---|---|
+| Géométrie | Bande pleine largeur entre le fil et le composer : prend sa place dans le flex du fil, géométrie du panneau gelée 720 × min(600, 84 vh) — même discipline que la barre budget 3 px. Pas de resize, pas de nouvelle géométrie. |
+| Skin | Fond `{colors.panel-2-dark}` (idioome bulle), liseré 1 px `{colors.line-dark}`, padding 10–14 px. Profondeur = marche de fond + hairline (`DESIGN.md`), pas d'ombre. **Aucune pulsation, aucun caret** : le bandeau attend sans prétendre travailler — la preuve « vivant » est portée par le dot pulsé. |
+| Pas de ✕ | On ferme le panneau (`Esc`, ✕ d'en-tête gelés), on ne « ferme » pas la question : la décision attend toujours dot pulsé. Un ✕ sur le bandeau serait une sortie factice. |
+| Bord | Grandit avec son contenu (nom/cible/résumé) ; au-delà d'~40 % du fil, scroll interne overlay 8 px (idioome gelé). **Jamais de troncature silencieuse** : un résumé coupé par omission est un résumé qui ment. |
+| Jetons longs | `overflow-wrap:anywhere` sur `cible` (idioome gelé des jetons) — pas de scroll horizontal dans le bandeau. |
+| Vie | La vie du bandeau = l'attente. Toute fin d'attente (approuver, refuser, annuler) le retire ; ce qui reste, c'est le fil + la ligne nommée (sections ci-dessous). Le registre, c'est le ledger (AD-14), pas la surface. |
+| unicité | Au plus **une** approbation pendante par session — la boucle suspend un seul appel à la fois (borne d'appels par tour, AD-10). Un second `ApprobationRequise` n'arrive qu'après une décision : il remplace le contenu du bandeau, jamais il ne s'empile. |
+| Portée session | Le bandeau appartient au panneau de la session qui l'a émis (champ `session` du payload). P4 = session unique (`SESSION_CLE`) ; la généralisation multi-sessions appartient à E09 (différé nommé). |
+| Panneau fermé | Fermer le chat retire le bandeau avec le panneau ; **pas de réouverture automatique** — l'app n'impose pas un panneau sans geste (precedent E06 : le face-pop reste réservé aux profils). La décision suit la session : à la réouverture, le bandeau revient avec son payload. En attendant, le dot pulsé porte la preuve honnête. |
+
+### Wording complet — figé par ce contrat
+
+Voix = chat E06 : français chaud, verbe-first, arc d'honnêteté (dire le fait → dire ce que font les deux gestes). Le payload est rendu **tel quel** (`nom`, `cible`, `resume` en texte — INV-2) : pas de traduction du nom d'outil, pas de reformulation du résumé.
+
+| Élément | Wording / contrat |
+|---|---|
+| Titre | « **Sortie destructrice — l'agent attend ton accord** » (figé) — la phrase exacte du solution-design (« sortie destructrice »), l'agent nommé, le ballon dans le camp de Gilles. |
+| Ligne d'appel | `nom` en monospace 11 px accentué (l'appel nommé — c'est lui qui attend le geste), `cible` en monospace 11 px muted en dessous — tels qu'émis, rien de plus ; pas de puce code : le bandeau est une demande, pas un bloc de code. |
+| Résumé | `resume` en prose (échelle corps du panneau), enveloppée — le texte du modèle, verbatim. |
+| Bouton primaire | Libellé sensible au cas (whitelist P4 fermée = exactement deux kinds destructeurs) : `write_artifact` sur cible existante → « **Approuver l'écrasement** » ; `update_state` → « **Approuver la mise à jour** ». `nom` inconnu (outils P5) → repli « **Approuver** ». Style `button-primary` (`DESIGN.md` : dégradé `accent-deep → accent`) — le geste qui agit. |
+| Bouton secondaire | « **Refuser** » — idioome fantôme (panel-2-dark, liseré line-dark, comme « ■ Arrêter »). |
+| Ligne d'honnêteté | FAINT 10.5 px au-dessus des boutons : « **Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste.** » (figé) — les deux issues dites, rien d'inventé au-delà. |
+| Annulation | Pas de wording nouveau : le « ■ Arrêter » gelé du composer est la sortie (section annulation ci-dessous). |
+
+**Do / Don't (V8)**
+
+| Do | Don't |
+|---|---|
+| « Sortie destructrice — l'agent attend ton accord » — le fait nommé, la décision explicite | « Êtes-vous sûr ? » en dialog : pas de double confirmation (voix E06) |
+| « Approuver l'écrasement » — le bouton nomme ce qu'il autorise | « OK »/« Oui » générique sur un geste destructeur (`DESIGN.md` : pas d'action destructive au clic nu) |
+| Rendre `cible` et `resume` tels qu'émis | Reformuler ou « nettoyer » le résumé du modèle — le ledger et Gilles lisent la vérité, pas une version plus jolie |
+| Bandeau statique + dot pulsé (deux preuves honnêtes, deux rôles) | Bandeau qui pulse : il ferait croire que le moteur travaille alors qu'il est suspendu |
+| Laisser l'attente durer aussi longtemps qu'il faut (pas de minuteur) | Compte à rebours, « va expirer bientôt », approbation automatique par confort (INV-1) |
+
+### État en attente — une attente honnête, sans minuteur
+
+| Moment | Preuve visible (existante, inchangée) |
+|---|---|
+| `ApprobationRequise` reçu | Dot Sessions **pulsé accent** = handle moteur ouverte (définition déterministe E06/INV-2 — arch-epic : un tour en attente d'approbation détient son handle et son `verrou_tour`, la vivacité affichée reste honnête). Le bandeau apparaît : statique, patient, sans compte à rebours. |
+| Gilles hésite | Rien ne bouge, rien n'expire : **pas de minuteur** (AD-13 — l'annulation est la sortie). Le fil reste lisible ; la caption budget se fige sur sa dernière valeur réelle (aucun token ne se dépense pendant la suspension — pas de compteur fabiqué). |
+| Panneau de session fermé | Dot toujours pulsé (handle ouverte) — l'attente continue, la décision attend dans la session. |
+| Réouverture | Le bandeau revient à l'identique (payload porté par `chat.rs`) ; la décision est toujours possible. |
+
+Le dot pulsé pendant l'attente est la même preuve que pendant un travail (le moteur tient le handle) : honnête par construction, pas un faux vert. Ce qui distingue « attend ton geste » de « travaille » se lit dans le panneau — le bandeau — qui est justement où la décision vit. Aucun état nouveau au vocabulaire des dots (gelé : hérité sans ajout) ; la barre de statut (scope app-global gelé C-3) ne porte aucun signal d'approbation.
+
+### Annulation pendant l'attente — règle d'or intacte
+
+- **« ■ Arrêter » efficace** (AD-13 : l'attente est annulable ; AD-15 : watch par tour — `Annuler` efficace à tout pas, y compris suspendu). Pendant l'attente, le composer garde le traitement gelé du streaming (precedent E06) : saisie de texte permise, `Entrée` ignorée (le tour détient son `verrou_tour`), emplacement du bouton = « ■ Arrêter » → « Arrêt en cours… » jusqu'à acquit. Le hint honnête « **Le tour attend ton accord — l'envoi reviendra à la décision du bandeau.** » remplace le hint idle le temps de l'attente (le hint gelé dit « Entrée envoie » : le laisser pendant l'attente serait un faux geste). Le bandeau ne duplique pas l'annulation : **un seul contrôle d'annulation, le gelé**.
+- **Règle d'or — le partiel ne disparaît jamais** : ce qui était reçu avant l'appel reste à l'écran ; après acquit, état K3a mot pour mot : partiel + ligne FAINT « **Réponse interrompue à ta demande.** » (wording E06 figé, réutilisé tel quel). Le bandeau se retire — l'attente est finie.
+- **Sort de l'appel en vol → ledger, pas surface** (AD-14 ; même discipline que le tableau V6) : l'appel suspendu n'a jamais été exécuté (c'est tout l'objet d'AD-13) ; son annulation est tracée au ledger comme les kinds outils (relecture brute `cat` + jq). Pas de chip « approbation annulée », pas de wording surface nouveau.
+- **Annuler ≠ refuser** : annuler coupe le tour (K3a) ; refuser envoie une décision au modèle (la boucle continue). L'UI ne confond jamais les deux — deux gestes, deux surfaces distinctes.
+
+### Refus — un état nommé, FAINT pas rouge
+
+**Recommandation unique : la ligne rouge existante (`wording_cause`) ne suffit pas ; l'état « refus utilisateur » est nommé — mais en FAINT.** Le refus n'est pas une erreur : c'est une décision légitime qui a empêché une destruction. Le rouge reste destructif/échec (`DESIGN.md`), et peindre un succès de garde-fou en rouge d'erreur brouillerait le récit du ledger (AD-14 : `refus_utilisateur` est un statut normal, au même titre que `ok`).
+
+| Moment | Contrat surface |
+|---|---|
+| Clic « Refuser » | État pressé (scale .98, ~60 ms — idioome gelé) ; `RepondreApprobation{session, approbation, decision: false}` émis avec l'id reçu ; **le bandeau se retire immédiatement** — la décision est faite, le geste est confirmé. |
+| Juste après | Ligne FAINT nommée dans le fil, verbatim : « **Refus transmis au modèle — l'appel n'a pas été exécuté.** » (figé). Pourquoi une ligne et pas le silence : après un refus, rien ne « se passe » visiblement — l'absence doit être nommée, pas laissé confondre avec un hang (INV-2). Les détails (nom, cible) vivent au ledger (AD-14) et dans le message suivant du modèle ; la surface ne rejoue pas le bandeau. |
+| Ensuite | Le tour reprend sous les mêmes bornes : K1 (trois points accent) → K2 — le modèle s'adapte au résultat typé « refusé par l'utilisateur » (AD-13), la boucle continue, annulable comme toujours. Pas de bouton « Réessayer » : il n'y a pas de retry — la boucle a sa sortie (continuer, ou le prochain message de Gilles). |
+
+### Pile Esc et focus clavier — contrats gelés intacts
+
+- **Aucune couche nouvelle dans la pile E03** : le bandeau est un état du panneau chat, pas une `Couche`. `Esc` garde son sens gelé — referme le panneau (décision pendante ; dot pulsé ; réouverture = bandeau de retour). Clic backdrop = pareil, ne décide jamais. La pile gelée n'est pas rouverte.
+- **Aucune mémoire musculaire destructrice** : aucun raccourci global ne mène à « Approuver » (pas de `Entrée` par défaut, pas de hotkey) — le côté destructeur n'a aucun chemin accidentel (`DESIGN.md` : « pas d'action destructive au clic nu »). `Entrée` n'active que le bouton focusé (idioome natif).
+- **Focus** : à l'apparition du bandeau, le focus ne se pose **pas** automatiquement sur un bouton de décision (la décision doit être un geste délibéré — ni « Approuver » ni « Refuser » par défaut) ; les deux boutons sont atteignables au `Tab` avec focus ring accent 2 px + pressé scale .98 (idiomes gelés). Le composer garde son comportement gelé pendant l'attente (section annulation).
+- **Pas d'ARIA/lecteur d'écran en P4** (règle du repo : accessibilité formelle opt-in) — même posture que le reste de ce contrat.
+
+**Mécanique au build (Amelia)** : `chat::appliquer` consomme `ApprobationRequise` (la garde `_ => {}` est additive et testée — AD-14) ; le bandeau rend le payload verbatim ; les deux boutons dispatchent `RepondreApprobation{session, approbation, decision}`. L'observable est le contrat : où vit le bandeau, quoi au `Esc`, quels wordings, quelles preuves.
+
+**Verdict V8 — approbation destructrice** : bandeau du panneau chat entre fil et composer (ni bulle, ni modal, pas de couche nouvelle) ; « Approuver l'écrasement »/« Approuver la mise à jour » + « Refuser » ; attente statique honnête (dot pulsé = preuve, pas de minuteur) ; « ■ Arrêter » gelé = annulation (règle d'or, K3a mot pour mot) ; refus = ligne FAINT nommée, pas rouge ; pile Esc et clavier gelés intacts. **⏳ À valider — Gilles tranche.**
+
+Captures : [mockups/captures/approbation-attente.png](mockups/captures/approbation-attente.png) (attente — `write_artifact` écrasant un fichier existant), [mockups/captures/approbation-update-state.png](mockups/captures/approbation-update-state.png) (branche `update_state`), [mockups/captures/approbation-refus.png](mockups/captures/approbation-refus.png) (refus → ligne nommée FAINT + K1).
+
 ## Microcopy et voix
 
-Handle court : **voix P4**. Exige : `E10-REQ-01…05`. Français chaud, verbe-first, erreurs qui disent quoi faire — hérité sans changement. Les wordings E06 figés sont réutilisés mot pour mot ; seuls les wordings suivants sont **nouveaux** :
+Handle court : **voix P4**. Exige : `E10-REQ-01…06`. Français chaud, verbe-first, erreurs qui disent quoi faire — hérité sans changement. Les wordings E06 figés sont réutilisés mot pour mot ; seuls les wordings suivants sont **nouveaux** :
 
 | Situation | Wording (figé par ce contrat) |
 |---|---|
@@ -220,6 +317,11 @@ Handle court : **voix P4**. Exige : `E10-REQ-01…05`. Français chaud, verbe-fi
 | Catalogue vide | « Rien sur le disque — le catalogue vient du projet ouvert. » |
 | Copie de commande (pied de palette) | « Copié : /{slug} — colle-le dans une conversation » |
 | Structure markdown non rendable en fin de fichier | note FAINT existante de troncature conservée ; la queue non rendue reste **telle que lue du disque** (jamais de wording d'erreur : ce n'est pas une panne) |
+| Titre du bandeau d'approbation (V8) | « Sortie destructrice — l'agent attend ton accord » |
+| Boutons du bandeau (V8) | « Approuver l'écrasement » (`write_artifact` existant) / « Approuver la mise à jour » (`update_state`) / « Approuver » (repli) + « Refuser » |
+| Ligne d'honnêteté du bandeau (V8) | « Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste. » |
+| Hint du composer pendant l'attente (V8) | « Le tour attend ton accord — l'envoi reviendra à la décision du bandeau. » |
+| Refus nommé (V8) | « Refus transmis au modèle — l'appel n'a pas été exécuté. » (FAINT — jamais rouge : un refus est un succès de garde-fou, pas une erreur) |
 
 | Do | Don't |
 |---|---|
@@ -228,6 +330,7 @@ Handle court : **voix P4**. Exige : `E10-REQ-01…05`. Français chaud, verbe-fi
 | Refus typé pour un lien hors projet | Ouvrir une app externe « pour rendre service » |
 | Lien externe en texte accentué sans geste | Lien externe cliquable qui ne fait rien (faux geste) |
 | Barre masquée sans `budget_calibre` | Jauge sur un budget provisoire non gravé (quasi-faux, gate AD-6) |
+| Bandeau statique + dot pulsé — deux preuves honnêtes, deux rôles (V8) | Bandeau qui pulse : ferait croire que le moteur travaille alors qu'il est suspendu |
 
 ## Clavier et accessibilité
 
@@ -235,6 +338,7 @@ Handle court : **voix P4**. Exige : `E10-REQ-01…05`. Français chaud, verbe-fi
 - Liens (aperçu et bulles) : **clic souris en P4** ; l'activation clavier des liens dans les bulles et l'aperçu est **différée nommément** (le texte reste sélectionnable et copiable au clavier — le chemin d'un lien est accessible par sélection). Pas d'ARIA/lecteur d'écran en P4 (règle du repo : accessibilité formelle opt-in).
 - Scroll : inchangé partout — fil du chat (suivi/en bas, pause au scroll haut), aperçu (bornage PAR FRAME), palette (nouvelle liste : même idiome).
 - Focus ring accent 2 px et état pressé scale .98 : idiomes v2 appliqués aux nouvelles cibles cliquables (lignes de résultats, liens rendus) sans exception.
+- Bandeau d'approbation (V8) : aucune couche nouvelle dans la pile Esc — `Esc` referme le panneau chat (décision pendante, dot pulsé, réouverture = bandeau de retour) ; aucun raccourci global vers « Approuver » (pas de chemin accidentel vers le destructif) ; `Tab` atteint les deux boutons (focus ring accent 2 px, pressé scale .98) ; `Entrée` n'active que le bouton focusé ; pas d'auto-focus sur un bouton de décision à l'apparition.
 
 ## Mockups et références visuelles
 
@@ -251,17 +355,22 @@ Comp d'exploration (technologie de validation seulement — le shipped se constr
 | `palette-copie.png` | E10-REQ-03 — confirmation « Copié : /slug » au pied |
 | `budget-depasse.png` | E10-REQ-04 — barre pleine, 104 % honnête, ligne typée cause locale |
 | `watch-preuve.png` | E10-REQ-05 — preuve watch seule : dot pulsé, fraîcheur, Documents vN+1 |
+| `approbation-attente.png` | E10-REQ-06 (V8) — attente d'approbation : bandeau `write_artifact` écrasant, dot rail pulsé, composer en traitement streaming |
+| `approbation-update-state.png` | E10-REQ-06 (V8) — branche `update_state` : bouton « Approuver la mise à jour » |
+| `approbation-refus.png` | E10-REQ-06 (V8) — refus : ligne FAINT nommée + K1 (le modèle reprend la main) |
+
+**Finding comp, daté 2026-12-22 (addendum V8)** : `.rdot.pulse` n'avait aucune règle de fond — le dot rail Sessions ne se rendait dans **aucune** capture, y compris `watch-preuve.png` (V6, adopté — sa preuve « dot pulsé » n'était portée que par la barre de statut). Règle ajoutée (miroir de `.sdot.pulse`), captures V8 générées avec le dot visible, et `watch-preuve.png` regénéré pour être conforme à sa propre description. Aucun contrat touché — défaut de technologie d'exploration uniquement (règle v2).
 
 Références : contrat E06 ([EXPERIENCE.md](../../../../initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md)) pour la géométrie chat et les états ; comp v1 `chat.png` pour l'ambiance bulles ; captures du spike budget pour la caption réelle.
 
 ## Impacts système et différé
 
-- **Aucun nouveau token** : tout est servi par `DESIGN.md` (progress fill dégradé existant, `accent-soft`, `bg-dark` pour le code, ramp typo).
+- **Aucun nouveau token** : tout est servi par `DESIGN.md` (progress fill dégradé existant, `accent-soft`, `bg-dark` pour le code, ramp typo) ; le bandeau d'approbation V8 n'y échappe pas (`panel-2-dark` + liseré `line-dark` en idioome bulle, `button-primary` pour le geste qui agit).
 - **Ajouts proposés au spine v2** (à replier par le propriétaire du spine à l'adoption — **ce run n'écrit rien hors de son dossier**) :
   1. Ligne IA « Documents » : préciser « aperçu markdown rendu depuis P4 — contrat [epic E10](../epic-surfaces-p4.md) » ;
   2. Ligne IA « Command palette Ctrl+K » : conserver le wording gelé, ajouter le pointeur vers la sortie exacte `/{slug}` de ce contrat ;
   3. Section courte « Preview markdown et budget (P4 — contrat E10) » pointant ce fichier, même idiome que la section chat E06.
-- **Différé au-delà de l'epic (nommé)** : ouverture de liens externes (P5, outillage gategardé) ; activation clavier des liens rendus ; chips d'activité d'outils dans le chat (P5, critères de promotion ci-dessus) ; parseur de commandes slash dans le chat (hors P4 — la commande copiée est une référence) ; tables markdown larges au-delà de la largeur du panneau (rendu colonnes simples sinon brut).
+- **Différé au-delà de l'epic (nommé)** : ouverture de liens externes (P5, outillage gategardé) ; activation clavier des liens rendus ; chips d'activité d'outils dans le chat (P5, critères de promotion ci-dessus) ; parseur de commandes slash dans le chat (hors P4 — la commande copiée est une référence) ; tables markdown larges au-delà de la largeur du panneau (rendu colonnes simples sinon brut) ; généralisation de l'approbation aux sessions multiples et à l'annulation croisée (E09 — le contrat V8 est mono-session par construction).
 
 ## Verdicts pour Gilles
 
@@ -276,6 +385,7 @@ Chaque décision de ce contrat est marquée pour arbitrage ; le run ne devient c
 | V5 | Barre de budget (E10-REQ-04) | 3 px sous l'en-tête chat ; un seul nombre honnête ; masquée sans budget ; pleine sans nouvelle couleur | [ADOPTED] — Gilles 2026-12-22 |
 | V6 | Arbitrage activité outils (E10-REQ-05) | **Watch seul en P4** ; chips = slice différé nommé P5 ; enjeu produit monté en OQ4 | [ADOPTED] — Gilles 2026-12-22 |
 | V7 | Compagnon + ajouts spine | Ce contrat devient compagnon d'E10 au [ADOPTED] ; les 3 ajouts spine sont proposés, pas appliqués | [ADOPTED] — Gilles 2026-12-22 |
+| V8 | Approbation destructrice — surface du geste (E10-REQ-06 proposé, AD-13) | Bandeau entre fil et composer (ni bulle, ni modal, pas de couche nouvelle) ; « Approuver l'écrasement »/« Approuver la mise à jour » + « Refuser » ; attente statique honnête (dot pulsé = preuve, pas de minuteur) ; « ■ Arrêter » gelé = annulation (règle d'or, K3a mot pour mot) ; refus = ligne FAINT nommée, pas rouge ; pile Esc et clavier gelés intacts | **[ADOPTED] — Gilles 2026-12-22** |
 
 ## Open questions
 
@@ -286,4 +396,4 @@ Chaque décision de ce contrat est marquée pour arbitrage ; le run ne devient c
 | Placement du slice différé « chips d'activité d'outils » (P5) et de l'activation clavier des liens | Sofia | Non |
 | Seams de stories pour E10 (proposition non lieuse : S1 = preview + bulles (lane `documents_view.rs` + corps `chat.rs`), S2 = palette + budget (lane `rail.rs` + en-tête `chat.rs`), E10-REQ-05 = zéro code, preuve par revue visuelle) | Sofia | Non |
 | Enjeu produit : accepter le silence du chat pendant une exécution d'outils en P4 (V6) — le dot + la fraîcheur + Documents suffisent-ils au « projet vivant » ressenti ? → **accepté (« Je valide », 2026-12-22)** | Gilles | **Tranché** — watch seul tient |
-| Surface du bouton d'approbation destructrice (`ApprobationRequise` moteur — AD-13 [ADOPTED] côté Winston) : gap constaté à l'adoption, ce contrat ne la couvre pas — addendum V8 à venir | Sally (addendum V8, en attente de lancement) | Oui pour la story E08 « sortie destructrice » — pas pour le reste d'E10 |
+| Surface du bouton d'approbation destructrice (`ApprobationRequise` — AD-13 [ADOPTED]) : **addendum V8 livré 2026-12-22** — section ancrable « Approbation destructrice — surface du geste » + 3 captures au comp ; `E10-REQ-06` proposé | Gilles — [ADOPTED] 2026-12-22 (« Oui, je valide ») | Oui pour la story E08 « sortie destructrice » — pas pour le reste d'E10 |

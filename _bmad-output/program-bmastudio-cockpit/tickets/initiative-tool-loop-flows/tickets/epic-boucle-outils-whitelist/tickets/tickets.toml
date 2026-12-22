@@ -1,0 +1,104 @@
+# Enfants de epic-boucle-outils-whitelist (E08), en ordre de build. Raffinage E08, 2026-12-22 — split approuvé Gilles « Oui, je valide ».
+# Lanes (arch-epic AD-9..AD-20 [ADOPTED]) : S1 robustesse moteur (bmad-engine/src/lib.rs) ∥ S2 glu UI (bmad-ui, pont.rs extrait)
+# — parallèles, crates distinctes ; S3 boucle bornée (même lane lib.rs + bmad-core/src/outils.rs neuf, après S1 : le watch
+# par tour AD-15 et l'enveloppe connexion AD-16 sont son châssis) ; S4 approbation (après S2+S3 : le geste RepondreApprobation
+# atterrit dans la glu testée, la suspension dans la boucle) ; S5 pilote (après S3+S4 : preuve bout en bout réelle).
+# Chaîne sérielle E08 → E09 → E10 : E09 attend « annulation robuste (EC-1, AE-4) + glu extraite (AI-9) » (after initiative).
+# Pas d'OKR (okrs: []) — le critère de sortie P4 du solution-design tient lieu de cible ; preuve = S5.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Un tour moteur qui ne se fige ni ne meurt : annulation à tout pas, connexion bornée, session réutilisable"
+description = "Le tour ne se fige plus et ne meurt plus : Annuler marche à tout instant (avant le flux compris), chaque phase connexion est bornée par timeout_s, et un ledger impossible à ouvrir se réessaie sans tuer la session — châssis dont héritent la boucle d'outils (S3) et l'approbation (S4). Rétro E06 fix-now portés : AE-3, AE-4, EC-1/VF-8."
+verify = "Matrice d'intégration étendue sur le stub existant : Annuler avant premier poll et plein flux acquittent avec partiel honnête (turn_abort) ; serveur muet → erreur typée au timeout_s ; ledger absent/corrompu → « Réessayer » rouvre et écrit le message (retry succès, retry échec répétable, reprise des deux fichiers) ; les quatre branches VF-3 (budget, modele_non_choisi, ledger_inaccessible, timeout connexion) sont testées."
+covers = ["E08-REQ-22", "E08-REQ-23", "E08-REQ-24"]
+invariants = ["INV-2"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+references = [
+  "architecture — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (AD-15 watch par tour, AD-16 enveloppe connexion + select! annulation, AD-17 attente réinjectée)",
+  "retro — _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/epic-chat-streaming-fenetre-retrospective.md (AE-3/VF-10, AE-4/VF-3, EC-1/AE-5/VF-8)"
+]
+context = ["bmad-engine/src/lib.rs", "bmad-engine/tests/integration.rs", "bmad-core/src/ledger.rs"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Glu UI testable : pont extrait de main.rs, gestes verrouillés par tests, rescan frais"
+description = "La glu moteur↔UI quitte main.rs pour un module testable (pont.rs) : chaque geste produit exactement la commande attendue, verrouillé par tests de call sites — retirer ou inverser un bras rend la suite rouge. Le rescan Sessions couvre annulation et erreur (AI-6 fondu, routage AD-19 acté) ; la glu testée accueillera ensuite le geste d'approbation destructrice (S4)."
+verify = "Tests de fonctions pures à canaux injectables : Envoyer pousse la bulle utilisateur exactement une fois, Réessayer zéro, Annuler passe Phase::ArretEnCours ; predicat_rescan réagit à TourAnnule/TourErreur avec assertion de fraîcheur (comptes non périmés) ; chaque commentaire de garantie cite le test qui le garde ou est reformulé (AGG-7)."
+covers = ["E08-REQ-25", "E08-REQ-26"]
+invariants = ["INV-1", "INV-2"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+references = [
+  "architecture — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (AD-19 — glu extraite en bmad-ui/src/pont.rs, claims gardés par tests)",
+  "retro — _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/epic-chat-streaming-fenetre-retrospective.md (AI-9, AI-6/VF-9, VF-1/VF-2, AGG-7)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#activite-des-outils--arbitrage-watch-seul (V6 [ADOPTED] — la glu pousse les événements, le chat reste muet)"
+]
+context = ["bmad-ui/src/main.rs", "bmad-ui/src/rail.rs", "bmad-ui/src/chat.rs", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Boucle d'outils bornée : whitelist Annexe A appliquée, refus typés tracés jamais exécutés, budget par appel interne"
+description = "Sur un geste, et sur le châssis de tour robuste livré par S1, le moteur mène un tour à appels internes bornés : chaque tool_calls est validé (confinement + schéma + whitelist), exécuté dans la whitelist Annexe A cœur, son résultat rendu au fil — hors whitelist = refus typé tracé au ledger, jamais exécuté. Budget 16 384 vérifié à chaque appel interne, usage cumulé honnête — sur cette boucle poseront l'approbation destructrice (S4) et le pilote bout en bout (S5)."
+verify = "Harnais stub étendu (frames tool_calls + scripts factices sous racine temp) : tour nominal outil → résultat → texte final ; chaque refus (hors_racine, hors_whitelist_ecriture, schema_invalide, script_non_whiteliste, mutation_interdite) tracé tool_call+tool_result et jamais exécuté ; limite_outils (borne 16) et budget coupent typés ; chat ignore OutilAppele/OutilTermine (test) ; requête chat byte-identique quand tools absent ; run_script = uv run argv array, audit lecture-écriture des scripts whitelistés consigné."
+covers = ["E08-REQ-01", "E08-REQ-02", "E08-REQ-03", "E08-REQ-04", "E08-REQ-05", "E08-REQ-06", "E08-REQ-07", "E08-REQ-08", "E08-REQ-09", "E08-REQ-10", "E08-REQ-11", "E08-REQ-12", "E08-REQ-13", "E08-REQ-19", "E08-REQ-20", "E08-REQ-21"]
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+plan_checkpoint = true
+references = [
+  "architecture — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (AD-9 seam de dispatch, AD-10 borne d'appels, AD-11 point d'application unique, AD-12 garde-fous durs, AD-14 ledger/événements additifs, AD-20 budget sous outils)",
+  "contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md (Annexe A cœur whitelist P4 + Operational and security posture : « every command leaves as text »)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#activite-des-outils--arbitrage-watch-seul (V6 [ADOPTED] — watch seul, chips différés P5)"
+]
+context = ["bmad-core/src/wire.rs", "bmad-core/src/ledger.rs", "bmad-engine/src/lib.rs", "bmad-engine/src/gate.rs", "bmad-engine/tests/integration.rs", "bmad-ui/src/chat.rs", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md"]
+
+[[entry]]
+id = 4
+type = "story"
+title = "Sortie destructrice sous approbation explicite de Gilles"
+description = "Écraser un artefact existant ou muter le board suspend le tour : Gilles approuve ou refuse par un geste explicite — le refus revient au modèle comme résultat typé, la boucle (S3) continue sous les mêmes bornes, le geste atterrit dans la glu testée (S2). L'attente est annulable sans minuteur ; update_state mute le ticket tree via tickets.py mark médiatisé par le moteur — le pilote (S5) démontrera ce geste en conditions réelles."
+verify = "write_artifact sur cible existante → ApprobationRequise émis, tour suspendu (handle tenu, dot pulsé) ; approuver exécute et trace tool_result ok ; refuser rend refus_utilisateur typé au ledger et la boucle reprend ; Annuler pendant l'attente acquitte avec partiel (règle d'or) ; update_state ne mute que via tickets.py mark après approbation, jamais d'écriture ledger par le modèle ; surface conforme au contrat V8 (bandeau fil/composer, wordings figés, pas de minuteur) ; revue visuelle AGENTS.md avec captures."
+covers = ["E08-REQ-14", "E08-REQ-15", "E08-REQ-16", "E08-REQ-17", "E08-REQ-18"]
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = [2, 3]
+hitl = false
+risk = "medium"
+refine = true
+references = [
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#approbation-destructrice--surface-du-geste (addendum V8 — bandeau, wordings, état en attente, refus FAINT, pile Esc ; verdict [ADOPTED] Gilles 2026-12-22)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/approbation-attente.png (capte V8 — attente write_artifact écrasant)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/approbation-update-state.png (capte V8 — branche update_state)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/approbation-refus.png (capte V8 — refus → ligne nommée FAINT)",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (idioomes button-primary / fantôme, pas d'action destructive au clic nu)",
+  "architecture — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (AD-13 [ADOPTED] — mécanisme acté : suspension, RepondreApprobation, refus-comme-résultat, attente annulable sans minuteur)"
+]
+context = ["bmad-ui/src/chat.rs", "bmad-ui/src/main.rs", "bmad-engine/src/lib.rs", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md", "_bmad-output/prototypes/bmad-studio/DESIGN.md", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/approbation-attente.png", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/approbation-update-state.png", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/mockups/captures/approbation-refus.png"]
+
+[[entry]]
+id = 5
+type = "story"
+title = "Pilote bout en bout : un skill réel exécute depuis la fenêtre, le watch prouve vN+1"
+description = "Gilles lance un skill BMad pilote depuis la fenêtre : le modèle appelle des outils, le moteur les exécute dans la whitelist, les artefacts atterrissent dans _bmad-output/ vus live par le watch (snapshot vN+1, barre de statut qui répond) — Done when INIT-04 du programme, prouvé sur la boucle (S3) et l'approbation (S4) livrées."
+verify = "Démo build réel : skill pilote → artefacts dans _bmad-output/ → Documents vN+1 + fraîcheur barre de statut (captures en preuve) ; revue visuelle AGENTS.md (captures dans le plan du ticket, écart visuel consigné comme finding daté et localisé) ; un appel hors whitelist tenté en pilote = refus typé au ledger ; argv au ledger en texte joiné, aucune commande concaténée depuis le modèle ou l'UI."
+covers = ["E08-REQ-27"]
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = [3, 4]
+hitl = true
+risk = "medium"
+refine = true
+references = [
+  "contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md (section Rollout and risks, P4 — critère de sortie : skill exécute scripts + artefacts vus live par le watch)",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md#activite-des-outils--arbitrage-watch-seul (V6 [ADOPTED] — la preuve watch : dot + fraîcheur + Documents vN+1)"
+]
+context = ["AGENTS.md", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md"]
