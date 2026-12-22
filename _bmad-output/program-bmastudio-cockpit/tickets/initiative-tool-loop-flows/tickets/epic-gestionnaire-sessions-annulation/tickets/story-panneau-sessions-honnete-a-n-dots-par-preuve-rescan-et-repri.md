@@ -60,4 +60,4 @@ Verify: `cargo test -p bmad-ui` — suite de la glu verte à deux clés vivantes
 
 ## Notes
 
-- Open question: wording de l'astuce/badge du rail sous N sessions vivantes — boolean figé existant (honnête tel quel, pulse s'il y a au moins une session vivante) vs wording compté (microcopy neuve, décision Gilles/Sally). Non bloquante : E09-REQ-09 n'exige que la cohérence avec l'état gestionnaire, pas un compte. Tracée au memlog de l'épopée (2026-12-22).
+- Open question: wording de l'astuce/badge du rail sous N sessions vivantes — boolean figé existant (honnête tel quel, pulse s'il y a au moins une session vivante) vs wording compté (microcopy neuve, décision Gilles/Sally). Non bloquante : E09-REQ-09 n'exige que la cohérence avec l'état gestionnaire, pas un compte. Tracée au memlog de l'épopée (2026-12-22). → **Tranchée : option B, wording compté (Gilles, 2026-12-22)** — microcopy + rendu sous contrat Sally (addendum V9 au run ux-epic-surfaces-p4) ; à replier dans `E09-REQ-09` et les critères/verify de cette story après verdict [ADOPTED].
