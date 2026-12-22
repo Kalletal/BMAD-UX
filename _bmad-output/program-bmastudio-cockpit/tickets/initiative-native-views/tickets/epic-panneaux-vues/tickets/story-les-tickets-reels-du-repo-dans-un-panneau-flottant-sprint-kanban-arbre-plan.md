@@ -15,6 +15,7 @@ lenses_ran:
 review_loop_iteration: 1
 context:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-native-views/tickets/epic-panneaux-vues/tickets/story-les-tickets-reels-du-repo-dans-un-panneau-flottant-sprint-kanban-arbre.md   # story retayée 81768d1 : E04-REQ-02 = drill-down paginé, verification par case
+  - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # ajouté 2026-12-22 (clôture) : context de la story absent du plan — trace missing_context
   - _bmad-output/prototypes/bmad-studio-native/mockups/sprint-panel-drilldown.html                              # LE contrat visuel validé à l'œil Gilles 2026-12-20 — pages, glissement .3 s, fil d'ariane, états vides honnêtes
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # IA : panneau flottant AU-DESSUS du cockpit ; rail 64 px — le catalogue n'est jamais remplacé
   - _bmad-output/prototypes/bmad-studio/DESIGN.md                                          # tokens transplantés déjà posés dans bmad-ui — tout rendu neuf puise dedans, dark-only confirmé 2026-12-20

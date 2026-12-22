@@ -15,6 +15,7 @@ lenses_ran:
 review_loop_iteration: 0
 context:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-native-views/tickets/epic-panneaux-vues/tickets/story-documents-et-sessions-honnetes-en-panneaux-flottants.md
+  - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # ajouté 2026-12-22 (clôture) : context de la story absent du plan — trace missing_context
   - _bmad-output/prototypes/bmad-studio-native/mockups/documents-panel-drilldown.html   # contrat validé Gilles 2026-12-20 (drill-down + toggle A/B → geste fichier = B aperçu en place)
   - _bmad-output/prototypes/bmad-studio-native/mockups/sprint-panel-drilldown.html      # mécanique de glissement à répliquer (comp Sprint validé)
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                             # IA v2 : panneaux flottants au-dessus du cockpit permanent

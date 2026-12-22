@@ -12,6 +12,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                              # rail 64 px, chrome app-drawn, gagne en conflit surface
 companions: []
 after: [initiative-first-live-skill]
+status: done
 risk: medium   # ~2 semaines de vues (chiffre acté) sur idiomes déjà validés par le gate P1
 ---
 
@@ -36,6 +37,6 @@ Gilles pilote tout le cockpit sans quitter la fenêtre ni le clavier : 5 vues li
 - Decision: 2026-12-17 — décompte « 5 vues live » validé par Gilles : catalogue Skills (P1), Sprint/Kanban+tree tickets, Documents, Sessions, Réglages ; la vue Agents est hors P2. Approuvé Gilles.
 - Decision: 2026-12-17 — fond permanent des panneaux = le catalogue natif de P1 ; le background table ronde complet vient avec P6 (dashboard/table ronde absent des exits P2 du doc). Approuvé Gilles.
 - Decision: 2026-12-17 — initiative découpée en 3 epics : cockpit-vivant-nav (plomberie watch/rail/nav + primitive overlay) → panneaux-vues ∥ réglages-inference ; chaque Done when inclut la revue visuelle du repo (`AGENTS.md`, 2026-12-17).
-- Open question: thème light conservé ou abandonné en v2 natif ? (ASSUMPTION doc : abandonné, dark-first.) Gilles, avant de démarrer cette initiative, non bloquant.
-- Decision: 2026-12-20 — open question ci-dessus résolue par Gilles : **dark-only**, thème light abandonné (l'ASSUMPTION du doc validée). Pré-requis « confirmer le thème avant les vues » clos pour E04-S1 ; tokens existants de DESIGN.md transposés suffisent, aucune nouvelle palette à définir en P2.
+- Decision: 2026-12-20 — open question « thème light conservé ou abandonné en v2 natif ? » résolue par Gilles : **dark-only**, thème light abandonné (l'ASSUMPTION du doc validée). Pré-requis « confirmer le thème avant les vues » clos pour E04-S1 ; tokens existants de DESIGN.md transposés suffisent, aucune nouvelle palette à définir en P2.
 - Decision: 2026-12-19 — recommandation acceptée par Gilles sur le thème : construction dark-first comme suppose le doc ; confirmation définitive à clore avant E04-S1 (premier epic consumer de vues). Les trois epics sont raffinés et leurs stories détaillées au complet (découpe approuvée Gilles, 2 stories par epic) ; E04 ∥ E05 parallélisables dès la fin d'E03.
+- Clôture confirmée par Gilles le 2026-12-22 (« oui ») contre les preuves d'implémentation — vérification Tree + Closure en session Bionic indépendante en lecture seule : INIT-02 intégralement couvert (E03 clos 2026-12-20, E04 clos 2026-12-21, E05 clos le même jour), traces clean sur les trois epics, 7/7 stories done ; Outcome atteint — Gilles pilote cinq vues live sur données réelles sans quitter la fenêtre ni le clavier, chaque état honnête (jamais de faux vert), Réglages au contrat figé Sally. L'open question « thème light » a été retirée des Notes : résolue par la Decision 2026-12-20 (dark-only). Findings différés E05 (F6, F-C) acceptés avec suivi à la note de clôture de l'épique. Rétrospectives d'epics non lancées — proposition bmad-retrospective valable si Gilles le demande.

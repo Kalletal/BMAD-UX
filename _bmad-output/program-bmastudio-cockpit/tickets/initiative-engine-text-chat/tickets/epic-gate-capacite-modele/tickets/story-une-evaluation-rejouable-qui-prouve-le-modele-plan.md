@@ -3,7 +3,7 @@ title: 'Une évaluation rejouable qui prouve le modèle'
 type: feature
 ticket: 1
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: 92fbe7888ba5a362ab58b408d6f580c808beb1f4
 route: full
 route_source: auto
