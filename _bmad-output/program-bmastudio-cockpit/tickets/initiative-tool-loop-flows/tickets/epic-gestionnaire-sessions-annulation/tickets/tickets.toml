@@ -44,7 +44,7 @@ references = [
   "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens hérités en lecture seule — aucun nouveau token, vocabulaire des dots gelé)",
   "précédent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/tickets/story-glu-ui-testable-pont-extrait-de-main-rs-gestes-verrouilles-p.md (S2 E08 : pont.rs extrait, gestes verrouillés par tests — la glu généralisée ici)"
 ]
-context = ["bmad-ui/src/rail.rs", "bmad-ui/src/chat.rs", "bmad-ui/src/main.rs", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md", "_bmad-output/prototypes/bmad-studio/DESIGN.md"]
+context = ["bmad-ui/src/rail.rs", "bmad-ui/src/chat.rs", "bmad-ui/src/main.rs", "bmad-ui/src/pont.rs", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md", "_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md", "_bmad-output/prototypes/bmad-studio/DESIGN.md"]
 
 [[entry]]
 id = 3
