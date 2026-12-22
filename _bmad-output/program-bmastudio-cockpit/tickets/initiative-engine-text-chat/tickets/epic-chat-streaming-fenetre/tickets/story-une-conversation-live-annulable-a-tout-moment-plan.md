@@ -3,7 +3,7 @@ title: 'Une conversation live, annulable à tout moment'
 type: feature
 ticket: 1
 created: '2026-12-21'
-status: built
+status: done
 baseline_revision: b365dbd79a15d177781587af84b544c442991560
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: 'Le cadre du composer chat suit le wrapping visuel du texte'
 type: bugfix
 ticket: '1'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: 'ff064df393edce61dd802f7723f94828e3e6eefe'
 route: oneshot
 route_source: auto

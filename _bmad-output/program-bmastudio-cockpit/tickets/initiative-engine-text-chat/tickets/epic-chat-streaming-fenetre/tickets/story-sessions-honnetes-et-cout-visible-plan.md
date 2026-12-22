@@ -3,7 +3,7 @@ title: 'Sessions honnêtes et coût visible'
 type: feature
 ticket: 2
 created: '2026-12-21'
-status: built
+status: done
 baseline_revision: 732331e001a77c7354924a5691de2d727487ff64
 route: full
 route_source: auto
@@ -84,7 +84,7 @@ context:
 - [x] `bmad-ui/src/main.rs` -- routage événements → Sessions, rescans ledger, dispatch clic ligne/reprise -- le shell traduit, il ne décide pas.
 - [x] `bmad-ui/src/reglages.rs` -- champ optionnel `budget_calibre` -- AD-6 : le pourcentage naîtra avec la calibration, pas avant.
 - [x] tests purs UI + harnais headless -- lignes/dots/gestes (idiome `tests_couches`), relecture chat, reprise moteur sans réseau.
-- [ ] revue visuelle AGENTS.md -- captures : lignes (live/terminée/non clôturée), dot rail pulsé en session vivante, cycle fermeture/relance, ledger vide, K4 + 3e temps, micro-caption en-tête ; dossier `evidence-e06-s2-*`.
+- [x] revue visuelle AGENTS.md -- captures : lignes (live/terminée/non clôturée), dot rail pulsé en session vivante, cycle fermeture/relance, ledger vide, K4 + 3e temps, micro-caption en-tête ; dossier `evidence-e06-s2-*`. Coché à la clôture 2026-12-22 : revue menée (README du dossier, 39 preuves) avec limitations dites explicitement — pulsation du dot live et ledger vide non capturés (injection d'entrée morte dans l'environnement), couverture automatique nominative à la place (AGENTS.md).
 
 **Acceptance Criteria:**
 - E06-REQ-03: WHEN le moteur tient un handle ouverte pour une conversation, THEN son dot et le dot du rail shall pulser accent, FAINT « — » sinon.

@@ -63,4 +63,5 @@ Verify: vivre une session puis fermer et relancer l'app — voir les dots s'éte
 ## Notes
 
 - Decision: 2026-12-21 — raffinée au complet dans la session PO ; `after = [1]` : même lane de code, les événements `Vivacite` et le ledger naissent avec la conversation de S1.
+- Decision: 2026-12-22 — décisions Gilles post-build (consignées au bloc « Decision Gilles » du plan, restauré tel quel par 92fbe78) : Q1 collision reprise = relâchement honnête (`session_end{raison:"user"}` + annulation du tour en vol + garde de contamination) ; Q2 débordement Sessions = P3 accepté, scroll consigné P4. Le « Must not change » ci-dessus se lit à la lumière de Q2 : l'état Sessions vide affiche le message honnête « Aucune session pour l'instant… » au lieu du placeholder E04 — aucun chiffre inventé dans les deux cas.
 - Open question: constante de calibration budget (fin P3, ~10 tours réels, Winston) — tant qu'elle n'est pas chiffrée, le pourcentage « X % du contexte » reste masqué par construction (AD-6) ; non bloquant.
