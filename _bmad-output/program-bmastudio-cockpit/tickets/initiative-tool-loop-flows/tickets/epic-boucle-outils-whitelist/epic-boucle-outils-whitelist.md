@@ -11,6 +11,7 @@ sources:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P4, Annexe A cœur (whitelist), Operational and security posture, flux exécution d'un agent
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/epic-chat-streaming-fenetre-retrospective.md   # risques fix-now portés : AE-3, AE-4, EC-1 (+AE-5/VF-8), VF-1/2 (AI-9)
 companions:
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md   # contrat moteur E08/E09 (Winston, final 2026-12-22) — AD-9..AD-20 [ADOPTED] Gilles : seams de dispatch, garde-fous, événements/ledger, robustesse AE-3/AE-4/EC-1, glu AI-9, budget sous outils
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md   # précédents de seams réutilisés : AD-2 (runtime), AD-3 (annulation), AD-4 (ledger), AD-6 (budget) + cablage tools[] livré par E07
 after: []
 refined: false
@@ -53,7 +54,7 @@ Pas d'OKR numérique en source (`okrs: []`) ; critère de sortie P4 du doc v2.0.
 ## Boundaries
 
 - Non-goal : outils externes gategardés (client MCP stdio `rmcp`, recherche web SearXNG) — P5 ; vues parallèles + annulation groupée — P6 ; lot dette AI-8 de la rétro E06 ; multimodal images/vidéos (AD-8).
-- Non-goal : affichage de l'activité des outils dans le chat (bulles/chips) — contrat UX non écrit à ce jour (EXPERIENCE.md ne dit rien de l'outil dans le chat) ; la preuve P4 minimale reste pilotée par le watch (barre de statut, Documents). Arbitrage au run `ux-epic` proposé.
+- Non-goal : affichage de l'activité des outils dans le chat (bulles/chips) — arbitré 2026-12-22 (V6 [ADOPTED], run `ux-epic-surfaces-p4`) : **watch seul en P4** (dot Sessions + fraîcheur barre de statut + Documents vN+1) ; chips = slice différé nommé P5, critères de promotion : contrat d'événements moteur livré + usage réel montrant que le silence gêne. Les événements `OutilAppele`/`OutilTermine` existent dès E08 (AD-14), `chat::appliquer` les ignore.
 - Touch point: serveur LM Studio (`/v1/chat/completions` SSE avec `tools[]`) — consommé par ce epic ; owner: epic-boucle-outils-whitelist.
 - Touch point: `uv run _bmad/scripts/*.py` (+ scripts des modules) — consommé par `run_script` (Annexe A cœur) ; owner: epic-boucle-outils-whitelist.
 - Touch point: snapshots vN du watch (bmad-watch, livré E03) — consommés par la preuve bout-en-bout ; owner: epic-boucle-outils-whitelist.
@@ -69,5 +70,7 @@ Pas d'OKR numérique en source (`okrs: []`) ; critère de sortie P4 du doc v2.0.
 ## Notes
 
 - Decision: 2026-12-22 — découpe en 3 épopées ratifiée par Gilles (« oui ») : INIT-04 composite (boucle + gestionnaire + surfaces), précédent INIT-03 → E06 ∥ E07 (Decision: 2026-12-21) ; chaîne sérielle E08 → E09 → E10 réglant les lanes partagées (`bmad-engine/src/lib.rs`, `bmad-ui/src/rail.rs`, `chat.rs`, `main.rs`) ; maison unique de la décision partagée AI-9 = ce epic (premier `[[epic]]`), E09/E10 attendent via leurs `after`.
-- Open question: affichage de l'activité des outils dans le chat (bulles/chips vs preuve watch seule) — owner: Sally (`ux-epic` proposé 2026-12-22, en attente de lancement par Gilles) ; non bloquant pour le contrat Annexe A, bloquant pour la surface.
-- Open question: contrats moteur de P4 (seams de dispatch d'outils, point d'application des garde-fous, payloads d'événements) — run `arch-epic` Winston proposé 2026-12-22 en chat frais, en attente de décision ; si décliné, les décisions partagées deviennent des entrées `hitl = true` ici.
+- Decision: 2026-12-22 — affichage de l'activité des outils dans le chat tranché par le run Sally (V6 [ADOPTED], « Je valide » Gilles) : **watch seul en P4**, aucune bulle/chip ; chips = slice différé nommé P5 avec critères de promotion. Boundaries mis à jour en conséquence.
+- Decision: 2026-12-22 — run `arch-epic` Winston livré et adopté : AD-9..AD-20 **[ADOPTED]** par Gilles (« Je valide »), sans modification, dont l'interprétation `update_state` d'AD-13 (mutation via `tickets.py mark` médiatisé par le moteur + approbation explicite ; écriture directe du ledger par le modèle exclue — AD-4). Document en `companions:` ; E09 le référence pour AD-15/AD-18.
+- Decision: 2026-12-22 — gap constaté à l'adoption : la **surface du bouton d'approbation destructrice** (`ApprobationRequise` → rendu UI) n'est contractée par aucun run (Winston la confie à Sally ; le run `ux-epic-surfaces-p4`, livré en parallèle, ne la couvre pas). Addendum **V8** au run Sally proposé (bandeau/bulle/modal, wording, état en attente, pile Esc + règle d'or) — en attente de lancement. Le mécanisme moteur (AD-13) est acté ; la story E08 « sortie destructrice » marque l'inconnu surface jusqu'à V8.
+- Note: routage du one-liner AI-6 au raffinage (AD-19) — fondu dans la story de glu : extraction `bmad-ui/src/pont.rs`, `predicat_rescan` gagne `TourAnnule`/`TourErreur` + assertion de fraîcheur.

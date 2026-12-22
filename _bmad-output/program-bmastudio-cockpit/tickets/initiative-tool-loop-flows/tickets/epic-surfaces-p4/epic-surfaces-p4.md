@@ -11,7 +11,8 @@ sources:
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P4 : « La preview markdown depuis toute surface entre au périmètre produit (P4) » + Ctrl+K sur données réelles
   - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md                             # contrat palette : « Command palette Ctrl+K — Global — Fuzzy skills/agents ; Enter copie la commande »
   - _bmad-output/backlog/spike-chiffrage-budgets-contexte.md                             # chiffrage AD-6 clos : 16 384 conservé, `budget_calibre = 16384` en config app, slice barre de budget/caption débloqué
-companions: []
+companions:
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md   # contrat porteur des surfaces P4 (Sally, final 2026-12-22) — V1..V7 [ADOPTED] Gilles ; sections ancrables + IDs E10-REQ-01..05 à replier au raffinage ; mockups/surfaces-p4.html + captures
 after: [epic-gestionnaire-sessions-annulation]
 refined: false
 risk: low   # surfaces UI sur données disque existantes ; aucun chemin d'exécution ni consommation de tokens
@@ -49,7 +50,7 @@ Pas d'OKR numérique en source (`okrs: []`) ; ces surfaces servent l'Outcome du 
 
 ## Boundaries
 
-- Non-goal : affichage de l'activité des outils dans le chat — contrat UX non écrit ; le run `ux-epic` proposé arbitre s'il atterrit ici ou du côté d'E08 (cf. Notes d'E08).
+- Non-goal : affichage de l'activité des outils dans le chat — arbitré 2026-12-22 (V6 [ADOPTED]) : watch seul en P4, chips = slice différé nommé P5 (critères de promotion au contrat).
 - Non-goal : tofu/CJK du contenu modèle + débordement bulle jeton long (lot dette AI-8, famille F4 couverture de fonte) ; multimodal (AD-8) ; surface de latence (mesure P6).
 - Touch point: config app du cockpit (`budget_calibre = 16384`, câblé reglages.rs → chat.rs) — livrée par le spike clos, consommée par ce epic ; owner: epic-surfaces-p4.
 - Touch point: snapshots vN du watch (catalogue réel pour la palette, fraîcheur de la preview) — consommés par ce epic ; owner: epic-surfaces-p4.
@@ -64,4 +65,6 @@ Pas d'OKR numérique en source (`okrs: []`) ; ces surfaces servent l'Outcome du 
 ## Notes
 
 - Decision: 2026-12-22 — le spike de chiffrage reste standalone clos (ratifié Gilles, « oui ») : rien à porter en entrée de P4 ; la constante `budget_calibre = 16384` et le slice débloqué (caption + barre de budget) sont consommés par ce epic ; l'open question « adopter en première entrée ou garder standalone » est fermée.
-- Open question: contrat de la preview markdown et de la palette sur données réelles (périmètre du rendu, comportement des liens, fuzzy, sortie exacte d'`Enter`) — EXPERIENCE.md ne contient aucun mot « markdown » ; owner: Sally (`ux-epic` proposé 2026-12-22 en chat frais, en attente de décision) ; non bloquant pour la création de ce epic, bloquant pour son raffinage.
+- Decision: 2026-12-22 — run `ux-epic` Sally livré et adopté : verdicts V1..V7 **[ADOPTED]** par Gilles (« Je valide »), sans modification ; contrat porteur `ux-epic-surfaces-p4/EXPERIENCE.md` en `companions:`, IDs `E10-REQ-01..05` déclarés — repliés au raffinage. OQ4 accepté : le silence du chat pendant une exécution d'outils est acceptable en P4 (watch seul tient). Seams de stories S1/S2 = proposition non lieuse, à confirmer au raffinage.
+- Decision: 2026-12-22 — V7 : ce contrat devient compagnon d'E10 ; les 3 ajouts proposés au spine EXPERIENCE.md v2 gelé (pointeurs « Documents »/palette + section courte preview/budget) restent des **propositions non appliquées** — décision du propriétaire du spine, non bloquante.
+- Note: gap constaté à l'adoption — surface du bouton d'approbation destructrice non contractée par ce run (mécanisme moteur AD-13 [ADOPTED]) : addendum **V8** proposé au run, en attente de lancement ; la story E08 « sortie destructrice » l'attend pour sa surface.

@@ -9,7 +9,8 @@ invariants: ["INV-1", "INV-2", "INV-3"]
 sources:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/initiative-tool-loop-flows.md
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P4 (gestionnaire de sessions concurrentes avec annulation), Annexe A P6 (N sessions concurrentes du gestionnaire « déjà prévue »), flux exécution
-companions: []
+companions:
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md   # contrats moteur partagés (Winston, final 2026-12-22, sous le dossier d'E08) — AD-15 (annulation par tour), AD-18 (clés seules en E08, généralisation UI ici) [ADOPTED] Gilles 2026-12-22
 after: [epic-boucle-outils-whitelist]
 refined: false
 risk: medium   # généralisation d'un lane éprouvé (E06) ; concurrence bornée par le serving local, débit mesuré en P6
@@ -62,3 +63,4 @@ Pas d'OKR numérique en source (`okrs: []`) ; la concurrence réelle est le socl
 
 - Decision: 2026-12-22 — ce epic porte le handoff inter-initiative vers INIT-06 : la solution-design P6 dit « N sessions concurrentes **du gestionnaire (déjà prévue)** » — le gestionnaire est construit ici (P4), la table ronde s'y branche en P6.
 - Decision: 2026-12-22 — `after` epic-boucle-outils-whitelist ratifié par Gilles (« oui ») : le gestionnaire spawn et annule des tours porteurs d'outils via exactement la machinerie rendue robuste là (EC-1, AE-4) et la glu extraite (AI-9) — même lane `bmad-engine/src/lib.rs`.
+- Decision: 2026-12-22 — contrats moteur partagés adoptés (arch-epic E08, AD-9..AD-20 [ADOPTED] Gilles « Je valide ») : **AD-18 cadre ce epic** — le moteur est construit en clés seules dès E08 (aucun état « session courante » global, `Registre` en `HashMap` par clé), chaque tour = tâche autonome (watch AD-15, verrou, historique, ledger) ; ce epic porte la généralisation UI (`EtatSessions` → N, `rail.rs`) sans redesign moteur attendu. Companion sous le dossier d'E08, référencé ici.

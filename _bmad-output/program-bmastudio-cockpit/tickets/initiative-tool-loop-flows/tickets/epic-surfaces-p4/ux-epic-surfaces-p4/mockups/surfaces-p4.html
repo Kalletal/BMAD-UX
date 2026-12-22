@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio v2 — comp surfaces P4 (exploration)</title>
+<!--
+  Comp d'exploration — technologie de validation seulement (règle v2 : le shipped se construit dans le moteur Rust).
+  Simule les idiomes natifs contractuels : rail 64 px, panneaux overlay radius 14 sur backdrop .ovl (chat, palette),
+  panneau flottant sans backdrop (Documents — la table ronde reste le fond permanent), barre de statut 26 px,
+  tokens DESIGN.md, pile Esc. États via ?etat=apercu-markdown|apercu-disparu|chat-markdown|chat-stream-brut|
+  palette-reelle|palette-sans-resultat|palette-copie|budget-depasse|watch-preuve.
+  Contrat porteur : ../EXPERIENCE.md (ce comp) ; spine système : prototypes/bmad-studio-native/EXPERIENCE.md (gelé).
+-->
+<style>
+:root{
+  --bg:#0F1115; --bg-soft:#14171D; --panel:#1A1E26; --panel2:#20242E; --line:#2A2F3B;
+  --text:#E8EBF0; --muted:#9AA3B2; --faint:#5F6878;
+  --accent:#5AA2FF; --accent-deep:#3D7FE8; --accent-glow:#6ED4F5; --accent-soft:rgba(90,162,255,.13);
+  --green:#7ECF8E; --red:#E07A7A;
+  --r-sm:8px; --r-md:12px; --r-lg:14px; --r-pill:9999px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.5 'Inter','SF Pro Display',-apple-system,'Segoe UI',Roboto,sans-serif;overflow:hidden}
+.app{display:flex;flex-direction:column;height:100vh}
+
+/* ---- titlebar app-drawn ---- */
+.titlebar{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--bg-soft);border-bottom:1px solid var(--line)}
+.mark{width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 35% 35%,var(--accent-glow),var(--accent-deep));box-shadow:0 0 8px rgba(90,162,255,.5)}
+.tb-title{font-size:12.5px;font-weight:700}
+.tb-sub{font-size:11px;color:var(--muted)}
+.tb-spacer{flex:1}
+.wbtn{width:34px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:var(--r-sm);font-size:11px}
+
+/* ---- corps : rail + cockpit ---- */
+.main{flex:1;display:flex;min-height:0;position:relative}
+.rail{width:64px;flex:0 0 64px;background:var(--bg-soft);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:6px;z-index:2}
+.ritem{position:relative;width:44px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--faint);border-radius:var(--r-sm)}
+.ritem svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ritem.on{color:var(--accent)}
+.ritem.on::after{content:"";position:absolute;bottom:2px;left:50%;transform:translateX(-50%);width:14px;height:3px;border-radius:2px;background:var(--accent)}
+.rdot{position:absolute;top:6px;right:8px;width:6px;height:6px;border-radius:50%}
+.rspacer{flex:1}
+
+.cockpit{flex:1;position:relative;overflow:hidden;background:var(--bg)}
+.table-zone{position:absolute;inset:90px 60px 60px 60px;display:flex;align-items:center;justify-content:center;opacity:.5}
+.ellipse{width:720px;height:330px;border:1px solid var(--line);border-radius:50%;position:relative}
+.tile{position:absolute;width:118px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:7px 9px;font-size:11px}
+.tile b{display:block;font-size:12px;font-weight:800}
+.tile .pill{display:inline-block;margin-top:3px;font-size:9.5px;padding:1px 7px;border-radius:var(--r-pill);background:var(--accent-soft);color:var(--accent)}
+
+/* ---- barre de statut 26 px (gelée C-3) ---- */
+.statusbar{height:26px;flex:0 0 26px;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--bg-soft);border-top:1px solid var(--line);font-size:10.5px;color:var(--muted);z-index:2}
+.sdot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.sdot.pulse{background:var(--accent);box-shadow:0 0 8px rgba(90,162,255,.8)}
+.sb-spacer{flex:1}
+.chip{padding:1px 8px;border-radius:var(--r-pill);border:1px solid var(--line);color:var(--muted);font-size:10px}
+
+/* ---- backdrop des couches overlay (chat, palette — primitive E03) ---- */
+.ovl{position:absolute;inset:0;background:rgba(8,10,14,.55);display:flex;align-items:center;justify-content:center;z-index:5}
+
+/* ---- panneau générique (couches overlay) ---- */
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 50px 100px rgba(0,0,0,.5),0 0 40px rgba(90,162,255,.06);position:relative;display:flex;flex-direction:column}
+.panel .ptitle{display:flex;align-items:center;gap:10px;padding:18px 26px 0}
+.pdot{width:12px;height:12px;border-radius:50%;background:var(--accent)}
+.ptitle b{font-size:15px;font-weight:700}
+.pfoot{position:absolute;bottom:10px;right:16px;font-size:10.5px;color:var(--faint)}
+
+/* ---- panneau Documents : flottant SANS backdrop (table ronde = fond permanent) ---- */
+.docspanel{position:absolute;left:120px;top:40px;width:680px;height:540px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 50px 100px rgba(0,0,0,.5);display:flex;flex-direction:column;z-index:5}
+.crumbs{display:flex;align-items:center;gap:6px;padding:14px 20px 10px;font-size:11.5px;color:var(--muted);border-bottom:1px solid var(--line)}
+.crumbs b{color:var(--text);font-weight:700}
+.crumbs .sep{color:var(--faint)}
+.docbody{flex:1;overflow:hidden;position:relative}
+
+/* ---- aperçu en place ---- */
+.ap-head{padding:8px 16px 0;position:absolute;top:0;left:0;right:0;background:var(--panel);z-index:1}
+.ap-nom{font-size:13px;font-weight:700}
+.ap-meta{font-size:10.5px;color:var(--faint);margin-top:3px}
+.ap-corps{position:absolute;top:46px;left:0;right:8px;bottom:0;padding:0 16px 14px;overflow:hidden}
+.sbthumb{position:absolute;top:0;right:2px;width:8px;height:100%}
+.sbthumb i{position:absolute;top:30px;right:0;width:8px;border-radius:var(--r-pill);background:var(--line);opacity:.9}
+
+/* markdown rendu (aperçu + bulles) */
+.md{font-size:12.5px;line-height:1.55;color:var(--text)}
+.md h1{font-size:16px;font-weight:800;margin:2px 0 6px}
+.md h2{font-size:13.5px;font-weight:800;margin:10px 0 4px}
+.md h3{font-size:12.5px;font-weight:700;margin:8px 0 3px;color:var(--muted)}
+.md p{margin:5px 0}
+.md ul,.md ol{margin:5px 0 5px 18px}
+.md li{margin:2px 0}
+.md a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.md code{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:11px;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:0 4px}
+.md pre{background:var(--bg);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;margin:6px 0;overflow:hidden}
+.md pre code{background:none;border:none;padding:0;font-size:11px;color:var(--muted)}
+.md blockquote{border-left:2px solid var(--line);padding-left:10px;color:var(--muted);margin:6px 0}
+.md hr{border:none;border-top:1px solid var(--line);margin:8px 0}
+.md table{border-collapse:collapse;margin:6px 0;font-size:11.5px}
+.md th,.md td{border:1px solid var(--line);padding:3px 8px;text-align:left}
+.md th{color:var(--muted);font-weight:700;background:var(--bg-soft)}
+
+/* état nommé centré (aperçu) */
+.etat-nomme{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:0 60px}
+.etat-nomme b{font-size:13.5px;color:var(--muted)}
+.etat-nomme span{font-size:11.5px;color:var(--faint)}
+
+/* ---- panneau chat (géométrie E06 : 720×600) ---- */
+.chat{width:720px;height:600px}
+.chead{display:flex;align-items:center;gap:12px;padding:14px 18px 12px}
+.avatar{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:#0B0E13}
+.chead .nom{font-size:14px;font-weight:800}
+.chead .honn{font-size:10.5px;color:var(--faint);margin-top:1px}
+.chead .sp{flex:1}
+.caption{font-size:10.5px;color:var(--faint)}
+.closex{width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:var(--r-sm);font-size:12px}
+/* barre de budget 3 px (E10-REQ-04) — sous l'en-tête, pleine largeur */
+.budgetbar{height:3px;background:var(--line);flex:0 0 3px}
+.budgetbar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent-deep),var(--accent))}
+.fil{flex:1;overflow:hidden;padding:14px 18px 6px;display:flex;flex-direction:column;gap:10px}
+.bulle{max-width:78%;padding:9px 12px;font-size:12.5px;line-height:1.5}
+.bulle.me{align-self:flex-end;background:linear-gradient(135deg,rgba(61,127,232,.28),rgba(90,162,255,.12));border:1px solid rgba(90,162,255,.4);border-radius:14px 14px 4px 14px;white-space:pre-wrap}
+.bulle.ai{align-self:flex-start;background:var(--panel2);border:1px solid var(--line);border-radius:14px 14px 14px 4px}
+.lignefaint{align-self:flex-start;font-size:10.5px;color:var(--faint)}
+.lignerouge{align-self:flex-start;font-size:11.5px;color:var(--red);max-width:78%}
+.caret{display:inline-block;color:var(--accent);font-weight:700;animation:pulse 1.6s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.queuebrute{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:11px;color:var(--muted);white-space:pre-wrap;margin-top:6px;border-top:1px dashed var(--line);padding-top:6px}
+.composer{margin:8px 18px 26px;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--bg-soft);display:flex;align-items:center;padding:9px 8px 9px 14px;gap:10px}
+.composer .hint{flex:1;font-size:11.5px;color:var(--faint)}
+.envoyer{background:linear-gradient(135deg,var(--accent-deep),var(--accent));color:#F4FAFF;border-radius:var(--r-sm);padding:6px 14px;font-size:11.5px;font-weight:700;box-shadow:0 6px 18px rgba(74,140,240,.35)}
+.arreter{background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:var(--r-sm);padding:6px 14px;font-size:11.5px;font-weight:700}
+
+/* ---- palette (couches E03) ---- */
+.palette{width:680px;height:540px}
+.pchamp{margin:16px 26px 0;height:36px;background:var(--bg);border:1px solid var(--line);border-radius:10px;display:flex;align-items:center;padding:0 14px;font-size:12px;position:relative}
+.pchamp.focused{border-color:transparent;box-shadow:0 0 0 2px var(--accent)}
+.pchamp .q{color:var(--text)}
+.pgroup{margin:14px 26px 4px;font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:700}
+.prow{margin:0 18px;height:40px;display:flex;align-items:center;gap:11px;padding:0 10px;border-radius:var(--r-md)}
+.prow.sel{background:var(--accent-soft)}
+.prow .avatar{width:26px;height:26px;font-size:12px}
+.prow .nm{font-size:12.5px;font-weight:700}
+.prow .rl{font-size:10.5px;color:var(--muted)}
+.prow .skd{font-size:10.5px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:430px}
+.pfoot.copie{color:var(--accent)}
+
+/* vues : une seule visible à la fois */
+.vue{display:none}
+body[data-vue] .vue{display:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <div class="mark"></div>
+    <div class="tb-title">BMAStudio</div>
+    <div class="tb-sub">· BMAD-UX — cockpit</div>
+    <div class="tb-spacer"></div>
+    <div class="wbtn">—</div><div class="wbtn">▢</div><div class="wbtn">✕</div>
+  </div>
+  <div class="main">
+    <div class="rail">
+      <div class="ritem on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg></div>
+      <div class="ritem"><svg viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></div>
+      <div class="ritem"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 15.2c2.9.1 5.2 1.7 6 4.8"/></svg></div>
+      <div class="ritem"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5"/></svg></div>
+      <div class="ritem" id="railSessions"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><div class="rdot pulse" id="railDot"></div></div>
+      <div class="ritem"><svg viewBox="0 0 24 24"><path d="M4 19V5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2zm0 0a2 2 0 0 1 2-2h13"/></svg></div>
+      <div class="rspace rspacer"></div>
+      <div class="ritem"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.06-.4.1-.8.1-1.2z"/></svg></div>
+    </div>
+    <div class="cockpit">
+      <div class="table-zone">
+        <div class="ellipse">
+          <div class="tile" style="top:-16px;left:60px"><b>Winston</b><span class="pill">architecte</span></div>
+          <div class="tile" style="top:120px;left:-30px"><b>Sofia</b><span class="pill">PO</span></div>
+          <div class="tile" style="top:120px;right:-30px"><b>Sally</b><span class="pill">UX</span></div>
+          <div class="tile" style="bottom:-16px;left:280px"><b>Mary</b><span class="pill">analyste</span></div>
+        </div>
+      </div>
+
+      <!-- ============ VUE : aperçu markdown (Documents) ============ -->
+      <div class="vue" id="vue-apercu-markdown">
+        <div class="docspanel">
+          <div class="crumbs"><span>_bmad-output</span><span class="sep">/</span><span>solution-design-bmastudio-cockpit</span><span class="sep">/</span><b>solution-design-bmastudio-cockpit.md</b></div>
+          <div class="docbody">
+            <div class="ap-head">
+              <div class="ap-nom">solution-design-bmastudio-cockpit.md</div>
+              <div class="ap-meta">markdown rendu — relu du disque à chaque snapshot vN</div>
+            </div>
+            <div class="ap-corps">
+              <div class="md">
+                <h1>Solution design — BMAStudio cockpit</h1>
+                <p>Un cockpit local qui pilote des agents BMad : le filesystem est la base de données, chaque token passe par un geste explicite. La preview markdown depuis toute surface entre au périmètre produit (<a href="#">P4</a>).</p>
+                <h2>Périmètre P4</h2>
+                <ul>
+                  <li>Boucle tool-calling borné (Annexe A cœur) — <code>read_file</code>, <code>write_artifact</code>, <code>run_script</code> ;</li>
+                  <li>Preview markdown cliquable depuis chat/Documents ;</li>
+                  <li>Palette Ctrl+K opérationnelle sur skills/agents réels.</li>
+                </ul>
+                <h2>Garde-fous</h2>
+                <pre><code>jamais d'outil shell générique
+écriture confinée à la racine projet
+toute sortie destructrice → bouton explicite</code></pre>
+                <blockquote>Le budget est un garde-fou, pas une cible.</blockquote>
+                <p>Voir aussi <a href="#">_bmad-output/program-bmastudio-cockpit/program-bmastudio-cockpit.md</a>.</p>
+              </div>
+            </div>
+            <div class="sbthumb"><i style="height:210px"></i></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ VUE : fichier disparu (état nommé) ============ -->
+      <div class="vue" id="vue-apercu-disparu">
+        <div class="docspanel">
+          <div class="crumbs"><span>_bmad-output</span><span class="sep">/</span><span>program-bmastudio-cockpit</span><span class="sep">/</span><b>notes-anciennes.md</b></div>
+          <div class="docbody">
+            <div class="ap-head">
+              <div class="ap-nom">notes-anciennes.md</div>
+              <div class="ap-meta">relu du disque à chaque snapshot vN</div>
+            </div>
+            <div class="etat-nomme">
+              <b>Fichier introuvable</b>
+              <span>plus rien sur disque dans « program-bmastudio-cockpit/notes-anciennes.md » — relit à chaque snapshot vN</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ VUE : chat markdown + budget 16 % ============ -->
+      <div class="vue" id="vue-chat-markdown">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">2 548 tok · 16 % du contexte</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:16%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Peux-tu me résumer ce que change le contrat E10 pour les surfaces ?</div>
+            <div class="bulle ai md">
+              <h3>Trois surfaces passent sur données réelles</h3>
+              <p>Le contrat couvre <b>la preview markdown</b>, <b>la palette Ctrl+K</b> et <b>le budget</b> :</p>
+              <ul>
+                <li>les fichiers <code>.md</code> de <code>_bmad-output/</code> se rendent dans l'aperçu ;</li>
+                <li>les liens ouvrent la preview cible <b>dans l'app</b> — jamais d'app externe ;</li>
+                <li><code>Enter</code> à la palette copie la commande <code>/slug</code>.</li>
+              </ul>
+              <p>Détail dans <a href="#">_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/epic-surfaces-p4.md</a>.</p>
+            </div>
+          </div>
+          <div class="composer"><div class="hint">Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne</div><div class="envoyer">Envoyer</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : stream avec queue brute ============ -->
+      <div class="vue" id="vue-chat-stream-brut">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">1 904 tok · 12 % du contexte</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:12%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Montre-moi la forme de l'aperçu rendu.</div>
+            <div class="bulle ai md">
+              <p>Le corps rendu enveloppe les paragraphes ; le code va dans un bloc :</p>
+              <div class="queuebrute">```rust
+fn apercu(md: &amp;str) -&gt; Galley {
+    // la queue non rendable reste telle que lue du disque<span class="caret">▍</span></div>
+            </div>
+            <div class="lignefaint">■ Arrêter disponible — le partiel ne disparaît jamais</div>
+          </div>
+          <div class="composer"><div class="hint">Le fil suit le flux — scroller vers le haut le met en pause</div><div class="arreter">■ Arrêter</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : budget dépassé ============ -->
+      <div class="vue" id="vue-budget-depasse">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">17 024 tok · 104 % du contexte</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:100%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Relis tout le dossier et détaille chaque finding.</div>
+            <div class="bulle ai md">
+              <p>Le tour précédent tient encore ; la réponse en cours dépasserait le budget calibré —</p>
+            </div>
+            <div class="lignerouge">le contexte dépasse le budget provisoire de 16384 tokens estimés — le texte reçu reste affiché.</div>
+          </div>
+          <div class="composer"><div class="hint">Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne</div><div class="envoyer">Envoyer</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : palette sur données réelles ============ -->
+      <div class="vue" id="vue-palette-reelle">
+        <div class="ovl"><div class="panel palette">
+          <div class="ptitle"><div class="pdot"></div><b>Palette de commandes</b></div>
+          <div class="pchamp focused"><span class="q">bmad-agent</span></div>
+          <div class="pgroup">Agents</div>
+          <div class="prow"><div class="avatar" style="background:hsl(265,70%,72%)">W</div><div><div class="nm">Winston</div><div class="rl">System Architect · /bmad-agent-architect</div></div></div>
+          <div class="prow sel"><div class="avatar" style="background:hsl(330,65%,72%)">S</div><div><div class="nm">Sofia</div><div class="rl">Product Owner · /bmad-agent-po</div></div></div>
+          <div class="prow"><div class="avatar" style="background:hsl(200,70%,68%)">S</div><div><div class="nm">Sally</div><div class="rl">UX Designer · /bmad-agent-ux-designer</div></div></div>
+          <div class="prow"><div class="avatar" style="background:hsl(150,55%,66%)">M</div><div><div class="nm">Mary</div><div class="rl">Business Analyst · /bmad-agent-analyst</div></div></div>
+          <div class="prow"><div class="avatar" style="background:hsl(35,75%,68%)">J</div><div><div class="nm">John</div><div class="rl">Product Manager · /bmad-agent-pm</div></div></div>
+          <div class="pgroup">Skills</div>
+          <div class="prow"><div><div class="nm">bmad-build</div><div class="skd">Implémente une story, une fonctionnalité ou un correctif de bout en bout : plan, code, revue, vérification.</div></div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : palette sans résultat ============ -->
+      <div class="vue" id="vue-palette-sans-resultat">
+        <div class="ovl"><div class="panel palette">
+          <div class="ptitle"><div class="pdot"></div><b>Palette de commandes</b></div>
+          <div class="pchamp focused"><span class="q">zzxq</span></div>
+          <div class="etat-nomme" style="top:120px">
+            <b>Rien ne correspond — essaie un autre nom.</b>
+            <span>Le catalogue vient du projet ouvert.</span>
+          </div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : palette — Enter copié ============ -->
+      <div class="vue" id="vue-palette-copie">
+        <div class="ovl"><div class="panel palette">
+          <div class="ptitle"><div class="pdot"></div><b>Palette de commandes</b></div>
+          <div class="pchamp focused"><span class="q">bmad-agent</span></div>
+          <div class="pgroup">Agents</div>
+          <div class="prow"><div class="avatar" style="background:hsl(265,70%,72%)">W</div><div><div class="nm">Winston</div><div class="rl">System Architect · /bmad-agent-architect</div></div></div>
+          <div class="prow sel"><div class="avatar" style="background:hsl(330,65%,72%)">S</div><div><div class="nm">Sofia</div><div class="rl">Product Owner · /bmad-agent-po</div></div></div>
+          <div class="prow"><div class="avatar" style="background:hsl(200,70%,68%)">S</div><div><div class="nm">Sally</div><div class="rl">UX Designer · /bmad-agent-ux-designer</div></div></div>
+          <div class="pgroup">Skills</div>
+          <div class="prow"><div><div class="nm">bmad-build</div><div class="skd">Implémente une story, une fonctionnalité ou un correctif de bout en bout : plan, code, revue, vérification.</div></div></div>
+          <div class="pfoot copie">Copié : /bmad-agent-po — colle-le dans une conversation</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE : preuve watch seule (arbitrage E10-REQ-05) ============ -->
+      <div class="vue" id="vue-watch-preuve">
+        <div class="docspanel" style="left:170px">
+          <div class="crumbs"><span>_bmad-output</span><span class="sep">/</span><span>program-bmastudio-cockpit</span><span class="sep">/</span><span>tickets</span><span class="sep">/</span><b>initiative-tool-loop-flows</b></div>
+          <div class="docbody" style="padding:6px 0">
+            <div class="prow" style="margin:2px 18px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5F6878" stroke-width="1.7"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg><div><div class="nm">tickets</div></div></div>
+            <div class="prow" style="margin:2px 18px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5F6878" stroke-width="1.7"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg><div><div class="nm">epic-surfaces-p4</div></div></div>
+            <div class="prow" style="margin:2px 18px;background:var(--accent-soft)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5AA2FF" stroke-width="1.7"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/></svg><div><div class="nm">rapport-p4.md</div><div class="rl">relu du disque à chaque snapshot vN</div></div></div>
+            <div class="prow" style="margin:2px 18px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5F6878" stroke-width="1.7"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/></svg><div><div class="nm">notes-slice.md</div></div></div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+  <div class="statusbar">
+    <div class="sdot" id="sbDot"></div>
+    <span id="sbTxt">watcher actif · données à l'instant</span>
+    <div class="sb-spacer"></div>
+    <span class="chip">Ctrl K</span><span class="chip">Ctrl B</span><span class="chip">Esc</span>
+  </div>
+</div>
+<script>
+// Routeur d'états : ?etat=… montre une seule vue ; le rail et la barre de statut suivent l'état.
+const etat = new URLSearchParams(location.search).get('etat') || 'apercu-markdown';
+const vue = document.getElementById('vue-' + etat);
+if (vue) vue.style.display = 'block';
+// Preuve watch : dot rail pulsé accent + statut vivant (INV-2 — la preuve est là où elle est).
+if (etat === 'watch-preuve') {
+  document.getElementById('railDot').classList.add('pulse');
+  document.getElementById('sbDot').classList.add('pulse');
+} else {
+  document.getElementById('railDot').classList.remove('pulse');
+}
+document.title = 'BMAStudio v2 — comp surfaces P4 — ' + etat;
+</script>
+</body>
+</html>
