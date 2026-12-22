@@ -578,6 +578,7 @@ pub fn peindre_panneau(
     version_vn: u64,
     etat: &mut EtatDocs,
     interactive: bool,
+    profondeur: usize,
 ) {
     let p = ui.pixels_per_point();
 
@@ -647,7 +648,7 @@ pub fn peindre_panneau(
             );
         }
         DocsDisque::Ok(lignes) => {
-            peindre_corps(ui, rect, corps, &hits_fil, racine_projet, lignes, version_vn, etat, interactive);
+            peindre_corps(ui, rect, corps, &hits_fil, racine_projet, lignes, version_vn, etat, interactive, profondeur);
 
             // Thumb contractuel au-dessus des pages (jamais rogné par le clip du corps).
             let hauteur = hauteur_page(lignes, etat, p);
@@ -660,6 +661,22 @@ pub fn peindre_panneau(
                 // Gilles en revue visuelle E06-S2, bug préexistant depuis E04/S1.)
                 let (y_rel, thumb_len) = geometrie_thumb(corps.height(), hauteur, etat.scroll, p);
                 let y_thumb = corps.top() + y_rel;
+                // Drag du thumb — même idiome que le scrollbar du catalogue (main.rs :
+                // `Sense::drag` + delta proportionnel au trajet). Sans ce geste la scrollbar
+                // était PUREMENT décorative (« la scrollbar ne fonctionne pas », signalé par
+                // Gilles 2026-12-22 après le recentrage du thumb). Zone de préhension = le
+                // slot entier (8 pt), plus indulgent que la pilule seule.
+                let travel = (corps.height() - thumb_len).max(1.0);
+                let thumb_rect = Rect::from_min_max(
+                    pos2(rect.right() - super::SB_SLOT * p, y_thumb),
+                    pos2(rect.right(), (y_thumb + thumb_len).min(corps.bottom())),
+                );
+                if interactive {
+                    let resp = ui.interact(thumb_rect, Id::new(("docs_thumb", profondeur)), Sense::drag());
+                    if resp.dragged() {
+                        etat.defiler(resp.drag_delta().y * (overflow / travel), overflow);
+                    }
+                }
                 peindre_thumb(
                     &mut ui.painter().clone(),
                     pos2(rect.right() - super::SB_SLOT * p * 0.5, y_thumb + thumb_len * 0.5),
@@ -705,6 +722,7 @@ fn peindre_corps(
     version_vn: u64,
     etat: &mut EtatDocs,
     interactive: bool,
+    profondeur: usize,
 ) {
     let p = ui.pixels_per_point();
     let maintenant = Instant::now();
@@ -728,7 +746,7 @@ fn peindre_corps(
 
     if interactive && stable {
         for (k, hit) in hits_fil.iter().enumerate() {
-            let resp = ui.interact(hit.rect, Id::new(("docs_fil", k)), Sense::click() | Sense::hover());
+            let resp = ui.interact(hit.rect, Id::new(("docs_fil", profondeur, k)), Sense::click() | Sense::hover());
             if resp.clicked() {
                 action = Action::Fil(hit.cible.clone());
             }
@@ -748,7 +766,7 @@ fn peindre_corps(
                         vec2(corps.width() - super::SB_SLOT * p, row_h),
                     );
                     let sense = if stable { Sense::click() | Sense::hover() } else { Sense::empty() };
-                    let resp = ui.interact(ligne_rect, Id::new(("docs_ligne", i)), sense);
+                    let resp = ui.interact(ligne_rect, Id::new(("docs_ligne", profondeur, i)), sense);
                     if resp.hovered() && stable {
                         survolee = Some(i);
                     }
@@ -766,7 +784,7 @@ fn peindre_corps(
 
     // Molette : pointeur posé sur le corps, page stable (zoom écarté — même filtrage que le catalogue).
     if interactive && stable && overflow > 0.0 {
-        let survol_corps = ui.interact(corps, Id::new("docs_corps"), Sense::hover()).hovered();
+        let survol_corps = ui.interact(corps, Id::new(("docs_corps", profondeur)), Sense::hover()).hovered();
         if survol_corps {
             let zoom_mod = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
             if !zoom_mod {
@@ -1398,5 +1416,77 @@ mod tests {
         let base = super::super::P2;
         let melange = teinte_accent(base);
         assert_ne!(melange, Color32::TRANSPARENT); // dérive effective, pas un token vierge
+    }
+
+    /// E06 S2 (bug 3 Gilles : « la scrollbar ne fonctionne pas dans la fenêtre document ») —
+    /// non-régression CONTRE le mécanisme egui réel (headless, idiome `tests_couches` du rail) :
+    /// presser le slot du thumb et le déplacer doit défiler la liste (`Sense::drag` + delta
+    /// proportionnel au trajet, idiome scrollbar du catalogue). Avant le correctif le thumb
+    /// était PUREMENT décoratif — aucun `Sense::drag` n'existait dans le module.
+    #[test]
+    fn drag_du_thumb_fait_defiler_la_liste() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let t = TempDir::nouveau("drag-thumb");
+        // 30 dossiers → contenu très au-dessus du corps (overflow garanti, trajet proportionnel).
+        for i in 0..30 {
+            std::fs::create_dir_all(t.0.join("_bmad-output").join(format!("d{i:02}"))).unwrap();
+        }
+        let DocsDisque::Ok(lignes) = lister_documents(&t.0) else { panic!("listing attendu") };
+        let docs = DocsDisque::Ok(lignes.clone());
+
+        // Géométrie réelle du panneau (1280×800 → carte 680×540 centrée ; corps = carte − en-tête
+        // 46 − pied 32 — mêmes constantes que `peindre_panneau`).
+        let rect = egui::Rect::from_center_size(screen.center(), egui::vec2(680.0, 540.0));
+        let corps = egui::Rect::from_min_max(
+            pos2(rect.left(), rect.top() + 46.0),
+            pos2(rect.right(), rect.bottom() - 32.0),
+        );
+        let p = 1.0;
+        let hauteur = hauteur_page(&lignes, &EtatDocs::default(), p);
+        let overflow = (hauteur - corps.height()).max(0.0);
+        assert!(overflow > 100.0, "30 dossiers doivent déborder le corps");
+        // Thumb à scroll 0 : bord haut = corps.top() (contrat bug 2) ; zone de préhension = le
+        // slot entier (8 pt), son centre porte la prise.
+        let (y_rel, thumb_len) = geometrie_thumb(corps.height(), hauteur, 0.0, p);
+        let y_prise = corps.top() + y_rel + thumb_len * 0.5;
+        let x_slot = rect.right() - super::super::SB_SLOT * p * 0.5;
+
+        let bouton = |y: f32, pressed: bool| egui::Event::PointerButton {
+            pos: pos2(x_slot, y),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let bouger = |y: f32| egui::Event::PointerMoved(pos2(x_slot, y));
+        let dessiner = |ctx: &egui::Context, etat: &mut EtatDocs| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                super::peindre_panneau(ui, rect, t.0.as_path(), &docs, 0, etat, true, 0);
+            });
+        };
+
+        let mut etat = EtatDocs::default();
+        // Frame 1 : pointer posé sur le thumb (hit-test établi).
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events: vec![bouger(y_prise)], ..Default::default() },
+            |ctx| dessiner(ctx, &mut etat),
+        );
+        // Frame 2 : press sur le thumb.
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events: vec![bouton(y_prise, true)], ..Default::default() },
+            |ctx| dessiner(ctx, &mut etat),
+        );
+        // Frame 3 : déplacement de 120 px vers le bas → défilement proportionnel (ratio > 1).
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events: vec![bouger(y_prise + 120.0)], ..Default::default() },
+            |ctx| dessiner(ctx, &mut etat),
+        );
+        assert!(etat.scroll > 0.0, "le drag du thumb doit défiler la liste (bug 3)");
+        // Frame 4 : relâchement — le scroll est conservé et borné à l'overflow.
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events: vec![bouton(y_prise + 120.0, false)], ..Default::default() },
+            |ctx| dessiner(ctx, &mut etat),
+        );
+        assert!(etat.scroll <= overflow + 1.0, "scroll borné à l'overflow");
     }
 }

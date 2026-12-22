@@ -80,3 +80,31 @@ live, état « ledger vide ». Couverture automatique : `reprise_pendant_tour_vi
 `dispatch_clic_ligne_reprise_et_vivante` / `mapping_evenement_vivante_cle_pilote` /
 `predicat_rescan_tour_fini_et_session_creee` (E8 câblé : la suite garde le routage réel),
 `geometrie_thumb_tient_dans_le_corps` (bug 2).
+
+## Troisième vague — 2026-12-22 (bug 3 : « la scrollbar ne fonctionne pas dans la fenêtre document »)
+
+Le thumb du panneau Documents était **purement peint** (aucun `Sense::drag` dans le module —
+seule la molette réagissait). Correctif : drag du slot entier (8 pt) avec delta proportionnel au
+trajet, idiome catalogue ; ids d'interaction discriminés par profondeur (annexe anti-collision
+si deux couches Documents s'empilent).
+
+| Fichier | Ce qu'il prouve |
+|---|---|
+| `fix-18-boot-fix3.png`, `fix-19-focus-tab2.png`, `fix-21-focus-repro.png` | Boot du binaire patché ; ring clavier lu au pixel (signature : bloc bleu 48 pt pleine largeur du rail — item 1 Skills après Tab×2, géométrie cells = titlebar 40 + pad 12, pas 47). |
+| `fix-22-test3-focus.png`, `fix-23-focus-sessions-repro.png`, `fix-24-focus-documents.png` | Navigation clavier vivante : ring item 0 (Table ronde), item 4 (Sessions), item 5 (Documents) — lu au pixel à chaque étape. |
+| `fix-25-documents-ouvert.png` | **Bug 3 AVANT drag** : panneau Documents ouvert au clavier (Entrée = `ouvrir_couche`), thumb [176→612] (contrat bug 2 intact), liste live du disque. |
+| `fix-26-apres-drag-thumb-racine.png` | **Bug 3 CORRIGÉ — preuve principale** : drag du thumb (événement pointeur réel via portail) → pilule [201→637] (trajet intégral vers le bas) + contenu défilé (diff 7,7 % des pixels de liste, bbox = liste entière). |
+| `fix-27-drill-evidence.png`, `fix-28-clic-reessai.png` | Clic press+release sur une ligne Documents : `clicked()` non déclenché (mouvement = intention drag chez egui) — constat outillage, **pas** une régression du patch (voir ci-dessous). |
+| `fix-29-head-clic-ligne.png`, `fix-30-head-clic-3px.png` | Même clic tenté sur le binaire HEAD `d5af274` (patch mis de côté) : même échec → limitation préexistante/outillage, pas une régression des correctifs bug 3. |
+| `fix-31-final-avant-drag.png` … `fix-39-clean-apres-drag.png` | En fin de session, la route pointeur/molette du portail est morte (drag/scroll n'arrivent plus à l'app — clavier OK, `setup_window_targeting`/`activate_window` ne y remédient pas) : séries « aucun effet » documentées pour honnêteté. La preuve fix-25→26 précède la rupture, même code binaire que le commit. |
+
+**Finding consigné (hors périmètre bug 3, PRÉEXISTANT — prouvé sur HEAD)** : lancement frais +
+Tab×2 + Entrée sur un item placeholder (Skills/Agents) → l'app se termine proprement (`exit(0)`,
+pas de panic — tracé strace `exit_group` depuis `main()` ; WAYLAND_DEBUG : touche livrée sans
+release, sortie ~7 s après). Reproduit à l'identique sur `d5af274` sans le patch bug 3. Inoffensif
+si une couche est déjà ouverte. Les chemins de la story (Table ronde, Sessions, Documents) sont
+survivants — captures de survie : fix-22→25. Investigation dédiée à ouvrir (non bloquant).
+
+Couverture automatique ajoutée : `drag_du_thumb_fait_defiler_la_liste` (headless, vrai mécanisme
+egui : press + mouvement 120 px + relâchement sur le slot → `scroll > 0` borné à l'overflow).
+Comptes finaux : 157 tests verts, 0 warning.

@@ -1304,6 +1304,10 @@ pub fn dessiner_couches(
                             docs_version,
                             etat,
                             d + 1 == n,
+                            // E06 S2 (bug 3) : profondeur de la couche — discrimine les ids
+                            // d'interaction (fil, ligne, corps, thumb) pour que deux couches
+                            // Documents empilées ne se volent pas les gestures.
+                            d,
                         );
                         continue;
                     }
