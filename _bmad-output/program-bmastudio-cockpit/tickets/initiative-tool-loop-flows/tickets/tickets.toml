@@ -1,0 +1,29 @@
+# Children of initiative-tool-loop-flows (P4), en ordre de build. Découpe Sofia 2026-12-22, approuvée Gilles (« oui »).
+# Trois capacités vérifiables chacune seule, tirées du contrat P4 (solution-design v2.0.0 : Annexe A cœur,
+# posture opérationnelle, sortie P4) et de la rétro E06 (risques fix-now portés par la Decision: 2026-12-22) :
+# boucle d'outils bornée (risque d'exécution), gestionnaire multi-sessions (socle P6), surfaces sur données réelles.
+# Chiffrages Sofia au slicing, à recaler aux gates (chiffre acté global : boucle outils ≈ 3–4 sem., Decision: 2026-12-16).
+# Numéros E globaux au programme : E08 / E09 / E10 (E06 = epic-chat-streaming-fenetre, E07 = epic-gate-capacite-modele).
+
+[[epic]]
+id = 1
+slug = "epic-boucle-outils-whitelist" # ~2–2,5 sem. — gros du chiffrage « boucle outils »
+title = "Le modèle appelle des outils, le moteur les exécute dans la whitelist"
+description = "Boucle tool-calling bornée sur la whitelist Annexe A cœur (`read_file`/`glob`, `write_artifact` sous `_bmad-output/**`, `run_script` via `uv run` à arguments validés par schéma, `update_state`) avec garde-fous durs : pas d'outil shell générique, aucune concaténation de commande depuis le modèle ou l'UI, écriture confinée à la racine projet, sortie destructrice derrière bouton explicite. Porte la robustesse rétro E06 sur le même lane moteur (AE-3 `ledger_inaccessible`, AE-4 phase connexion bornée et annulable, EC-1 course annulation/prologue, AI-9 glu UI testable) — et un skill BMad pilote exécute ses scripts de bout en bout, ses artefacts atterrissent dans `_bmad-output/` vus live par le watch (snapshot vN+1). Sa machinerie d'annulation renforcée et sa glu extraite (AI-9) portent le gestionnaire de sessions (epic 2) et les surfaces (epic 3)."
+covers = ["INIT-04"]
+
+[[epic]]
+id = 2
+slug = "epic-gestionnaire-sessions-annulation" # ~0,5–1 sem. — part du même chiffrage « boucle outils »
+title = "Plusieurs sessions tournent en parallèle, chacune annulable, les dots disent la vérité"
+description = "Le gestionnaire moteur exécute N sessions concurrentes (mêmes outils, contextes et ledgers séparés), chacune annulable indépendamment ; dots et badge Sessions lisent cet état, jamais de devinette (INV-2). C'est le gestionnaire multi-sessions sur lequel la table ronde P6 se branche, et la voie rail.rs qu'il stabilise (`EtatSessions` passe à N sessions vivantes) porte la palette Ctrl+K et la preview markdown de l'epic 3."
+covers = ["INIT-04"]
+after = [{ epic = 1, needs = "la machinerie d'annulation par tour rendue robuste (EC-1, AE-4) et la glu extraite testable (AI-9) — le gestionnaire spawn et annule des tours porteurs d'outils, même lane bmad-engine/src/lib.rs" }]
+
+[[epic]]
+id = 3
+slug = "epic-surfaces-p4" # ~0,5–1 sem. — part du même chiffrage « boucle outils »
+title = "Preview markdown cliquable, Ctrl+K réel et budget affiché"
+description = "Surfaces du cockpit sur données réelles : preview markdown cliquable depuis chat et Documents (l'aperçu texte brut devient du markdown rendu avec liens réels), palette Ctrl+K opérationnelle sur skills/agents réels (fuzzy + Enter copie la commande — contrat EXPERIENCE.md), et caption « · X % du contexte » + barre de budget débloqués par le spike de chiffrage (`budget_calibre = 16384` en config app)."
+covers = ["INIT-04"]
+after = [{ epic = 2, needs = "la voie rail.rs stabilisée par le gestionnaire (EtatSessions passe d'une session vivante à N) et la glu chat extraite (AI-9) — preview markdown et palette y posent sans collision" }]
