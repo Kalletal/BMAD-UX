@@ -136,6 +136,47 @@ Notes de triage (non correctifs code — plan sans code) :
 - `session_end{app_exit}` non écrit : SIGTERM du harnais court-circuite le Drop qui envoie
   `Quitter` — constat harnais consigné, pas un défaut moteur prouvé.
 
+### Passe step-04 — revue thorough de l'orchestrateur (2026-12-23)
+
+Quatre lentilles Bionic indépendantes (`blind-hunter` 84beb453, `edge-case-hunter` 185946ec,
+`verification-gap` c638a434, `intent-alignment` 0b1e534e) sur le diff depuis `216ec73`. Un verdict
+par finding, une ligne par finding, aucune ligne silencieusement omise ; les findings déjà triés
+ci-dessus portent `carried` (verdict et routage conservés) ; les correctifs `patch` ont été
+appliqués par le sous-agent d'implémentation (commit `94ec6ca`) puis re-vérifiés à la source par
+l'orchestrateur (copies `cmp` identiques, build 0 warning, 278/278, placeholder résolu).
+
+| Finding (lentille) | Verdict | Preuve / routage |
+|---|---|---|
+| Ledger brut central non archivé (`blind-hunter` + `intent-alignment`) | `medium` | **patch → appliqué (`94ec6ca`)** — copie verbatim `ledger-20261223-143341-838a.jsonl` + relecture jq brute `relecture-ledger.txt` au dossier de preuve ; copie `cmp` identique au fichier gitignoré. |
+| « fichier complet repris au README » — faux pointeur (`blind-hunter` + `edge-case-hunter`) | `low` | **patch → appliqué** — config réelle de démo (365 octets, `cle_api` vide) archivée verbatim `config-demo.toml` ; pointeur harnais corrigé. |
+| `lenses_ran: []` contredit la revue 4 lentilles (`blind-hunter` + `edge-case-hunter`) | `false` | Réfuté : frontmatter désormais peuplé des 4 lentilles de cette passe (écrit au step-04) ; `review_loop_iteration: 0` est sémantiquement correct (aucune boucle) ; la passe antérieure du sous-agent reste consignée au Change Log. |
+| `## Implementation Notes` vide (`blind-hunter`) | `low` | **patch → appliqué** — section remplie (pointeurs README / Preuve visuelle / notes de triage). |
+| AC « barre de statut qui répond » partiellement non tenue — S5-F9 (`blind-hunter` + `intent-alignment`) | `carried` | Ligne « Critique adverse » ci-dessus : écart consigné, candidat correctif distinct, décision propriétaire. Angle ajouté au triage : l'adoption doit statuer explicitement sur cet écart (présentation step-05). |
+| « usage 27330 > budget 16384 » + `appels` 5/2/2/2 « incohérents » (`blind-hunter`) | `false` | Réfuté : métriques distinctes — `tokens_est` (675/230/495/216) ≪ budget ; `usage.total` = comptabilité API prompt+completion ; `appels` = requêtes modèle (une requête portant deux `tool_calls` explique 5 appels vs 6 couples au tour 1) ; champs cités tels quels avec disclaimer de sémantique explicite — aucune relation entre les deux n'est affirmée nulle part. |
+| Contenu d'avant-décision (1677 octets) non archivé (`blind-hunter`) | `low` | Rejeté (note) — capture `15` archive l'état écran d'avant, octets 1677→110 au ledger ; le texte brut n'est récupérable que par re-démo (correctif non direct) ; chaîne honnête multi-surfaces suffisante. |
+| Sortie du tour 4 (1919 octets) non archivée (`blind-hunter`) | `low` | Rejeté (note) — capture `24` + couple (4/1) `ok` + extrait ledger ; rejouer `read_store.py` aujourd'hui mensongerait l'état de la démo (store bougé depuis) — omission honnête. |
+| Placeholder `<ledger-demo>` jamais résolu (`blind-hunter`) | `low` | **patch → appliqué** — nom réel en `## Verification` + note de copie archivée. |
+| « build 0 warning » non prouvé par la sortie archivée (`blind-hunter`) | `false` | Réfuté : le diff ne contient aucun fichier `.rs` (100 % docs/preuves) ; état sans warning vérifié à la baseline S4, arbre inchangé ; la ligne « 0.18s » est un build incrémental — la revendication est vraie, établie indépendamment par le diff lui-même. |
+| Capture `16` orpheline du récit (`blind-hunter`) | `low` | **patch → appliqué** — citée au récit là où S5-F10 est discuté ; newlines finaux ajoutés aux trois annexes rédigées (artefacts capturés laissés intacts). |
+| Artefact « commité sans décision » + newline manquant (`blind-hunter`) | `false` | Réfuté : `_bmad-output/pilote-s5/` est untracked par conception (empreinte runtime confinée — « voulus » au rapport d'implémentation) ; sa présence au diff de revue est la convention « untracked files included », pas un commit ; un newline sur l'artefact capturés falsifierait l'état disque prouvé. |
+| « contournement F4 » ambigu avec S5-F4 (`blind-hunter`) | `low` | **patch → appliqué** — qualifié « F4 de S4 » au README. |
+| S5-F3 localisé « l.≈887 » approximatif (`blind-hunter`) | `false` | Réfuté : `bmad-ui/src/main.rs:887` est exactement la branche `Stop::Rail(i)` — vérifié à la source : gardée par `facepop_ouvert` seul, là où `decision_entree` (l.895) reçoit `composeur_engage` ; « ≈887 » est exact ; le report du correctif = décision propriétaire consignée. |
+| `ps -p 13597` preuve négative non datée (`blind-hunter`) | `low` | **patch → appliqué** — note horodatée (~14:29–14:33, mtime config/ledger) au harnais. |
+| PNG non auditables par inspection + datation absente (`intent-alignment`) | `false` | Réfuté : contrainte de la lentille (inspection seule), pas un défaut — captures ouvrables au dossier de preuve ; datation au titre README + historique git + mtime. |
+| Wording V6 gelé vs bulle partielle observée (`intent-alignment`) | `carried` | Ligne « Prose / wordings » ci-dessus : wording gelé plus strict qu'EXPERIENCE V6 ; signalé à Sofia pour renégociation ; bloc gelé non touché. |
+| Preuve « vivante » substituée par snapshots figés (`intent-alignment`) | `carried` | Ligne « Critique adverse » : note méthode — dot présent + chat muet + vN+1 portent la preuve ; fraîcheur = S5-F9. |
+| Dossier de preuve/plan hors de la liste Never d'écriture (`intent-alignment`) | `false` | Réfuté : la borne Never scope l'empreinte runtime de la démo (moteur : `pilote-s5/` + ledger `chat/` — respectée) ; les AC de l'intention exigent elles-mêmes captures au plan + dossier de preuve — la lecture stricte s'auto-contredit ; une seule lecture cohérente. |
+| Branches refuser/annuler + `mutation_interdite` non rejouées live (`intent-alignment`) | `carried` | Ligne « Cas limites / gaps » : omission explicite au README ; branches couvertes par `integration.rs` (278/278 exécutés) ; une cause de refus typé prouvée live, la suite couvre le reste. |
+| « WHEN **Gilles** lance » — lettre vs délégation (`intent-alignment`) | `carried` | Ligne « Critique adverse » : lettre couverte par les décisions OQ 1/2/3a (Gilles a délégué la conduite de la démo) ; esprit couvert. |
+| Lentille `verification-gap` | propre | « No verification gaps found » — diff evidence-only, aucune surface comportementale à tracer ; les ID tracés (E08-REQ-27, INV-1/2/3) sont prouvés par la preuve elle-même. |
+
+Synthèse du triage : 22 lignes — 5 `carried` (lignes ci-dessus conservées), 7 `false` réfutés
+à la source, 2 `low` rejetés avec note (archivage impossible honnêtement), 7 findings corrigés
+par `patch` (commit `94ec6ca`, re-vérifié : build 0 warning, 278/278, copies `cmp` identiques),
+1 lentille propre (`verification-gap`). Aucun `intent_gap`, aucun `bad_plan` → aucune boucle ;
+`review_loop_iteration` reste `0`. Aucun `defer` → rien ajouté à `deferred-work.md` (S5-F3/S5-F9 :
+constats app préexistants déjà consignés, décision propriétaire — ni re-patchés ni re-différés).
+
 ## Preuve visuelle (revue AGENTS.md) — pilote live 2026-12-23
 
 Démo bout en bout menée live sur le build réel, instance dédiée sur :0, modèle réel
