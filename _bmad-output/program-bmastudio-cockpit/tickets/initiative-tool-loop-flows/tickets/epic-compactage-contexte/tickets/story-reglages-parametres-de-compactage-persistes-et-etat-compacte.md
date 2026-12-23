@@ -7,7 +7,7 @@ covers: [E11-REQ-04, E11-REQ-05]
 invariants: [INV-1, INV-2]
 context: [bmad-ui/src/reglages.rs, bmad-ui/src/chat.rs, bmad-ui/src/main.rs]
 after: [1, epic-surfaces-p4]
-refined: false
+refined: true
 hitl: false
 risk: low
 ---

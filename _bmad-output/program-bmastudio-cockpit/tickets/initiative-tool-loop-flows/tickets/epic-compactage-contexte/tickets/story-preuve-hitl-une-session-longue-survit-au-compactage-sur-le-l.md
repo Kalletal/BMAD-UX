@@ -7,7 +7,7 @@ covers: [E11-REQ-06]
 invariants: [INV-1, INV-2, INV-3]
 context: [AGENTS.md, _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-compactage-contexte/epic-compactage-contexte.md]
 after: [1]
-refined: false
+refined: true
 hitl: true
 risk: medium
 ---
