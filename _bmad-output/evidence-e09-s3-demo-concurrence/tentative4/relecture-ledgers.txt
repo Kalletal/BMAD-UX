@@ -1,0 +1,37 @@
+### Relecture ledgers E09 S3 — 2026-12-24 00:25:20 +0100 — après SIGTERM instance 315154
+### A : _bmad-output/chat/20261223-231220-ad72.jsonl
+lignes : 51
+v distincts : 1 
+kinds :  33 message; 1 session_start; 1 turn_abort; 16 turn_done;
+turn_abort : {"v":1,"ts":"2026-12-24T00:08:26+01:00","kind":"turn_abort","texte_recu":0};
+session_end : 
+### B : _bmad-output/chat/20261223-143341-838a.jsonl
+lignes : 89
+v distincts : 1 
+kinds :  40 message; 1 session_end; 4 session_start; 12 tool_call; 12 tool_result; 19 turn_done; 1 turn_error;
+turn_abort (attendu aucune) : 
+turn_done après abort A (00:08:26) : false;false;false;false;false;false;false;false;false;false;false;false;false;false;false;false;true;true;true;
+session_end : {"v":1,"ts":"2026-12-23T17:30:45+01:00","kind":"session_end","raison":"app_exit"};
+### cloisonnement INV-3 : deux fichiers JSONL distincts ; contenu de _bmad-output/chat/ :
+total 860
+drwxrwxr-x  2 gilles gilles   4096 2026-12-23_23:12:20 .
+drwxrwxr-x 21 gilles gilles   4096 2026-12-23_17:16:36 ..
+-rw-rw-r--  1 gilles gilles    670 2026-12-21_21:18:48 20261221-211848-10f7.jsonl
+-rw-rw-r--  1 gilles gilles  22726 2026-12-21_21:22:49 20261221-211932-af94.jsonl
+-rw-rw-r--  1 gilles gilles  26754 2026-12-21_21:25:56 20261221-212325-031a.jsonl
+-rw-rw-r--  1 gilles gilles    707 2026-12-21_21:27:14 20261221-212639-4af0.jsonl
+-rw-rw-r--  1 gilles gilles   3318 2026-12-21_23:00:20 20261221-225930-3197.jsonl
+-rw-rw-r--  1 gilles gilles   1293 2026-12-22_13:52:02 20261222-132852-e2e3.jsonl
+-rw-rw-r--  1 gilles gilles   5799 2026-12-22_18:10:11 20261222-171220-cfab.jsonl
+-rw-rw-r--  1 gilles gilles 369756 2026-12-24_00:19:31 20261223-143341-838a.jsonl
+-rw-rw-r--  1 gilles gilles   8557 2026-12-23_17:20:37 20261223-172023-bb4f.jsonl
+-rw-rw-r--  1 gilles gilles  10594 2026-12-23_17:30:45 20261223-172325-489d.jsonl
+-rw-rw-r--  1 gilles gilles 383079 2026-12-24_00:24:02 20261223-231220-ad72.jsonl
+### Observations datées 00:25 (post-SIGTERM instance 315154) :
+- SIGTERM sur handles ouverts IDLES (A et B) : aucune ligne session_end écrite après l'arrêt.
+  La trace session_end raison app_exit de B porte ts 2026-12-23T17:30:45 = arrêt précédent
+  (instance 183469), pas celui de ce run. Observation, pas une déviation actée : « relâchement
+  propre » du contrat (13) ne couvre pas forcément SIGTERM ; à confirmer par lecture code.
+- B : 12 tool_call + 12 tool_result (couples E08-S5) ; 1 turn_error ancien (pilote) ; 0 turn_abort.
+- B : 3 turn_done post-abort de A (00:08:31, 00:15:23, 00:19:31) = « l'autre continue » prouvé
+  sur toute la durée du run, pas seulement t14.

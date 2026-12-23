@@ -1,0 +1,11 @@
+total 104
+drwxrwxr-x  2 gilles gilles  4096 Dec 23 14:33 .
+drwxrwxr-x 21 gilles gilles  4096 Dec 23 17:16 ..
+-rw-rw-r--  1 gilles gilles   670 Dec 21 21:18 20261221-211848-10f7.jsonl
+-rw-rw-r--  1 gilles gilles 22726 Dec 21 21:22 20261221-211932-af94.jsonl
+-rw-rw-r--  1 gilles gilles 26754 Dec 21 21:25 20261221-212325-031a.jsonl
+-rw-rw-r--  1 gilles gilles   707 Dec 21 21:27 20261221-212639-4af0.jsonl
+-rw-rw-r--  1 gilles gilles  3318 Dec 21 23:00 20261221-225930-3197.jsonl
+-rw-rw-r--  1 gilles gilles  1293 Dec 22 13:52 20261222-132852-e2e3.jsonl
+-rw-rw-r--  1 gilles gilles  5799 Dec 22 18:10 20261222-171220-cfab.jsonl
+-rw-rw-r--  1 gilles gilles 12710 Dec 23 14:48 20261223-143341-838a.jsonl

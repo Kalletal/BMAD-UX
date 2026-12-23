@@ -1,0 +1,10 @@
+# Config app du cockpit BMAStudio — écrite par l'app elle-même.
+# Jamais sous `_bmad/` (solution design §Configuration). Clé API en clair ici tant que
+# le trousseau OS n'est pas branché (décision 2026-12-20 — reporté à S2/moteur).
+url = http://100.122.213.77:1234/v1
+cle_api = 
+timeout_s = 30
+searxng = 1
+modele = qwen4-35b-a3b
+
+budget_calibre = 16384
