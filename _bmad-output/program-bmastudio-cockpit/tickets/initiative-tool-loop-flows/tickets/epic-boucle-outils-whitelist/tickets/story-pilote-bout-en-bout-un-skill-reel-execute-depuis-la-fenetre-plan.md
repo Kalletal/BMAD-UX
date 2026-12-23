@@ -3,7 +3,7 @@ title: "Pilote bout en bout : un skill réel exécute depuis la fenêtre, le wat
 type: feature
 ticket: '5'
 created: '2026-12-23'
-status: ready-for-dev
+status: in-progress
 baseline_revision: '216ec73'
 route: full
 route_source: auto
@@ -64,14 +64,14 @@ Aucun code modifié — surfaces consommées :
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Harnais -- config isolée `/tmp/e08-s5-config` (endpoint réel, sans guillemets) ; `cargo build --workspace` 0 warning ; `ls _bmad-output/chat/` d'avant démo.
-- [ ] Route visuelle MCP (décision OQ 1) -- vérifier d'abord le screenshot MCP sur la session ; lancer l'instance dédiée sur :0 (config isolée `/tmp/e08-s5-config`, racine = dépôt) ; confirmer par capture que les couches (Sessions/Documents/chat) peignent sur :0 — F5 (overlays :0 morts en S4) à re-tester empiriquement ; échelle de réessais persistants : `activate_window` + focus vérifié, `coordinate_space`, `press_key`/`type_text` après activation, relance de l'app — jusqu'à réussite ; capture d'échec honnête si épuisement.
-- [ ] Boot + INV-1 -- app sur la racine réelle ; naviguer (Sessions, Documents) sans geste ; captures MCP + `ls _bmad-output/chat/` inchangé consigné.
-- [ ] Session pilote (skill `bmad-agent-po`/Sofia — décision OQ 2) -- Sessions → Sofia → nouvelle conversation → message n°1 : lire le store via SON script whitelisté `.agents/skills/bmad-agent-po/scripts/read_store.py` + glob/read tickets + `write_artifact` fichier neuf `_bmad-output/pilote-s5/synthese.md` ; captures MCP pendant (dot pulsé, chat muet, Documents vN+1 + fraîcheur) et après.
-- [ ] Hors-whitelist -- message n°2 : script non whitelisté (ex. `_bmad/scripts/render_skill.py`) ; refus typé au ledger, jamais exécuté, rendu au modèle.
-- [ ] Approbation (incluse — décision OQ 3a) -- message n°3 : `write_artifact` sur `_bmad-output/pilote-s5/synthese.md` (cible existante) → bandeau V8 verbatim capturé → décision explicite (approuver = écrasement + `tool_result ok` ; refuser = `refus_utilisateur` + fichier intact).
-- [ ] Relecture ledger -- `cat` + jq : couples `{tour, appel}` corrélés, argv joiné en `cible`, contenu absent, `v:1`, usage cumulé + `appels` à `turn_done`.
-- [ ] Preuve au plan -- captures datées + findings éventuels dans ce plan (AGENTS.md) ; commit local, jamais poussé.
+- [x] Harnais -- config isolée `/tmp/e08-s5-config` (endpoint réel, sans guillemets) ; `cargo build --workspace` 0 warning ; `ls _bmad-output/chat/` d'avant démo = 7 fichiers (`/tmp/e08-s5-chat-avant-boot.txt`) ; `cargo test --workspace` 278/278 (baseline intacte).
+- [x] Route visuelle MCP (décision OQ 1) -- screenshot MCP vérifié d'abord (route `xdg-desktop-portal`) ; instance dédiée pid 62634 sur :0 (config isolée, racine = dépôt) ; les couches (Sessions/Documents/chat) peignent sur :0 — F5 de S4 non reproduit ; `click` MCP cassé (`Invalid URL`, bug serveur, appel minimal confirmé) contourné par drag à distance nulle via le portail ; clavier portail effectif cette-ci (S4 muet) ; l'instance de Gilles (pid 13597) déjà absente au démarrage (constaté). Détails + captures : `_bmad-output/evidence-e08-s5-pilote/README.md`.
+- [x] Boot + INV-1 -- navigation Sessions puis Documents sans geste pilote (`03-sessions-inv1.png`, `04-documents-inv1.png`) ; `ls _bmad-output/chat/` inchangé 7 → 7 et `_bmad-output/pilote-s5/` inexistant : INV-1 tenue.
+- [x] Session pilote (skill `bmad-agent-po`/Sofia — décision OQ 2) -- sélecteur roster ↑×4 → Sofia → panneau chat ; message n°1 : `run_script read_store.py` (exécuté dans la whitelist, sortie `exit_2` tracée honnêtement — S5-F6 : le script exige `--project-root`, consigne de démo « sans argument » en est la cause), `glob` + `read_file` ×2 ok, `write_artifact` neuf `_bmad-output/pilote-s5/synthese.md` ok (1677 octets) ; pendant : chat muet + dot pulsé (V6, `09`) ; après : Documents vN+1 ligne `pilote-s5` + compteur 76→77 (`11`–`14`), preview (`15`).
+- [x] Hors-whitelist -- message n°2 : `_bmad/scripts/render_skill.py test` → ledger tour 2 `refus_garde_fou` / `script_non_whiteliste`, jamais exécuté ; refus rendu au modèle qui le cite verbatim (`17`, `18`).
+- [x] Approbation (incluse — décision OQ 3a) -- message n°3 sur cible existante → bandeau V8 verbatim capturé (`20`) → anneau accent sur « Approuver l'écrasement » Tab×8 (`21`) → UN SEUL Entrée → `tool_result ok` (110 octets) + fichier écrasé avec le contenu demandé ; bandeau retiré, composer dégelé (`22`, `23`).
+- [x] Relecture ledger -- `cat` + jq sur `20261223-143341-838a.jsonl` : 26 lignes `v:1` ; 8 couples `{tour, appel}` corrélés ; argv joiné en `cible` (dont `_bmad/scripts/render_skill.py test`) ; contenu d'artefact absent en payload ; `turn_done` ×3 avec usage serveur + budget (+ `appels` au schéma).
+- [x] Preuve au plan -- captures datées + findings S5-F1…S5-F8 dans la section « Preuve visuelle » ci-dessous et le README `_bmad-output/evidence-e08-s5-pilote/` (AGENTS.md) ; commit local, jamais poussé.
 - [ ] Revue thorough -- 4 lentilles sessions Bionic indépendantes (AGENTS.md) sur le diff depuis `216ec73` ; triage ; plan → `built`. Adoption = Gilles.
 
 **Acceptance Criteria:**
@@ -89,6 +89,28 @@ Aucun code modifié — surfaces consommées :
 ## Plan Change Log
 
 ## Review Triage Log
+
+## Preuve visuelle (revue AGENTS.md) — pilote live 2026-12-23
+
+Démo bout en bout menée live sur le build réel, instance dédiée sur :0, modèle réel
+`qwen4-35b-a3b` : INV-1 tenue (chat/ 7 → 7 sur boot+navigation) ; skill pilote Sofia exécute ses
+outils dans la whitelist et écrit `_bmad-output/pilote-s5/synthese.md` vu live par le watch
+(Documents vN+1, ligne `pilote-s5`, compteur de pied 76→77 dossiers) ; hors-whitelist
+`render_skill.py` refusé typé (`script_non_whiteliste`) sans exécution ; sortie destructrice sur
+cible existante suspendue sous bandeau V8 verbatim puis approuvée au clavier (UN seul Entrée sur
+l'anneau) → écrasement + `tool_result ok` ; chat muet pendant l'activité d'outils (V6).
+Captures datées `00`…`23` + findings S5-F1…S5-F8 + relecture ledger : README
+`_bmad-output/evidence-e08-s5-pilote/README.md`. Aucun code modifié pendant la démo ;
+garde-fous moteur intacts ; empreinte démo confinée à `_bmad-output/pilote-s5/` + ledger de
+session ; config isolée non quotée ; instance dédiée terminée après capture finale
+(`session_end{app_exit}` non écrit — SIGTERM court-circuite le Drop, constat harnais consigné).
+
+## Plan Change Log
+
+- 2026-12-23 — pilote live exécuté bout en bout depuis la fenêtre (route MCP :0, instance dédiée) ;
+  cases Exécution cochées sauf revue ; section « Preuve visuelle » ajoutée ; findings S5-F1…S5-F8
+  consignés (dont S5-F3 : anneau Rail périmé hijack `Entrée` en saisie composeur — cousin F7 côté
+  rail, non corrigé ici, plan sans code) ; commit local attendu après revue.
 
 ## Design Notes
 
