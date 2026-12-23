@@ -155,3 +155,4 @@ Clôture 2026-12-23 : patches G1/G4 appliqués par le sous-agent d'implémentati
 
 **Manual checks:**
 - Revue visuelle AGENTS.md : story moteur pur (`bmad-engine`) — AUCUNE surface rendue ni animée ; vérification visuelle NON APPLICABLE, déclaré explicitement au log de revue (jamais omis en silence), comme pour S1/S3 E08. La démo concurrence vue live appartient à S3 (E09-REQ-13).
+- Note (Sofia, 2026-12-24 — repli des écarts démo E09 S3, acceptation voie (a)) : F-DEMO-02/11 (gate budget sur les tours d'outils lisant un doc > 16k tok ; compactage ↔ fenêtre ancrée) sont portées par E11 `epic-compactage-contexte` (AD-21, bug backlog id 9) — rien à corriger ici au-delà de ce que E11 S1 couvre. F-DEMO-12 (SIGTERM sur handles idles : pas de `session_end`) → backlog id 11 — chemin shutdown `bmad-engine/src/lib.rs`, même lane que cette story.

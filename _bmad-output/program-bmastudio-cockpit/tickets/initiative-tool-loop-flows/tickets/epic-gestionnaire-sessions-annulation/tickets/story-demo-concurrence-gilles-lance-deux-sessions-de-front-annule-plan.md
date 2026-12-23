@@ -3,7 +3,7 @@ title: "Démo concurrence : Gilles lance deux sessions de front, annule l'une �
 type: feature
 ticket: '3'
 created: '2026-12-23'
-status: in-review
+status: done
 baseline_revision: 'c8fe592f9e58d22a7ca48ee797db26a168c18bee' # capturé au step-03 avant tout changement
 route: full
 route_source: auto
@@ -186,3 +186,5 @@ Pas d'entrée `intent_gap` ni `bad_plan` → pas de loopback (`review_loop_itera
 - **F-DEMO-12 · SIGTERM sur handles idles : pas de `session_end`** (00:25) : l'arrêt de l'instance 315154 avec handles A et B ouverts mais idles n'a écrit aucune ligne `session_end` ; la trace `session_end raison app_exit` de B porte ts 17:30:45 (instance précédente 183469). Observation, pas une déviation actée : le « relâchement propre » du contrat (13) ne couvre pas forcément SIGTERM ; à confirmer par lecture code.
 - **Prouvé live ce soir** : INV-1 (listings boot+navigation inchangés, zéro ligne modèle au log app — tentatives 2/3, re-synthétisé au README) ; INV-2 (`tentative4/08c` : deux dots ACCENT sur preuve + dot rail pulsé, un dot par ligne) ; badge/roster mis à jour EN plein stream (B : 20→22→24→26 messages entre captures) ; `Relier` à zéro appel moteur (relink panneau sans ligne ledger) ; cloisonnement `v:1` des ledgers (relecture provisoire) ; tours prose A avec mise au point d'honnêteté ; structure Partie A/B/C étiquetée de B.
 - **Non prouvé live (état au 2026-12-24 00:30)** : la note K3a + partiel à l'écran sur l'annulée, dans le même geste que « l'autre streame » — t14 a atterri la cross au niveau ledger (abort pendant le stream B + `turn_done` B après abort) mais `texte_recu: 0` ; t15–t18 n'ont pas réussi l'abort avec partiel (F-DEMO-10). Les mécanismes restent couverts par la suite testée existante (S1/S2) ; mandat autonome acté, acceptation finale à Gilles.
+
+- Note (Sofia, 2026-12-24) : **acceptation Gilles — voie (a) (« a »)** : preuve partielle actée (cross au niveau ledger t14 ; K3a + partiel à l'écran non obtenus en 18 tentatives — mécanisme couvert par la suite testée S1/S2 et par la preuve live antérieure E06) ; écarts repliés : backlog ids 9 (F-DEMO-01 racine vide), 10 (F-DEMO-09 relink mid-stream), 11 (F-DEMO-12 SIGTERM/session_end) + notes datées aux plans S1/S2 ; F-DEMO-02/11 → E11 `epic-compactage-contexte` ; statut du plan passé `done` via `tickets.py mark` à l'acceptation.
