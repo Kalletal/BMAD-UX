@@ -381,10 +381,21 @@ pub struct LigneSession {
     pub resume: bmad_core::ResumeSession,
 }
 
-/// Statut pur d'une ligne : live ⇔ la vivacité porte l'id du fichier (AD-5/INV-2 — seul un
-/// événement moteur fait basculer) ; sinon lecture du ledger (`session_end` après start).
-pub fn statut_session(ligne: &LigneSession, vivante: Option<&str>) -> StatutSession {
-    if vivante == Some(ligne.id.as_str()) {
+/// E09-REQ-07 — pont clé↔id d'une session vivante à preuve (AD-18 : généralisation UI sans
+/// redesign moteur). `cle` = clé de panneau (nouvelle conversation = [`super::chat::SESSION_CLE`],
+/// ligne reprise = l'id de SON ledger) ; `id` = nom du fichier ledger donné par `SessionCreee`.
+/// Les dots lisent `id` ; la vivacité et les snapshots lisent `cle` (Design Notes du plan).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionVivante {
+    pub cle: String,
+    pub id: String,
+}
+
+/// Statut pur d'une ligne : live ⇔ la vivacité À N porte une entrée dont l'id est celui du
+/// fichier (AD-5/INV-2 — seul un événement moteur fait basculer ; chaque dot lit SA clé,
+/// E09-REQ-08) ; sinon lecture du ledger (`session_end` après start).
+pub fn statut_session(ligne: &LigneSession, vivantes: &[SessionVivante]) -> StatutSession {
+    if vivantes.iter().any(|v| v.id == ligne.id) {
         StatutSession::Vivante
     } else if ligne.resume.close == bmad_core::Cloture::Terminee {
         StatutSession::Terminee
@@ -464,12 +475,17 @@ fn miles(n: usize) -> String {
     out
 }
 
-/// Astuce du dot rail Sessions — honnête selon l'ÉTAT RÉEL (INV-2 : aucun chiffre inventé).
-pub fn astuce_sessions(vivante: bool) -> &'static str {
-    if vivante {
-        "Sessions · session en cours — suivie dans le ledger"
-    } else {
-        "Sessions · aucune session en cours"
+/// Astuce du dot rail Sessions — wording FIGÉ V9 (EXPERIENCE surfaces-p4 § « Sessions vivantes
+/// à N », adopté Gilles 2026-12-22) : le compte = handles ouverts seulement = MÊME source que
+/// les dots du panneau (REQ-09). f(0) = « aucune session en cours » — JAMAIS « 0 session » ;
+/// f(1) = « 1 session en cours » ; f(N≥2) = « {N} sessions en cours » — nombre tel quel, sans
+/// plafond, sans queue (pas de « 9+ ») ; séparateur de milliers `miles` (celui des comptes de
+/// lignes). Pure : la peinture ne fait que lire `vivantes.len()`.
+pub fn astuce_sessions(n: usize) -> String {
+    match n {
+        0 => "Sessions · aucune session en cours".to_owned(),
+        1 => "Sessions · 1 session en cours".to_owned(),
+        _ => format!("Sessions · {} sessions en cours", miles(n)),
     }
 }
 
@@ -718,13 +734,13 @@ pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState, sessions: &EtatSessi
             .unwrap_or(1.0);
         dessiner_icone(&painter, rect.center(), i, couleur, p * ICON_BOX / 16.0 * s_press);
 
-        // Dot Sessions (E06-REQ-03, INV-2) : pulsé ACCENT ⇔ vivacité moteur non vide (handle
-        // ouverte — seul un événement `Vivacite` fait basculer) ; FAINT statique sinon. La
-        // pulsation est échantillonnée au mur (1.6 s — cycle DESIGN.md status-presence-dot.work)
-        // + repaint armé chaque frame : jamais un timer caché.
+        // Dot Sessions (E06-REQ-03 → E09-REQ-09, INV-2) : pulsé ACCENT ⇔ au moins UNE session
+        // vivante à preuve (`!vivantes.is_empty()` — même source que les dots du panneau, V9) ;
+        // FAINT statique sinon. La pulsation est échantillonnée au mur (1.6 s — cycle DESIGN.md
+        // status-presence-dot.work) + repaint armé chaque frame : jamais un timer caché.
         if i == SESSIONS {
             let centre = pos2(rect.max.x - 11.5 * p, rect.top() + 11.5 * p);
-            if sessions.vivante.is_some() {
+            if !sessions.vivantes.is_empty() {
                 let t = ui.input(|i| i.time) as f32;
                 let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (std::f32::consts::TAU * t / 1.6).sin());
                 painter.circle_filled(centre, 3.5 * p, super::ACCENT.gamma_multiply(pulse));
@@ -767,13 +783,14 @@ pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState, sessions: &EtatSessi
     let maintenant = std::time::Instant::now();
     nav.astuce_survolee(survol, maintenant);
     if let Some(echeue) = nav.astuce_eue(maintenant) {
-        // Astuce Sessions DYNAMIQUE (S2) : l'état réel de la vivacité, jamais un chiffre inventé.
+        // Astuce Sessions DYNAMIQUE (S2 → E09-REQ-09, V9 figé) : le compte des handles ouverts —
+        // MÊME source que les dots du panneau, jamais un chiffre inventé.
         let texte = if echeue == SESSIONS {
-            astuce_sessions(sessions.vivante.is_some())
+            astuce_sessions(sessions.vivantes.len())
         } else {
-            items[echeue].astuce
+            items[echeue].astuce.to_owned()
         };
-        dessiner_astuce_rail(ui, rects[echeue], texte);
+        dessiner_astuce_rail(ui, rects[echeue], &texte);
     } else if let Some(attente) = nav.attente_astuce(maintenant) {
         // Pointeur immobile : aucune frame ne suivrait — réveiller juste pour le délai.
         ui.ctx().request_repaint_after(attente);
@@ -873,15 +890,16 @@ pub struct EtatSessions {
     /// E06-REQ-03 (S2) : lignes du panneau — une par fichier ledger, relues du disque
     /// (`rescanner_ledgers`) à l'ouverture du panneau et à chaque fin de tour.
     pub lignes: Vec<LigneSession>,
-    /// E06-REQ-03 (S2) : id du fichier du handle MOTEUR VIVANT (mapping clé→id porté par le
-    /// shell depuis `SessionCreee` ; `None` dès que la vivacité est vide — INV-2 : l'UI ne
-    /// devine jamais, seul un événement moteur fait basculer).
-    pub vivante: Option<String>,
+    /// E06-REQ-03 (S2) → E09-REQ-07 : les N sessions vivantes À PREUVE — une entrée par handle
+    /// ouverte ([`SessionVivante`], pont clé→id), alimentée UNIQUEMENT par les événements moteur
+    /// (`SessionCreee`/`Vivacite` via [`maj_vivantes`] — INV-2 : l'UI ne devine jamais, et ne
+    /// décrémente jamais sans preuve). Plus de clé pilote unique dans l'état (AD-18).
+    pub vivantes: Vec<SessionVivante>,
 }
 
 impl Default for EtatSessions {
     fn default() -> Self {
-        Self { selecteur: false, selection: 0, roster: Vec::new(), lignes: Vec::new(), vivante: None }
+        Self { selecteur: false, selection: 0, roster: Vec::new(), lignes: Vec::new(), vivantes: Vec::new() }
     }
 }
 
@@ -1071,14 +1089,14 @@ fn peindre_lignes_sessions(ui: &egui::Ui, corps: Rect, etat: &EtatSessions, acti
     let vivante_live = etat
         .lignes
         .iter()
-        .any(|l| statut_session(l, etat.vivante.as_deref()) == StatutSession::Vivante);
+        .any(|l| statut_session(l, &etat.vivantes) == StatutSession::Vivante);
 
     for (i, ligne) in etat.lignes.iter().enumerate() {
         let rect = rect_ligne_sessions(corps, i, p);
         if rect.min.y >= corps.max.y {
             break; // au-delà du corps : on s'arrête honnêtement (scroll en P4).
         }
-        let statut = statut_session(ligne, etat.vivante.as_deref());
+        let statut = statut_session(ligne, &etat.vivantes);
         if actif {
             let resp = ui.interact(rect, Id::new(("sessions_ligne", i)), Sense::click());
             if resp.hovered() {
@@ -1797,16 +1815,26 @@ mod tests_nav {
         assert_eq!(couleur_dot_session(StatutSession::Vivante), super::super::ACCENT);
     }
 
-    /// Astuce Sessions honnête selon l'état réel (S2) : aucun chiffre inventé dans les deux cas ;
-    /// le statut vrai figure dans l'astuce (« aucune session en cours » / « session en cours »).
+    /// Astuce Sessions honnête (S2) généralisée au wording FIGÉ V9 (E09-REQ-09) : f(0) =
+    /// « aucune session en cours » — JAMAIS « 0 session » ; f(1) = « 1 session en cours » ;
+    /// f(N≥2) = « {N} sessions en cours » — nombre tel quel (47, 1 024 avec le séparateur
+    /// `miles`), sans plafond ni queue (pas de « 9+ », pas d'ellipse).
     #[test]
-    fn astuce_sessions_honnete_sans_chiffre_invente() {
-        for vivante in [false, true] {
-            let astuce = astuce_sessions(vivante);
-            assert!(!astuce.chars().any(|c| c.is_ascii_digit()), "astuce Sessions : {astuce}");
+    fn astuce_sessions_honnete_a_n_dots_par_preuve() {
+        assert_eq!(astuce_sessions(0), "Sessions · aucune session en cours");
+        assert!(!astuce_sessions(0).contains('0'), "jamais « 0 session »");
+        assert_eq!(astuce_sessions(1), "Sessions · 1 session en cours");
+        assert_eq!(astuce_sessions(3), "Sessions · 3 sessions en cours");
+        assert_eq!(astuce_sessions(47), "Sessions · 47 sessions en cours", "nombre tel quel");
+        assert_eq!(astuce_sessions(1024), "Sessions · 1 024 sessions en cours", "séparateur miles");
+        for n in [2, 10, 99] {
+            let astuce = astuce_sessions(n);
+            assert!(!astuce.contains("9+"), "pas de queue : {astuce}");
+            assert!(!astuce.contains('…'), "pas de plafond élipsé : {astuce}");
+            assert!(astuce.contains(&n.to_string()), "nombre tel quel : {astuce}");
         }
-        assert!(astuce_sessions(false).contains("aucune session en cours"));
-        assert!(astuce_sessions(true).contains("session en cours"));
+        // Sans plafond non plus au-delà du millier (pas de « 999+ ») : le nombre suit `miles`.
+        assert_eq!(astuce_sessions(5000), "Sessions · 5 000 sessions en cours");
     }
 
     /// E06-REQ-03 (Q2 Gilles 2026-12-22) — l'état vide P3 REMPLACE le placeholder E04-REQ-04 :
@@ -1863,9 +1891,15 @@ mod tests_nav {
                 close: bmad_core::Cloture::NonCloturee,
             },
         };
-        assert_eq!(statut_session(&ligne, None), StatutSession::NonCloturee);
-        assert_eq!(statut_session(&ligne, Some("autre")), StatutSession::NonCloturee);
-        assert_eq!(statut_session(&ligne, Some(&ligne.id)), StatutSession::Vivante);
+        assert_eq!(statut_session(&ligne, &[]), StatutSession::NonCloturee);
+        assert_eq!(
+            statut_session(&ligne, &[SessionVivante { cle: "autre".into(), id: "autre-id".into() }]),
+            StatutSession::NonCloturee,
+            "une entrée dont l'id est celui d'UNE AUTRE ligne ne touche pas celle-ci (REQ-08)");
+        assert_eq!(
+            statut_session(&ligne, &[SessionVivante { cle: "principale".into(), id: ligne.id.clone() }]),
+            StatutSession::Vivante,
+            "chaque dot lit SA clé : l'id du fichier est la preuve");
     }
 
     /// Rescanner le ledger (INV-3) : une ligne par `.jsonl`, résumé pur, nom résolu du roster,
@@ -2246,120 +2280,181 @@ mod tests_couches {
 
 }
 
-// --- E8 : décisions pures extraites pour tests — CÂBLÉES dans le shell ---------------------------------
+// --- E8 → E09 : décisions pures extraites pour tests — CÂBLÉES dans le shell ------------------------------
 //
-// Trois critères tracés en dépendent (E8) : (1) routage événement→vivante, (2) prédicat rescan,
-// (3) dispatch clic ligne → commande de reprise. Ce ne sont PAS des copies décoratives : la
-// boucle d'événements et le dispatch gestes de `main.rs` passent PAR ces fonctions — la suite
-// garde la décision réelle, pas un doublon (c'est tout l'enjeu du finding : « supprimer/inverser
-// un bras et le dot ment avec la suite verte » doit devenir impossible).
+// Trois critères tracés en dépendent (E8, généralisés E09-REQ-07..12) : (1) routage
+// événement→vivantes à N clés, (2) prédicat rescan par clé d'événement, (3) dispatch clic ligne →
+// décision reprise sur SA clé. Ce ne sont PAS des copies décoratives : la boucle d'événements et
+// le dispatch gestes de `main.rs` passent PAR ces fonctions — la suite garde la décision réelle,
+// pas un doublon (c'est tout l'enjeu du finding : « supprimer/inverser un bras et le dot ment
+// avec la suite verte » doit devenir impossible — AD-19).
 
-/// Effet d'un événement moteur sur `sessions.vivante` (E8 critère (1) — contrat dot INV-2).
-/// La clé pilote est le fil rouge : seul son `SessionCreee` installe un handle, seule une
-/// snapshot `Vivacite` qui ne la porte plus ôte la vivacité.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VivanteApres {
-    /// `SessionCreee` sur la clé pilote : cet id de fichier devient le handle vivant.
-    Definir(String),
-    /// Snapshot `Vivacite` sans la clé pilote : la vivacité disparaît.
-    Tuer,
-    /// L'événement ne touche pas la vivacité (autre session, autre événement, ou snapshot qui
-    /// porte encore la clé — le handle précédent est CONSERVÉ, jamais réinstallé depuis la clé).
-    Conserver,
-}
-
-/// Mapping événement→vivante (E8) : miroir fidèle du routage du shell — supprimer ou inverser un
-/// bras fait rouge la suite (critère (1) : sinon « le dot ment avec la suite verte »).
-pub fn mapping_evenement_vivante(event: &bmad_engine::EngineEvent, cle_pilote: &str) -> VivanteApres {
+/// Mise à jour de la vivacité À N (E8 critère (1) généralisé — E09-REQ-07/08, contrat dot INV-2) :
+/// `SessionCreee` TOUTE CLÉ installe (ou remplace, clée `cle`) l'entrée de ce handle ; une
+/// snapshot `Vivacite` retire TOUTE entrée dont la clé n'est plus portée. Retour : `true` si au
+/// moins UNE entrée a été retirée (« relâchement d'une clé » → rescan imposé, E5/Q1a par clé).
+/// Une snapshot portant une clé CONSERVE son entrée et ne réinstalle JAMAIS un handle retiré —
+/// seule une preuve (`SessionCreee`) ajoute ; jamais de décrément optimiste (INV-2).
+pub fn maj_vivantes(vivantes: &mut Vec<SessionVivante>, event: &bmad_engine::EngineEvent) -> bool {
     match event {
-        bmad_engine::EngineEvent::SessionCreee { session, id, .. } if session == cle_pilote => {
-            VivanteApres::Definir(id.clone())
+        bmad_engine::EngineEvent::SessionCreee { session, id, .. } => {
+            match vivantes.iter_mut().find(|v| v.cle == *session) {
+                Some(v) => v.id = id.clone(), // reprise : même clé, NOUVEL id de ledger.
+                None => vivantes.push(SessionVivante { cle: session.clone(), id: id.clone() }),
+            }
+            false
         }
         bmad_engine::EngineEvent::Vivacite { sessions } => {
-            if sessions.iter().any(|k| k == cle_pilote) {
-                VivanteApres::Conserver
-            } else {
-                VivanteApres::Tuer
-            }
+            let avant = vivantes.len();
+            vivantes.retain(|v| sessions.iter().any(|k| k == &v.cle));
+            vivantes.len() != avant
         }
-        _ => VivanteApres::Conserver,
+        _ => false,
     }
 }
 
-/// Prédicat rescan (E8 critère (2) — E06-REQ-04) : `true` si l'événement oblige à relire le
-/// ledger du panneau Sessions. Sources : `TourFini` (totaux corrigés par l'`usage` serveur),
-/// `SessionCreee` sur la clé pilote (fichier né → ligne à ajouter) et — AI-6 fondu (E08 S2,
-/// rétro E06 VF-9) — `TourAnnule`/`TourErreur` : annulation et erreur écrivent aussi au ledger
-/// (`turn_abort`/`turn_error` + partiel), les comptes du panneau ne restent jamais périmés.
-/// Gardé par `predicat_rescan_annulation_et_erreur` et, au call site réel du pont,
-/// par `pompage_tour_annule_ou_erreur_leve_rescan` (AGG-7).
-pub fn predicat_rescan(event: &bmad_engine::EngineEvent, cle_pilote: &str) -> bool {
+/// Prédicat rescan (E8 critère (2) généralisé — E06-REQ-04 / E09-REQ-10, AI-6) : `true` si
+/// l'événement oblige à relire le ledger du panneau Sessions. Sources : `TourFini` (totaux
+/// corrigés par l'`usage` serveur), `SessionCreee` TOUTE CLÉ (fichier né → ligne à ajouter),
+/// `TourAnnule`/`TourErreur` (AI-6 fondu E08 S2 — annulation et erreur écrivent aussi au ledger
+/// `turn_abort`/`turn_error` + partiel) : les comptes du panneau ne restent jamais périmés,
+/// quelle que soit la clé. Gardé par `predicat_rescan_annulation_et_erreur` et, au call site
+/// réel du pont, par `pompage_tour_annule_ou_erreur_leve_rescan` (AGG-7).
+pub fn predicat_rescan(event: &bmad_engine::EngineEvent) -> bool {
     match event {
         bmad_engine::EngineEvent::TourFini { .. } => true,
-        bmad_engine::EngineEvent::SessionCreee { session, .. } if session == cle_pilote => true,
+        bmad_engine::EngineEvent::SessionCreee { .. } => true,
         bmad_engine::EngineEvent::TourAnnule { .. } => true,
         bmad_engine::EngineEvent::TourErreur { .. } => true,
         _ => false,
     }
 }
 
-/// Décision dispatch clic ligne Sessions (E8 critère (3) — Q1 Gilles 2026-12-22) : ligne VIVANTE
-/// → `None`, aucun appel moteur (INV-1 : zéro appel avant `Envoyer` ; le handle vit déjà, seule
-/// la couche est rouverte). Sinon → commande de reprise avec la clé pilote `SESSION_CLE` et
-/// `reprise: Some(id)` : ce couple est LA garde pour que « Reprendre » continue le MÊME ledger —
-/// envoyer `reprise: None` frapperait silencieusement un NOUVEAU fichier.
-pub fn dispatch_clic_ligne(
-    statut: StatutSession,
+/// Décision dispatch clic ligne Sessions (E8 critère (3) généralisé — E09-REQ-11/12, Q1 Gilles
+/// 2026-12-22) : la ligne porte SA clé. Ligne VIVANTE (`id` détenu par un handle ouvert dans
+/// `vivantes`) → ZÉRO appel moteur (INV-1 — le handle vit déjà) ; le choix dépend de là où le
+/// panneau chat est lié (`panneau_cle` = `chat.session_cle`, `None` si panneau fermé) :
+/// - lié À CETTE session → [`DecisionClicLigne::Rouvrir`] (réouverture conservatrice, E06 intact) ;
+/// - lié ailleurs (ou fermé) → [`DecisionClicLigne::Relier`] : relecture du ledger de la ligne
+///   (INV-3) + liaison du panneau à la clé du handle + `session_creee` posé SUR PREUVE
+///   ([`lier_panneau_vivant`]) — nécessaire pour que « ■ Arrêter » agisse sur la session cliquée
+///   (REQ-12, démo S3). Ligne morte → [`DecisionClicLigne::Reprendre`] avec `cle = id` (l'id de
+///   SON ledger) : `OuvrirSession{session: cle, reprise: Some(cle)}` est LA garde pour que
+///   « Reprendre » continue le MÊME fichier — JAMAIS la clé d'une autre ligne vivante (mutation
+///   AD-19), jamais `reprise: None` (frapperait silencieusement un NOUVEAU fichier).
+#[derive(Debug, Clone)]
+pub enum DecisionClicLigne {
+    /// Ligne vivante déjà liée au panneau : réouverture conservatrice (E06), zéro appel moteur.
+    Rouvrir,
+    /// Ligne vivante, panneau lié ailleurs ou fermé : relier avec preuve sur `cle` — zéro appel.
+    Relier { cle: String },
+    /// Ligne morte : reprise sur SA clé (`cle` = l'id de son ledger) + la commande à émettre.
+    Reprendre { cle: String, commande: bmad_engine::EngineCommand },
+}
+
+pub fn decision_clic_ligne(
+    vivantes: &[SessionVivante],
     id: &str,
+    panneau_cle: Option<&str>,
     agent: String,
     modele: String,
-) -> Option<bmad_engine::EngineCommand> {
-    if statut == StatutSession::Vivante {
-        return None;
+) -> DecisionClicLigne {
+    if let Some(v) = vivantes.iter().find(|v| v.id == id) {
+        return if panneau_cle == Some(v.cle.as_str()) {
+            DecisionClicLigne::Rouvrir
+        } else {
+            DecisionClicLigne::Relier { cle: v.cle.clone() }
+        };
     }
-    Some(bmad_engine::EngineCommand::OuvrirSession {
-        session: super::chat::SESSION_CLE.to_owned(),
-        agent,
-        modele,
-        reprise: Some(id.to_owned()),
-    })
+    let cle = id.to_owned();
+    DecisionClicLigne::Reprendre {
+        cle: cle.clone(),
+        commande: bmad_engine::EngineCommand::OuvrirSession {
+            session: cle,
+            agent,
+            modele,
+            reprise: Some(id.to_owned()),
+        },
+    }
+}
+
+/// Lie un état chat fraîchement relu (INV-3) à la clé du handle vivant : `session_creee` est posé
+/// SUR PREUVE — vrai ssi `vivantes` prouve un handle ouverte pour LA clé du panneau (E09-REQ-11/12,
+/// Design Notes « clic ligne vivante »). Pur : le shell ne fige JAMAIS `true` ici (AD-19 — gardé
+/// par `lier_panneau_vivant_possession_creee_sur_preuve`).
+pub fn lier_panneau_vivant(etat: &mut super::chat::EtatChat, vivantes: &[SessionVivante]) {
+    etat.session_creee = vivantes.iter().any(|v| v.cle == etat.session_cle);
 }
 
 #[cfg(test)]
 mod tests_glue_pures {
     use super::*;
 
-    /// Mapping événement→vivante (E8 critère (1)) : seul le `SessionCreee` de la clé pilote
-    /// installe un handle ; une snapshot `Vivacite` qui ne la porte plus ôte la vivacité ;
-    /// une snapshot qui la porte encore CONSERVE le handle précédent (jamais réinstallé depuis
-    /// la clé — c'était la divergence de la copie décorative avant câblage).
+    /// `maj_vivantes` (E8 critère (1) généralisé — E09-REQ-07/08) : DEUX clés vivantes suivies
+    /// côte à côte (plus de clé pilote dans l'état) ; une snapshot `Vivacite` qui ne porte plus
+    /// une clé retire SON entrée et retourne le retrait (rescan imposé, E5/Q1a par clé) ; une
+    /// snapshot portant une clé la CONSERVE ; un handle retiré n'est JAMAIS réinstallé par une
+    /// snapshot — seule la preuve `SessionCreee` ajoute (INV-2, jamais de décrément optimiste).
     #[test]
-    fn mapping_evenement_vivante_cle_pilote() {
-        let cle = "principal";
-        // SessionCreee sur la clé pilote → installe le handle.
-        let event = bmad_engine::EngineEvent::SessionCreee {
-            session: cle.to_owned(),
-            id: "20261221-100000-10f7".to_owned(),
-            agent: "bmad-agent-architect".to_owned(),
-        };
+    fn maj_vivantes_deux_cles_a_la_prouve() {
+        let cle_a = "principale";
+        let cle_b = "20261223-090000-b0b0"; // ligne reprise : SA clé = l'id de son ledger.
+        let mut vivantes: Vec<SessionVivante> = Vec::new();
+        // E09-REQ-07 : deux SessionCreee (deux clés) → les DEUX lignes suivies, aucune clé pilote.
+        assert!(!maj_vivantes(
+            &mut vivantes,
+            &bmad_engine::EngineEvent::SessionCreee {
+                session: cle_a.to_owned(),
+                id: "20261221-100000-10f7".to_owned(),
+                agent: "winston".to_owned(),
+            }
+        ));
+        assert!(!maj_vivantes(
+            &mut vivantes,
+            &bmad_engine::EngineEvent::SessionCreee {
+                session: cle_b.to_owned(),
+                id: cle_b.to_owned(),
+                agent: "winston".to_owned(),
+            }
+        ));
         assert_eq!(
-            mapping_evenement_vivante(&event, cle),
-            VivanteApres::Definir("20261221-100000-10f7".to_owned())
+            vivantes,
+            vec![
+                SessionVivante { cle: cle_a.to_owned(), id: "20261221-100000-10f7".to_owned() },
+                SessionVivante { cle: cle_b.to_owned(), id: cle_b.to_owned() },
+            ],
+            "les deux clés vivantes, ordre d'arrivée préservé"
         );
-        // SessionCreee sur une AUTRE session → la clé pilote est intacte.
-        let event = bmad_engine::EngineEvent::SessionCreee {
-            session: "autre".to_owned(),
-            id: "x".to_owned(),
-            agent: "a".to_owned(),
-        };
-        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Conserver);
-        // Vivacite snapshot portant encore la clé → le handle précédent est conservé.
-        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec![cle.to_owned()] };
-        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Conserver);
-        // Vivacite snapshot sans la clé → plus de live.
-        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec!["autre".to_owned()] };
-        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Tuer);
-        // Autres événements → pas d'effet.
+        // E09-REQ-08 / INV-2 — `TourAnnule` SEUL ne retire RIEN : les handles survivent aux
+        // tours (moteur gelé AD-5 ; interprétation REV-10 du plan) — seul `Vivacite` retire.
+        // Un futur bras « TourAnnule ⇒ retire » installerait le décrément optimiste interdit
+        // (AD-19 : cette assertion le rend rouge).
+        let annule_seul =
+            bmad_engine::EngineEvent::TourAnnule { session: cle_a.to_owned(), partiel: String::new() };
+        assert!(!maj_vivantes(&mut vivantes, &annule_seul), "TourAnnule seul : aucun retrait");
+        assert_eq!(vivantes.len(), 2, "les handles survivent au tour — zéro décrément optimiste");
+        // E09-REQ-08/09 : une snapshot ne portant QUE la clé B → A s'éteint SUR PREUVE (retrait
+        // retourné), B reste allumé ; badge = 1.
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec![cle_b.to_owned()] };
+        assert!(maj_vivantes(&mut vivantes, &event), "retrait de A → rescan imposé (E5/Q1a par clé)");
+        assert_eq!(vivantes, vec![SessionVivante { cle: cle_b.to_owned(), id: cle_b.to_owned() }]);
+        // Snapshot portant encore B → conservée, PAS de retrait.
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec![cle_b.to_owned()] };
+        assert!(!maj_vivantes(&mut vivantes, &event));
+        // Le relâchement FINAL de B : retrait ; une snapshot vide ne réinstalle JAMAIS un handle.
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec!["aucune".to_owned()] };
+        assert!(maj_vivantes(&mut vivantes, &event));
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec![] };
+        assert!(!maj_vivantes(&mut vivantes, &event), "une snapshot ne réinstalle jamais");
+        assert!(vivantes.is_empty());
+        // Reprise : même clé, NOUVEL id de ledger — l'entrée est remplacée clée `cle`.
+        maj_vivantes(
+            &mut vivantes,
+            &bmad_engine::EngineEvent::SessionCreee { session: cle_b.to_owned(), id: "nouvel-id".to_owned(), agent: "a".to_owned() },
+        );
+        assert_eq!(vivantes.len(), 1);
+        assert_eq!(vivantes[0].id, "nouvel-id", "la reprise remplace l'id clée `cle`");
+        // Autres événements → aucun effet sur la vivacité.
         let event = bmad_engine::EngineEvent::TourFini {
             session: "x".to_owned(),
             tour: 1,
@@ -2368,14 +2463,59 @@ mod tests_glue_pures {
             ttft_ms: 0,
             tok_s: None,
         };
-        assert_eq!(mapping_evenement_vivante(&event, cle), VivanteApres::Conserver);
+        assert!(!maj_vivantes(&mut vivantes, &event));
     }
 
-    /// Prédicat rescan (E8 critère (2)) : `TourFini` (totaux corrigés) et `SessionCreee` pilote
-    /// (fichier né) déclenchent le rescan ; tout le reste non.
+    /// Liaison du panneau à un handle vivant (E09-REQ-11/12, Design Notes « clic ligne vivante ») :
+    /// `session_creee` est posé SUR PREUVE — vrai ssi `vivantes` porte LA clé du panneau. Le shell
+    /// ne fige jamais `true` ici (AD-19 : inverser la preuve rend cette suite rouge).
     #[test]
-    fn predicat_rescan_tour_fini_et_session_creee() {
-        let cle = "principal";
+    fn lier_panneau_vivant_possession_creee_sur_preuve() {
+        let vivantes = vec![SessionVivante { cle: "principale".to_owned(), id: "id-a".to_owned() }];
+        // Panneau lié à la clé prouvée → session_creee posé.
+        let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
+        lier_panneau_vivant(&mut etat, &vivantes);
+        assert!(etat.session_creee, "preuve présente → session_creee posé");
+        // Panneau lié à une clé SANS preuve → jamais posé (jamais de faux « en cours »).
+        let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "autre");
+        lier_panneau_vivant(&mut etat, &vivantes);
+        assert!(!etat.session_creee, "pas de preuve → pas de session_creee");
+        // Aucune vivante → jamais posé.
+        let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
+        lier_panneau_vivant(&mut etat, &[]);
+        assert!(!etat.session_creee);
+    }
+
+    /// E09-REQ-08 : une session détient un handle ouverte → SEUL son dot s'allume ; l'autre
+    /// ligne garde le vocabulaire de SON ledger — chaque dot ne lit que sa preuve.
+    #[test]
+    fn dot_de_chaque_ligne_lit_sa_propre_cle() {
+        let ligne = |id: &str, close: bmad_core::Cloture| LigneSession {
+            id: id.to_owned(),
+            nom: "Winston".into(),
+            resume: bmad_core::ResumeSession {
+                id: id.to_owned(),
+                agent: "a".into(),
+                modele: "m".into(),
+                date: String::new(),
+                nb_messages: 0,
+                tokens: 0,
+                close,
+            },
+        };
+        let a = ligne("id-a", bmad_core::Cloture::Terminee);
+        let b = ligne("id-b", bmad_core::Cloture::NonCloturee);
+        // Vivantes = [{cle_a, id-a}] : seul le dot de A s'allume ; B garde vert/FAINT selon ledger.
+        let vivantes = vec![SessionVivante { cle: "cle-a".into(), id: "id-a".into() }];
+        assert_eq!(statut_session(&a, &vivantes), StatutSession::Vivante);
+        assert_eq!(statut_session(&b, &vivantes), StatutSession::NonCloturee, "B garde SON ledger");
+    }
+
+    /// Prédicat rescan par clé d'événement (E8 critère (2) → E09-REQ-10) : `TourFini`
+    /// (totaux corrigés) et `SessionCreee` TOUTE CLÉ (fichier né) déclenchent le rescan ; tout
+    /// le reste non — plus de clé pilote dans le prédicat.
+    #[test]
+    fn predicat_rescan_tour_fini_et_session_creee_toute_cle() {
         // TourFini → rescan nécessaire (totaux corrigés par l'usage serveur).
         let event = bmad_engine::EngineEvent::TourFini {
             session: "x".to_owned(),
@@ -2385,80 +2525,171 @@ mod tests_glue_pures {
             ttft_ms: 0,
             tok_s: None,
         };
-        assert!(predicat_rescan(&event, cle));
-        // SessionCreee sur la clé pilote → fichier né → rescan (ligne à ajouter au panneau).
-        let event = bmad_engine::EngineEvent::SessionCreee {
-            session: cle.to_owned(),
-            id: "id".to_owned(),
-            agent: "a".to_owned(),
-        };
-        assert!(predicat_rescan(&event, cle));
-        // SessionCreee sur une autre session → pas de rescan.
-        let event = bmad_engine::EngineEvent::SessionCreee {
-            session: "autre".to_owned(),
-            id: "id".to_owned(),
-            agent: "a".to_owned(),
-        };
-        assert!(!predicat_rescan(&event, cle));
-        // Vivacite seule → pas de rescan (la vivacité ne change pas les totaux).
-        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec![cle.to_owned()] };
-        assert!(!predicat_rescan(&event, cle));
+        assert!(predicat_rescan(&event));
+        // SessionCreee TOUTE CLÉ → fichier né → rescan (ligne à ajouter au panneau).
+        for cle in ["principale", "20261223-090000-b0b0", "une-troisieme"] {
+            let event = bmad_engine::EngineEvent::SessionCreee {
+                session: cle.to_owned(),
+                id: "id".to_owned(),
+                agent: "a".to_owned(),
+            };
+            assert!(predicat_rescan(&event), "SessionCreee toute clé → rescan ({cle})");
+        }
+        // Vivacite seule → pas de rescan (le retrait impose le sien, gardé par `maj_vivantes`).
+        let event = bmad_engine::EngineEvent::Vivacite { sessions: vec!["principale".to_owned()] };
+        assert!(!predicat_rescan(&event));
     }
 
-    /// Dispatch clic ligne (E8 critère (3)) : ligne vivante → AUCUN appel moteur (INV-1) ;
-    /// ligne terminée/non clôturée → reprise sur le MÊME fichier : clé pilote `SESSION_CLE` +
-    /// `reprise: Some(id)`. C'est ce couple qui garde « Reprendre » contre la création silencieuse
-    /// d'un nouveau fichier (Q1 Gilles 2026-12-22).
+    /// Décision clic ligne (E8 critère (3) généralisé — E09-REQ-11/12) : ligne VIVANTE →
+    /// `Rouvrir` si le panneau est déjà lié À CETTE clé (conservateur E06), sinon `Relier{SA clé}`
+    /// (liaison avec preuve) — zéro appel moteur dans les deux cas (INV-1) ; ligne morte →
+    /// `Reprendre` avec SA clé (l'id de SON ledger) et `OuvrirSession{session: cle, reprise:
+    /// Some(cle)}` — JAMAIS la clé d'une autre ligne vivante (AD-19), jamais `reprise: None`
+    /// (Q1 Gilles 2026-12-22). Inverser la comparaison `panneau_cle == Some(v.cle)` doit rendre
+    /// cette suite rouge (AD-19 — la décision vit ici, pas dans le shell).
     #[test]
-    fn dispatch_clic_ligne_reprise_et_vivante() {
-        // Ligne vivante → zéro appel moteur : le handle vit déjà, seule la couche est rouverte.
-        assert!(
-            dispatch_clic_ligne(
-                StatutSession::Vivante,
-                "20261221-100000-10f7",
-                "winston".to_owned(),
-                "gpt-x".to_owned(),
-            )
-            .is_none()
-        );
-        // Ligne terminée → reprise du même ledger, clé pilote, jamais `reprise: None`.
-        match dispatch_clic_ligne(
-            StatutSession::Terminee,
+    fn decision_clic_ligne_chaque_ligne_porte_sa_cle() {
+        // A vivante (clé « principale », id donné par son SessionCreee), B morte.
+        let vivantes = vec![SessionVivante {
+            cle: "principale".to_owned(),
+            id: "20261221-100000-10f7".to_owned(),
+        }];
+        // Ligne vivante, panneau DÉJÀ lié à sa clé → réouverture conservatrice (E06).
+        match decision_clic_ligne(
+            &vivantes,
             "20261221-100000-10f7",
+            Some("principale"),
             "winston".to_owned(),
             "gpt-x".to_owned(),
         ) {
-            Some(bmad_engine::EngineCommand::OuvrirSession { session, agent, modele, reprise }) => {
-                assert_eq!(session, super::super::chat::SESSION_CLE, "clé pilote, pas l'id de la ligne");
-                assert_eq!(reprise, Some("20261221-100000-10f7".to_owned()), "reprise: même ledger");
-                assert_eq!(agent, "winston");
-                assert_eq!(modele, "gpt-x");
-            }
-            autre => panic!("commande de reprise attendue, reçu : {autre:?}"),
+            DecisionClicLigne::Rouvrir => {}
+            autre => panic!("Rouvrir attendu (panneau lié à sa clé), reçu : {autre:?}"),
         }
-        // Ligne non clôturée (crash, app tuée) → même reprise.
-        match dispatch_clic_ligne(StatutSession::NonCloturee, "id-x", "a".to_owned(), "m".to_owned()) {
-            Some(bmad_engine::EngineCommand::OuvrirSession { reprise, .. }) => {
-                assert_eq!(reprise, Some("id-x".to_owned()));
+        // Ligne vivante, panneau lié AUTREMENT → Relier avec preuve sur la clé du handle.
+        match decision_clic_ligne(
+            &vivantes,
+            "20261221-100000-10f7",
+            Some("20261222-090000-b0b0"),
+            "winston".to_owned(),
+            "gpt-x".to_owned(),
+        ) {
+            DecisionClicLigne::Relier { cle } => assert_eq!(cle, "principale", "relie à la clé du handle"),
+            autre => panic!("Relier attendu (panneau lié ailleurs), reçu : {autre:?}"),
+        }
+        // Ligne vivante, panneau FERMÉ (`None`) → Relier aussi (liaison à l'ouverture).
+        match decision_clic_ligne(&vivantes, "20261221-100000-10f7", None, "winston".to_owned(), "gpt-x".to_owned()) {
+            DecisionClicLigne::Relier { cle } => assert_eq!(cle, "principale"),
+            autre => panic!("Relier attendu (panneau fermé), reçu : {autre:?}"),
+        }
+        // Ligne B morte (A vivante) → reprise sur SA clé : la commande porte l'id de SON ledger,
+        // JAMAIS le fil/clé de A.
+        match decision_clic_ligne(
+            &vivantes,
+            "20261222-090000-b0b0",
+            Some("principale"),
+            "winston".to_owned(),
+            "gpt-x".to_owned(),
+        ) {
+            DecisionClicLigne::Reprendre { cle, commande } => {
+                assert_eq!(cle, "20261222-090000-b0b0", "la clé de la ligne = l'id de son ledger");
+                match commande {
+                    bmad_engine::EngineCommand::OuvrirSession { session, agent, modele, reprise } => {
+                        assert_eq!(session, "20261222-090000-b0b0", "SA clé, jamais celle de A");
+                        assert_eq!(reprise, Some("20261222-090000-b0b0".to_owned()), "reprise: même ledger");
+                        assert_eq!(agent, "winston");
+                        assert_eq!(modele, "gpt-x");
+                    }
+                    autre => panic!("commande de reprise attendue, reçu : {autre:?}"),
+                }
             }
-            autre => panic!("commande de reprise attendue, reçu : {autre:?}"),
+            autre => panic!("Reprendre attendu pour une ligne morte, reçu : {autre:?}"),
+        }
+        // Sans aucune vivante (relance app, crash) : toute ligne est reprise sur sa clé.
+        match decision_clic_ligne(&[], "id-x", None, "a".to_owned(), "m".to_owned()) {
+            DecisionClicLigne::Reprendre { cle, commande } => {
+                assert_eq!(cle, "id-x");
+                match commande {
+                    bmad_engine::EngineCommand::OuvrirSession { reprise, .. } => {
+                        assert_eq!(reprise, Some("id-x".to_owned()));
+                    }
+                    autre => panic!("commande attendue, reçu : {autre:?}"),
+                }
+            }
+            autre => panic!("Reprendre attendu, reçu : {autre:?}"),
         }
     }
 
-    /// AI-6 fondu (E08-REQ-26) : `TourAnnule` et `TourErreur` exigent le rescan — les comptes
-    /// du panneau ne restent jamais périmés après annulation ou erreur (le partiel et la ligne
-    /// d'erreur écrits au ledger sont relus). Les bras E06 existants sont inchangés.
+    /// E09-REQ-11 au DISQUE (INV-3) : A vivante + deux lignes relues ; la reprise de B porte SA
+    /// clé et le fil relu est CELUI DE B — jamais celui de A, même avec A vivante dessous.
+    /// Fixture temp assemblée avec le sérialiseur du core (idiome
+    /// `rescanner_ledgers_comptes_frais_partiel_et_erreur`) — dossier unique, nettoyé en sortie.
+    #[test]
+    fn reprise_ligne_b_relit_le_ledger_de_b_a_vivante() {
+        use bmad_core::ledger::{ecrire_ligne, Details, Ligne};
+        let base = std::env::temp_dir().join(format!(
+            "bmad-ui-reprise-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let dossier = base.join("_bmad-output").join("chat");
+        std::fs::create_dir_all(&dossier).unwrap();
+        let id_a = "20261221-100000-10f7";
+        let id_b = "20261222-090000-b0b0";
+        let ecrire = |id: &str, texte: &str| {
+            let lignes = [
+                Ligne::nouvelle("2026-12-22T09:00:00", Details::SessionStart { agent: "winston".to_owned(), modele: "m".to_owned() }),
+                Ligne::nouvelle("2026-12-22T09:00:01", Details::Message { role: "user".to_owned(), contenu: texte.to_owned(), tour: 1, tentative: None, partiel: None, interrompu: None }),
+            ];
+            let brut: String = lignes.iter().map(ecrire_ligne).collect();
+            std::fs::write(dossier.join(format!("{id}.jsonl")), brut).unwrap();
+        };
+        ecrire(id_a, "le fil de A");
+        ecrire(id_b, "le fil de B");
+
+        let roster = bmad_core::scanner_roster(&base.join(".agents").join("skills")).membres;
+        let lignes = rescanner_ledgers(&base, &roster);
+        assert_eq!(lignes.len(), 2, "une ligne par fichier ledger");
+
+        // A vivante (clé pilote, id prouvé) ; B morte → sa reprise porte SA clé.
+        let vivantes = vec![SessionVivante { cle: "principale".to_owned(), id: id_a.to_owned() }];
+        let ligne_b = lignes.iter().find(|l| l.id == id_b).expect("ligne B rescannée");
+        assert_eq!(statut_session(ligne_b, &vivantes), StatutSession::NonCloturee);
+        match decision_clic_ligne(&vivantes, id_b, None, "winston".to_owned(), "m".to_owned()) {
+            DecisionClicLigne::Reprendre { cle, commande } => {
+                assert_eq!(cle, id_b);
+                match commande {
+                    bmad_engine::EngineCommand::OuvrirSession { session, reprise, .. } => {
+                        assert_eq!(session, id_b, "SA clé — jamais le fil de A");
+                        assert_eq!(reprise.as_deref(), Some(id_b));
+                    }
+                    autre => panic!("commande attendue, reçu : {autre:?}"),
+                }
+            }
+            autre => panic!("Reprendre attendu, reçu : {autre:?}"),
+        }
+
+        // La relecture du fichier de B porte BIEN le fil de B (INV-3 — disque relu).
+        let brut = std::fs::read_to_string(dossier.join(format!("{id_b}.jsonl"))).unwrap();
+        let fil = bmad_core::relire_fil(&bmad_core::lire_lignes(&brut));
+        std::fs::remove_dir_all(&base).ok();
+        assert!(fil.iter().any(|l| l.texte == "le fil de B"), "relecture = B");
+        assert!(fil.iter().all(|l| l.texte != "le fil de A"), "jamais le fil de A");
+    }
+
+    /// AI-6 fondu (E08-REQ-26) généralisé par clé d'événement (E09-REQ-10) : `TourAnnule` et
+    /// `TourErreur` exigent le rescan QUELQUE SOIT la clé — les comptes du panneau ne restent
+    /// jamais périmés après annulation ou erreur (le partiel et la ligne d'erreur écrits au
+    /// ledger sont relus). Les bras E06 existants sont inchangés.
     #[test]
     fn predicat_rescan_annulation_et_erreur() {
-        let cle = "principal";
         let annule = bmad_engine::EngineEvent::TourAnnule { session: "x".to_owned(), partiel: String::new() };
-        assert!(predicat_rescan(&annule, cle), "l'annulation écrit au ledger (turn_abort)");
+        assert!(predicat_rescan(&annule), "l'annulation écrit au ledger (turn_abort)");
         let erreur = bmad_engine::EngineEvent::TourErreur {
             session: "x".to_owned(),
             tour: 2,
             cause: bmad_engine::CauseEchec::Timeout,
         };
-        assert!(predicat_rescan(&erreur, cle), "l'erreur écrit au ledger (turn_error)");
+        assert!(predicat_rescan(&erreur), "l'erreur écrit au ledger (turn_error)");
         // Bras E06 inchangés : TourFini (totaux corrigés par l'usage serveur).
         let fini = bmad_engine::EngineEvent::TourFini {
             session: "x".to_owned(),
@@ -2468,10 +2699,10 @@ mod tests_glue_pures {
             ttft_ms: 0,
             tok_s: None,
         };
-        assert!(predicat_rescan(&fini, cle));
+        assert!(predicat_rescan(&fini));
         // Tout le reste non : le prédicat ne devient pas un rescan par frame.
         let delta = bmad_engine::EngineEvent::Delta { session: "x".to_owned(), texte: "t".to_owned() };
-        assert!(!predicat_rescan(&delta, cle));
+        assert!(!predicat_rescan(&delta));
     }
 
     /// E08-REQ-26 — comptes FRAIS : le rescan relit le disque (INV-3) ; un ledger porteur d'un

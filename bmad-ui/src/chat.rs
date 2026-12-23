@@ -16,7 +16,10 @@
 use bmad_engine::{CauseEchec, EngineEvent};
 use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 
-/// Clé de panneau unique en P3 (« Une seule session pilote », EXPERIENCE § Sessions honnêtes).
+/// Clé des NOUVELLES conversations (E09 — sémantique CONTINUE E06 conservée) : un chat né de
+/// « ＋ Nouvelle conversation » porte cette clé, un seul handle dessous (né au premier envoi).
+/// Ce n'est PLUS la « clé de panneau unique » (EXPERIENCE § Sessions honnêtes, P3) : une ligne
+/// REPRISE adopte l'id de SON ledger comme clé (E09-REQ-11 — [`crate::rail::SessionVivante`]).
 pub const SESSION_CLE: &str = "principale";
 
 // --- Wordings FIGÉS du contrat EXPERIENCE.md — réutilisés mot pour mot, jamais modifiés ---------------
@@ -245,9 +248,18 @@ pub struct EtatChat {
 }
 
 impl EtatChat {
-    pub fn nouveau(agent_code: &str, agent_name: &str, agent_title: &str, skill_sur_disque: bool) -> Self {
+    /// `session_cle` : la clé DE CE PANNEAU (E09 — V8 généralisée). `appliquer` ne consomme que
+    /// les événements portant CETTE clé ; le pont émet que des commandes sur cette clé.
+    /// Nouvelle conversation = [`SESSION_CLE`] (CONTINUE E06) ; ligne reprise = l'id de son ledger.
+    pub fn nouveau(
+        agent_code: &str,
+        agent_name: &str,
+        agent_title: &str,
+        skill_sur_disque: bool,
+        session_cle: &str,
+    ) -> Self {
         Self {
-            session_cle: SESSION_CLE.to_owned(),
+            session_cle: session_cle.to_owned(),
             agent_code: agent_code.to_owned(),
             agent_name: agent_name.to_owned(),
             agent_title: agent_title.to_owned(),
@@ -1397,14 +1409,14 @@ mod tests {
     /// envoi de la reprise (`SessionCreee`).
     #[test]
     fn arc_honnetete() {
-        let mut etat = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true);
+        let mut etat = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true, SESSION_CLE);
         assert_eq!(etat.honnetete(), "rien n'est envoyé avant ton premier message");
         appliquer(&mut etat, &engine_event_cree());
         assert_eq!(etat.honnetete(), "session en cours · suivie dans Sessions");
         assert!(etat.session_creee);
 
         // S2 : fil relu depuis le ledger, handle non ouverte → 3e temps.
-        let mut relu = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true);
+        let mut relu = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true, SESSION_CLE);
         appliquer_relecture(
             &mut relu,
             &[
@@ -1453,7 +1465,7 @@ mod tests {
     /// avec compteur tokens, TourFini clôt — la bulle ne disparaît JAMAIS (règle d'or).
     #[test]
     fn cycle_tour_nominal() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
         assert_eq!(etat.phase, Phase::Attente);
         assert_eq!(etat.tokens_affiches, None, "compteur masqué tant que 0 token");
@@ -1487,7 +1499,7 @@ mod tests {
     /// E06-REQ-04) ; et un usage à completion 0 ne réveille pas le compteur.
     #[test]
     fn tour_fini_vide_compteur_masque() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut etat, &delta("ok"));
         appliquer(
             &mut etat,
@@ -1512,7 +1524,7 @@ mod tests {
     /// phase ne revert PAS en Streaming — « ■ Arrêter » ne reparaît pas avant l'acquit.
     #[test]
     fn delta_tardif_pendant_arret_en_cours() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         etat.phase = Phase::ArretEnCours;
         appliquer(&mut etat, &delta("suite tardive"));
         assert_eq!(etat.phase, Phase::ArretEnCours, "la phase ne revert pas avant l'acquit");
@@ -1525,7 +1537,7 @@ mod tests {
     /// demande. » ; le composer redevient actif (phase Repos).
     #[test]
     fn annulation_partiel_conserve() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None });
         appliquer(&mut etat, &delta("une réponse"));
         appliquer(&mut etat, &EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: "une réponse".into() });
@@ -1539,7 +1551,7 @@ mod tests {
     /// note FAINT « première tentative interrompue » (sémantique ledger AD-3).
     #[test]
     fn erreur_puis_reessayer() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut etat, &delta("début"));
         appliquer(
             &mut etat,
@@ -1566,7 +1578,7 @@ mod tests {
     /// la phase est posée par le shell au clic `Annuler` et rendue par `TourAnnule`.
     #[test]
     fn arret_en_cours_jusqu_a_acquit() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         etat.phase = Phase::ArretEnCours; // posé par le shell au clic (commande Annuler).
         assert!(matches!(etat.phase, Phase::ArretEnCours));
         appliquer(&mut etat, &EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: String::new() });
@@ -1576,7 +1588,7 @@ mod tests {
     /// Les événements d'UNE AUTRE session sont ignorés (corrélation par clé de panneau).
     #[test]
     fn correlation_session() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut etat, &EngineEvent::TourDemarre { session: "autre".into(), tour: 1 });
         assert_eq!(etat.phase, Phase::Repos);
         appliquer(&mut etat, &EngineEvent::Delta { session: "autre".into(), texte: "x".into() });
@@ -1584,6 +1596,17 @@ mod tests {
         // Le Delta de LA session du panneau, lui, s'applique.
         appliquer(&mut etat, &delta("x"));
         assert_eq!(etat.bulles.len(), 1);
+        // V8 généralisée (E09-REQ-12) : le bandeau appartient à la session qui l'a émis — un
+        // `ApprobationRequise` CROISÉ (autre clé) ne pose JAMAIS le bandeau de ce panneau ;
+        // celui de LA clé du panneau, si.
+        let mut croise = event_approbation("appr_x_1", "write_artifact", "c", "r");
+        if let EngineEvent::ApprobationRequise { session, .. } = &mut croise {
+            *session = "autre".into();
+        }
+        appliquer(&mut etat, &croise);
+        assert!(etat.approbation.is_none(), "un bandeau d'une autre session ne touche pas le panneau");
+        appliquer(&mut etat, &event_approbation("appr_1_2", "write_artifact", "c", "r"));
+        assert!(etat.approbation.is_some(), "le bandeau de LA session s'applique");
     }
 
     /// Géométrie composer : pousse 1→6 lignes (~150 px), pill < 2 lignes, rounded.md ≥ 2.
@@ -1608,7 +1631,7 @@ mod tests {
         let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
         let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
         let largeur = largeur_enveloppe_composer(rect, 1.0);
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         let (mut vues, mut vues_explicites, mut vues_plafond) = (0, 0, 0);
         let _ = ctx.run(
             egui::RawInput { screen_rect: Some(screen), ..Default::default() },
@@ -1660,7 +1683,7 @@ mod tests {
         let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
         let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
         let modele = "modele-test".to_owned();
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
 
         // Géométrie composer/bouton/✕ — MÊMES formules que `peindre_chat` (p=1, composer 1 ligne).
         let pad = 20.0;
@@ -1882,7 +1905,7 @@ mod tests {
     /// geste obligatoire posé par le moteur, consommé par `appliquer` (test dédié ci-dessous).
     #[test]
     fn evenements_outils_ignores_par_le_chat_v6() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut etat, &delta("texte visible"));
         let bulles_avant: Vec<(bool, String)> = etat.bulles.iter().map(|b| (b.moi, b.texte.clone())).collect();
         let tokens_avant = etat.tokens_affiches;
@@ -1931,7 +1954,7 @@ mod tests {
     /// il ne s'empile (état `Option` = unicité par construction).
     #[test]
     fn approbation_consommee_remplacee_jamais_empilee() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut etat, &delta("texte visible"));
         let bulles_avant = etat.bulles.len();
 
@@ -1958,7 +1981,7 @@ mod tests {
     /// `complet: false` (gardé par routage des gestes).
     #[test]
     fn approbation_incomplete_ligne_honnete_pas_de_boutons() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         for (id, nom, cible, resume) in [
             ("", "write_artifact", "_bmad-output/a.md", "r"),
             ("appr_1_2", "", "_bmad-output/a.md", "r"),
@@ -1987,14 +2010,14 @@ mod tests {
             },
         ];
         for evenement in cas {
-            let mut etat = EtatChat::nouveau("w", "W", "", true);
+            let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
             appliquer(&mut etat, &event_approbation("appr_1_2", "write_artifact", "_bmad-output/a.md", "r"));
             assert!(etat.approbation.is_some());
             appliquer(&mut etat, &evenement);
             assert!(etat.approbation.is_none(), "fin d'attente → bandeau retiré ({:?})", evenement);
         }
         // Tour successeur : aucune attente héritée.
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut etat, &event_approbation("appr_1_2", "write_artifact", "c", "r"));
         appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 2 });
         assert!(etat.approbation.is_none());
@@ -2004,7 +2027,7 @@ mod tests {
     /// (même discipline que `correlation_session`).
     #[test]
     fn approbation_autre_session_ignores() {
-        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         let mut evt = event_approbation("appr_1_2", "write_artifact", "c", "r");
         if let EngineEvent::ApprobationRequise { session, .. } = &mut evt {
             *session = "autre".into();

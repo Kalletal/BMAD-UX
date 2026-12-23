@@ -3,14 +3,14 @@ title: 'Panneau Sessions honnête à N : dots par preuve, rescan et reprise par 
 type: feature
 ticket: '2'
 created: '2026-12-23'
-status: ready-for-dev
-baseline_revision: '' # capturé au step-03 avant tout changement de code
+status: built
+baseline_revision: '8fcff642c532077cedb79d5594f7d36454cd6219' # capturé au step-03 avant tout changement de code
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
 review: 'thorough'
 review_source: 'pinned'
-lenses_ran: []
+lenses_ran: [blind-hunter, edge-case-hunter, verification-gap, intent-alignment]
 review_loop_iteration: 0
 context:
   - bmad-ui/src/rail.rs
@@ -69,11 +69,11 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `bmad-ui/src/rail.rs` -- état + décisions pures à N : `SessionVivante`, `vivantes`, `statut_session` par liste, `astuce_sessions(n)` V9, `maj_vivantes` (retrait → bool), `predicat_rescan` sans clé pilote, `decision_clic_ligne` ; peinture (dot rail, tooltip, dots de lignes) depuis `vivantes` ; tests des matrices REQ-07/08/09/10/11 (dont relecture ledger B sur fixtures temp — idiom `rescanner_ledgers_comptes_frais_partiel_et_erreur`).
-- [ ] `bmad-ui/src/pont.rs` -- pompage par clé d'événement (`maj_vivantes` + rescan retrait + `predicat_rescan`) ; gestes traduits avec LA clé du panneau (ZÉRO commande chat fermé) ; tests call site : deux clés vivantes, annulation n'éteint que le sien, aucun événement croisé au panneau, commandes à la clé du panneau.
-- [ ] `bmad-ui/src/chat.rs` -- `nouveau(…, session_cle)` ; doc `SESSION_CLE` = clé des nouvelles conversations ; test corrélation étendu à l'approbation croisée (V8 : le bandeau appartient à la session qui l'a émis).
-- [ ] `bmad-ui/src/main.rs` -- câblage : borrow `vivantes` au pompage ; clic ligne via `decision_clic_ligne` + relecture/liaison du panneau (ligne vivante déjà liée = simple réouverture, E06 conservatif) ; `agent_choisi` inchangé hors signature.
-- [ ] Tests -- preuve négative par mutation (chaque mutation restaurée) : retirer l'appel `maj_vivantes` du pompage ; retirer le flag rescan du retrait ; inverser la clé de `decision_clic_ligne` (`reprise: None` ou id d'une autre ligne) ; figer `SESSION_CLE` au lieu de la clé du panneau dans `traduire_gestes_chat` ; retirer le bras `SessionCreee` de `predicat_rescan`. Chaque mutation → rouge consigné.
+- [x] `bmad-ui/src/rail.rs` -- état + décisions pures à N : `SessionVivante`, `vivantes`, `statut_session` par liste, `astuce_sessions(n)` V9, `maj_vivantes` (retrait → bool), `predicat_rescan` sans clé pilote, `decision_clic_ligne` ; peinture (dot rail, tooltip, dots de lignes) depuis `vivantes` ; tests des matrices REQ-07/08/09/10/11 (dont relecture ledger B sur fixtures temp — idiom `rescanner_ledgers_comptes_frais_partiel_et_erreur`).
+- [x] `bmad-ui/src/pont.rs` -- pompage par clé d'événement (`maj_vivantes` + rescan retrait + `predicat_rescan`) ; gestes traduits avec LA clé du panneau (ZÉRO commande chat fermé) ; tests call site : deux clés vivantes, annulation n'éteint que le sien, aucun événement croisé au panneau, commandes à la clé du panneau.
+- [x] `bmad-ui/src/chat.rs` -- `nouveau(…, session_cle)` ; doc `SESSION_CLE` = clé des nouvelles conversations ; test corrélation étendu à l'approbation croisée (V8 : le bandeau appartient à la session qui l'a émis).
+- [x] `bmad-ui/src/main.rs` -- câblage : borrow `vivantes` au pompage ; clic ligne via `decision_clic_ligne` + relecture/liaison du panneau (ligne vivante déjà liée = simple réouverture, E06 conservatif) ; `agent_choisi` inchangé hors signature.
+- [x] Tests -- preuve négative par mutation (chaque mutation restaurée) : retirer l'appel `maj_vivantes` du pompage ; retirer le flag rescan du retrait ; inverser la clé de `decision_clic_ligne` (`reprise: None` ou id d'une autre ligne) ; figer `SESSION_CLE` au lieu de la clé du panneau dans `traduire_gestes_chat` ; retirer le bras `SessionCreee` de `predicat_rescan`. Chaque mutation → rouge consigné.
 
 **Acceptance Criteria:**
 - E09-REQ-07: WHEN deux clés vivantes sont injectées, THEN le panneau suit les deux clés — plus de clé pilote unique dans l'état affiché.
@@ -86,9 +86,88 @@ context:
 
 ## Implementation Notes
 
+**2026-12-23 — implémentation (lane S2, bornée `bmad-ui/` + ce plan).**
+
+Changements : `EtatSessions.vivante: Option<String>` → `vivantes: Vec<SessionVivante { cle, id }>`
+(RQ-07, plus de clé pilote dans l'état) ; `statut_session(ligne, &[SessionVivante])` — chaque dot
+lit l'id de SA ligne (RQ-08) ; `astuce_sessions(n: usize) -> String` au wording V9 figé — f(0)
+« aucune session en cours » (jamais « 0 session »), f(1) « 1 session en cours », f(N≥2)
+« {N} sessions en cours », séparateur `miles`, sans plafond ni queue (RQ-09) ;
+`mapping_evenement_vivante`/`VivanteApres` remplacés par `maj_vivantes(&mut Vec<…>, &EngineEvent)
+-> bool` — `SessionCreee` toute clé installe/remplace clée `cle`, `Vivacite` retire les clés
+absentes et retourne le retrait ; `predicat_rescan(event)` sans clé pilote, `SessionCreee` toute
+clé (RQ-10) ; `dispatch_clic_ligne` → `decision_clic_ligne(vivantes, id, agent, modele) ->
+DecisionClicLigne { Rouvrir{cle} | Reprendre{cle, commande} }` — la reprise porte SA clé (l'id de
+son ledger), JAMAIS la clé pilote (RQ-11) ; peinture rail (dot pulsé ⇔ `!vivantes.is_empty()`,
+tooltip `astuce_sessions(vivantes.len())`) et dots de lignes depuis `vivantes` ; `pont.rs` —
+`EtatPompage.vivantes`, pompage par clé d'événement (`maj_vivantes` + rescan au retrait +
+`predicat_rescan`), `traduire_gestes_chat` émet sur `chat.session_cle` et ZÉRO commande chat
+fermé ; `chat.rs` — `nouveau(…, session_cle)` (15 call sites de tests mis à jour), doc
+`SESSION_CLE` = clé des NOUVELLES conversations, `correlation_session` étendu à l'approbation
+croisée (V8) ; `main.rs` — pompage `&mut self.sessions.vivantes`, clic ligne via
+`decision_clic_ligne` (+ helper `chat_li_a_son_ledger` : relecture INV-3 + liaison du panneau à
+SA clé, `session_creee` posé sur preuve pour `Rouvrir` lié ailleurs), `agent_choisi` conservé sur
+`SESSION_CLE` (CONTINUE E06).
+
+Preuve négative par mutation (AD-19) — chaque mutation appliquée puis RESTAURÉE ; rouge consigné
+le 2026-12-23 (`cargo test -p bmad-ui`) :
+
+| # | Mutation | Suite |
+|---|----------|-------|
+| M1 | retirer l'appel `maj_vivantes` du pompage (`pont.rs`) | ROUGE — `pompage_deux_cles_vivantes_annulation_n_exteint_que_le_sien` + `pompage_vivacite_sans_cle_tue_et_rescanne` (118 pass / 2 fail) |
+| M2 | retirer le flag rescan du retrait (`if maj_vivantes(…) { rescan }` → sans le drapeau) | ROUGE — `pompage_vivacite_sans_cle_tue_et_rescanne` (119 pass / 1 fail) |
+| M3 | inverser la clé de `decision_clic_ligne` (clé pilote figée `SESSION_CLE` au lieu de SA clé) | ROUGE — `decision_clic_ligne_chaque_ligne_porte_sa_cle` + `reprise_ligne_b_relit_le_ledger_de_b_a_vivante` (118 pass / 2 fail) |
+| M4 | figer `SESSION_CLE` au lieu de `chat.session_cle` dans `traduire_gestes_chat` | ROUGE — `commandes_a_la_cle_du_panneau` (119 pass / 1 fail) |
+| M5 | retirer le bras `SessionCreee` de `predicat_rescan` | ROUGE — `predicat_rescan_tour_fini_et_session_creee_toute_cle` (119 pass / 1 fail) |
+
+Après restauration des cinq : `cargo test -p bmad-ui` VERT (120 passed / 0 failed) ;
+`cargo build --workspace` propre, zéro warning. `bmad-engine` en lecture seule (non touché).
+
+Revue visuelle AGENTS.md (partie implémentation, 2026-12-23, build réel lancé via
+`cargo run -p bmad-ui --bin bmad-ui`, captures dans le scratchpad de session
+`bmad-ui-rail-n0.png` / `bmad-ui-sessions-panel.png`) : rail Sessions à N=0 → dot FAINT statique,
+catalogue et chrome inchangés ; ouverture du panneau Sessions au clavier (Tab/Entrée) → lignes
+relues du disque, vocabulaire des dots inchangé (vert statique « terminée » / FAINT « non
+clôturée », AUCUNE ligne pulsée — correct : zéro handle, INV-2) ; Esc referme la pile (E03 gelé).
+Aucun ledger créé par l'ouverture du panneau (INV-1 vérifié live — aucun nouveau `.jsonl`).
+Limite consignée : l'entrée pointer du MCP computer-use-linux renvoie « Invalid URL » dans cette
+session (clavier/portal OK) — le geste « ＋ Nouvelle conversation → agent → composer » n'a pas
+pu être rejoué au pointeur ; la astuce V9 au survol non vérifiée live non plus (couverts par les
+tests purs `astuce_sessions_honnete_a_n_dots_par_preuve` et la suite chat/pont). Dots multiples
+sur handles réels = démo S3 (périmètre du plan).
+
 ## Plan Change Log
 
 ## Review Triage Log
+
+Revue thorough 2026-12-23 — 4 lentilles (blind-hunter, edge-case-hunter, verification-gap, intent-alignment), sessions Bionic indépendantes. Verdicts rendus sur vérification au code citée.
+
+| # | Finding (lens) | Verdict | Evidence / route |
+|---|----------------|---------|------------------|
+| T1 | `chat_li_a_son_ledger` avale l'échec de lecture (`unwrap_or_default`) → panneau vide silencieux même avec `session_creee = true` (blind-hunter + edge-case-hunter) | low — rejeté | Dommage réel mais rare (ledger supprimé en plein vol entre rescan et clic) ; l'idiome précède le change (ancien code Reprendre identique, déplacé non introduit) ; le correctif = surfacer une erreur = ajout de garde au-delà d'une correction directe. Rejet règle low. |
+| T2 | `session_creee = true` forcé sans recoupement avec le fil relu (blind-hunter) | false | La preuve = appartenance à `vivantes`, installée uniquement par événements moteur (`SessionCreee`) — INV-2 ; `Rouvrir` n'est atteignable que si l'id ∈ `vivantes`. Prescription littérale du Code Map gelé (« `session_creee` sur preuve »). |
+| T3 | Le clic de ligne remplace `*chat` et jette un brouillon composer / état streaming (blind-hunter) | false | Reprendre remplaçait déjà le chat à la baseline ; le rebind Rouvrir-lié-ailleurs est prescrit par le Code Map gelé ; E06 n'a jamais promis de conservation de brouillon entre sessions. |
+| T4 | Asymétrie `chat_ouvert_at` : posé par Rouvrir, pas par Reprendre (blind-hunter) | false | Identique à la baseline (ancien dispatch : branche vivante = oui, branche reprise = non) — parité conservée par le change. |
+| T5 | Bras shell Rouvrir « lié ailleurs → relecture + re-liaison + `session_creee = true` » sans aucune suite : inverser le test de liaison ou retirer `session_creee = true` garde les 120 suites vertes ; `chat_li_a_son_ledger` non testé ; AD-19 asymétrique (aucune mutation M1–M5 sur ce bras) (verification-gap pré-vérifié + blind-hunter + intent-alignment) | medium → **patch** | Vérifié : la décision de liaison vit dans `main.rs` (non testable), consommer `decision_clic_ligne` n'est pas gardé. Correction bornée, idiome E8 du dépôt : extraire la décision de liaison en fonction pure testée (rail.rs), shell consommateur. |
+| T6 | Aucun test ne prouve que `maj_vivantes` ignore `TourAnnule` seul (pas de retrait, retour `false`) — un futur bras « TourAnnule ⇒ retirer » installerait un décrément optimiste interdit par INV-2 sans qu'aucune suite ne rouge (verification-gap pré-vérifié) | medium → **patch** | Vérifié : `maj_vivantes_deux_cles_a_la_prouve` n'invoque jamais `TourAnnule` ; `pompage_deux_cles…` injecte `TourAnnule{A}` puis `Vivacite{[B]}` dans le même pompage — état final et rescan identiques avec ou sans bras optimiste. Assertion à ajouter dans `tests_glue_pures`. |
+| T7 | Rescan roster disque à chaque clic alors que `sessions.roster` le tient déjà (blind-hunter) | low → **defer** | Idiome préexistant (ancien Reprendre scannait aussi) ; I/O négligeable par clic ; passer `sessions.roster` figerait la vérification skill sur disque — à peser avant de toucher. |
+| T8 | Pas de garde d'unicité id↔clé dans `SessionVivante` (blind-hunter) | false | Deux handles sur le même id de ledger (nom de fichier) est impossible sous le contrat moteur (lane S1) ; invariant moteur, pas UI. |
+| T9 | Revue visuelle limitée à N=0, dots multiples différés S3 sans finding daté (blind-hunter) | false | OBSERVABLE gelé : « dots multiples prouvés par les tests purs — les handles vivants réels arrivent avec la démo S3 ». Prescrit tel quel. |
+| T10 | `Plan Change Log` vide malgré la rupture de parité E08 (blind-hunter) | false | La décision est consignée là où le plan la place : Design Notes + doc `pont.rs` + Implementation Notes. Le Plan Change Log sert aux amendements en cours d'exécution, pas aux décisions de planning. |
+| T11 | `chat_ferme_zero_commande` n'exerce pas approuver/refuser chat fermé (blind-hunter) | false | Un seul early-return garde TOUS les gestes uniformément ; le retirer = erreur de compilation (`etat` usé dans chaque branche) — gardé structurellement. |
+| T12 | Le fixture temp fuite son dossier si un assert échoue (blind-hunter) | low — rejeté | Test seul, chemin nominal propre (cleanup déjà avant les deux derniers asserts) ; restructurer = au-delà d'une correction directe, rencontre improbable en usage normal. Rejet règle low. |
+| T13 | Le test pompage conflate clé et id (`SessionCreee{session: cle_b, id: cle_b}`) (blind-hunter) | false | Contrat moteur figé (Design Notes) : la reprise émet `SessionCreee{I, I}` — le test est fidèle, pas une hypothèse flottante. |
+| T14 | Reprendre embarque agent/modele au clic sans recoupement avec le `SessionStart` du ledger (blind-hunter) | false | Idiome préexistant (ancien dispatch identique) ; sémantique de reprise = propriété moteur (lane S1), hors surface bmad-ui. |
+| T15 | (edge-case-hunter) vérifications de suppression : parité E08 rompue intentionnellement, `mapping_evenement_vivante`/`dispatch_clic_ligne` remplacés sans orphelins, wording V9 remplaçant l'astuce S2 | false | Tous intentionnels et documentés ; rien à router. |
+| T16 | (verification-gap « Other ») assert rescan non isolé dans `pompage_deux_cles…` ; wording V9 vs EXPERIENCE | false | Le drapeau retrait→rescan est pris par `pompage_vivacite_sans_cle_tue_et_rescanne` (reset avant snapshot seule — M2 rouge) ; wording vérifié cohérent avec la matrice gelée. |
+| T17 | (intent-alignment) R5(b) rebind au-delà de l'intention, E06 penchait en sens inverse | false | Prescription littérale du Code Map gelé : « Rouvrir : si le panneau est lié ailleurs, relecture + `session_creee` sur preuve, sinon simple réouverture ». |
+| T18 | (intent-alignment) R6(b) renégocie un test de contrat antérieur (E08) | false | Règle d'or gelée respectée (`chat::appliquer` inchangé) ; zéro-fermé découle de REQ-12 (« seules ses commandes sont émises ») ; documenté Design Notes. |
+| T19 | (intent-alignment) « badge = 1 » asserté comme longueur de vecteur seulement | false | Pas de widget badge au vocabulaire de l'app ; la surface de compte = dot rail + astuce, toutes deux lues depuis `vivantes` (source unique testée). |
+| T20 | (intent-alignment) extinction dépendant d'une snapshot `Vivacite` ultérieure | false | La ligne de matrice gelée injecte `TourAnnule{K_A}` PUIS `Vivacite{[K_B]}` ; lecture INV-2 stricte (Approach : « SessionCreee/Vivacite uniquement »). |
+| T21 | (intent-alignment) preuve de mutations/revue en prose seulement | false | Lentilles en inspection seule par construction ; les artefacts sont consignés au plan comme prescrit (AGENTS.md). |
+| T22 | (intent-alignment) « chaque dot lit sa clé » implémenté comme lecture de l'id | false | Code Map gelé : « les dots lisent `id`, la vivacité et les snapshots lisent `cle` » — split AD-18 cohérent, documenté. |
+
+**Routes :** patch = T5, T6 (renvoi au sous-agent d'implémentation, puis revérification) · defer = T7 (entrée ajoutée à `deferred-work.md`) · tous les autres rejetés sur leur réfutation ci-dessus.
 
 ## Design Notes
 

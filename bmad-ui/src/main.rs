@@ -590,6 +590,31 @@ impl BmaStudioApp {
     }
 }
 
+/// E09 — construit l'état du chat LIÉ À SA CLÉ depuis le ledger de sa ligne relu du disque
+/// (INV-3 : lecture directe, jamais de store) : fil relu en K4 (3e temps de l'arc, composer
+/// actif). Utilisé par la reprise (`Reprendre`, clé = l'id du ledger) et par la réouverture
+/// d'une ligne vivante dont le panneau est lié ailleurs (`Rouvrir`, Design Notes du plan).
+fn chat_li_a_son_ledger(
+    racine_projet: &std::path::Path,
+    roster: &[bmad_core::Membre],
+    id: &str,
+    agent: &str,
+    cle: &str,
+) -> chat::EtatChat {
+    let chemin = racine_projet.join("_bmad-output").join("chat").join(format!("{id}.jsonl"));
+    let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
+    let fil = bmad_core::relire_fil(&bmad_core::lire_lignes(&brut));
+    let membre = roster.iter().find(|m| m.code == agent);
+    let skill_sur_disque = membre
+        .map(|m| racine_projet.join(".agents").join("skills").join(&m.skill).is_dir())
+        .unwrap_or(false);
+    let nom_affiche = membre.map(|m| m.name.clone()).unwrap_or_else(|| agent.to_owned());
+    let role_affiche = membre.map(|m| m.title.clone()).unwrap_or_default();
+    let mut etat_chat = chat::EtatChat::nouveau(agent, &nom_affiche, &role_affiche, skill_sur_disque, cle);
+    chat::appliquer_relecture(&mut etat_chat, &fil, id);
+    etat_chat
+}
+
 /// E06 — identité de la config d'inférence envoyée au moteur (`Configurer`) : url/clé/timeout_s
 /// uniquement. `modele` voyage par `OuvrirSession` ; les autres champs sont des états UI.
 fn cle_config(r: &reglages::EtatReglages) -> String {
@@ -699,7 +724,7 @@ impl eframe::App for BmaStudioApp {
         pont::pomper_evenements(
             &mut pont::EtatPompage {
                 chat: self.chat.as_mut(),
-                vivante: &mut self.sessions.vivante,
+                vivantes: &mut self.sessions.vivantes,
                 a_rescanner: &mut self.sessions_a_rescanner,
             },
             &recu_engine,
@@ -1065,14 +1090,21 @@ impl eframe::App for BmaStudioApp {
         if let Some(i) = gestes.agent_choisi {
             let infos = sessions.roster.get(i).map(|m| (m.code.clone(), m.name.clone(), m.title.clone(), m.skill.clone()));
             if let Some((code, name, title, skill)) = infos {
-                // P3 — « une seule session pilote » : un panneau déjà ouvert CONTINUE la
-                // conversation ; l'état (et le handle moteur au premier envoi) ne naît qu'à la
-                // première ouverture. Le skill présent sur disque est vérifié honnêtement (carte
-                // conditionnelle), même si le filtre roster P3 le garantit.
+                // Sémantique CONTINUE E06 conservée (E09) : une NOUVELLE conversation porte la
+                // clé `SESSION_CLE` — un panneau déjà ouvert CONTINUE la conversation ; l'état
+                // (et le handle moteur au premier envoi) ne naît qu'à la première ouverture.
+                // Le skill présent sur disque est vérifié honnêtement (carte conditionnelle),
+                // même si le filtre roster P3 le garantit.
                 if chat.is_none() {
                     let skill_sur_disque = racine_projet.join(".agents").join("skills").join(&skill).is_dir();
                     let modele = reglages.modele.clone();
-                    *chat = Some(chat::EtatChat::nouveau(&code, &name, &title, skill_sur_disque));
+                    *chat = Some(chat::EtatChat::nouveau(
+                        &code,
+                        &name,
+                        &title,
+                        skill_sur_disque,
+                        chat::SESSION_CLE,
+                    ));
                     let _ = engine_tx.send(EngineCommand::OuvrirSession {
                         session: chat::SESSION_CLE.to_owned(),
                         agent: code.to_string(),
@@ -1092,63 +1124,65 @@ impl eframe::App for BmaStudioApp {
             sessions.retour();
             ctx.request_repaint();
         }
-        // E06-REQ-03 (S2) — clic sur une ligne Sessions : ouvrir / reprendre le chat.
-        // Ligne VIVANTE : le handle vit déjà — l'état conservatif du chat survit, seule la
-        // couche est rouverte. Ligne terminée/non clôturée : « Reprendre » (Q1 Gilles 2026-12-22) :
-        // chat relu en K4 (fil depuis le ledger, 3e temps de l'arc, composer actif) ; le premier
-        // envoi CONTINUE le MÊME fichier ledger (ré-attach moteur). Zéro appel avant `Envoyer`
-        // (INV-1) — `OuvrirSession` ne crée rien, seul le moteur ré-attache au premier envoi.
+        // E06-REQ-03 (S2) → E09-REQ-11 — clic sur une ligne Sessions : ouvrir / reprendre le
+        // chat, chaque ligne portant SA clé. Ligne VIVANTE : le handle vit déjà — zéro appel
+        // moteur (INV-1) ; le panneau lié À CETTE session survit (réouverture conservatrice E06),
+        // sinon relecture du ledger + liaison à la clé du handle. Ligne morte : « Reprendre »
+        // (Q1 Gilles 2026-12-22) sur SA clé (l'id de son ledger) — le premier envoi CONTINUE le
+        // MÊME fichier, JAMAIS celui d'une autre ligne vivante.
         if let Some(i) = gestes.ligne_session {
-            let clic = sessions.lignes.get(i).map(|l| {
-                (
-                    l.id.clone(),
-                    l.resume.agent.clone(),
-                    rail::statut_session(l, sessions.vivante.as_deref()),
-                )
-            });
-            if let Some((id, agent, statut)) = clic {
-                // E8 : la décision (rouvrir vs reprendre) et la commande de reprise vivent dans la
-                // fonction pure `rail::dispatch_clic_ligne` — la suite garde les deux garanties du
-                // critère (3) : zéro appel moteur sur ligne vivante, et `reprise: Some(id)` sur la
-                // clé pilote sinon (Q1 Gilles 2026-12-22 : « Reprendre » continue le MÊME fichier).
-                match rail::dispatch_clic_ligne(statut, &id, agent.clone(), reglages.modele.clone()) {
-                    // Ligne VIVANTE : le handle vit déjà — l'état conservatif du chat survit,
-                    // seule la couche est rouverte. Aucun appel moteur (INV-1).
-                    None => {
+            let clic = sessions.lignes.get(i).map(|l| (l.id.clone(), l.resume.agent.clone()));
+            if let Some((id, agent)) = clic {
+                // E8 → E09 : la décision (réouverture conservatrice vs re-liaison vs reprise) et
+                // la commande de reprise vivent dans la fonction PURE `rail::decision_clic_ligne`
+                // — la suite garde toutes les garanties du critère (3) : zéro appel moteur sur
+                // ligne vivante, reprise sur la clé de LA ligne, et comparaison de liaison testée
+                // (mutations AD-19 : inverser la clé ou la liaison doit rendre la suite rouge).
+                // Le shell ne fait que CONSOMMER la décision (AD-19).
+                let decision = rail::decision_clic_ligne(
+                    &sessions.vivantes,
+                    &id,
+                    chat.as_ref().map(|c| c.session_cle.as_str()),
+                    agent.clone(),
+                    reglages.modele.clone(),
+                );
+                match decision {
+                    // Ligne VIVANTE, panneau déjà lié À CETTE session : état conservatif E06
+                    // intact, seule la couche est rouverte. Zéro appel moteur (INV-1).
+                    rail::DecisionClicLigne::Rouvrir => {
                         if !nav.couches.contains(&rail::Couche::Chat) {
                             nav.couches.push(rail::Couche::Chat);
                             *chat_ouvert_at = Some(std::time::Instant::now());
                         }
                     }
-                    // Ligne terminée/non clôturée : « Reprendre » (Q1 Gilles 2026-12-22) :
-                    // chat relu en K4 (fil depuis le ledger, 3e temps de l'arc, composer actif) ;
-                    // le premier envoi CONTINUE le MÊME fichier ledger (ré-attach moteur).
-                    // Zéro appel avant `Envoyer` (INV-1) — `OuvrirSession` ne crée rien, seul le
-                    // moteur ré-attache au premier envoi.
-                    Some(cmd) => {
-                        let chemin = racine_projet
-                            .join("_bmad-output")
-                            .join("chat")
-                            .join(format!("{id}.jsonl"));
-                        let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
-                        let fil = bmad_core::relire_fil(&bmad_core::lire_lignes(&brut));
+                    // Ligne VIVANTE, panneau lié ailleurs (ou fermé) : relecture du ledger de LA
+                    // ligne (INV-3) + liaison du panneau à la clé du handle + `session_creee`
+                    // posé SUR PREUVE (`rail::lier_panneau_vivant`, pur et testé) — nécessaire
+                    // pour que « ■ Arrêter » agisse sur la session cliquée (démo S3) et que
+                    // REQ-12 tienne. Limite acceptée (Design Notes) : une relecture en plein
+                    // stream montre l'état committed du disque, les Delta suivants s'ajoutent à
+                    // l'arrivée (règle d'or). Zéro appel moteur (INV-1).
+                    rail::DecisionClicLigne::Relier { cle } => {
                         let roster =
                             bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
-                        let membre = roster.iter().find(|m| m.code == agent);
-                        let skill_sur_disque = membre
-                            .map(|m| racine_projet.join(".agents").join("skills").join(&m.skill).is_dir())
-                            .unwrap_or(false);
-                        let nom_affiche = membre.map(|m| m.name.clone()).unwrap_or_else(|| agent.clone());
-                        let role_affiche = membre.map(|m| m.title.clone()).unwrap_or_default();
-                        let mut etat_chat = chat::EtatChat::nouveau(
-                            &agent,
-                            &nom_affiche,
-                            &role_affiche,
-                            skill_sur_disque,
-                        );
-                        chat::appliquer_relecture(&mut etat_chat, &fil, &id);
+                        let mut etat_chat = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
+                        rail::lier_panneau_vivant(&mut etat_chat, &sessions.vivantes);
                         *chat = Some(etat_chat);
-                        let _ = engine_tx.send(cmd);
+                        if !nav.couches.contains(&rail::Couche::Chat) {
+                            nav.couches.push(rail::Couche::Chat);
+                            *chat_ouvert_at = Some(std::time::Instant::now());
+                        }
+                    }
+                    // Ligne morte : « Reprendre » (Q1 Gilles 2026-12-22) : chat relu en K4 (fil
+                    // depuis le ledger, 3e temps de l'arc, composer actif) lié à SA clé ; la
+                    // commande porte l'id de SON ledger. Zéro appel avant `Envoyer` (INV-1) —
+                    // `OuvrirSession` ne crée rien, seul le moteur ré-attache au premier envoi.
+                    rail::DecisionClicLigne::Reprendre { cle, commande } => {
+                        let roster =
+                            bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
+                        let etat_chat = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
+                        *chat = Some(etat_chat);
+                        let _ = engine_tx.send(commande);
                         if !nav.couches.contains(&rail::Couche::Chat) {
                             nav.couches.push(rail::Couche::Chat);
                         }
