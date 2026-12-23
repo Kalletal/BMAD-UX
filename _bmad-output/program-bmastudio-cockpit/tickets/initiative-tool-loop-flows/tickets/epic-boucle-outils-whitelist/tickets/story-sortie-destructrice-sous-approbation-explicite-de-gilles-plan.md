@@ -134,7 +134,8 @@ context:
   pincé par aucun test) et EC-3 (valeurs `-`-préfixées de `dossier`/`ticket`/`etat` → aide argparse
   `tickets.py` en sortie 0 = faux vert possible).
 - **Re-vérification orchestratrice round 2 (2026-12-23, step-03)** : `cargo test --workspace` relancé moi-même — **273 passed / 0 failed** (core 68, engine 90 dont integration 60, ui 110, watch 5) ; `cargo build --workspace` après `touch` des 8 fichiers changés — **0 warning, 0 erreur** ; `cargo test -p bmad-engine` (90/90) et `-p bmad-ui` (110/110) confirmés. Audit matrice : chaque ligne gelée portée par un test exécuté — dont la ligne clavier V8 (`stops_bandeau_approbation_cycle_et_fin_attente` + routage main.rs:837-838 gardé `!focus_compositeur` + gate composer `focus_bandeau` cédant + hint verbatim pincé chat.rs:1944), VG-1 (`approbation_resume_vide_ou_blanc_repli_synthese_honnete`) et EC-3 (`update_state_approuve_garde_argv_pas_de_faux_vert`). Diff r2 régénéré et comparé : identique (`git diff b1223fe` ≡ `{diff_file}`).
-- **Revue visuelle (AGENTS.md) — BLOQUÉE environnement (finding daté 2026-12-23, toujours valable)** :
+- **Revue visuelle (AGENTS.md) — BLOQUÉE environnement (finding daté 2026-12-23, REMPLACÉ le jour
+  même par la 3e passe live — voir l'entrée ci-dessous)** :
   première dérivation — app lancée avec succès contre stub SSE local + réglages isolés
   (`XDG_CONFIG_HOME`), mais injection d'entrée indisponible dans CETTE session : `click` du MCP
   computer-use-linux échoue sur toute cible (`Invalid URL`), touches portal muettes (8 tentatives,
@@ -143,6 +144,21 @@ context:
   MCP de la session orchestratrice annonce `can_send_development_input: true` (portail RemoteDesktop
   pointer+clavier) — l'injection doit être RETESTÉE réellement pendant la passe visuelle de la
   re-dérivation ; si elle reste bloquée, le consigner à nouveau explicitement.
+- **Revue visuelle (AGENTS.md) — ACHEVÉE live, 3e passe (2026-12-23, bac à sable Xvfb :2 + XTEST)** :
+  routes portail/MCP mortes (F1/F2/F3 consignés), l'entrée est injectée sur un écran virtuel Xvfb (:2)
+  avec XTEST (clics + touches réels, captures XGetImage, focus posé à la main sans WM). Vérifié live :
+  bandeau `write_artifact` verbatim (wordings V8) + approbation souris (fichier « NOUVEAU VISUEL »,
+  ledger `ok`) ; refus par la ligne clavier V8 (anneau accent Tab sur les deux boutons de décision,
+  `Entrée` sur bouton focusé → FAINT « Refus transmis au modèle — l'appel n'a pas été exécuté. », ledger
+  `refus_utilisateur`, fichier intact, re-POST `role:"tool"`) ; branche `update_state` (« Approuver la
+  mise à jour », cible « epic-x #3 → done », résumé synthétisé honnête) ; « ■ Arrêter » en attente
+  (bandeau retiré, ledger `annule` + `turn_abort`). Findings datés consignés dans
+  `_bmad-output/evidence-e08-s4-approbation/README.md` (section « 3e passe ») : **F7** (live, périmètre
+  S4 — le composeur garde le focus egui après envoi, le premier `Entrée` sur bouton focusé est avalé,
+  le second déclenche la décision ; impact sûreté nul, INV-1 tient, mais la ligne gelée « `Entrée`
+  n'active que le bouton focusé » ne tient qu'après un `Entrée` inerte) + observations (K3a non portée
+  sur partiel vide, cohérent E06) ; F1–F6 (env/tooling/hors périmètre S4) consignés. La revue visuelle
+  AGENTS.md n'est plus bloquée : elle est tenue, preuves en captures `f2-*`/`f3-*`/`v5-28`/`v5-29`.
 
 ## Plan Change Log
 

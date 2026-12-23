@@ -90,3 +90,91 @@ visuelle de boot est capturée ci-dessus.
 - `redet-2-00-boot.png` / `redet-2-05-full.png` — boot nominal (identiques : preuve du blocage).
 - `redet-2-03-tab.png` / `redet-2-04-ctrlb.png` — captures plein écran après Tab puis Ctrl+B
   (portail accusé, aucune variation pixel dans la fenêtre BMAStudio).
+
+## 3e passe — revue visuelle fonctionnelle ACHEVÉE live sur bac à sable Xvfb (2026-12-23)
+
+Les deux passes précédentes étaient bloquées par les routes portail/MCP. La 3e passe débloque l'entrée
+par une autre route : **écran virtuel Xvfb (:2) + XTEST (libXtst)** — bac à sable X11 indépendant du
+portail (F1) et du pointeur XWayland (F3). App lancée sur :2 (`env -i DISPLAY=:2 XDG_CONFIG_HOME=…
+HOME=… ./target/debug/bmad-ui /tmp/e08-s4b-projet`), injection XTEST (clics + touches), captures
+XGetImage. Fenêtre sans WM : focus posé explicitement (`XSetInputFocus`) après chaque lancement —
+sans WM le focus reste sur root et les touches sont mortes silencieusement (observé une fois, puis
+recalibré à chaque capture du ring).
+
+### Scénarios vérifiés live (captures ci-dessous)
+
+1. **Bandeau `write_artifact` verbatim + approbation à la souris** (`v5-28`, `v5-29`) : titre
+   « Sortie destructive — l'agent attend ton accord », `write_artifact` mono 11 accent, cible
+   `_bmad-output/e08-s4-existe.md` mono 11 muted, `resume` « je rafraîchis la note pour la revue »
+   verbatim, ligne d'honnêteté figée, boutons « Approuver l'écrasement » (primaire aplati) /
+   « Refuser » (fantôme), hint gelé « Le tour attend ton accord — l'envoi reviendra à la décision du
+   bandeau. », « ■ Arrêter ». Clic sur approuver → fichier cible = « NOUVEAU VISUEL », re-POST stub
+   avec `tool` → bulle « traité », bandeau + « ■ Arrêter » retirés, ledger `tool_result{ok}`.
+2. **Refus par la ligne clavier V8** (`f2-01` → `f2-07`) : composeur accepte la saisie (ring accent
+   pendant la composition), envoi → bandeau ; cycle Tab : ring sur les stops rail puis **anneau accent
+   2 px sur « Approuver l'écrasement » (`f2-04`) puis sur « Refuser » (`f2-05`)** ; `Entrée` sur le
+   bouton focusé → refus : ligne FAINT « Refus transmis au modèle — l'appel n'a pas été exécuté. »
+   dans le fil (jamais rouge), bandeau + dots retirés, composer dégelé ; fichier cible INCHANGÉ
+   (« NOUVEAU VISUEL » hérité de la passe 1 — rien n'a été exécuté) ; ledger
+   `tool_result{refus_utilisateur}` + extrait « refusé par l'utilisateur — l'appel n'a pas été
+   exécuté » ; stub re-POST avec `role:"tool"` → « traité » (la boucle reprend). **Observation F7** —
+   le premier `Entrée` après Tab est avalé silencieusement (voir findings).
+3. **Branche `update_state`** (`f3-01`) : bouton primaire « Approuver la mise à jour », cible
+   « epic-x #3 → done », `resume` synthétisé quand le modèle l'omet : « 3 passerait à « done » — la
+   mutation passe par tickets.py, médiatisée par le moteur. » (synthèse honnête par kind, pince VG-1).
+4. **■ Arrêter pendant l'attente** (`f3-02`) : clic en attente pendante (aucun minuteur — l'attente
+   persiste jusqu'à décision) → bandeau retiré immédiatement, dot pulsé (handle ouverte) retiré,
+   composer dégelé (hint idle) ; ledger `tool_result{annule}` + `turn_abort{texte_recu:0}`.
+   **Observation** — la note FAINT K3a « Réponse interrompue à ta demande. » est portée par la bulle
+   partielle assistant (`TourAnnule`, chat.rs) : partiel vide ici (le stub n'émet que le tool_call,
+   zéro token avant suspension) → rien affiché dans le fil — cohérent avec la sémantique E06 du
+   partiel vide (tests `annulation_partiel_conserve` vs cas vide) ; pas une régression S4.
+
+### Findings (datés 2026-12-23, localisés)
+
+- **F1 env** : xdg-desktop-portal 1.21.1 abort SIGABRT sur tout `CreateSession` RemoteDesktop
+  (assertion xdp-session.c:300, `journalctl --user`) → routes portail externes mortes ; sessions MCP
+  invalidées à chaque crash.
+- **F2 tooling** : MCP `click` (et `screenshot_file_path`) toujours « Invalid URL » (bug serveur côté
+  pointeur) — confirmé sur les deux passes précédentes.
+- **F3 env** : XTEST via XWayland inefficace sur :0 (pointeur X esclave Wayland) ; winit 0.30 ne lit
+  le pointeur que via XI2. Solution retenue : écran Xvfb natif (:2) + XTEST — contrôle complet
+  (clics + touches).
+- **F4 app (incidental, hors périmètre E08 S4 mais réel)** : le parser config TOML **ne strippe pas
+  les guillemets** alors que le serializer les écrit → `url = "http://…"` chargé littéral → engine
+  POSTe une URL invalide → « LM Studio semble éteint » sans aucune connexion TCP ; l'édition du champ
+  URL en Réglages persiste la valeur corrompue (round-trip cassé). Preuves passes précédentes
+  (v5-21/23/24). Contournement harnais : fichier non quoté, ne jamais éditer le champ live.
+- **F5 env/app** : instances :0 lancées dans cette session ne peignent jamais l'overlay couches ;
+  Xvfb oui. Root cause non élucidée — consignée comme spécifique environnement.
+- **F6 app (observation UX)** : pas d'entrée clavier directe à « ＋ Nouvelle conversation » (widget
+  egui custom click-only) ; les lignes du sélecteur roster sont par contre clavier (↑↓+Enter).
+- **F7 app (live, ligne clavier V8 — périmètre E08 S4)** : après envoi d'un message, le composeur
+  **garde le focus egui** (`.lock_focus(true)` fait matcher Tab par le filtre d'événements du TextEdit
+  → egui ne pose pas `focus_direction` → le focus ne quitte jamais le composeur ; le TextEdit consomme
+  Tab en indentation). Conséquence observée sur :2 (`f2-05` → `f2-06` → `f2-07`) : le premier `Entrée`
+  sur le bouton de décision focusé est un no-op silencieux (le gate composeur cède — `focus_bandeau` —
+  sans allouer le widget ; le dead-man switch egui relâche alors le focus en fin de ce frame), le
+  **second** `Entrée` déclenche la décision. Impact sûreté nul (aucune exécution sans décision
+  explicite — INV-1 tient ; la route souris est un clic), mais la ligne gelée « `Entrée` n'active que
+  le bouton focusé » ne tient qu'après un `Entrée` inerte : l'utilisateur perçoit « Entrée ne marche
+  pas, il faut appuyer deux fois ». Correctifs candidats (décision du propriétaire) : le shell relâche
+  le focus composeur à Tab, ou route `Entrée` vers le bouton focusé quand `focus_bandeau` malgré
+  `focus_compositeur`. NON corrigé dans cette passe (revue = consignation).
+
+### Captures (passe live)
+
+- `v5-28-banniere4-full.png` — bandeau `write_artifact` verbatim (état attente, dots pulsés).
+- `v5-29-apres-approuver-full.png` — après approbation souris : bulle « traité », bandeau retiré.
+- `f2-01-compo.png` — composeur accepte la saisie, ring accent pendant la composition.
+- `f2-02-banniere.png` — bandeau avant refus clavier (hint gelé + « ■ Arrêter »).
+- `f2-03-tab1.png` — ring sur stop rail après 1er Tab (cycle clavier atteignable).
+- `f2-04-tab4.png` — anneau accent sur « Approuver l'écrasement ».
+- `f2-05-tab5.png` — anneau accent sur « Refuser ».
+- `f2-06-enter1.png` — 1er `Entrée` : bandeau toujours là (avalé — F7).
+- `f2-07-enter2.png` — 2e `Entrée` : refus — ligne FAINT dans le fil, bandeau retiré, composer dégelé.
+- `f3-01-update.png` — branche `update_state` : « Approuver la mise à jour », résumé synthétisé.
+- `f3-02-arreter.png` — après « ■ Arrêter » en attente : bandeau retiré, composer dégelé.
+
+Relecture ledger brute sur cette passe : les trois décisions citables sur disque (INV-3) — `ok`
+(approbation), `refus_utilisateur` (refus), `annule` + `turn_abort` (annulation) — `v:1` par ligne.
