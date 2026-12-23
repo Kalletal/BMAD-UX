@@ -29,6 +29,12 @@ volumineux) » est documenté au solution design (ligne 190) sans réponse produ
 l'assemblage sélectif. Question posée par Gilles à la démo E09 S3 (2026-12-23) : le compactage
 automatique est-il la réponse à cette pression, ou autre chose ?
 
+**Promu (2026-12-23)** : Gilles a tranché — fonctionnalité essentielle à traiter maintenant ; le spike
+devient le run arch du nouvel epic `epic-compactage-contexte` (E11), brief Winston prêt au dossier de
+l'initiative. Les quatre directives cadreront le contrat : niveau graphique (Réglages + affichage
+honnête, addendum Sally V10), paramétrable (knobs persistés en config app), méthode de compactage,
+et automatisme du compactage.
+
 ## Approach
 
 1. Cartographier l'existant : `assembler_tour` (délestage), `est_tokens`, gate AD-6/AD-20, spike id 2

@@ -50,3 +50,7 @@ AD-6) ET/ou délestage rejoué sur le comptage serveur (`usage.prompt` renvoyé)
 typé `budget` se déclenche à l'assemblage plutôt qu'en plein stream. Décision de contrat à porter
 par Winston (AD-6/AD-20) ; lié au spike de compactage automatique (id 10) — un compactage qui
 résume plutôt que tuer rendrait l'écart moins violent, mais ne le remplace pas.
+
+Promu le 2026-12-23 : le spike id 10 devient le contrat du nouvel epic
+`epic-compactage-contexte` (E11, story S1 moteur) — l'écart estimation/compte serveur y sera tranché
+par le contrat Winston ; ce bug reste debout jusqu'à la livraison de S1.

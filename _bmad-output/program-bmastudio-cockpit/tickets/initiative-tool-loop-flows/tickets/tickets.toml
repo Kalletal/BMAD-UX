@@ -27,3 +27,11 @@ title = "Preview markdown cliquable, Ctrl+K réel et budget affiché"
 description = "Surfaces du cockpit sur données réelles : preview markdown cliquable depuis chat et Documents (l'aperçu texte brut devient du markdown rendu avec liens réels), palette Ctrl+K opérationnelle sur skills/agents réels (fuzzy + Enter copie la commande — contrat EXPERIENCE.md), et caption « · X % du contexte » + barre de budget débloqués par le spike de chiffrage (`budget_calibre = 16384` en config app)."
 covers = ["INIT-04"]
 after = [{ epic = 2, needs = "la voie rail.rs stabilisée par le gestionnaire (EtatSessions passe d'une session vivante à N) et la glu chat extraite (AI-9) — preview markdown et palette y posent sans collision" }]
+
+[[epic]]
+id = 4
+slug = "epic-compactage-contexte" # ~1 semaine — décision Gilles 2026-12-23 : « traiter maintenant » (essentiel)
+title = "Le contexte compacte au lieu de tuer le tour : méthode, automatisme et paramètres visibles"
+description = "Quand le contexte assemblé dépasse le budget calibré, le moteur compacte selon contrat (méthode + automatisme décidés par Winston, spike backlog id 10 porté par ce epic) au lieu d'arrêter le tour en flux_budget ; les paramètres vivent dans Réglages (persistés en config app) et l'état compacté est affiché honnêtement (greffe sur la barre de budget d'E10, addendum Sally V10) ; preuve hitl : une session longue survit au compactage sur le LM Studio réel."
+covers = ["INIT-04"]
+after = [{ epic = 2, needs = "la machinerie de tours concurrents annulables stabilisée (E09) et le constat démo S3 (bug backlog id 9 : flux_budget en plein stream, estimation qui sous-estime) — le compactage porte le même lane bmad-engine/src/lib.rs (assembler_tour, AD-6/AD-20)" }]
