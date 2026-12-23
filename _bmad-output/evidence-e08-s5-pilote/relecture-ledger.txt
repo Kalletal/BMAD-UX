@@ -1,0 +1,46 @@
+# Relecture ledger brute — démo pilote E08 S5 (2026-12-23)
+# Ledger de démo archivé verbatim : ledger-20261223-143341-838a.jsonl (copie conforme du fichier gitignoré _bmad-output/chat/20261223-143341-838a.jsonl, 32 lignes).
+# Les commandes et sorties ci-dessous rejouent la relecture décrite au README étape 7.
+
+$ wc -l ledger-20261223-143341-838a.jsonl
+32
+
+$ jq -r ".v" ledger-20261223-143341-838a.jsonl | sort | uniq -c   # v:1 partout
+     32 1
+
+$ jq -r ".kind" ledger-20261223-143341-838a.jsonl | sort | uniq -c
+      8 message
+      2 session_start
+      9 tool_call
+      9 tool_result
+      4 turn_done
+
+## Les 9 couples {tour,appel} tool_call/tool_result corrélés
+$ jq -r "select(.kind==\"tool_call\") | \"\(.tour)/\(.appel) \(.nom) <- cible: \(.cible)\"" ledger-20261223-143341-838a.jsonl
+1/1 run_script <- cible: .agents/skills/bmad-agent-po/scripts/read_store.py
+1/2 glob <- cible: _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/tickets/*
+1/3 read_file <- cible: _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/tickets/story-pilote-bout-en-bout-un-skill-reel-execute-depuis-la-fenetre.md
+1/4 read_file <- cible: _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/tickets/story-boucle-d-outils-bornee-whitelist-annexe-a-appliquee-refus-ty.md
+1/5 write_artifact <- cible: pilote-s5/synthese.md
+1/6 write_artifact <- cible: _bmad-output/pilote-s5/synthese.md
+2/1 run_script <- cible: _bmad/scripts/render_skill.py test
+3/1 write_artifact <- cible: _bmad-output/pilote-s5/synthese.md
+4/1 run_script <- cible: .agents/skills/bmad-agent-po/scripts/read_store.py --project-root .
+
+$ jq -r "select(.kind==\"tool_result\") | \"\(.tour)/\(.appel) \(.nom) statut=\(.statut)\(if .cause then \" cause=\" + .cause else \"\" end) octets=\(.octets)\"" ledger-20261223-143341-838a.jsonl
+1/1 run_script statut=erreur cause=exit_2 octets=219
+1/2 glob statut=ok octets=2034
+1/3 read_file statut=ok octets=4494
+1/4 read_file statut=ok octets=9365
+1/5 write_artifact statut=refus_garde_fou cause=hors_whitelist_ecriture octets=1729
+1/6 write_artifact statut=ok octets=1677
+2/1 run_script statut=refus_garde_fou cause=script_non_whiteliste octets=58
+3/1 write_artifact statut=ok octets=110
+4/1 run_script statut=ok octets=1919
+
+## turn_done ×4 — usage serveur, tokens_est, budget, champ appels
+$ jq -c "select(.kind==\"turn_done\") | {tour, ttft_ms, usage, tokens_est, budget, appels}" ledger-20261223-143341-838a.jsonl
+{"tour":null,"ttft_ms":220,"usage":{"prompt":25007,"completion":2323,"total":27330},"tokens_est":675,"budget":16384,"appels":5}
+{"tour":null,"ttft_ms":262,"usage":{"prompt":4253,"completion":292,"total":4545},"tokens_est":230,"budget":16384,"appels":2}
+{"tour":null,"ttft_ms":105,"usage":{"prompt":4935,"completion":861,"total":5796},"tokens_est":495,"budget":16384,"appels":2}
+{"tour":null,"ttft_ms":290,"usage":{"prompt":6282,"completion":292,"total":6574},"tokens_est":216,"budget":16384,"appels":2}

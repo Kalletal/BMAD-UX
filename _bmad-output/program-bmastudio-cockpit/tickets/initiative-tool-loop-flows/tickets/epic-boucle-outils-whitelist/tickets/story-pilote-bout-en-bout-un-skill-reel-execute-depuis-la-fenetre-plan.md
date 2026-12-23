@@ -3,14 +3,14 @@ title: "Pilote bout en bout : un skill réel exécute depuis la fenêtre, le wat
 type: feature
 ticket: '5'
 created: '2026-12-23'
-status: built
+status: in-review
 baseline_revision: '216ec73'
 route: full
 route_source: auto
 risk: medium
 review: thorough
 review_source: pinned
-lenses_ran: []
+lenses_ran: [blind-hunter, edge-case-hunter, verification-gap, intent-alignment]
 review_loop_iteration: 0
 context:
   - AGENTS.md
@@ -86,6 +86,13 @@ Aucun code modifié — surfaces consommées :
 
 ## Implementation Notes
 
+Notes du harnais/démo (aucun code story) : récit complet + wordings verbatim au README de preuve
+`_bmad-output/evidence-e08-s5-pilote/README.md` ; revue visuelle AGENTS.md (captures datées) en
+section « Preuve visuelle » ci-dessous ; notes de triage en « Review Triage Log » ci-dessous
+(workarounds : drag-clic via le portail RemoteDesktop contre le `click` MCP cassé, Ctrl+K→Échap avant
+envoi ; `session_end{app_exit}` non écrit — SIGTERM court-circuite le Drop ; config isolée non
+quotée `/tmp/e08-s5-config`, archivée `config-demo.toml`).
+
 ## Plan Change Log
 
 - 2026-12-23 — pilote live exécuté bout en bout depuis la fenêtre (route MCP :0, instance dédiée) ;
@@ -97,6 +104,12 @@ Aucun code modifié — surfaces consommées :
   bornée `read_store.py --project-root .` = tour 4 `ok`, findings S5-F9/S5-F10 ajoutés,
   déduplication de ce Change Log, français et terminologie harmonisés, annexes archivées au
   dossier de preuve) ; triage détaillé au Review Triage Log ; plan → `built`, adoption = Gilles.
+- 2026-12-23 — passe de correction post-revue : ledger de démo archivé verbatim + relecture jq
+  brute au dossier de preuve (`ledger-20261223-143341-838a.jsonl`, `relecture-ledger.txt`) ;
+  config de démo archivée (`config-demo.toml`) et pointeur harnais corrigé ; placeholder
+  `<ledger-demo>` résolu en `## Verification` ; `## Implementation Notes` rempli ; capture `16`
+  citée au récit, « F4 » qualifié « F4 de S4 », note horodatée `ps -p 13597`, newlines finaux aux
+  trois annexes rédigées (artefacts capturés intacts) ; commit local, jamais poussé.
 
 ## Review Triage Log
 
@@ -152,7 +165,7 @@ session ; config isolée non quotée ; instance dédiée terminée après captur
 - `cargo build --workspace` -- expected: 0 warning, 0 erreur.
 - `cargo test --workspace` -- expected: 278/278 verts (baseline intacte — aucun test ajouté ici).
 - `ls _bmad-output/chat/ | wc -l` avant/après boot+navigation -- expected: identique (INV-1).
-- `cat _bmad-output/chat/<ledger-demo>.jsonl | jq .` -- expected: couples corrélés, argv joiné, contenu absent, `v:1`.
+- `cat _bmad-output/chat/20261223-143341-838a.jsonl | jq .` -- expected: couples corrélés, argv joiné, contenu absent, `v:1`. (Copie verbatim archivée : `_bmad-output/evidence-e08-s5-pilote/ledger-20261223-143341-838a.jsonl` + relecture jq `relecture-ledger.txt`.)
 
 **Manual checks (revue visuelle AGENTS.md — obligatoire) :**
 - Captures datées au plan : boot / navigation INV-1 / lancement session pilote / chat muet en activité d'outils / Documents vN+1 + fraîcheur / refus hors-whitelist (ledger) / bandeau V8 + décision / état final.

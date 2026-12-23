@@ -14,7 +14,7 @@ $ curl -s -m 8 http://100.122.213.77:1234/v1/models
 
 ## Instance ouverte par Gilles (décision OQ 1 : intouchée)
 
-$ ps -p 13597 -o pid,cmd
+$ ps -p 13597 -o pid,cmd   # note horodatée : harnais tourné ~14:29–14:33 le 2026-12-23, d'après les mtime du fichier config (14:29:40) et du ledger de démo (session 20261223-143341)
     PID CMD
                           # vide : l'instance de Gilles était déjà absente au démarrage de la démo — rien à protéger, rien touché
 
@@ -24,4 +24,4 @@ $ cat /tmp/e08-s5-config/bma-studio/config.toml
 url = http://100.122.213.77:1234/v1
 modele = qwen4-35b-a3b
 budget_calibre = 16384
-(… fichier complet repris ci-dessus au README ; non quoté)
+(fichier complet archivé verbatim dans ce dossier : `config-demo.toml` — 365 octets, `cle_api` vide, sans guillemets ; non quoté = contournement F4 de S4)

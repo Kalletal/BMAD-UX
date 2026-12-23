@@ -3,7 +3,8 @@
 Date : 2026-12-23 · Build : `bmad-ui` debug (`cargo build --workspace`, 0 warning ; `cargo test --workspace` 278/278)
 sur le dépôt réel (`racine = /home/gilles/Documents/ProjetsAI/BMAD-UX`), modèle réel
 `qwen4-35b-a3b` (endpoint `http://100.122.213.77:1234/v1`, `tools:true` vérifié via `GET /v1/models`),
-config isolée `XDG_CONFIG_HOME=/tmp/e08-s5-config` (fichier non quoté — contournement F4),
+config isolée `XDG_CONFIG_HOME=/tmp/e08-s5-config` (fichier non quoté — contournement F4 de S4 ;
+fichier archivé verbatim : `config-demo.toml`),
 skill pilote = `bmad-agent-po` (Sofia, décision Gilles 2026-12-23 / OQ 2).
 
 Route visuelle : MCP computer-use-linux de la session sur l'instance dédiée lancée sur :0
@@ -35,7 +36,9 @@ L'instance ouverte par Gilles (pid 13597) était déjà absente au démarrage de
    caption budget (`10`) ; Documents **vN+1** : ligne `pilote-s5 — 1 élément`, compteur au pied du
    panneau 76 → 77 dossiers (`11` à `14`) ; preview `synthese.md` (`15`, mode brut mono + méta
    « lecture seule… » — le rendu markdown est E10/P4, hors périmètre S5).
-5. **Hors-whitelist** — message n°2 (`16b`) : `run_script` sur `_bmad/scripts/render_skill.py test`.
+5. **Hors-whitelist** — après le constat `16` (perte du texte composeur à travers une séquence
+   Échap + clic hors panneau — S5-F10 — puis re-saisie après clic composeur), message n°2 (`16b`) :
+   `run_script` sur `_bmad/scripts/render_skill.py test`.
    Ledger tour 2 : `tool_result` `refus_garde_fou` / cause **`script_non_whiteliste`**
    (« "_bmad/scripts/render_skill.py" n'est pas un script LECTURE de la whitelist auditée »),
    jamais exécuté ; refus rendu au modèle qui le cite verbatim (`17`, `18`).
@@ -163,6 +166,16 @@ Intervalle complet : `00`…`24` + `16b` (26 captures).
 
 ## Relecture ledger (résumé citable)
 
+Le ledger de démo est archivé verbatim dans ce dossier : `ledger-20261223-143341-838a.jsonl`
+(copie conforme du fichier gitignoré `_bmad-output/chat/20261223-143341-838a.jsonl`, 32 lignes)
+et la relecture jq brute : `relecture-ledger.txt` (v:1 ×32, 9 couples {tour,appel}, statuts/causes,
+cible argv joiné, turn_done usage/tokens_est/budget/appels).
+
+**Archives honnêtes de deux états** : le contenu PRÉ-décision de `synthese.md` n'existe plus sur
+disque (écrasé à l'étape 6) — la capture `15` (preview) est son archive honnête ; la sortie du
+tour 4 n'est plus rejouable à l'identique (le store a bougé depuis la démo) — capture `24` +
+extrait du ledger archivé sont l'archive honnête de cet état.
+
 `_bmad-output/chat/20261223-143341-838a.jsonl` — 32 lignes après la relance bornée (tour 4),
 `v:1` partout ;
 couplets : (1/1 run_script erreur exit_2), (1/2 glob ok), (1/3 read_file ok), (1/4 read_file ok),
@@ -183,4 +196,10 @@ l'agent par les décisions OQ 1/2/3a (Gilles, 2026-12-23) — esprit couvert, le
   `tools:true`, instance Gilles absente, config isolée non quotée).
 - `cat-synthese-apres-decision.txt` — `cat` + `stat` de l'artefact APRÈS approbation (écrasement
   prouvé par état réel, INV-3).
+- `ledger-20261223-143341-838a.jsonl` — copie verbatim du ledger de démo (gitignoré dans
+  `_bmad-output/chat/`, archivé ici pour reproductibilité depuis le dépôt).
+- `relecture-ledger.txt` — relecture jq brute du ledger (v:1, couples, statuts/causes, argv
+  joiné, turn_done usage/budget/appels).
+- `config-demo.toml` — copie verbatim de la config isolée de démo (`/tmp/e08-s5-config/bma-studio/
+  config.toml`, 365 octets, `cle_api` vide, sans guillemets — F4 de S4).
 
