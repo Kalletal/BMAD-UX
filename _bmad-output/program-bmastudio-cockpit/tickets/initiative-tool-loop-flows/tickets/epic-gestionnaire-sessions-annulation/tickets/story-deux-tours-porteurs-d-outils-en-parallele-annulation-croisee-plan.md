@@ -3,14 +3,14 @@ title: "Deux tours porteurs d'outils en parallèle : annulation croisée indépe
 type: feature
 ticket: '1'
 created: '2026-12-23'
-status: ready-for-dev
+status: built
 baseline_revision: '981199ef2aca1c7ccff4667b2dbce426f697bc8b'
 route: full
 route_source: auto
 risk: medium
 review: thorough
 review_source: pinned
-lenses_ran: []
+lenses_ran: [blind-hunter, edge-case-hunter, verification-gap, intent-alignment]
 review_loop_iteration: 0
 context:
   - bmad-engine/src/lib.rs
@@ -61,9 +61,9 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `bmad-engine/tests/integration.rs` -- harnais : `stub()` délègue `f` à un thread par connexion (lecture requête inchangée en ligne, signature et compteur `requetes` préservés) ; helper `ouvrir_session(moteur, cle)` minimal pour les tests 2 sessions. PREUVE IMMÉDIATE : matrice existante rejouée verte (90 tests) avant d'ajouter quoi que ce soit. Repli documenté : si un test existant rougit sur le timing, ajouter `stub_concurrent()` séparé plutôt que forcer — consigné au Plan Change Log.
-- [ ] `bmad-engine/tests/integration.rs` -- matrice E09 S1 (section dédiée en tête de fichier, idiome français existant) : `deux_sessions_tours_outils_concurrents_ledgers_distincts` (REQ-01+05+INV-3, barrier stub par canaux : les deux premiers POST reçus AVANT toute réponse — preuve déterministe que les deux tours sont en vol de front ; couples `tool_call`/`tool_result` relus par fichier) · `annuler_l_une_l_autre_tour_intact` (REQ-02 : A acquitté partiel honnête, B `TourFini` complet, ledger B sans abort) · `annuler_a_signal_ne_fuit_pas_vers_b` (REQ-03 : B finit normalement, texte complet) · `annulation_a_chaque_pas_flux_script_attente_concurrents` ×3 (REQ-04 : flux lent / script factice `lent.py`+marqueur / suspension approbation `write_artifact` cible existante — chacun avec B en parallèle achevé) · `course_ec1_deux_tours_signal_non_perdu` (REQ-04 EC-1 : stub muet, dos-à-dos ×2, double acquit partiel vide) · `boot_deux_sessions_zero_appel_zero_ledger` (REQ-06 négatif) · `annulation_a_ne_declenche_aucun_appel_de_l_autre_session` (REQ-06 « jamais via une autre session ») · `quitter_deux_sessions_tours_en_vol_acquit_serial_borne` (AD-18).
-- [ ] `bmad-engine/src/lib.rs` -- CORRECTIF SEULEMENT si un test de la matrice révèle un bug de concurrence (note story 2026-12-22) : correction minimale même lane + test discriminant rouge-sans-fix ; sinon AUCUNE modification (AD-18 : isolation par construction vérifiée).
+- [x] `bmad-engine/tests/integration.rs` -- harnais : `stub()` délègue `f` à un thread par connexion (lecture requête inchangée en ligne, signature et compteur `requetes` préservés) ; helper `ouvrir_session(moteur, cle)` minimal pour les tests 2 sessions. PREUVE IMMÉDIATE : matrice existante rejouée verte (90 tests) avant d'ajouter quoi que ce soit. Repli documenté : si un test existant rougit sur le timing, ajouter `stub_concurrent()` séparé plutôt que forcer — consigné au Plan Change Log.
+- [x] `bmad-engine/tests/integration.rs` -- matrice E09 S1 (section dédiée en tête de fichier, idiome français existant) : `deux_sessions_tours_outils_concurrents_ledgers_distincts` (REQ-01+05+INV-3, barrier stub par canaux : les deux premiers POST reçus AVANT toute réponse — preuve déterministe que les deux tours sont en vol de front ; couples `tool_call`/`tool_result` relus par fichier) · `annuler_l_une_l_autre_tour_intact` (REQ-02 : A acquitté partiel honnête, B `TourFini` complet, ledger B sans abort) · `annuler_a_signal_ne_fuit_pas_vers_b` (REQ-03 : B finit normalement, texte complet) · `annulation_a_chaque_pas_flux_script_attente_concurrents` ×3 (REQ-04 : flux lent / script factice `lent.py`+marqueur / suspension approbation `write_artifact` cible existante — chacun avec B en parallèle achevé) · `course_ec1_deux_tours_signal_non_perdu` (REQ-04 EC-1 : stub muet, dos-à-dos ×2, double acquit partiel vide) · `boot_deux_sessions_zero_appel_zero_ledger` (REQ-06 négatif) · `annulation_a_ne_declenche_aucun_appel_de_l_autre_session` (REQ-06 « jamais via une autre session ») · `quitter_deux_sessions_tours_en_vol_acquit_serial_borne` (AD-18).
+- [x] `bmad-engine/src/lib.rs` -- CORRECTIF SEULEMENT si un test de la matrice révèle un bug de concurrence (note story 2026-12-22) : correction minimale même lane + test discriminant rouge-sans-fix ; sinon AUCUNE modification (AD-18 : isolation par construction vérifiée). **AUCUNE modification au final** — la matrice prouve l'isolation ; le seul flake constaté était un défaut du HARNAIS de test (voir Plan Change Log n°2), pas du moteur.
 
 **Acceptance Criteria:**
 - E09-REQ-01: WHEN Gilles lance deux sessions, THEN le moteur shall les exécuter en concurrence — chacune avec son contexte, son historique et son ledger JSONL séparés.
@@ -80,7 +80,63 @@ context:
 
 ## Plan Change Log
 
+1. **2026-12-23 — borne `Sync` ajoutée à `stub()`** : appeler `f` depuis un thread par connexion impose le partage SÛR de `f` (borne `Sync` en plus de `Send`) — forme et compteur `requetes` inchangés, mais UN appelant existant a dû être retouché contre la lettre du plan (« zéro appelant à retoucher ») : `annulation_en_plin_flux` capturait un `mpsc::Receiver` brut (`Send` mais `!Sync`) — replié dans l'idiome `Mutex<Option<..>>` DÉJÀ employé par `second_envoyer_pendant_tour_pas_acquit_fantome`. Aucun autre appelant touché ; aucun test existant rougi sur le timing → le repli `stub_concurrent()` séparé n'a PAS eu lieu besoin.
+2. **2026-12-23 — helper `Collecteur` (file d'événements non destructive)** : le helper existant `attendre` JETTE les événements ne matchant pas son filtre — sous deux sessions concurrentes, les terminus s'entrelacent et un filtre strict AVALE le terminus de l'autre session (flake diagnostiqué : le `TourFini` de B avalé par l'attente du `Delta` de A — prouvé au journal moteur : B avait lu `[DONE]`, le moteur était CORRECT, c'est le test qui perdait l'événement). Tous les tests E09 passent par `Collecteur` (tampon + reprise) ; `attendre` existant inchangé (matrice E06+E08 intacte). Stabilité prouvée : 30/30 exécutions complètes vertes après correctif (≈ 20 % de flake avant).
+3. **Aucun correctif `lib.rs`** : la matrice E09 S1 ne révèle AUCUN bug de concurrence — l'isolation AD-18 (registre clé-é, watch frais par tour, verrou par session, writer par session) est vérifiée sous concurrence réelle. `bmad-engine/src/lib.rs` et `bmad-core/src/ledger.rs` : lecture seule, zéro modification.
+
 ## Review Triage Log
+
+### Revue thorough 2026-12-23 — triage des 4 lenses (blind-hunter, edge-case-hunter, verification-gap, intent-alignment)
+
+Findings blind-hunter :
+- **B1 — barrière appariée par rang d'arrivée, pas par marqueur de session** → `false` : aucun chemin de retry n'existe (test existant « aucun retry auto ») ; un re-POST exige une réponse, or toute réponse est gated par la barrière ; les assertions par session (OutilAppele aux cibles distinctes, kinds exacts par ledger, marqueurs non croisés) prouvent indépendamment que les DEUX sessions ont tourné.
+- **B2 — panics du thread stub invisibles (diagnostic dégradé)** → `low`, rejeté : la discrimination est préservée (le test reste rouge), seul le message de panne se dégrade ; le correctif ajouterait un mécanisme de propagation (complexité). Groué G2 avec E1/V2.
+- **B3 — `annulation_en_plin_flux` : verrou tenu à travers le `recv()` bloquant + `take()`=None panique** → `false` : UNE connexion par exécution (pas de retry auto, annulation avant re-POST) — un second appel du closure est inaccessible ; motif au plus danger latent pour un futur appelant, aucun préjudice démontré ici.
+- **B4 — revendication de déterminisme EC-1 non appliquée** → `low` → G1 (patch).
+- **B5 — mode de panne EC-1 : panique générique au lieu de surfacer le `TourErreur`** → `low` → G1 (diagnostic uniquement ; la discrimination tient).
+- **B6 — assertions d'absence fenêtrées (sleeps 300 ms)** → `low`, rejeté → G3.
+- **B7 — filtre « marqueur B » pourrait rater un appel fantôme** → `false` : le scan `SessionCreee` B (tampon compris), le ledger unique nommé `id_a` et la réponse piégeuse INTERDIT-B captent indépendamment toute activité fantôme de B.
+- **B8 — `annulation_a_chaque_pas` sous-livré vs son docstring** → éclaté : (a) partiel asserté seulement au pas flux = `low` → G4 (patch) ; (b) « script tué » non observé = DEFER (contrat AD-12 pré-existant, voir entrée deferred-work) ; (c) boucle qui masque les autres pas = `false` (cosmétique, message « pas « {pas} » » présent sur les assertions clés).
+- **B9 — isolation erreur/timeout inter-sessions non testée (colonne Error Handling REQ-01)** → `low`, rejeté : arrêts typés prouvés mono-session (E06/E08), cloisonnement par session par construction (AD-15/AD-18) ; le correctif ajouterait un scénario complet.
+- **B10 — shutdown borné prouvé seulement pour N = 2** → `false` : la ligne matrice figée spécifie DEUX sessions, le titre/portée de la story aussi ; « N tours » est la formulation motivationnelle du Problem, pas une ligne d'acceptation.
+- **B11 — hygiène du plan (Implementation Notes vide, pas de newline final, frontmatter périmé)** → rejeté (règle : finding de plan nommant aucun défaut ni écart dans le code) ; frontmatter mis à jour pendant le workflow de revue.
+- **B12 — idiome d'écriture de chunks dupliqué** → `false` : aucun préjudice réel aujourd'hui (littéraux cohérents), dérive spéculative.
+
+Findings edge-case-hunter :
+- **E1 — expect de la barrière panique sur le thread worker, signal perdu** → même racine que B2 → G2 (`low`, rejeté).
+- **E2 — sleeps de vivacité 3000 ms : flake sur machine lente** → `low`, rejeté : fenêtre généreuse (traitement ms vs 3 s), stabilité 30/30 mesurée ; remplacer par un handshake ajouterait de la complexité.
+- **E3 — second appel du closure `annulation_en_plin_flux` → `take()`=None** → `false` : même réfutation que B3 (inaccessible).
+- **E4 — revendication « signature préservée → zéro appelant à retoucher » réfutée (+ Sync, un appelant retouché)** → rejeté (règle finding de plan sans défaut code) : déviation déjà consignée au Plan Change Log n°1 ; aucun préjudice code.
+- **E5 — revendication « pas par des sleeps — les sleeps ne restent que là où l'idiome existant les emploie »** → `false` : la revendication fonctionnelle tient (la barrière prouve la simultanéité) ; les nouveaux sleeps sont des fenêtres de vivacité suivant l'idiome slow-stream existant, jamais la preuve de simultanéité.
+- **E6 — revendication « Tous les tests E09 passent par Collecteur » vs `boot_deux_sessions...` en `attendre` nu** → rejeté (règle finding de plan nommant aucun défaut code) : fait consigné ici pour honnêteté — l'usage de `attendre` au test boot est fonctionnellement inoffensif (seuls des événements `Vivacite` y circulent, rien à avaler).
+
+Findings verification-gap (pré-vérifiés par les règles de preuve du lens) :
+- **V1 — commentaire EC-1 : « chaque Annuler est traitée avant le premier poll possible » non garanti** (tracé `boucle_commandes`, `bmad-engine/src/lib.rs:432` — `cmd_rx.recv().await` entre commandes ; le runtime peut poller les tâches `tour` spawned) → `low` → G1 ; la couverture tient (stub muet ⇒ signal perdu = `TourErreur{Timeout}` dans timeout_s=3, capté par l'absence + l'attente d'acquit).
+- **V2 — panne de barrière non surfacée** → G2.
+- **V3 — scan fantôme ~300 ms après l'acquit A, compteur `requetes` du stub délaissé** → G3.
+
+Findings intent-alignment (D1–D7, descriptifs) :
+- **D1 — shutdown exercé avec streams vivants, pas des tours d'outils en phase outil** → `false` : les verrous de tour sont bien tenus (tours en vol ; verrou par tour AD-15/AD-18, indépendant de la phase) ; l'Expected Output de la ligne (acquit sériel borné < 5 s, ordre ledger partiel→abort→end) est intégralement asserté ; la table Verification de la story (« Quitter avec deux sessions en vol ») corrobore la lecture implémentée.
+- **D2 — « script tué (kill_on_drop) » : attente d'effet, preuve d'acquit seulement** → DEFER (contrat AD-12 mono-niveau pré-existant, hérité de la matrice ; aucune sonde portable du processus enfant sans changer le contrat E08 livré).
+- **D3 — course EC-1 : attente d'ordonnancement, preuve d'issue** → G1 (lecture R5b défendable — la colonne Error Handling figée est elle-même discriminante — mais le commentaire surestime).
+- **D4 — « deux fils » prouvés par observables, pas par threads** → `false` : conforme à la parenthèse de l'intent (« tâches tour ») et au choix explicite des Design Notes ; AD-2 runtime current-thread ; une intégration prouve à la frontière publique par nature.
+- **D5 — test E08 existant `annulation_en_plin_flux` retouché vs « matrice E06+E08 reste verte »** → `false` : déviation consignée (Change Log n°1), sémantique préservée, suite verte — lecture fonctionnelle « verte et sémantiquement inchangée ».
+- **D6 — absences prouvées par fenêtrage, pas par clôture** → G3.
+- **D7 — terminologie interne `arret_app` (Always) vs `app_exit` (matrice)** → `false` : moteur inchangé — le test asserte la sémantique existante (`app_exit`, conforme à sa ligne matrice) ; incohérence terminologique de l'intent purement descriptive.
+
+Entrées groupées et routage :
+- **G1 — revendication de déterminisme EC-1 + diagnostic de panne promis non atteint (B4, B5, V1, D3)** : verdict max `low` → **patch** (reformulation du commentaire ; correctif trivial, aucune surface publique).
+- **G2 — panics de thread stub invisibles (B2, E1, V2)** : `low` → **rejeté** (discrimination préservée ; correctif = mécanisme de propagation, complexité ; rencontre bornée aux scénarios de régression où la détection fonctionne quand même).
+- **G3 — assertions d'absence fenêtrées (B6, B7 partiel, V3, D6)** : `low` → **rejeté** (fenêtre couvrant la fenêtre de tir plausible d'un fantôme — déclenché immédiatement par le traitement d'`Annuler` A ; capture stub-side continue ; assertions multi-couches indépendantes ; correctif = mécanisme de quiescence, complexité).
+- **G4 — partiel non asserté aux pas script/approbation (B8a)** : `low` → **patch** (assertion directe `partiel` honnête vide — trivial).
+- **DEFER — « script tué (kill_on_drop) » sans surface observable (B8b, D2)** : limitation AD-12 pré-existante héritée → entrée `deferred-work.md`.
+
+Clôture 2026-12-23 : patches G1/G4 appliqués par le sous-agent d'implémentation (commentaire EC-1 reformulé « best effort + discriminant stub muet » ; partiel honnête asserté à CHAQUE pas — `"alpha-1"` flux, vide script/approbation). Re-vérification après patch : `cargo test -p bmad-engine` = 98 verts (8 unit + 22 gate + 68 intégration), `cargo build --workspace` propre, zéro warning. Diff réécrit et relu. Aucune boucle (pas d'entrée intent_gap/bad_plan) — `review_loop_iteration` reste 0.
+
+### Log antérieur
+
+- **2026-12-23 — revue visuelle AGENTS.md : NON APPLICABLE, déclaré explicitement** — story moteur pur (`bmad-engine/tests/integration.rs` uniquement) : AUCUNE surface rendue ni animée (pas de `bmad-ui`, aucun rendu). Comme pour S1/S3 E08, la vérification visuelle est déclarée non applicable ici ; la démo concurrence vue live appartient à S3 (E09-REQ-13).
+- Vérification : `cargo test -p bmad-engine` = 98 verts (8 unit + 22 gate + 68 intégration — baseline 90 intacte + 8 nouveaux E09 S1) ; `cargo build --workspace` propre, zéro warning ; stabilité 30/30 sur la suite complète.
 
 ## Design Notes
 

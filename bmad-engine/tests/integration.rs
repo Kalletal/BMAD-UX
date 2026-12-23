@@ -62,9 +62,54 @@ fn envoyer(moteur: &bmad_engine::Moteur, cmd: EngineCommand) {
     moteur.commandes.send(cmd).expect("canal commandes vivant");
 }
 
+/// File d'événements SOUS CONCURRENCE (E09) — à contrario de `attendre`, qui JETTE les événements
+/// ne matchant pas son filtre, `Collecteur::attendre` les MET EN TREIN : sous concurrence, les
+/// terminus des DEUX sessions s'entrelacent et un filtre strict avalerait le terminus de l'autre
+/// session (flake constaté E09 S1, 2026-12-23 : le `TourFini` de B avalé par l'attente du
+/// `Delta` de A). Les événements demandés plus tard sont repris du tampon.
+struct Collecteur {
+    vus: Vec<EngineEvent>,
+}
+
+impl Collecteur {
+    fn nouveau() -> Self {
+        Self { vus: Vec::new() }
+    }
+
+    /// Attend (jamais plus de 5 s — idiom `attendre`) un événement vérifiant `filtre` : d'abord
+    /// le tampon, puis le canal moteur.
+    fn attendre(&mut self, moteur: &bmad_engine::Moteur, filtre: impl Fn(&EngineEvent) -> bool) -> EngineEvent {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(i) = self.vus.iter().position(|e| filtre(e)) {
+                return self.vus.remove(i);
+            }
+            let reste = deadline.saturating_duration_since(std::time::Instant::now());
+            let evenement = moteur.evenements.recv_timeout(reste).expect("événement moteur dans les 5 s");
+            self.vus.push(evenement);
+        }
+    }
+
+    /// Vide le canal dans le tampon (non bloquant) — pour les assertions d'ABSENCE.
+    fn vidanger(&mut self, moteur: &bmad_engine::Moteur) {
+        while let Ok(evenement) = moteur.evenements.try_recv() {
+            self.vus.push(evenement);
+        }
+    }
+}
+
 fn configurer(moteur: &bmad_engine::Moteur, url: &str) {
     envoyer(moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3 });
     envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+}
+
+/// Ouvre une session du panneau SANS geste (E09) — l'ouverture ne crée RIEN (INV-1) ; le handle
+/// et `session_start` ne naissent qu'au premier envoi.
+fn ouvrir_session(moteur: &bmad_engine::Moteur, cle: &str) {
+    envoyer(
+        moteur,
+        EngineCommand::OuvrirSession { session: cle.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None },
+    );
 }
 
 fn est_session_creee(e: &EngineEvent) -> bool {
@@ -75,11 +120,14 @@ fn est_session_creee(e: &EngineEvent) -> bool {
 
 /// Débit la requête entrante (en-têtes + corps) puis délègue la réponse au comportement `f`.
 /// `f` reçoit le flux ET le corps de la requête (assertions INV-1 : stream + include_usage).
-fn stub(f: impl Fn(TcpStream, String, String) + Send + 'static) -> (String, Arc<AtomicUsize>) {
+/// E09 : `f` est appelé depuis UN THREAD PAR CONNEXION (concurrence réelle prouvable) — la borne
+/// `Sync` est la contrepartie SÛRE du partage ; forme et compteur `requetes` inchangés.
+fn stub(f: impl Fn(TcpStream, String, String) + Send + Sync + 'static) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let requetes = Arc::new(AtomicUsize::new(0));
     let comptage = Arc::clone(&requetes);
+    let f = Arc::new(f); // E09 : partagé par connexion (un thread par connexion, voir plus bas).
     std::thread::spawn(move || {
         for connexion in listener.incoming() {
             let Ok(mut flux) = connexion else { continue };
@@ -112,7 +160,13 @@ fn stub(f: impl Fn(TcpStream, String, String) + Send + 'static) -> (String, Arc<
                         Ok(n) => corps.extend_from_slice(&buf[..n]),
                     }
                 }
-                f(flux, entetes, String::from_utf8_lossy(&corps).into_owned());
+                // E09 : `f` délégué à SON PROPRE thread par connexion — la boucle d'acceptation
+                // continue sans attendre la réponse (un stub sérialiserait les connexions
+                // suivantes et ne pourrait pas prouver la simultanéité honnêtement). Lecture de
+                // la requête toujours en ligne (timeout 5 s inchangé) ; signature et compteur
+                // `requetes` préservés ; un panic de `f` ne tue plus que SA connexion.
+                let f2 = Arc::clone(&f);
+                std::thread::spawn(move || f2(flux, entetes, String::from_utf8_lossy(&corps).into_owned()));
             }
         }
     });
@@ -150,6 +204,622 @@ fn frames_sse(textes: &[&str], usage: Option<&str>) -> String {
 }
 
 const USAGE_FIXTURE: &str = r#"{"choices":[],"usage":{"prompt_tokens":27,"completion_tokens":5,"total_tokens":32}}"#;
+
+// --- E09 S1 : deux tours porteurs d'outils en parallèle — annulation croisée indépendante, fils et
+// ledgers intacts (E09-REQ-01..06, INV-1/INV-3, AD-18). La machinerie E08 est prouvée MONO-session ;
+// cette matrice prouve l'INDÉPENDANCE sous concurrence : pas de signal qui fuit, pas de course EC-1
+// perdue, pas de contamination de ledger, shutdown borné avec N tours en vol. Le moteur n'est PAS
+// modifié (AD-18 : isolation par construction) — cette story PROUVE sous concurrence ; un correctif
+// `lib.rs` n'entrant que si un test rougit (note story 2026-12-22, même lane).
+//
+// Idiom 2 sessions (déjà posé par `shutdown_deux_sessions_partiel_de_la_streamee_seul`) :
+// `OuvrirSession` inline + discrimination stub par marqueur du corps (« alpha-e09 »/« beta-e09 »).
+// Les re-POSTs portent aussi le marqueur (historique) — la discrimination tient à chaque appel
+// interne. La simultanéité est prouvée par BARRIÈRE (channel : les deux premiers POST reçus AVANT
+// toute réponse), jamais par des sleeps — les sleeps ne restent que là où l'idiome existant les
+// emploie (script marker ≤ 20 s, acquits).
+
+const CLE_B: &str = "secondaire";
+const MARQUEUR_A: &str = "alpha-e09";
+const MARQUEUR_B: &str = "beta-e09";
+
+/// E09-REQ-01 + REQ-05 + INV-3 — deux tours d'outils concurrents : barrière (les DEUX premiers
+/// POST reçus AVANT toute réponse — preuve déterministe que les deux tours sont en vol de front) ;
+/// chaque tour mène jusqu'à son arrêt typé par la boucle E08 TELLE QUELLE (REQ-05 : aucun chemin
+/// neuf — couples `tool_call`/`tool_result` corrélés `{tour,appel}` relus AU ledger de CHAQUE
+/// session) ; exactement 2 JSONL sous `_bmad-output/chat/` ; chaque fichier ne porte que les
+/// lignes de sa session (INV-3 — relecture `lire_ledger`, équivalent `cat` + jq).
+#[test]
+fn deux_sessions_tours_outils_concurrents_ledgers_distincts() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/alpha.md"), "CONTENU-ALPHA").unwrap();
+    std::fs::write(h.racine.join("_bmad-output/beta.md"), "CONTENU-BETA").unwrap();
+
+    // Barrière par channel : le PREMIER POST reçu annonce son arrivée ; le SECOND attend le
+    // PREMIER — aucune réponse n'est écrite avant que les DEUX premiers POST soient reçus.
+    // Les re-POSTs (rang ≥ 2) ne peuvent exister qu'APRÈS la barrière (ils suivent une réponse).
+    let (tx_arrivee, rx_arrivee) = mpsc::channel::<()>();
+    let rx = Arc::new(Mutex::new(Some(rx_arrivee)));
+    let arrivees = Arc::new(AtomicUsize::new(0));
+    let a2 = Arc::clone(&arrivees);
+    let rx2 = Arc::clone(&rx);
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        let alpha = corps.contains(MARQUEUR_A);
+        let rang = a2.fetch_add(1, Ordering::Relaxed);
+        if rang < 2 {
+            let _ = tx_arrivee.send(());
+            if rang == 0 {
+                rx2.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .expect("un récepteur")
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("les DEUX premiers POST reçus AVANT toute réponse (barrière E09-REQ-01)");
+            }
+        }
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            // Second appel interne : le fil porte SON résultat d'outil → texte final de la session.
+            let texte = if alpha { "alpha-fini" } else { "beta-fini" };
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte(texte, Some(USAGE_FIXTURE))));
+        } else {
+            let cible = if alpha { "_bmad-output/alpha.md" } else { "_bmad-output/beta.md" };
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("c1", "read_file", json!({"chemin": cible}))], Some(USAGE_FIXTURE))
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    ouvrir_session(&h.moteur, CLE_B);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — lis ta note")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — lis ta note")) });
+
+    let mut col = Collecteur::nouveau();
+    let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
+    let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
+    let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+
+    // REQ-05 : chaque tour passe par la boucle E08 — événements outils corrélés à SA session.
+    let appele_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { session, nom, .. } if session == CLE && nom == "read_file"));
+    assert!(matches!(appele_a, EngineEvent::OutilAppele { tour: 1, appel: 1, cible, .. } if cible == "_bmad-output/alpha.md"));
+    let appele_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { session, nom, .. } if session == CLE_B && nom == "read_file"));
+    assert!(matches!(appele_b, EngineEvent::OutilAppele { tour: 1, appel: 1, cible, .. } if cible == "_bmad-output/beta.md"));
+
+    // REQ-01 : chaque tour mène jusqu'à SON arrêt typé (jamais un hang).
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { session, .. } if session == CLE));
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { session, .. } if session == CLE_B));
+
+    assert_eq!(requetes.load(Ordering::Relaxed), 4, "deux tours × deux appels internes chacun — aucun appel en plus (INV-1)");
+
+    // REQ-01 : exactement DEUX JSONL sous `_bmad-output/chat/`.
+    let fichiers = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().count();
+    assert_eq!(fichiers, 2, "un ledger DISTINCT par session");
+
+    // INV-3 : chaque fichier ne porte que les lignes de SA session (relecture brute foi).
+    for (id, marqueur, _, cible) in [
+        (id_a, MARQUEUR_A, "CONTENU-ALPHA", "_bmad-output/alpha.md"),
+        (id_b, MARQUEUR_B, "CONTENU-BETA", "_bmad-output/beta.md"),
+    ] {
+        let autre = if marqueur == MARQUEUR_A { MARQUEUR_B } else { MARQUEUR_A };
+        let contenu_autre = if marqueur == MARQUEUR_A { "CONTENU-BETA" } else { "CONTENU-ALPHA" };
+        let ledger = lire_ledger(&h.racine, &id);
+        assert_eq!(
+            kinds(&ledger),
+            vec!["session_start", "message", "tool_call", "tool_result", "message", "turn_done"],
+            "cycle complet du tour outil de la session {marqueur}"
+        );
+        let user = ledger
+            .iter()
+            .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("user"))
+            .expect("message utilisateur");
+        assert!(user["contenu"].as_str().unwrap().contains(marqueur), "chaque fichier porte sa session");
+        let tool_call = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).expect("tool_call");
+        assert_eq!(
+            (tool_call["tour"].as_u64(), tool_call["appel"].as_u64()),
+            (Some(1), Some(1)),
+            "corrélation {{tour,appel}} AU ledger de CHAQUE session (REQ-05)"
+        );
+        assert_eq!(tool_call["cible"], cible);
+        let tool_result = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).expect("tool_result");
+        assert_eq!((tool_result["tour"].as_u64(), tool_result["appel"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(tool_result["statut"], "ok");
+        let brut = std::fs::read_to_string(h.racine.join("_bmad-output/chat").join(format!("{id}.jsonl"))).unwrap();
+        assert!(!brut.contains(autre), "INV-3 : aucune ligne de l'AUTRE session dans ce fichier");
+        assert!(!brut.contains(contenu_autre), "pas de contamination du résultat d'outil de l'autre session");
+    }
+
+    // REQ-05 : chaque tour re-POST SON résultat d'outil — la boucle E08 tourne par session.
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let repost_a = vus.iter().find(|c| c.contains(MARQUEUR_A) && c.contains("\"role\":\"tool\"")).expect("re-POST de la session A");
+    assert!(repost_a.contains("CONTENU-ALPHA"), "la session A re-POST SON résultat d'outil");
+    assert!(!repost_a.contains("CONTENU-BETA"), "aucun résultat de l'autre session dans le fil de A");
+    let repost_b = vus.iter().find(|c| c.contains(MARQUEUR_B) && c.contains("\"role\":\"tool\"")).expect("re-POST de la session B");
+    assert!(repost_b.contains("CONTENU-BETA"), "la session B re-POST SON résultat d'outil");
+    assert!(!repost_b.contains("CONTENU-ALPHA"), "aucun résultat de l'autre session dans le fil de B");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E09-REQ-02 — « Annuler » sur A pendant que B tourne SON tour d'outils : A acquitté partiel
+/// honnête (`TourAnnule` + `turn_abort`) ; B mène son tour jusqu'à `TourFini` — fil et ledger
+// intacts, AUCUN abort pour B.
+#[test]
+fn annuler_l_une_l_autre_tour_intact() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/beta.md"), "CONTENU-BETA").unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains(MARQUEUR_B) {
+            if corps.contains("\"role\":\"tool\"") {
+                ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("beta-fini", Some(USAGE_FIXTURE))));
+            } else {
+                std::thread::sleep(Duration::from_millis(300)); // B tourne son tour d'outils quand « Annuler » A tombe.
+                ecrire(
+                    &mut flux,
+                    &format!(
+                        "{}{}",
+                        reponse_200(),
+                        reponse_tool_calls(&[("c1", "read_file", json!({"chemin": "_bmad-output/beta.md"}))], None)
+                    ),
+                );
+            }
+        } else {
+            let f1 = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"alpha-début\"},\"finish_reason\":null}]}\n\n";
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk(f1)));
+            std::thread::sleep(Duration::from_millis(3000)); // stream de A encore vivant pendant l'annulation.
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    ouvrir_session(&h.moteur, CLE_B);
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
+    let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, texte, .. } if session == CLE && texte == "alpha-début"));
+
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — lis ta note")) });
+    let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
+    let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    // B tourne SON tour d'outils : l'appel d'outil de B prouve qu'il est en vol de front.
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { session, .. } if session == CLE_B));
+
+    // « Annuler » sur A pendant que B tourne : le signal ne touche que la session visée.
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    let acquit = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { session, .. } if session == CLE));
+    match acquit {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "alpha-début", "règle d'or : partiel honnête de A"),
+        _ => unreachable!(),
+    }
+
+    // B mène son tour jusqu'au terminus sain.
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { session, .. } if session == CLE_B));
+
+    // Ledger de A : partiel honnête + turn_abort, marqueur "user" (sémantique inchangée).
+    let ledger_a = lire_ledger(&h.racine, &id_a);
+    let abort = ledger_a.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")).expect("turn_abort de A");
+    assert_eq!(abort["texte_recu"], "alpha-début".chars().count() as u64);
+    let partiel_a = ledger_a.iter().find(|l| l.get("partiel").and_then(|p| p.as_bool()) == Some(true)).expect("partiel de A");
+    assert_eq!(partiel_a["contenu"], "alpha-début");
+    assert_eq!(partiel_a["interrompu"], "user");
+
+    // Ledger de B : INTACT — turn_done, message final, AUCUN abort, aucun partiel.
+    let ledger_b = lire_ledger(&h.racine, &id_b);
+    assert!(ledger_b.iter().any(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_done")), "B a mené son tour (REQ-02)");
+    let assistant_b = ledger_b
+        .iter()
+        .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("assistant"))
+        .expect("message assistant de B");
+    assert_eq!(assistant_b["contenu"], "beta-fini", "fil de B intact");
+    assert!(ledger_b.iter().all(|l| l.get("kind").and_then(|k| k.as_str()) != Some("turn_abort")), "AUCUN abort pour B (REQ-02)");
+    assert!(ledger_b.iter().all(|l| l.get("partiel").and_then(|p| p.as_bool()) != Some(true)), "aucun partiel pour B");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E09-REQ-03 — « Annuler » posé sur A pendant que B streame : AUCUN signal sur B — le tour de B
+/// finit NORMALEMENT avec son texte COMPLET (signal cloisonné par session par construction, AD-15).
+#[test]
+fn annuler_a_signal_ne_fuit_pas_vers_b() {
+    let h = harnais(None);
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains(MARQUEUR_B) {
+            // B streame par fragments espacés : B est EN STREAM quand « Annuler » A tombe.
+            ecrire(&mut flux, reponse_200());
+            for fragment in ["beta-texte-", "complet", " !"] {
+                ecrire(
+                    &mut flux,
+                    &chunk(&format!(
+                        "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{fragment}\"}},\"finish_reason\":null}}]}}\n\n"
+                    )),
+                );
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            ecrire(&mut flux, &chunk("data: [DONE]\n\n"));
+            ecrire(&mut flux, "0\r\n\r\n");
+        } else {
+            let f1 = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"alpha-début\"},\"finish_reason\":null}]}\n\n";
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk(f1)));
+            std::thread::sleep(Duration::from_millis(3000)); // stream de A encore vivant.
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    ouvrir_session(&h.moteur, CLE_B);
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
+    let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE));
+
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+    let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
+    let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    // B streame : premier fragment reçu — B est en train de streamer quand on annule A.
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE_B));
+
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    let acquit = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { session, .. } if session == CLE));
+    match acquit {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "alpha-début"),
+        _ => unreachable!(),
+    }
+
+    // B finit NORMALEMENT — texte complet, aucun signal fuie.
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { session, .. } if session == CLE_B));
+    let ledger_b = lire_ledger(&h.racine, &id_b);
+    let assistant_b = ledger_b
+        .iter()
+        .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("assistant"))
+        .expect("message assistant de B");
+    assert_eq!(assistant_b["contenu"], "beta-texte-complet !", "le tour de B porte son texte COMPLET (REQ-03)");
+    assert!(ledger_b.iter().all(|l| l.get("kind").and_then(|k| k.as_str()) != Some("turn_abort")), "aucun abort pour B");
+
+    // Aucun acquit fantôme pour B non plus côté événements (tampon compris).
+    col.vidanger(&h.moteur);
+    for e in &col.vus {
+        assert!(!matches!(e, EngineEvent::TourAnnule { ref session, .. } if session == CLE_B), "signal fuité vers B : {e:?}");
+    }
+
+    // Ledger de A : arrêt typé honnête.
+    let ledger_a = lire_ledger(&h.racine, &id_a);
+    assert!(ledger_a.iter().any(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E09-REQ-04 — « Annuler » à CHAQUE PAS du tour concurrent reste efficace (×3 : flux lent /
+/// script factice qui dort / suspension d'approbation), chacun avec B en parallèle achevé ;
+/// acquit borné à chaque pas, jamais un hang. Partiel honnête (règle d'or) ; en attente
+/// d'approbation : `tool_result{annule}` tracé et fichier d'origine INTACT ; en plein script le
+/// processus est tué (`kill_on_drop` — l'acquit borné est la preuve observable, idiom S3).
+#[test]
+fn annulation_a_chaque_pas_flux_script_attente_concurrents() {
+    for pas in ["flux", "script", "attente-approbation"] {
+        let h = match pas {
+            "script" => harnais_avec(OptionsMoteur { whitelist_scripts: Some(vec!["lent.py".to_owned()]), ..Default::default() }),
+            _ => harnais(None),
+        };
+        std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+        std::fs::write(h.racine.join("_bmad-output/existe.md"), "ORIGINAL").unwrap();
+        // Script factice : marqueur écrit AVANT le sommeil (preuve de démarrage — idiom existant).
+        std::fs::write(
+            h.racine.join("lent.py"),
+            "import pathlib, time\npathlib.Path(\"_bmad-output/demarre.txt\").write_text(\"TOURNE\")\ntime.sleep(30)\n",
+        )
+        .unwrap();
+
+        let (url, _) = stub(move |mut flux, _entetes, corps| {
+            if corps.contains(MARQUEUR_B) {
+                ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("beta-fini", Some(USAGE_FIXTURE))));
+            } else if !corps.contains("\"role\":\"tool\"") {
+                match pas {
+                    "flux" => {
+                        // PAS « flux » : « alpha-1 » puis silence entre deux pas.
+                        let f1 = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"alpha-1\"},\"finish_reason\":null}]}\n\n";
+                        ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk(f1)));
+                        std::thread::sleep(Duration::from_millis(3000));
+                    }
+                    "script" => {
+                        ecrire(
+                            &mut flux,
+                            &format!(
+                                "{}{}",
+                                reponse_200(),
+                                reponse_tool_calls(&[("l1", "run_script", json!({"script": "lent.py"}))], None)
+                            ),
+                        );
+                    }
+                    _ => {
+                        ecrire(
+                            &mut flux,
+                            &format!(
+                                "{}{}",
+                                reponse_200(),
+                                reponse_tool_calls(
+                                    &[("w1", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU"}))],
+                                    None
+                                )
+                            ),
+                        );
+                    }
+                }
+            } else {
+                ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("alpha-fini", None)));
+            }
+        });
+
+        configurer(&h.moteur, &url);
+        ouvrir_session(&h.moteur, CLE_B);
+        let mut col = Collecteur::nouveau();
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — lance")) });
+        let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
+        let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+        let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
+        let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+
+        // A est amené à SON pas (chaque pas a sa preuve observable).
+        match pas {
+            "flux" => {
+                col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, texte, .. } if session == CLE && texte == "alpha-1"));
+            }
+            "script" => {
+                let deadline = std::time::Instant::now() + Duration::from_secs(20);
+                while !h.racine.join("_bmad-output/demarre.txt").exists() {
+                    assert!(std::time::Instant::now() < deadline, "le script factice a démarré sous uv run");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            _ => {
+                col.attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { session, .. } if session == CLE));
+            }
+        }
+
+        // B en parallèle mène son tour jusqu'au terminus sain pendant que A tient son pas.
+        col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { session, .. } if session == CLE_B));
+
+        // « Annuler » à ce pas précis : acquit borné — jamais un hang ; partiel HONNÊTE à chaque
+        // pas (règle d'or) : « alpha-1 » reçu en plein flux ; RIEN de reçu aux pas script et
+        // approbation (le tour n'a émis aucun texte — seule une frame `tool_calls` est passée).
+        envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+        let acquit = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { session, .. } if session == CLE));
+        let partiel_attendu = if pas == "flux" { "alpha-1" } else { "" };
+        match acquit {
+            EngineEvent::TourAnnule { partiel, .. } => assert_eq!(
+                partiel,
+                partiel_attendu,
+                "règle d'or : partiel honnête au pas « {pas} » — « alpha-1 » en plein flux, vide aux pas script/approbation (aucun texte reçu)"
+            ),
+            _ => unreachable!(),
+        }
+
+        // Ledger de A : arrêt typé tracé ; en attente d'approbation, `tool_result{annule}` +
+        // fichier INTACT (jamais exécuté).
+        let ledger_a = lire_ledger(&h.racine, &id_a);
+        assert!(
+            ledger_a.iter().any(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")),
+            "acquit tracé au ledger de A (pas « {pas} »)"
+        );
+        if pas == "attente-approbation" {
+            let resultat = ledger_a
+                .iter()
+                .find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+                .expect("tool_result{annule} tracé au ledger (pas « attente-approbation »)");
+            assert_eq!(resultat["statut"], "annule", "décision d'annulation citable (INV-3)");
+            assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "ORIGINAL", "fichier INTACT — jamais exécuté");
+        }
+
+        // Ledger de B : intact, tour achevé, AUCUN abort.
+        let ledger_b = lire_ledger(&h.racine, &id_b);
+        assert!(ledger_b.iter().any(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_done")), "B achevé (pas « {pas} »)");
+        assert!(
+            ledger_b.iter().all(|l| l.get("kind").and_then(|k| k.as_str()) != Some("turn_abort")),
+            "AUCUN abort pour B (pas « {pas} »)"
+        );
+        let _ = std::fs::remove_dir_all(&h.racine);
+    }
+}
+
+/// E09-REQ-04 (course EC-1) — « Annuler » AVANT le premier poll des DEUX tours concurrents :
+/// `Envoyer`×2 + `Annuler`×2 dos-à-dos, stub MUET (TCP accepté, aucune en-tête). Signal non perdu :
+/// `TourAnnule` partiel vide ×2, `turn_abort{texte_recu:0}` ×2. DISCRIMINANT par construction :
+/// si le signal se perdait, les tours tomberaient en `TourErreur{Timeout}` (`timeout_s`=3) au
+/// lieu d'acquitter — le `attendre` d'acquit expirerait sur un `TourErreur`.
+#[test]
+fn course_ec1_deux_tours_signal_non_perdu() {
+    let (url, _) = stub(|_flux, _entetes, _corps| {
+        std::thread::sleep(Duration::from_secs(5)); // silence > timeout_s=3 : signal perdu → TourErreur{Timeout}.
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url); // timeout_s = 3.
+    ouvrir_session(&h.moteur, CLE_B);
+    // Les quatre commandes mis en file DOS-À-DOS, sans attendre d'événement : mise en file au
+    // mieux (best effort — l'ordre de traitement n'est PAS garanti : `boucle_commandes` awaits
+    // `cmd_rx.recv()` entre les commandes et le runtime peut poller les tâches `tour` entre-temps).
+    // Le discriminant vient du stub MUET : signal perdu ⇒ `TourErreur{Timeout}` (`timeout_s`=3)
+    // au lieu d'acquit — l'attente d'acquit expirerait, le test serait rouge.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE_B.to_owned() });
+
+    let mut col = Collecteur::nouveau();
+    let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
+    let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
+    let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+
+    // Double acquit partiel vide — les deux signaux ont tient sans être écrasés (AD-15).
+    let acquit_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { session, .. } if session == CLE));
+    match acquit_a {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "", "partiel vide honnête (A)"),
+        _ => unreachable!(),
+    }
+    let acquit_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { session, .. } if session == CLE_B));
+    match acquit_b {
+        EngineEvent::TourAnnule { partiel, .. } => assert_eq!(partiel, "", "partiel vide honnête (B)"),
+        _ => unreachable!(),
+    }
+
+    // Discriminant : aucune erreur de timeout nulle part — le signal n'a jamais été perdu.
+    col.vidanger(&h.moteur);
+    for e in &col.vus {
+        assert!(
+            !matches!(e, EngineEvent::TourErreur { .. }),
+            "signal perdu : le tour est tombé en erreur au lieu d'acquitter — {e:?}"
+        );
+    }
+
+    // Les deux ledgers : turn_abort texte_recu 0, aucun partiel.
+    for id in [id_a, id_b] {
+        let ledger = lire_ledger(&h.racine, &id);
+        let abort = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")).expect("turn_abort au ledger");
+        assert_eq!(abort["texte_recu"], 0, "zéro texte reçu avant en-têtes");
+        assert!(ledger.iter().all(|l| l.get("partiel").and_then(|p| p.as_bool()) != Some(true)), "partiel vide : aucune ligne partiel");
+    }
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E09-REQ-06 (négatif) — boot + `OuvrirSession` ×2 SANS aucun geste : zéro requête modèle par
+/// session, zéro ledger nouveau, vivacité vide ×2 (seul un geste lance, INV-1).
+#[test]
+fn boot_deux_sessions_zero_appel_zero_ledger() {
+    let (url, requetes) = stub(|_flux, _entetes, _corps| {});
+    let h = harnais(None);
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    ouvrir_session(&h.moteur, CLE);
+    ouvrir_session(&h.moteur, CLE_B);
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
+        EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty()),
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::Souscrire);
+    match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
+        EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "l'ouverture de DEUX panneaux ne crée aucune session (INV-1)"),
+        _ => unreachable!(),
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "boot + deux ouvertures sans geste = zéro requête (INV-1)");
+    assert!(
+        std::fs::read_dir(h.racine.join("_bmad-output").join("chat")).is_err(),
+        "zéro ledger nouveau sans geste"
+    );
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    let _ = h.moteur.fini.recv_timeout(Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E09-REQ-06 — A tourne, B ouverte SANS geste ; « Annuler » A : zéro POST au marqueur B, aucun
+/// ledger B — seul un geste lance JAMAIS via une autre session (INV-1 sous concurrence).
+#[test]
+fn annulation_a_ne_declenche_aucun_appel_de_l_autre_session() {
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains(MARQUEUR_A) {
+            let f1 = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"alpha-début\"},\"finish_reason\":null}]}\n\n";
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk(f1)));
+            std::thread::sleep(Duration::from_millis(3000)); // tour de A en vol pendant l'annulation.
+        } else {
+            // JAMAIS atteint si INV-1 tient — réponse piégeuse si un appel fantôme partait.
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("INTERDIT-B", None)));
+        }
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    ouvrir_session(&h.moteur, CLE_B); // B ouverte, AUCUN geste sur B.
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
+    let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE)); // A tourne.
+
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { session, .. } if session == CLE));
+
+    std::thread::sleep(Duration::from_millis(300));
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus.iter().all(|c| !c.contains(MARQUEUR_B)), "zéro POST au marqueur B — seul un geste lance (INV-1)");
+    // Aucun handle B n'est né (pas de SessionCreee pour B, tampon compris) et aucun ledger B.
+    col.vidanger(&h.moteur);
+    for e in &col.vus {
+        assert!(
+            !matches!(e, EngineEvent::SessionCreee { ref session, .. } if session == CLE_B),
+            "session B née sans geste : {e:?}"
+        );
+    }
+    let fichiers = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().collect::<Vec<_>>();
+    assert_eq!(fichiers.len(), 1, "seul le ledger de A existe — aucun ledger B");
+    let nom = fichiers[0].as_ref().expect("entrée ledger").path().file_name().unwrap().to_string_lossy().into_owned();
+    assert!(nom.starts_with(&id_a), "le seul ledger est celui de A : {nom}");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// AD-18 — `Quitter` avec DEUX sessions en vol (streams vivants sur leurs tours) : acquit sériel
+/// borné (`fini` < 5 s — pire cas 2 × `BORNE_ACQUIT_SHUTDOWN` 1 s + marge), jamais un hang ; par
+/// ledger ordre partiel → `turn_abort` → `session_end{app_exit}` (marqueur `arret_app`/`user`
+/// inchangés — ici `app_exit`).
+#[test]
+fn quitter_deux_sessions_tours_en_vol_acquit_serial_borne() {
+    // Les DEUX stubs débitent « X-début » puis traînent : les deux streams sont vivants au shutdown.
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        let marque = if corps.contains(MARQUEUR_A) { "alpha-début" } else { "beta-début" };
+        let f1 = format!("data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{marque}\"}},\"finish_reason\":null}}]}}\n\n");
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), chunk(&f1)));
+        std::thread::sleep(Duration::from_millis(3000)); // stream vivant pendant le shutdown.
+    });
+
+    let h = harnais(None);
+    configurer(&h.moteur, &url);
+    ouvrir_session(&h.moteur, CLE_B);
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
+    let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE));
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+    let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
+    let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE_B));
+
+    // DEUX tours en vol (verrous tenus) au `Quitter` : acquit sériel borné.
+    let t0 = std::time::Instant::now();
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    h.moteur.fini.recv_timeout(Duration::from_secs(5)).expect("shutdown sériel borné — pas de hang (AD-18)");
+    assert!(t0.elapsed() < Duration::from_secs(5), "fini < 5 s : pire cas 2 × 1 s + marge — {:.2}s", t0.elapsed().as_secs_f64());
+
+    // Par ledger : ordre partiel → turn_abort → session_end{app_exit} (règle d'or + AE-2).
+    for id in [id_a, id_b] {
+        let ledger = lire_ledger(&h.racine, &id);
+        let pos = |kind_attendu: &str| ledger.iter().position(|l| l.get("kind").and_then(|k| k.as_str()) == Some(kind_attendu));
+        let i_partiel = ledger
+            .iter()
+            .position(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message")
+                && l.get("role").and_then(|r| r.as_str()) == Some("assistant")
+                && l.get("partiel").and_then(|p| p.as_bool()) == Some(true))
+            .expect("partiel écrit au shutdown (règle d'or)");
+        let partiel = &ledger[i_partiel];
+        assert_eq!(partiel["interrompu"], "app_exit", "marqueur typé arrêt app (AE-2)");
+        let i_abort = pos("turn_abort").expect("turn_abort écrit");
+        let i_end = pos("session_end").expect("session_end écrit");
+        assert!(i_partiel < i_abort && i_abort < i_end, "ordre partiel → abort → end : {i_partiel},{i_abort},{i_end}");
+        assert_eq!(ledger[i_end]["raison"], "app_exit");
+    }
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
 
 // --- Cas de la matrice ------------------------------------------------------------------------------------
 
@@ -281,6 +951,10 @@ fn deux_tours_meme_handle() {
 #[test]
 fn annulation_en_plin_flux() {
     let (tx_test, rx_test) = mpsc::channel::<()>();
+    // E09 (thread par connexion) : récepteur enveloppé dans l'idiome `Mutex<Option<..>>` existant
+    // (`Receiver` est `Send` mais pas `Sync` — la borne du stub l'exige désormais).
+    let rx_test = Arc::new(Mutex::new(Some(rx_test)));
+    let rx2 = Arc::clone(&rx_test);
     let deconnecte = Arc::new(AtomicBool::new(false));
     let d2 = Arc::clone(&deconnecte);
     let (url, _) = stub(move |mut flux, _entetes, _corps| {
@@ -289,7 +963,7 @@ fn annulation_en_plin_flux() {
 ")));
         // Le test commande la suite APRÈS l'acquit d'annulation : si la réponse a été droppée,
         // le client a FERMÉ le TCP — la sonde en reçoit EOF (read → 0), preuve certaine (AD-3).
-        let _ = rx_test.recv();
+        let _ = rx2.lock().unwrap_or_else(|e| e.into_inner()).take().expect("un signal").recv();
         std::thread::sleep(Duration::from_millis(100));
         let mut sonde = [0u8; 16];
         match flux.read(&mut sonde) {
