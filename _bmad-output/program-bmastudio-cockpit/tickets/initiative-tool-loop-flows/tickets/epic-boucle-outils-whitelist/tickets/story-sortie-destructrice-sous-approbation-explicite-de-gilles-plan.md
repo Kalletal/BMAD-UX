@@ -3,7 +3,7 @@ title: "Sortie destructrice sous approbation explicite de Gilles (E08 S4)"
 type: feature
 ticket: '4'
 created: '2026-12-22'
-status: built
+status: done
 baseline_revision: 'b1223fe'
 route: full
 route_source: auto
