@@ -214,6 +214,29 @@ fn decision_entree(focus: Option<rail::Stop>, focus_compositeur: bool, facepop_o
     }
 }
 
+/// E08 S4 (finding F7, revue visuelle live 2026-12-23) — Tab = LE geste de l'anneau clavier :
+/// l'anneau avance ET le composeur relâche le focus egui. Racine de F7 : les deux systèmes de
+/// focus (anneau `NavState` vs focus egui du composeur) pouvaient désaccordé sur le chemin de
+/// la décision `Entrée` — le composeur gardait le focus après l'envoi (`lock_focus` + redemande
+/// à chaque envoi + filtre Tab du TextEdit), donc le PREMIER `Entrée` sur un bouton de décision
+/// focusé était avalé par les deux systèmes à la fois (le gate composer cédait à l'anneau via
+/// `focus_bandeau`, [`decision_entree`] cédait au composeur via `focus_compositeur`), puis le
+/// dead-man's switch egui relâchait le focus en fin de frame — le SECOND `Entrée` déclenchait.
+/// Le relâchement ici rend `has_focus("chat_composer")` honnête : un focus composeur équivaut
+/// désormais à une saisie réelle (clic/refocus délibéré), donc le garde `focus_compositeur` ne
+/// bloque plus que le composeur engagé (INV-1 intact) et la ligne gelée V8 « `Entrée` n'active
+/// que le bouton focusé » tient au PREMIER appui. Effet de bord assumé (revue indépendante
+/// b16e5802) : un Tab composeur focusé n'insère plus `\t` — le composeur relâche le focus avant
+/// que le TextEdit ne traite la touche ; Tab = LE geste de l'anneau, ligne gelée V8. Miroir côté
+/// anneau : `rail::NavState::relacher_focus_decision` (la saisie relâche l'anneau).
+/// `surrender_focus` sur un widget non focusé = no-op — chirurgicalement limité au composeur.
+fn tab_cycle_anneau(ctx: &egui::Context, nav: &mut rail::NavState) {
+    let backward = ctx.input(|i| i.modifiers.shift);
+    nav.avancer_focus(backward); // cycle en boucle ; liste vide = no-op.
+    ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("chat_composer")));
+    ctx.request_repaint(); // le ring suit immédiatement, sans event souris pour redessiner.
+}
+
 fn main() -> eframe::Result {
     // E02-REQ-05 : racine du « projet ouvert » — premier argument CLI optionnel avec repli sur
     // le cwd (OQ1, tranché Gilles 2026-12-19) ; `PathBuf` vide résout en répertoire courant.
@@ -824,9 +847,7 @@ impl eframe::App for BmaStudioApp {
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
-            let backward = ctx.input(|i| i.modifiers.shift);
-            self.nav.avancer_focus(backward); // cycle en boucle ; liste vide = no-op.
-            ctx.request_repaint(); // le ring suit immédiatement, sans event souris pour redessiner.
+            tab_cycle_anneau(ctx, &mut self.nav);
         }
         // E08 S4 (ligne clavier V8) — branchement nav↔approbation par frame : les deux stops de
         // décision n'existent QUE pendant une attente d'approbation COMPLÈTE et panneau chat au
@@ -838,6 +859,20 @@ impl eframe::App for BmaStudioApp {
             .is_some_and(|a| a.complet);
         let chat_au_dessus = self.nav.couches.last() == Some(&rail::Couche::Chat);
         self.nav.set_approbation_attendue(attente_approbation && chat_au_dessus);
+
+        // E08 S4 (finding F7 — réconciliation des deux systèmes de focus) : le composeur focusé
+        // egui EST la saisie réelle. L'anneau ne reste jamais sur un bouton de décision pendant
+        // qu'il l'est — miroir de [`tab_cycle_anneau`] (Tab relâche le composeur) : ici la
+        // saisie relâche l'anneau, donc « pas d'auto-approbation pendant la saisie » est
+        // structurel — tant que le composeur est focusé, l'anneau n'y est pas et `Entrée` lui
+        // appartient (gel composer ; la réconciliation tourne la frame suivante après un clic
+        // composeur — frame transitoire pincée par `saisie_reelle_relache_l_anneau_aucune_decision`,
+        // revue indépendante b16e5802). Le garde `focus_compositeur` de [`decision_entree`] reste
+        // la seconde serrure (INV-1) ; le signal qu'il reçoit est désormais honnête.
+        let composeur_engage = ctx.memory(|m| m.has_focus(egui::Id::new("chat_composer")));
+        if composeur_engage {
+            self.nav.relacher_focus_decision();
+        }
 
         // `Entrée` sur un bouton de décision focusé = LE MÊME geste que le clic (mêmes
         // `GestesChat` → pont → moteur) ; consommé après la peinture des couches, ci-dessous.
@@ -853,11 +888,11 @@ impl eframe::App for BmaStudioApp {
                     self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
                 }
             }
-            // Le composer focusé gagne : quand l'utilisateur édite le composeur, `Entrée` lui
+            // Le composeur engagé gagne : quand l'utilisateur édite le composeur, `Entrée` lui
             // appartient (gelé en attente d'approbation) — jamais routé vers un focus bandeau
-            // périmé d'un Tab précédent.
-            let focus_compositeur = ctx.memory(|m| m.has_focus(egui::Id::new("chat_composer")));
-            entree_decision = decision_entree(self.nav.focus, focus_compositeur, facepop_ouvert);
+            // périmé d'un Tab précédent. (F7 : après Tab, [`tab_cycle_anneau`] a relâché le
+            // focus composeur — ce garde ne décrit plus qu'une saisie réelle, jamais un résidu.)
+            entree_decision = decision_entree(self.nav.focus, composeur_engage, facepop_ouvert);
         }
         // Pile Esc : Échap referme la couche du DESSUS ; pile vide → no-op silencieux, jamais
         // d'effet sur le catalogue. Le face-pop E01 lit sa propre touche quand il est seul — les
@@ -2260,6 +2295,234 @@ mod tests_decision_entree {
         assert_eq!(decision_entree(Some(Stop::Rail(0)), false, false), None);
         assert_eq!(decision_entree(Some(Stop::ChampPalette), false, false), None);
         assert_eq!(decision_entree(None, false, false), None);
+    }
+
+    /// E08 S4 (finding F7) — la réconciliation des deux systèmes de focus précède le routage,
+    /// dans les DEUX sens : (1) la saisie réelle (composeur focusé) relâche l'anneau via
+    /// `relacher_focus_decision` → composeur engagé ⟹ JAMAIS de décision, même seconde pression
+    /// (INV-1 « pas d'auto-approbation pendant la saisie » — structurel) ; (2) Tab relâche le
+    /// composeur via `tab_cycle_anneau` → anneau sur bouton + composeur relâché ⟹ le PREMIER
+    /// `Entrée` routé déclenche (ligne gelée V8 au premier appui). Le harnais headless
+    /// `tests_f7_premier_entree` pince la même composition sur le focus egui RÉEL.
+    #[test]
+    fn reconciliation_anneau_composeur_avant_routage() {
+        use crate::rail::NavState;
+
+        // (1) Saisie réelle sur anneau-bouton : l'anneau est relâché AVANT le routage → aucune
+        // décision, quelle que soit la pression (la dead-man's switch egui ne peut plus rendre
+        // le garde mensonger : le composeur focusé reste focusé, l'anneau est parti).
+        let mut nav = NavState::default();
+        nav.focus = Some(Stop::BoutonRefuser);
+        nav.relacher_focus_decision();
+        assert_eq!(nav.focus, None, "la saisie réelle relâche l'anneau");
+        assert_eq!(decision_entree(nav.focus, true, false), None);
+        assert_eq!(decision_entree(nav.focus, true, false), None, "même seconde pression : rien");
+
+        // (2) Tab (composeur relâché) sur anneau-bouton : le PREMIER `Entrée` routé déclenche.
+        let mut nav2 = NavState::default();
+        nav2.focus = Some(Stop::BoutonApprouver);
+        assert_eq!(decision_entree(nav2.focus, false, false), Some(true), "PREMIER Entrée : approuver");
+        nav2.focus = Some(Stop::BoutonRefuser);
+        assert_eq!(decision_entree(nav2.focus, false, false), Some(false), "PREMIER Entrée : refuser");
+    }
+}
+
+/// E08 S4 (finding F7, revue visuelle live 2026-12-23) — harnais headless egui du chemin
+/// clavier de la décision : le PREMIER `Entrée` sur le bouton de décision focusé déclenche, et
+/// la saisie réelle ne déclenche JAMAIS. Reproduit la structure de focus de `update()` :
+/// (1) chrome cliquable peint AVANT le composeur (titlebar, items rail, backdrop couches — tous
+/// `Sense::click()` donc focusables egui) : c'est ce chrome qui absorbe le grab natif de focus
+/// à Tab (egui donne le focus au premier widget intéressé), le composeur étant peint en dernier ;
+/// (2) le composeur réel (TextEdit multiline, `lock_focus(true)`, id `chat_composer`) ; (3) la
+/// logique du shell dans l'ordre de `update()` : Tab → [`tab_cycle_anneau`], réconciliation
+/// nav↔composeur (`relacher_focus_decision`), `Entrée` → [`decision_entree`] avec le focus egui
+/// RÉEL. Pince la ligne gelée V8 au PREMIER appui (avant le correctif, le premier `Entrée`
+/// était avalé — captures f2-06 → f2-07) et son miroir INV-1 (« pas d'auto-approbation pendant
+/// la saisie »).
+#[cfg(test)]
+mod tests_f7_premier_entree {
+    use super::*;
+
+    const ID_COMPOSER: &str = "chat_composer";
+
+    /// Chrome focusable peint avant le composeur : 1 titlebar + NB_ITEMS items rail + 1 backdrop
+    /// couches — l'inventaire réel du dessin (titlebar → rail → CentralPanel → Area couches).
+    const CHROME_COUNT: usize = 2 + rail::NB_ITEMS;
+
+    fn chrome_rect(i: usize) -> Rect {
+        Rect::from_min_size(pos2(10.0 + 36.0 * i as f32, 10.0), egui::vec2(28.0, 28.0))
+    }
+
+    fn composer_rect() -> Rect {
+        Rect::from_min_size(pos2(100.0, 600.0), egui::vec2(500.0, 44.0))
+    }
+
+    fn touche(key: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }]
+    }
+
+    /// Press + release sur `cible` — les deux événements dont egui a besoin pour `clicked()`
+    /// (même idiome que `tests_area_couche_clic`).
+    fn clic(cible: Rect) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerButton { pos: cible.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::default() },
+            egui::Event::PointerButton { pos: cible.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::default() },
+        ]
+    }
+
+    /// Un frame : logique du shell d'abord (raccourcis AVANT les panneaux — ordre de `update()`),
+    /// puis les widgets dans l'ordre de dessin (chrome, puis composeur en dernier). `decision`
+    /// capture le routage `Entrée` (cellule : `ctx.run` ne rend que des FullOutput).
+    fn frame(
+        ctx: &egui::Context,
+        screen: Rect,
+        events: Vec<egui::Event>,
+        texte: &mut String,
+        nav: &mut rail::NavState,
+        decision: &std::cell::Cell<Option<bool>>,
+    ) {
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+            |ctx| {
+                // --- Logique du shell (comme update()). ---
+                if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
+                    tab_cycle_anneau(ctx, nav);
+                }
+                let composeur_engage = ctx.memory(|m| m.has_focus(egui::Id::new(ID_COMPOSER)));
+                if composeur_engage {
+                    nav.relacher_focus_decision(); // réconciliation F7 (miroir de Tab).
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    decision.set(decision_entree(nav.focus, composeur_engage, false));
+                }
+                // --- Widgets dans l'ordre de update() : chrome d'abord, composeur en dernier. ---
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for i in 0..CHROME_COUNT {
+                        let _ = ui.interact(chrome_rect(i), egui::Id::new(("f7_chrome", i)), egui::Sense::click());
+                    }
+                    ui.allocate_rect(composer_rect(), egui::Sense::click());
+                    let inner = composer_rect().shrink2(egui::vec2(8.0, 5.0));
+                    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+                        ui.add(egui::TextEdit::multiline(texte).id(egui::Id::new(ID_COMPOSER)).lock_focus(true));
+                    });
+                });
+            },
+        );
+    }
+
+    /// Composeur focusé par clic délibéré (comme l'envoi/le clic carte) + UNE frame de chauffe
+    /// avant tout Tab : le filtre `lock_focus` du TextEdit (`set_focus_lock_filter`) ne s'enregistre
+    /// qu'une fois le composeur focusé depuis la frame précédente — dans l'app réelle il est actif
+    /// AVANT tout Tab (F7 : « le focus ne quitte jamais le composeur » à Tab). Sans cette chauffe,
+    /// le premier Tab ferait migrer le focus par la navigation native egui — artefact du harnais,
+    /// pas de l'app — et le test ne pincerait plus rien.
+    fn composer_focus_par_clic(
+        ctx: &egui::Context,
+        screen: Rect,
+        texte: &mut String,
+        nav: &mut rail::NavState,
+        decision: &std::cell::Cell<Option<bool>>,
+    ) {
+        frame(ctx, screen, clic(composer_rect()), texte, nav, decision);
+        frame(ctx, screen, vec![], texte, nav, decision); // filtre lock_focus actif + dead-man's switch satisfait.
+        assert!(ctx.memory(|m| m.has_focus(egui::Id::new(ID_COMPOSER))), "prémisse : composeur focusé après le clic");
+    }
+
+    /// Scénario commun : attente pendante + chat au-dessus (stops présents), composeur focusé
+    /// par clic délibéré (comme l'envoi), puis Tab jusqu'au bouton `cible`. À CHAQUE frame du
+    /// cycle, le composeur ne doit JAMAIS avoir regagné le focus egui — la promesse de
+    /// [`tab_cycle_anneau`] (le chrome peint avant lui absorbe le grab natif de Tab). Renvoie
+    /// le nombre de Tabs utilisés.
+    fn approcher_via_tab(
+        ctx: &egui::Context,
+        screen: Rect,
+        cible: rail::Stop,
+        texte: &mut String,
+        nav: &mut rail::NavState,
+        decision: &std::cell::Cell<Option<bool>>,
+    ) -> usize {
+        let mut tabs = 0;
+        while nav.focus != Some(cible) {
+            frame(ctx, screen, touche(egui::Key::Tab), texte, nav, decision);
+            tabs += 1;
+            assert!(tabs <= 4 * CHROME_COUNT, "le cycle n'a jamais atteint {cible:?}");
+            assert!(
+                !ctx.memory(|m| m.has_focus(egui::Id::new(ID_COMPOSER))),
+                "F7 : le composeur doit relâcher le focus egui à Tab (tab {tabs}) — il le garde encore"
+            );
+        }
+        tabs
+    }
+
+    /// F7 — le PREMIER `Entrée` déclenche : composeur focusé après l'envoi → Tab jusqu'à
+    /// « Refuser » (composeur libre à chaque frame) → PREMIER `Entrée` = refus routé (le même
+    /// geste que le clic). Avant le correctif, ce premier `Entrée` était un no-op silencieux
+    /// (f2-05 → f2-06 : anneau sur « Refuser », bandeau toujours là) et le second déclenchait.
+    #[test]
+    fn premier_entree_declenche_apres_tab() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut texte = String::new();
+        let mut nav = rail::NavState::default();
+        nav.couches.push(rail::Couche::Chat);
+        nav.set_approbation_attendue(true); // attente pendante + chat au-dessus : stops présents.
+        let decision = std::cell::Cell::new(None);
+
+        frame(&ctx, screen, vec![], &mut texte, &mut nav, &decision); // chauffe : rects enregistrés.
+        composer_focus_par_clic(&ctx, screen, &mut texte, &mut nav, &decision);
+
+        let tabs = approcher_via_tab(&ctx, screen, rail::Stop::BoutonRefuser, &mut texte, &mut nav, &decision);
+        assert!(tabs > rail::NB_ITEMS, "les stops de décision suivent les stops rail ({tabs} Tabs)");
+
+        decision.set(Some(true)); // sentinelle : le routage doit ÉCRIRE sa valeur.
+        frame(&ctx, screen, touche(egui::Key::Enter), &mut texte, &mut nav, &decision);
+        assert_eq!(
+            decision.get(),
+            Some(false),
+            "F7 : le PREMIER Entrée sur « Refuser » focusé doit déclencher le refus (ligne gelée V8)"
+        );
+    }
+
+    /// F7 miroir + INV-1 — la saisie réelle relâche l'anneau, aucune décision ne part pendant la
+    /// saisie : composeur re-focusé par clic délibéré alors que l'anneau est sur « Refuser » →
+    /// la réconciliation du shell (`relacher_focus_decision`) écarte l'anneau → PREMIER et
+    /// SECOND `Entrée` ne déclenchent RIEN. Avant la réconciliation, le gate avalait le geste
+    /// sans allouer le widget, le dead-man's switch egui relâchait le focus composeur — et le
+    /// second `Entrée` déclenchait (« auto-approbation pendant la saisie »).
+    #[test]
+    fn saisie_reelle_relache_l_anneau_aucune_decision() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut texte = String::new();
+        let mut nav = rail::NavState::default();
+        nav.couches.push(rail::Couche::Chat);
+        nav.set_approbation_attendue(true);
+        let decision = std::cell::Cell::new(None);
+
+        frame(&ctx, screen, vec![], &mut texte, &mut nav, &decision);
+        composer_focus_par_clic(&ctx, screen, &mut texte, &mut nav, &decision);
+        let _ = approcher_via_tab(&ctx, screen, rail::Stop::BoutonRefuser, &mut texte, &mut nav, &decision);
+
+        // Clic délibéré sur le composeur : la saisie réelle reprend la main (l'anneau est encore
+        // sur « Refuser » ce frame — la réconciliation tourne la frame suivante, comme update()).
+        frame(&ctx, screen, clic(composer_rect()), &mut texte, &mut nav, &decision);
+        assert!(ctx.memory(|m| m.has_focus(egui::Id::new(ID_COMPOSER))), "prémisse : composeur re-focusé");
+        assert_eq!(nav.focus, Some(rail::Stop::BoutonRefuser), "l'anneau est encore sur le bouton ce frame");
+
+        decision.set(Some(true));
+        frame(&ctx, screen, touche(egui::Key::Enter), &mut texte, &mut nav, &decision);
+        assert_eq!(nav.focus, None, "la saisie réelle relâche l'anneau (réconciliation F7)");
+        assert_eq!(decision.get(), None, "INV-1 : aucune décision pendant la saisie (1re pression)");
+
+        decision.set(Some(true));
+        frame(&ctx, screen, touche(egui::Key::Enter), &mut texte, &mut nav, &decision);
+        assert_eq!(decision.get(), None, "INV-1 : aucune décision pendant la saisie (2e pression — F7 ne migre pas ici)");
     }
 }
 

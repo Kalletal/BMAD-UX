@@ -160,7 +160,7 @@ recalibré à chaque capture du ring).
   le bouton focusé » ne tient qu'après un `Entrée` inerte : l'utilisateur perçoit « Entrée ne marche
   pas, il faut appuyer deux fois ». Correctifs candidats (décision du propriétaire) : le shell relâche
   le focus composeur à Tab, ou route `Entrée` vers le bouton focusé quand `focus_bandeau` malgré
-  `focus_compositeur`. NON corrigé dans cette passe (revue = consignation).
+  `focus_compositeur`. NON corrigé dans cette passe (revue = consignation). **CORRIGÉ le 2026-12-23 (même jour)** — voir la section « Correctif F7 + re-vérification visuelle (4e passe) » ci-dessous.
 
 ### Captures (passe live)
 
@@ -178,3 +178,87 @@ recalibré à chaque capture du ring).
 
 Relecture ledger brute sur cette passe : les trois décisions citables sur disque (INV-3) — `ok`
 (approbation), `refus_utilisateur` (refus), `annule` + `turn_abort` (annulation) — `v:1` par ligne.
+
+## Correctif F7 + re-vérification visuelle (4e passe) — 2026-12-23
+
+Finding F7 **CORRIGÉ** (décision Gilles 2026-12-23 : correctif définitif, racine, pas pansement).
+La 3e passe restait la preuve du symptôme (`f2-05` → `f2-06` → `f2-07`) ; la 4e passe prouve le
+correctif sur la même route (Xvfb :2 + XTEST).
+
+### Forme retenue — réconciliation bidirectionnelle des deux systèmes de focus
+
+Racine : deux systèmes de focus désaccordés sur le chemin `Entrée`. L'anneau clavier
+(`NavState`/`Stop`) portait un stop de décision pendant que le composeur gardait le focus egui
+(`lock_focus` + redemande à chaque envoi + filtre Tab du TextEdit) : `has_focus("chat_composer")`
+restait vrai sans saisie délibérée — le garde `focus_compositeur` (INV-1) avalait le PREMIER
+`Entrée`, le gate composer cédait à l'anneau (`focus_bandeau`), le dead-man's switch egui
+relâchait le focus composeur en fin de frame ; le SECOND `Entrée` déclenchait.
+
+- **Règle 1 — Tab = geste de l'anneau** : `tab_cycle_anneau` (main.rs) avance l'anneau ET
+  `surrender_focus(Id("chat_composer"))`. Le signal `has_focus` redevient honnête : un focus
+  composeur équivaut désormais à une saisie réelle (clic/refocus délibéré), jamais un résidu
+  post-envoi. Le garde `focus_compositeur` de `decision_entree` reste **INTACT** — il ne bloque
+  plus que le composeur engagé → le PREMIER `Entrée` route (ligne gelée V8 vraie au premier appui).
+- **Règle 2 — miroir** : composeur focusé egui ⟹ `NavState::relacher_focus_decision()` chaque
+  frame dans le bloc de câblage (rail.rs). L'anneau ne reste jamais sur un bouton de décision
+  pendant la saisie : « pas d'auto-approbation pendant la saisie » devient **structurel** (et non
+  plus défensif), et la fuite « re-clic composeur avec anneau périmé sur bouton » est fermée.
+- **Candidat B rejeté** (router `Entrée` vers le bouton focusé en court-circuitant
+  `focus_compositeur`) : il inverserait le garde qui protège « la saisie gagne » — un `Entrée`
+  pendant la saisie avec anneau périmé sur un bouton déclencherait une décision (atteinte INV-1).
+  Conservé seul il casse ce cas ; combiné à la règle 2 il casse le cas 1 (l'anneau relâché dès que
+  le composeur est focusé, le route B ne peut plus rien router). La réconciliation A traite les
+  DEUX systèmes de focus au lieu d'un des deux.
+
+### Tests — 274 → 278, 0 warning
+
+- Table de vérité `decision_entree` étendue + `reconciliation_anneau_composeur_avant_routage`
+  (les deux sens de la réconciliation, avant le routage) ; `composeur_engage_relache_le_focus_decision`
+  (rail.rs : miroir + focus rail/None intacts + fin d'attente) ; harnais egui headless
+  `tests_f7_premier_entree` : `premier_entree_declenche_apres_tab` pince le PREMIER `Entrée`
+  déclenchant sur le focus egui RÉEL (chrome peint avant le composeur, frame de chauffe du filtre
+  `lock_focus` comme dans l'app réelle) et `saisie_reelle_relache_l_anneau_aucune_decision` pince
+  le miroir INV-1 (1re et 2e pression inertes pendant la saisie).
+- `cargo test --workspace` = **278 passed / 0 failed** (baseline 274 + 4 ; bmad-ui 115) ;
+  `cargo build --workspace` **0 warning**.
+- Pinning vérifié : retirer la ligne `surrender_focus` fait ÉCHOUER les deux tests F7
+  (« le composeur doit relâcher le focus egui à Tab ») — les tests pincent bien le correctif.
+
+### Re-vérification visuelle live (route prouvée de la 3e passe : Xvfb :2 + XTEST)
+
+Séquence rejouée sur bac à sable (app `target/debug/bmad-ui` du correctif, stub SSE, projet
+factice, ledger isolé) : envoi « ok » → bandeau V8 verbatim (`f7fix-01`) → Tab ×9 → anneau accent
+sur « Refuser », composeur libre (`f7fix-02`) → **UN SEUL `Entrée`** → ledger
+`tool_result{refus_utilisateur}` (tour 2, 13:24:43) + re-POST stub `role:"tool"` → bandeau retiré,
+ligne FAINT « Refus transmis au modèle — l'appel n'a pas été exécuté. », bulle « traité »
+(`f7fix-03`) ; cible `_bmad-output/e08-s4-existe.md` INCHANGÉE (« CONTENU-ORIGINAL-NE-PAS-ECRASER »).
+Le PREMIER `Entrée` déclenche — F7 corrigé en live.
+
+Constat hors périmètre (consigné, pas de correctif S4) : le panneau Sessions se rouvre seul en fin
+de tour après la décision (même observation sur la 3e passe, s5→s6) — la capture « après »
+(`f7fix-03`) est prise après Échap (fermeture du panneau) ; l'état brut juste après la décision
+est `f7fix-04`.
+
+### Revue indépendante (AGENTS.md — session Bionic `b16e5802`, modèle par défaut)
+
+Verdict **ADOPTABLE** : racine traitée structurellement (l'invariant « focus composeur ⟺ saisie
+réelle » rétabli aux deux transitions, garde conservé en seconde serrure) ; INV-1 tient y compris
+sur les frames transitoires (fenêtre théorique clic composeur + `Entrée` dans le même batch
+d'événements, identique avant le correctif — INFO, consignée non bloquante) ; ligne gelée vraie au
+premier appui avec un harnais dont la fidélité est vérifiée à la source egui 0.31.1
+(`set_focus_lock_filter` une frame après acquisition, dead-man's switch `Focus::end_pass`,
+`surrender_focus` no-op si non focusé) ; 115/115 tests bmad-ui verts. Deux points documentaires
+mineurs appliqués : phrase sur la frame transitoire au bloc de câblage (main.rs), et effet de bord
+assumé consigné au doc de `tab_cycle_anneau` — un Tab composeur focusé n'insère plus `\t` (Tab = LE
+geste de l'anneau).
+
+### Captures (correctif F7)
+
+- `f7fix-01-avant-banniere.png` — bandeau V8 verbatim après envoi (composeur focusé egui).
+- `f7fix-02-avant-anneau-refuser.png` — Tab ×9 : anneau accent sur « Refuser », composeur libre.
+- `f7fix-03-apres-premier-entree.png` — après UN SEUL `Entrée` (panneau Sessions refermé par Échap)
+  : bandeau retiré, FAINT nommé « Refus transmis au modèle — l'appel n'a pas été exécuté. », bulle
+  « traité », composer dégelé.
+- `f7fix-04-fin-tour-panneau-sessions.png` — état brut juste après la décision : le panneau
+  Sessions s'est rouvert seul (fin de tour) par-dessus le chat (comportement préexistant hors
+  périmètre F7, consigné).

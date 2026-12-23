@@ -159,6 +159,28 @@ context:
   n'active que le bouton focusé » ne tient qu'après un `Entrée` inerte) + observations (K3a non portée
   sur partiel vide, cohérent E06) ; F1–F6 (env/tooling/hors périmètre S4) consignés. La revue visuelle
   AGENTS.md n'est plus bloquée : elle est tenue, preuves en captures `f2-*`/`f3-*`/`v5-28`/`v5-29`.
+- **Correctif F7 + re-vérification visuelle (2026-12-23, après la revue live 3e passe)** : finding F7
+  (le composeur garde le focus egui après envoi ; le PREMIER `Entrée` sur un bouton de décision
+  focusé est avalé — captures f2-06→f2-07) **CORRIGÉ** sur décision Gilles (« correctif définitif,
+  racine, pas pansement »). Forme retenue = réconciliation bidirectionnelle des deux systèmes de
+  focus : Tab = geste de l'anneau → `tab_cycle_anneau` (main.rs) relâche le focus egui du composeur
+  (`surrender_focus`) pour que le signal `has_focus("chat_composer")` redevienne honnête — le garde
+  `focus_compositeur` d'INV-1 reste INTACT et le PREMIER `Entrée` route ; miroir : composeur focusé
+  ⟹ `NavState::relacher_focus_decision()` chaque frame, donc « pas d'auto-approbation pendant la
+  saisie » devient structurel. Candidat B (router `Entrée` malgré le garde) rejeté : il inverserait
+  le garde « saisie gagne » et reste invivable seul (voir README evidence, section F7). Tests :
+  table de vérité `decision_entree` étendue + `reconciliation_anneau_composeur_avant_routage`,
+  `composeur_engage_relache_le_focus_decision` (rail.rs), harnais egui headless
+  `tests_f7_premier_entree` (premier appui + miroir INV-1 sur le focus egui réel) —
+  `cargo test --workspace` **278/278** (baseline 274 + 4), **0 warning** ; pinning vérifié (retirer
+  `surrender_focus` fait échouer les tests F7). Re-vérification visuelle sur la route prouvée de la
+  3e passe (Xvfb :2 + XTEST) : envoi → bandeau verbatim → Tab ×9 → anneau sur « Refuser » → UN SEUL
+  `Entrée` → ledger `refus_utilisateur` + FAINT nommé + cible intacte ; captures `f7fix-01..04` dans
+  `_bmad-output/evidence-e08-s4-approbation/`. Revue indépendante (session Bionic `b16e5802`, modèle
+  défaut) : **ADOPTABLE**, 2 points documentaires appliqués (frame transitoire au bloc de câblage ;
+  Tab composeur focusé n'insère plus `\t` — effet de bord assumé). Constat hors périmètre consigné :
+  le panneau Sessions se rouvre seul en fin de tour (f7fix-04). Statut du plan inchangé (`built`) ;
+  le store dérive du plan → S4 reste en état `review`, adoption = Gilles.
 
 ## Plan Change Log
 

@@ -295,7 +295,19 @@ impl NavState {
     /// disparaissent du cycle ; un focus posé sur l'un d'eux est libéré — jamais un focus périmé.
     pub fn set_approbation_attendue(&mut self, attendu: bool) {
         self.approbation_attendue = attendu;
-        if !attendu && matches!(self.focus, Some(Stop::BoutonApprouver) | Some(Stop::BoutonRefuser)) {
+        if !attendu {
+            self.relacher_focus_decision();
+        }
+    }
+
+    /// E08 S4 (finding F7 — réconciliation des deux systèmes de focus) — le composeur focusé
+    /// egui EST la saisie réelle : l'anneau ne reste jamais sur un bouton de décision pendant
+    /// qu'il l'est. Le geste `Entrée` lui appartient (gel composer : « saisie permise, `Entrée`
+    /// ignorée ») et AUCUNE décision ne part « pendant la saisie » (INV-1 — exigence Gilles
+    /// 2026-12-23). Miroir de Tab (qui relâche le composeur — `tab_cycle_anneau` dans main.rs) :
+    /// la saisie relâche l'anneau. Un focus posé ailleurs dans le cycle est intact.
+    pub fn relacher_focus_decision(&mut self) {
+        if matches!(self.focus, Some(Stop::BoutonApprouver) | Some(Stop::BoutonRefuser)) {
             self.focus = None;
         }
     }
@@ -1739,6 +1751,40 @@ mod tests_nav {
         replie.couches.push(Couche::Chat);
         replie.set_approbation_attendue(true);
         assert_eq!(replie.ordre_stops(), vec![Stop::BoutonApprouver, Stop::BoutonRefuser]);
+    }
+
+    /// E08 S4 (finding F7 — réconciliation des deux systèmes de focus) — le miroir de Tab :
+    /// composeur engagé (focus egui réel) ⟹ l'anneau quitte le bouton de décision, donc
+    /// « pas d'auto-approbation pendant la saisie » est structurel. Un focus rail/None est
+    /// intact ; la fin d'attente (setter existant) réutilise le même relâchement.
+    #[test]
+    fn composeur_engage_relache_le_focus_decision() {
+        let mut nav = NavState::default();
+
+        // Anneau sur un bouton de décision → relâché par la saisie réelle.
+        nav.focus = Some(Stop::BoutonApprouver);
+        nav.relacher_focus_decision();
+        assert_eq!(nav.focus, None, "la saisie réelle relâche l'anneau (F7 miroir)");
+        nav.focus = Some(Stop::BoutonRefuser);
+        nav.relacher_focus_decision();
+        assert_eq!(nav.focus, None);
+
+        // Anneau ailleurs (rail, palette, aucun) → INTACT : la réconciliation ne touche que
+        // les boutons de décision.
+        nav.focus = Some(Stop::Rail(2));
+        nav.relacher_focus_decision();
+        assert_eq!(nav.focus, Some(Stop::Rail(2)));
+        nav.focus = Some(Stop::ChampPalette);
+        nav.relacher_focus_decision();
+        assert_eq!(nav.focus, Some(Stop::ChampPalette));
+        nav.focus = None;
+        nav.relacher_focus_decision();
+        assert_eq!(nav.focus, None);
+
+        // La fin d'attente (même primitive) libère aussi le focus bouton — inchangé.
+        nav.focus = Some(Stop::BoutonApprouver);
+        nav.set_approbation_attendue(false);
+        assert_eq!(nav.focus, None, "fin d'attente : focus bouton libéré (contrat existant)");
     }
 
     /// E06-REQ-03 / INV-2 — le dot Sessions n'utilise les couleurs « preuve » QUE via l'état
