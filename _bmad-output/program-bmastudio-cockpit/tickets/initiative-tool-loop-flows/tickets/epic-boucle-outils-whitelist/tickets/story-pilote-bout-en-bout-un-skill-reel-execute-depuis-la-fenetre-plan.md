@@ -3,7 +3,7 @@ title: "Pilote bout en bout : un skill réel exécute depuis la fenêtre, le wat
 type: feature
 ticket: '5'
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '216ec73'
 route: full
 route_source: auto

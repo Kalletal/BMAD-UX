@@ -87,12 +87,12 @@ Pas d'OKR numérique en source (`okrs: []`) ; critère de sortie P4 du doc v2.0.
 
 ## Done when
 
-- [ ] Boucle bornée prouvée : le modèle requiert un outil, le moteur valide (chemin + schéma) puis exécute, rend le résultat, la boucle reprend ; hors whitelist (shell générique, chemin hors racine, écriture hors `_bmad-output/**`, concaténation de commande) = refus typé tracé au ledger, jamais exécuté — gardé par tests.
-- [ ] `run_script` n'exécute que `uv run` sur les scripts whitelistés à arguments validés par schéma ; `update_state` ne mute que le ticket tree via `tickets.py mark` médiatisé par le moteur + approbation explicite — le ledger sessions reste en écriture engine seule, jamais écrit directement par le modèle (AD-13/AD-4).
-- [ ] Toute sortie destructrice passe un bouton explicite de l'utilisateur ; « every command leaves as text » — aucune commande jamais concaténée depuis le modèle ou l'UI.
-- [ ] Flux pilote bout en bout : le skill exécute ses scripts et écrit ses artefacts dans `_bmad-output/`, vus live par le watch (snapshot vN+1, barre de statut qui répond) — Done when INIT-04 du programme.
-- [ ] Robustesse rétro E06 livrée et testée : AE-3 (session réutilisable après `ledger_inaccessible`, plus de mort à vie), AE-4 (phase connexion sous `timeout_s`, `Annuler` efficace avant le flux), EC-1 (annulation par tour jamais écrasée par le prologue), AI-9 (glu extraite testable, chaque commentaire de garantie gardé par un test ou reformulé).
-- [ ] Revue visuelle selon la règle du repo (`AGENTS.md`, 2026-12-17) : captures dans le plan du ticket, écart visuel consigné comme finding daté et localisé.
+- [x] Boucle bornée prouvée : le modèle requiert un outil, le moteur valide (chemin + schéma) puis exécute, rend le résultat, la boucle reprend ; hors whitelist (shell générique, chemin hors racine, écriture hors `_bmad-output/**`, concaténation de commande) = refus typé tracé au ledger, jamais exécuté — gardé par tests.
+- [x] `run_script` n'exécute que `uv run` sur les scripts whitelistés à arguments validés par schéma ; `update_state` ne mute que le ticket tree via `tickets.py mark` médiatisé par le moteur + approbation explicite — le ledger sessions reste en écriture engine seule, jamais écrit directement par le modèle (AD-13/AD-4).
+- [x] Toute sortie destructrice passe un bouton explicite de l'utilisateur ; « every command leaves as text » — aucune commande jamais concaténée depuis le modèle ou l'UI.
+- [x] Flux pilote bout en bout : le skill exécute ses scripts et écrit ses artefacts dans `_bmad-output/`, vus live par le watch (snapshot vN+1, barre de statut qui répond) — Done when INIT-04 du programme.
+- [x] Robustesse rétro E06 livrée et testée : AE-3 (session réutilisable après `ledger_inaccessible`, plus de mort à vie), AE-4 (phase connexion sous `timeout_s`, `Annuler` efficace avant le flux), EC-1 (annulation par tour jamais écrasée par le prologue), AI-9 (glu extraite testable, chaque commentaire de garantie gardé par un test ou reformulé).
+- [x] Revue visuelle selon la règle du repo (`AGENTS.md`, 2026-12-17) : captures dans le plan du ticket, écart visuel consigné comme finding daté et localisé.
 
 ## Boundaries
 
