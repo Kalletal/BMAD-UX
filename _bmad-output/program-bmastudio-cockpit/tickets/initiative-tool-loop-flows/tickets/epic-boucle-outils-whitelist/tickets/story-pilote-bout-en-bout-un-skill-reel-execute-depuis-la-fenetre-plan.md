@@ -3,7 +3,7 @@ title: "Pilote bout en bout : un skill réel exécute depuis la fenêtre, le wat
 type: feature
 ticket: '5'
 created: '2026-12-23'
-status: in-progress
+status: built
 baseline_revision: '216ec73'
 route: full
 route_source: auto
@@ -69,10 +69,10 @@ Aucun code modifié — surfaces consommées :
 - [x] Boot + INV-1 -- navigation Sessions puis Documents sans geste pilote (`03-sessions-inv1.png`, `04-documents-inv1.png`) ; `ls _bmad-output/chat/` inchangé 7 → 7 et `_bmad-output/pilote-s5/` inexistant : INV-1 tenue.
 - [x] Session pilote (skill `bmad-agent-po`/Sofia — décision OQ 2) -- sélecteur roster ↑×4 → Sofia → panneau chat ; message n°1 : `run_script read_store.py` (exécuté dans la whitelist, sortie `exit_2` tracée honnêtement — S5-F6 : le script exige `--project-root`, consigne de démo « sans argument » en est la cause), `glob` + `read_file` ×2 ok, `write_artifact` neuf `_bmad-output/pilote-s5/synthese.md` ok (1677 octets) ; pendant : chat muet + dot pulsé (V6, `09`) ; après : Documents vN+1 ligne `pilote-s5` + compteur 76→77 (`11`–`14`), preview (`15`).
 - [x] Hors-whitelist -- message n°2 : `_bmad/scripts/render_skill.py test` → ledger tour 2 `refus_garde_fou` / `script_non_whiteliste`, jamais exécuté ; refus rendu au modèle qui le cite verbatim (`17`, `18`).
-- [x] Approbation (incluse — décision OQ 3a) -- message n°3 sur cible existante → bandeau V8 verbatim capturé (`20`) → anneau accent sur « Approuver l'écrasement » Tab×8 (`21`) → UN SEUL Entrée → `tool_result ok` (110 octets) + fichier écrasé avec le contenu demandé ; bandeau retiré, composer dégelé (`22`, `23`).
-- [x] Relecture ledger -- `cat` + jq sur `20261223-143341-838a.jsonl` : 26 lignes `v:1` ; 8 couples `{tour, appel}` corrélés ; argv joiné en `cible` (dont `_bmad/scripts/render_skill.py test`) ; contenu d'artefact absent en payload ; `turn_done` ×3 avec usage serveur + budget (+ `appels` au schéma).
-- [x] Preuve au plan -- captures datées + findings S5-F1…S5-F8 dans la section « Preuve visuelle » ci-dessous et le README `_bmad-output/evidence-e08-s5-pilote/` (AGENTS.md) ; commit local, jamais poussé.
-- [ ] Revue thorough -- 4 lentilles sessions Bionic indépendantes (AGENTS.md) sur le diff depuis `216ec73` ; triage ; plan → `built`. Adoption = Gilles.
+- [x] Approbation (incluse — décision OQ 3a) -- message n°3 sur cible existante → bandeau V8 verbatim capturé (`20`) → anneau accent sur « Approuver l'écrasement » Tab×8 (`21`) → UN SEUL Entrée → `tool_result ok` (110 octets) + fichier écrasé avec le contenu demandé ; bandeau retiré, composeur dégelé (`22`, `23`).
+- [x] Relecture ledger -- `cat` + jq sur `20261223-143341-838a.jsonl` : 32 lignes `v:1` après la relance bornée ; 9 couples `{tour, appel}` corrélés ; argv joiné en `cible` (dont `_bmad/scripts/render_skill.py test` et `read_store.py --project-root .`) ; contenu d'artefact absent en payload ; `turn_done` ×4 avec usage serveur + budget (+ `appels` au schéma, cité tel quel).
+- [x] Preuve au plan -- captures datées + findings S5-F1…S5-F10 dans la section « Preuve visuelle » ci-dessous et le README `_bmad-output/evidence-e08-s5-pilote/` (AGENTS.md) ; commits locaux (`2672d81` + retouches revue), jamais poussés.
+- [x] Revue thorough -- 4 lentilles sessions Bionic indépendantes (AGENTS.md) sur le diff depuis `216ec73` (`9275407f` critique adverse, `119aa144` cas limites, `ea92ba3a` structure, `88cccf61` prose) — toutes **ADOPTABLE-avec-retouches** ; retouches documentaires appliquées (README + plan) + relance bornée tour 4 ; triage au Review Triage Log ; plan → `built`. Adoption = Gilles.
 
 **Acceptance Criteria:**
 - E08-REQ-27: WHEN Gilles lance un skill BMad pilote depuis la fenêtre, THEN le moteur shall exécuter ses scripts dans la whitelist.
@@ -88,7 +88,40 @@ Aucun code modifié — surfaces consommées :
 
 ## Plan Change Log
 
+- 2026-12-23 — pilote live exécuté bout en bout depuis la fenêtre (route MCP :0, instance dédiée) ;
+  cases Exécution cochées sauf revue ; section « Preuve visuelle » ajoutée ; findings S5-F1…S5-F8
+  consignés (dont S5-F3 : anneau Rail périmé hijack `Entrée` en saisie composeur — cousin F7 côté
+  rail, non corrigé ici, plan sans code) ; commit local `2672d81`, jamais poussé.
+- 2026-12-23 — revue thorough (4 lentilles Bionic indépendantes, toutes ADOPTABLE-avec-retouches) :
+  retouches documentaires appliquées (wordings V8 verbatim au README, couple (1/5) narré, relance
+  bornée `read_store.py --project-root .` = tour 4 `ok`, findings S5-F9/S5-F10 ajoutés,
+  déduplication de ce Change Log, français et terminologie harmonisés, annexes archivées au
+  dossier de preuve) ; triage détaillé au Review Triage Log ; plan → `built`, adoption = Gilles.
+
 ## Review Triage Log
+
+| Lentille (session Bionic) | Verdict | Findings retenus au triage |
+|---|---|---|
+| Critique adverse (`9275407f`) | ADOPTABLE-avec-retouches | Fraîcheur barre figée → S5-F9 (écart consigné, hors périmètre code) ; couple (1/5) non narré → narré au README ; cause `hors_whitelist_ecriture` hors matrice gelée → note ci-dessous ; « dot pulsé » non prouvable en capture statique → note méthode ; wording matrice V6 vs EXPERIENCE V6 → note (matrice gelée non rouverte) ; listings INV-1 en `/tmp` → archivés (`inv1-listings.txt`) ; légende capture 16 orpheline → S5-F10 ; champ `appels` → cité tel quel, sémantique non revendiquée ; « WHEN Gilles lance » → lettre notée, esprit couvert par OQ 1/2/3a ; affirmations harnais → sorties archivées (`harnais-sorties.txt`). |
+| Cas limites / gaps (`119aa144`) | ADOPTABLE-avec-retouches | Écrasement post-décision non archivé → `cat`/`stat` archivés (`cat-synthese-apres-decision.txt`) ; branches refuser/annuler non rejouées live → omission explicite au README (couvertes par integration.rs) ; `read_store.py` jamais réussi live → relance bornée tour 4 `--project-root .` = `ok` (1919 octets, capture 24) ; cas limites non couverts live → énumérés au README ; `ls + cat` INV-3 → archivés ; listings `/tmp` → archivés ; méthode statique → note. |
+| Structure / traçabilité (`ea92ba3a`) | ADOPTABLE-avec-retouches | Titre `## Plan Change Log` dupliqué → dédupliqué (entrée fusionnée ci-dessus) ; couple (1/5) au récit → narré ; checkbox « commit local » vs Change Log → harmonisés ; intervalle « 00…23 » → « 00…24 + 16b » ; newline final → ajouté. |
+| Prose / wordings (`88cccf61`) | ADOPTABLE-avec-retouches | Wordings V8 gelés non reproduits dans le texte de preuve → cités verbatim au README étape 6 ; astuce Sessions V9 ni citée ni capturée → note « hors périmètre S5, aucune claim » ; hint « gelé » ambigu → précisé (hint REMPLACÉ pendant l'attente, jamais le hint idle) ; fautes de français + composeur/composer + « compteur de pied » → harmonisés ; ligne « Refus transmis au modèle… » absente → mention explicite (décision = approuver) ; relance read_store → faite (tour 4). |
+
+Notes de triage (non correctifs code — plan sans code) :
+
+- La matrice gelée « Chat muet (aucune bulle/chip) » est plus stricte que le contrat EXPERIENCE V6
+  (« bulle assistant en stream ou silence honnête ») ; le rendu livré (bulle partielle + caret,
+  `09`) conforme au contrat — la wording gelée est signalée à Sofia pour renégociation, non
+  modifiée ici (bloc gelé).
+- Cause tierce `hors_whitelist_ecriture` (couple 1/5, garde-fou confinement d'écriture) hors des
+  deux causes citées par la matrice : comportement moteur réel et tracé, signalé pour la matrice.
+- « WHEN **Gilles** lance un skill » : la lettre est couverte par les décisions OQ 1/2/3a (Gilles
+  a délégué la conduite de la démo à l'agent) ; noté au triage, pas une violation d'esprit.
+- S5-F3 (anneau Rail hijack `Entrée` en saisie composeur — cousin F7 côté stop rail) et S5-F9
+  (fraîcheur barre de statut figée) sont des constats app réels hors périmètre S5 (aucun code
+  dans cette story) : candidats correctifs distincts, décision propriétaire.
+- `session_end{app_exit}` non écrit : SIGTERM du harnais court-circuite le Drop qui envoie
+  `Quitter` — constat harnais consigné, pas un défaut moteur prouvé.
 
 ## Preuve visuelle (revue AGENTS.md) — pilote live 2026-12-23
 
@@ -99,18 +132,12 @@ outils dans la whitelist et écrit `_bmad-output/pilote-s5/synthese.md` vu live 
 `render_skill.py` refusé typé (`script_non_whiteliste`) sans exécution ; sortie destructrice sur
 cible existante suspendue sous bandeau V8 verbatim puis approuvée au clavier (UN seul Entrée sur
 l'anneau) → écrasement + `tool_result ok` ; chat muet pendant l'activité d'outils (V6).
-Captures datées `00`…`23` + findings S5-F1…S5-F8 + relecture ledger : README
+Captures datées `00`…`24` + `16b` + findings S5-F1…S5-F10 + relecture ledger (relance bornée
+tour 4 : `read_store.py --project-root .` = `ok`, 1919 octets) : README
 `_bmad-output/evidence-e08-s5-pilote/README.md`. Aucun code modifié pendant la démo ;
 garde-fous moteur intacts ; empreinte démo confinée à `_bmad-output/pilote-s5/` + ledger de
 session ; config isolée non quotée ; instance dédiée terminée après capture finale
 (`session_end{app_exit}` non écrit — SIGTERM court-circuite le Drop, constat harnais consigné).
-
-## Plan Change Log
-
-- 2026-12-23 — pilote live exécuté bout en bout depuis la fenêtre (route MCP :0, instance dédiée) ;
-  cases Exécution cochées sauf revue ; section « Preuve visuelle » ajoutée ; findings S5-F1…S5-F8
-  consignés (dont S5-F3 : anneau Rail périmé hijack `Entrée` en saisie composeur — cousin F7 côté
-  rail, non corrigé ici, plan sans code) ; commit local attendu après revue.
 
 ## Design Notes
 

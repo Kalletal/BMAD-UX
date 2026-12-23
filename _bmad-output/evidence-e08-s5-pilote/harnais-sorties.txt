@@ -1,0 +1,27 @@
+# Transcriptions console — harnais de la démo live E08 S5 (2026-12-23)
+
+## Build / tests (baseline intacte — aucun code modifié par la story)
+
+$ cargo build --workspace
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.18s   # 0 warning, 0 erreur
+$ cargo test --workspace
+TOTAL PASS: 278   # baseline S4 intacte, aucun test ajouté ici
+
+## Endpoint réel joignable avec outils
+
+$ curl -s -m 8 http://100.122.213.77:1234/v1/models
+{"object":"list","data":[{"id":"qwen4-35b-a3b","object":"model", … "capabilities":{"chat":true,"tools":true, …
+
+## Instance ouverte par Gilles (décision OQ 1 : intouchée)
+
+$ ps -p 13597 -o pid,cmd
+    PID CMD
+                          # vide : l'instance de Gilles était déjà absente au démarrage de la démo — rien à protéger, rien touché
+
+## Config isolée de démo (sans guillemets — contournement finding F4 de S4)
+
+$ cat /tmp/e08-s5-config/bma-studio/config.toml
+url = http://100.122.213.77:1234/v1
+modele = qwen4-35b-a3b
+budget_calibre = 16384
+(… fichier complet repris ci-dessus au README ; non quoté)

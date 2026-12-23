@@ -1,0 +1,12 @@
+# `$ cat _bmad-output/pilote-s5/synthese.md` APRÈS approbation explicite (tour 3)
+
+# Synthese pilote S5 - ecrasement approuve
+- Tour 3 : ecrasement destructrice soumise a approbation explicite.
+
+# Vérification disque (INV-3 + écrasement prouvé par état réel)
+
+$ stat -c '%s octets — %n' _bmad-output/pilote-s5/synthese.md
+110 octets — _bmad-output/pilote-s5/synthese.md
+
+# Avant décision : contenu de tour 1 (1677 octets, titre « # Pilote E08-S5 — Synthèse de la preuve
+# bout en bout » + 4 puces) — écrasé par le geste d'approbation, comme contracté (AD-13 / V8).

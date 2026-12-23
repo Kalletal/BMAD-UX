@@ -1,0 +1,25 @@
+# Transcriptions console — INV-1 (démo live E08 S5, 2026-12-23)
+
+## `ls _bmad-output/chat/` AVANT démo (7 fichiers — ancrage INV-1)
+
+20261221-211848-10f7.jsonl
+20261221-211932-af94.jsonl
+20261221-212325-031a.jsonl
+20261221-212639-4af0.jsonl
+20261221-225930-3197.jsonl
+20261222-132852-e2e3.jsonl
+20261222-171220-cfab.jsonl
+
+## Après boot + navigation (Sessions, Documents), sans geste pilote
+
+$ ls _bmad-output/chat/ | wc -l
+7
+$ diff <(ls _bmad-output/chat/) /tmp/e08-s5-chat-avant-boot.txt && echo "INV-1 OK: chat/ inchangé après boot+navigation"
+INV-1 OK: chat/ inchangé après boot+navigation
+$ ls _bmad-output/pilote-s5
+ls: impossible d'accéder à '_bmad-output/pilote-s5' : Aucun fichier ou répertoire de ce type
+
+## Après démo (pour mémoire)
+
+$ ls _bmad-output/chat/ | wc -l
+8   # 7 + ledger de session démo `20261223-143341-838a.jsonl` (créé au PREMIER tour, ancrage INV-1)
