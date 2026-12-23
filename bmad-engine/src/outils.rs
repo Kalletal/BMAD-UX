@@ -12,6 +12,8 @@
 //! Aucun shell n'est jamais invoqué : `uv run` est spawné en argv array, pas de `sh -c`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 
 use tokio::io::AsyncReadExt;
 
@@ -20,10 +22,17 @@ use bmad_core::outils::{
     MARQUEUR_TRONCATURE_SCRIPT_STDERR, MARQUEUR_TRONCATURE_SCRIPT_STDOUT, PLAFOND_GLOB_ENTREES,
     PLAFOND_LECTURE_OCTETS, PLAFOND_SCRIPT_STDERR_OCTETS, PLAFOND_SCRIPT_STDOUT_OCTETS,
 };
+use bmad_core::Details;
+use crate::{EngineEvent, Session};
 
 /// Timeout PAR exécution de script quand rien ne le surcharge (AD-12 — valeur PROPOSÉE,
 /// surcharge [`crate::OptionsMoteur::timeout_script`] pour les tests).
 pub const TIMEOUT_SCRIPT_DEFAUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Script FIXÉ de la mutation `update_state` médiatisée (E08 S4, AD-13) : le moteur choisit le
+/// script et l'argv (`--project-root <racine> mark <dossier> <ticket> <etat>`) — le modèle ne
+/// choisit JAMAIS le script ni le chemin ; surcharge de test via [`crate::OptionsMoteur::script_tickets_py`].
+pub const SCRIPT_TICKETS_PY_DEFAUT: &str = "_bmad/method/scripts/tickets.py";
 
 /// Erreurs d'exécution typées — causes citables au `tool_result` (`cause`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,7 +276,8 @@ pub fn ecrire_artefact(racine: &Path, chemin: &str, contenu: &str) -> Result<u64
 }
 
 /// Vrai si la cible d'un `write_artifact` EXISTE déjà au disque — classificateur destructeur
-/// (AD-13) : en S3, une cible existante = refus `approbation_requise`, JAMAIS exécuté.
+/// (AD-13) : en S4, une cible existante = suspension `ApprobationRequise`, jamais exécuté
+/// sans décision explicite.
 pub fn cible_existante(racine: &Path, chemin: &str) -> bool {
     match racine.join(chemin).canonicalize() {
         Ok(canon) => {
@@ -412,14 +422,22 @@ async fn annulation_pose(annulation: &mut tokio::sync::watch::Receiver<bool>) {
 
 // --- Point de dispatch unique (AD-11) : validation pure → gardes S3 → exécution bornée --------------------------
 
-/// Le statut d'un appel abouti — vocabulaire AD-14 (`tool_result.statut`). `refus_utilisateur`
-/// existe au vocabulaire mais n'est PAS émis en S3 (le mécanisme d'approbation est S4).
+/// Le statut d'un appel abouti — vocabulaire AD-14 (`tool_result.statut`). E08 S4 : le
+/// vocabulaire s'étend ADDITIVEMENT de `refus_utilisateur` (décision « Refuser » rendue au
+/// modèle) et `annule` (attente d'approbation annulée — tracée au ledger comme les autres
+/// kinds outils) ; les readers ledger n'parserent pas le statut (aucun lecteur impacté).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatutAppel {
     Ok,
     RefusGardeFou,
     Erreur,
     Timeout,
+    /// E08 S4 — l'appel a été REFUSÉ par l'utilisateur (AD-13) : résultat typé rendu au modèle,
+    /// boucle reprise sous les mêmes bornes ; statut NORMAL au même titre que `ok` (pas une erreur).
+    RefusUtilisateur,
+    /// E08 S4 — l'appel suspendu en attente d'approbation a été ANNULÉ (« ■ Arrêter », AD-15) :
+    /// jamais exécuté, tracé `tool_result{statut:"annule"}` au ledger (INV-3).
+    Annule,
 }
 
 impl StatutAppel {
@@ -429,6 +447,8 @@ impl StatutAppel {
             StatutAppel::RefusGardeFou => "refus_garde_fou",
             StatutAppel::Erreur => "erreur",
             StatutAppel::Timeout => "timeout",
+            StatutAppel::RefusUtilisateur => "refus_utilisateur",
+            StatutAppel::Annule => "annule",
         }
     }
 }
@@ -456,17 +476,36 @@ impl SortieAppel {
     }
 }
 
+/// E08 S4 (AD-13) — contexte de suspension d'un appel destructeur : le point d'exécution émet
+/// [`EngineEvent::ApprobationRequise`] via ce canal, enregistre l'attente sur la session (slot
+/// à id unique), trace l'annulation de l'appel suspendu au ledger de la session, et relaie
+/// `update_state` approuvé vers le script FIXÉ [`SCRIPT_TICKETS_PY_DEFAUT`].
+pub(crate) struct ContexteApprobation<'a> {
+    pub session: &'a std::sync::Arc<Session>,
+    pub evt_tx: &'a mpsc::Sender<EngineEvent>,
+    pub cle: &'a str,
+    pub tour: u32,
+    pub appel: u32,
+    /// La `cible` citable du ledger (même texte que `tool_call.cible`) — relaée verbatim
+    /// dans `ApprobationRequise.cible` (INV-2).
+    pub cible: &'a str,
+    pub script_tickets_py: &'a str,
+}
+
 /// LE point d'application des garde-fous (AD-11) : validation pure (`bmad-core::outils`),
-/// classificateur destructeur S3 (AD-13), puis exécution bornée. Atteint uniquement depuis la
-/// boucle de dispatch de `tour()`. `None` = annulation du tour en plein script (AD-15 — le
-/// processus est tué par `kill_on_drop`, l'appelant acquitte).
-pub async fn executer_appel(
+/// classificateur destructeur S4 (AD-13 — SUSPENSION `ApprobationRequise`, plus refus typé),
+/// puis exécution bornée. Atteint uniquement depuis la boucle de dispatch de `tour()`.
+/// `None` = annulation du tour (AD-15) : en plein script le processus est tué
+/// (`kill_on_drop`) ; en attente d'approbation l'appel suspendu est tracé `annule` ICI puis
+/// l'appelant acquitte (règle d'or K3a).
+pub(crate) async fn executer_appel(
     racine: &Path,
     nom: &str,
     arguments: &str,
     whitelist_scripts: &[String],
     timeout_script: std::time::Duration,
     annulation: &mut tokio::sync::watch::Receiver<bool>,
+    contexte: &ContexteApprobation<'_>,
 ) -> Option<SortieAppel> {
     // 1. Validation pure (E08-REQ-06, AD-11/12) — JAMAIS exécuté hors whitelist. Le refus est
     // tracé (`tool_result`) et rendu au modèle ; la borne AD-10 coupe l'entêtement.
@@ -483,20 +522,17 @@ pub async fn executer_appel(
         }
     };
 
-    // 2. Classificateur destructeur S3 (AD-13) : `write_artifact` sur cible EXISTANTE =
-    // destructeur → refus typé `approbation_requise`, tracé, rendu au modèle, JAMAIS exécuté.
-    // (Le mécanisme d'approbation EST la story S4 — il remplacera CE point de refus par la
-    // suspension `ApprobationRequise`, sans restructuration de la boucle.) `update_state` est
-    // déjà refusé ici même par la validation pure (toujours destructeur, AD-13).
-    if let ArgumentsValidees::EcrireArtefact { chemin, .. } = &valide {
-        if cible_existante(racine, chemin) {
-            return Some(SortieAppel {
-                statut: StatutAppel::RefusGardeFou,
-                code: Some("approbation_requise".to_owned()),
-                texte_modele: format!("la cible existe déjà — approbation explicite requise (S3 : refusé sans exécution) : {chemin}"),
-                octets: arguments.len() as u64,
-            });
-        }
+    // 2. Classificateur destructeur S4 (AD-13) — LE seam : `write_artifact` sur cible EXISTANTE
+    // ou tout `update_state` → SUSPENSION `ApprobationRequise` (aucune restructuration de la
+    // boucle : l'émission, l'attente et les acquits réutilisent les idiomes S1/S3).
+    match suspendre_si_destructeur(racine, nom, arguments.len() as u64, &valide, annulation, contexte).await {
+        IssueSuspension::NonDestructeur | IssueSuspension::Approuve => {} // l'exécution bornée suit.
+        // Refus (E08-REQ-15) : résultat typé rendu au modèle — la boucle reprend sous les mêmes
+        // bornes ; le couple `tool_call`/`tool_result{refus_utilisateur}` est tracé par l'appelant.
+        IssueSuspension::Refus(sortie) => return Some(sortie),
+        // Annulation en attente (E08-REQ-16) : le `tool_result{annule}` est DÉJÀ tracé par la
+        // suspension ; l'appelant acquitte le tour avec son partiel (règle d'or, K3a).
+        IssueSuspension::Annule => return None,
     }
 
     // 3. Exécution bornée — un seul point (AD-11), aucun shell jamais (argv array).
@@ -527,7 +563,7 @@ pub async fn executer_appel(
             }
             Err(e) => erreur_sortie(&e, arguments),
         },
-        ArgumentsValidees::EcrireArtefact { chemin, contenu } => match ecrire_artefact(racine, &chemin, &contenu) {
+        ArgumentsValidees::EcrireArtefact { chemin, contenu, .. } => match ecrire_artefact(racine, &chemin, &contenu) {
             Ok(octets) => SortieAppel {
                 // Le CONTENU n'est ni renvoyé brut ni loggé : cible + octets seulement
                 // (E08-REQ-19 — l'artefact sur disque est la preuve).
@@ -574,7 +610,199 @@ pub async fn executer_appel(
                 Err(e) => erreur_sortie(&e, arguments),
             }
         }
+        // `update_state` approuvé (E08 S4, AD-13) : mutation MÉDIATISÉE via `tickets.py mark` —
+        // argv FIXÉ par le moteur (le modèle ne choisit jamais le script ni le chemin ; AD-4 :
+        // le modèle n'écrit JAMAIS le ledger de session). Sortie non nulle = `erreur` typée
+        // tracée, JAMAIS un faux vert (INV-2).
+        ArgumentsValidees::MettreAJour { dossier, ticket, etat, .. } => {
+            // Garde argv (EC-3) : valeurs vides ou `-`-préfixées ne partent JAMAIS vers argparse
+            // (`tickets.py mark -h` imprime l'aide et sort en 0 → faux vert possible) ; `dossier`
+            // absolu ou à composants `..` est REJETÉ de même — `tickets.py locate_dir` emploie le
+            // dossier TEL QUEL s'il existe ou est absolu (cwd du script = racine), il muterait donc
+            // un arbre de tickets HORS de la racine projet, et le payload d'approbation
+            // (`cible` = « {ticket} → {etat} ») n'expose PAS le dossier (invisible à Gilles).
+            // `ticket` est sûr (lookup d'arbre `resolve_ticket`, jamais de jointure de chemin) ;
+            // `etat` borné par `choices=STATUSES` d'argparse. Refus typé tracé au ledger AVANT
+            // tout lancement de script.
+            let dossier_hors_racine = Path::new(dossier.as_str()).is_absolute()
+                || Path::new(dossier.as_str()).components().any(|c| c == std::path::Component::ParentDir);
+            if [dossier.as_str(), ticket.as_str(), etat.as_str()].iter().any(|v| v.is_empty() || v.starts_with('-'))
+                || dossier_hors_racine
+            {
+                SortieAppel {
+                    statut: StatutAppel::Erreur,
+                    code: Some("argument_invalide".to_owned()),
+                    texte_modele: "mise à jour refusée — « dossier », « ticket » et « etat » doivent être non vides, ne pas commencer par « - », et « dossier » doit rester dans la racine du projet".to_owned(),
+                    octets: arguments.len() as u64,
+                }
+            } else {
+            let libelle = format!("{ticket} → {etat}");
+            let argv: Vec<String> = vec![
+                "--project-root".to_owned(),
+                racine.display().to_string(),
+                "mark".to_owned(),
+                dossier,
+                ticket,
+                etat,
+            ];
+            match lancer_script(racine, contexte.script_tickets_py, &argv, timeout_script, annulation).await {
+                Ok(sortie) => {
+                    let mut texte = sortie.stdout;
+                    if !sortie.stderr.is_empty() {
+                        if !texte.is_empty() {
+                            texte.push('\n');
+                        }
+                        texte.push_str(&format!("[stderr] {}", sortie.stderr));
+                    }
+                    match sortie.code {
+                        Some(0) | None => SortieAppel {
+                            statut: StatutAppel::Ok,
+                            code: None,
+                            texte_modele: if texte.is_empty() { format!("mise à jour appliquée : {libelle}") } else { texte },
+                            octets: sortie.octets,
+                        },
+                        Some(code) => SortieAppel {
+                            statut: StatutAppel::Erreur,
+                            code: Some(format!("exit_{code}")),
+                            texte_modele: format!("la mise à jour a échoué — `tickets.py mark` a quitté avec le code {code}"),
+                            octets: sortie.octets,
+                        },
+                    }
+                }
+                // Annulation en plein `tickets.py mark` (AD-15) : processus tué — l'appelant acquitte.
+                Err(ErreurExecution::Annule) => return None,
+                Err(ErreurExecution::TimeoutScript) => SortieAppel {
+                    statut: StatutAppel::Timeout,
+                    code: Some("timeout_script".to_owned()),
+                    texte_modele: ErreurExecution::TimeoutScript.message(),
+                    octets: 0,
+                },
+                Err(e) => erreur_sortie(&e, arguments),
+            }
+            }
+        }
     })
+}
+
+/// E08 S4 (AD-13) — LE seam de suspension. Vrai destructeur = `write_artifact` sur cible
+/// EXISTANTE au disque, ou tout `update_state`. Dans ce cas : émission de
+/// [`EngineEvent::ApprobationRequise`] (payload verbatim — `resume` du modèle s'il est porté,
+/// sinon synthèse honnête par kind, décision B), enregistrement de l'attente sur la session
+/// (slot à id unique `appr_<tour>_<appel>`), puis attente BIASED de la décision
+/// [`EngineCommand::RepondreApprobation`](crate::EngineCommand) vs `annulation_pose` — AUCUN
+/// minuteur : l'annulation est la seule sortie (AD-13).
+///
+/// Issue de la suspension d'un appel destructeur (E08 S4, AD-13).
+enum IssueSuspension {
+    /// Appel NON destructeur (E08-REQ-18) : exécuté sans approbation, aucune friction ajoutée.
+    NonDestructeur,
+    /// Destructeur APPROUVÉ explicitement (INV-1) : l'exécution bornée suit.
+    Approuve,
+    /// Décision « Refuser » : sortie typée `refus_utilisateur` à rendre au modèle immédiatement.
+    Refus(SortieAppel),
+    /// Attente ANNULÉE : le `tool_result{statut:"annule"}` est tracé ICI ; l'appelant acquitte
+    /// le tour avec son partiel (règle d'or).
+    Annule,
+}
+
+async fn suspendre_si_destructeur(
+    racine: &Path,
+    nom: &str,
+    octets_arguments: u64,
+    valide: &ArgumentsValidees,
+    annulation: &mut tokio::sync::watch::Receiver<bool>,
+    contexte: &ContexteApprobation<'_>,
+) -> IssueSuspension {
+    // Classificateur destructeur (AD-13) + `resume` (décision B) : verbatim si porté par les
+    // arguments, sinon synthèse honnête par kind — le repli garantit un événement COMPLET.
+    let resume = match valide {
+        ArgumentsValidees::EcrireArtefact { chemin, resume, .. } => {
+            if !cible_existante(racine, chemin) {
+                return IssueSuspension::NonDestructeur; // E08-REQ-18 : fichier neuf — sans approbation.
+            }
+            resume.clone().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| {
+                format!("Le fichier `{chemin}` existe déjà — l'appel l'écraserait.")
+            })
+        }
+        ArgumentsValidees::MettreAJour { ticket, etat, resume, .. } => {
+            resume.clone().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| {
+                format!("{ticket} passerait à « {etat} » — la mutation passe par tickets.py, médiatisée par le moteur.")
+            })
+        }
+        _ => return IssueSuspension::NonDestructeur,
+    };
+
+    // Attente : id `appr_<tour>_<appel>`, slot unique sur la session (borne AD-10 : la boucle
+    // suspend un appel à la fois). L'id est celui que l'UI rejoue dans `RepondreApprobation`.
+    let id = format!("appr_{}_{}", contexte.tour, contexte.appel);
+    let (tx_decision, rx_decision) = tokio::sync::oneshot::channel::<bool>();
+    {
+        let mut attente = contexte.session.approbation.lock().unwrap_or_else(|e| e.into_inner());
+        *attente = Some((id.clone(), tx_decision));
+    }
+    // Émission (garde de contamination E5 : un handle relâché n'émet plus vers l'UI — le ledger,
+    // lui, continue de tout tracer).
+    if !contexte.session.relache.load(Ordering::Relaxed) {
+        let _ = contexte.evt_tx.send(EngineEvent::ApprobationRequise {
+            session: contexte.cle.to_owned(),
+            tour: contexte.tour,
+            appel: contexte.appel,
+            approbation: id.clone(),
+            nom: nom.to_owned(),
+            cible: contexte.cible.to_owned(),
+            resume,
+        });
+    }
+
+    // Attente BIASED : l'annulation (dont le shutdown qui la pose) gagne toujours — jamais de
+    // hang à la fermeture. AUCUN minuteur par construction (AD-13).
+    let decision = tokio::select! {
+        biased;
+        _ = annulation_pose(annulation) => None,
+        d = rx_decision => d.ok(),
+    };
+
+    // Effacement du slot — GARDÉ PAR L'ID : un successeur ne peut pas être effacé par cette garde.
+    {
+        let mut attente = contexte.session.approbation.lock().unwrap_or_else(|e| e.into_inner());
+        if attente.as_ref().is_some_and(|(stocke, _)| *stocke == id) {
+            *attente = None;
+        }
+    }
+
+    match decision {
+        // Annulation pendant l'attente (E08-REQ-16) : l'appel suspendu n'a JAMAIS été exécuté —
+        // son annulation est tracée au ledger comme les kinds outils (INV-3), puis `None` : le
+        // point d'appel acquitte le tour avec son partiel (règle d'or, K3a).
+        None => {
+            let tentative = *contexte.session.tentative.lock().unwrap_or_else(|e| e.into_inner());
+            let (ts, _) = crate::maintenant_local();
+            contexte.session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
+                ts,
+                Details::ToolResult {
+                    tour: contexte.tour,
+                    appel: contexte.appel,
+                    tentative: Some(tentative),
+                    nom: nom.to_owned(),
+                    statut: StatutAppel::Annule.as_str().to_owned(),
+                    cause: Some(StatutAppel::Annule.as_str().to_owned()),
+                    octets: octets_arguments,
+                    extrait: None,
+                },
+            );
+            IssueSuspension::Annule
+        }
+        // Refus (E08-REQ-15) : résultat typé « refusé par l'utilisateur » rendu au modèle — la
+        // boucle reprend sous les mêmes bornes et l'annulation, « Réessayer » absent.
+        Some(false) => IssueSuspension::Refus(SortieAppel {
+            statut: StatutAppel::RefusUtilisateur,
+            code: Some(StatutAppel::RefusUtilisateur.as_str().to_owned()),
+            texte_modele: "refusé par l'utilisateur — l'appel n'a pas été exécuté".to_owned(),
+            octets: octets_arguments,
+        }),
+        // Approbation explicite (INV-1 : l'approbation EST le geste) : l'exécution bornée suit.
+        Some(true) => IssueSuspension::Approuve,
+    }
 }
 
 /// Erreur d'exécution → statut `erreur` citable (cause typée, jamais un panic).

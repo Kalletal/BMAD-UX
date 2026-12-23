@@ -93,12 +93,13 @@ pub fn specs_outils() -> Vec<ToolSpecWire> {
             kind: "function",
             function: FonctionWire {
                 name: "write_artifact".to_owned(),
-                description: "Écrit un artefact sous `_bmad-output/**` uniquement. Refusé sur une cible existante (approbation explicite requise). Le contenu n'est jamais consigné au ledger.".to_owned(),
+                description: "Écrit un artefact sous `_bmad-output/**` uniquement. Sur une cible EXISTANTE (sortie destructrice, AD-13), l'appel attend l'approbation explicite de l'utilisateur ; `resume` (optionnel) explique le geste et est reliné tel quel. Le contenu n'est jamais consigné au ledger.".to_owned(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
                         "chemin": {"type": "string", "description": "Chemin RELATIF sous `_bmad-output/` (ex. `_bmad-output/docs/prd.md`)."},
-                        "contenu": {"type": "string", "description": "Contenu texte de l'artefact."}
+                        "contenu": {"type": "string", "description": "Contenu texte de l'artefact."},
+                        "resume": {"type": "string", "description": "OPTIONNEL — une phrase expliquant ce geste destructeur ; relayée VERBATIM à l'utilisateur."}
                     },
                     "required": ["chemin", "contenu"],
                     "additionalProperties": false
@@ -125,13 +126,13 @@ pub fn specs_outils() -> Vec<ToolSpecWire> {
             kind: "function",
             function: FonctionWire {
                 name: "update_state".to_owned(),
-                description: "Met à jour l'état d'un ticket du board. Requiert toujours une approbation explicite de l'utilisateur (sortie destructrice, AD-13).".to_owned(),
+                description: "Met à jour l'état d'un ticket du board. Toujours destructeur (AD-13) : la mutation passe par `tickets.py mark` médiatisée par le moteur, après approbation explicite de l'utilisateur ; `resume` (optionnel) explique le geste et est reliné tel quel.".to_owned(),
                 parameters: serde_json::json!({
-                    "type": "object",
-                    "properties": {
+                    "type": "object", "properties": {
                         "dossier": {"type": "string", "description": "Dossier de l'épopée (chemin relatif sous la racine des tickets)."},
                         "ticket": {"type": "string", "description": "Id du ticket."},
-                        "etat": {"type": "string", "description": "Nouvel état du ticket."}
+                        "etat": {"type": "string", "description": "Nouvel état du ticket."},
+                        "resume": {"type": "string", "description": "OPTIONNEL — une phrase expliquant cette mise à jour ; relayée VERBATIM à l'utilisateur."}
                     },
                     "required": ["dossier", "ticket", "etat"],
                     "additionalProperties": false
@@ -159,9 +160,6 @@ pub enum RefusOutil {
     MutationInterdite { message: String },
     /// Arguments au-delà du plafond (garde de fil re-POSTé, AD-20).
     TropGros { message: String },
-    /// Sortie destructrice — en S3 (sans mécanisme d'approbation) : refusé typé, JAMAIS exécuté
-    /// (AD-13 ; S4 remplacera CE point de refus par la suspension `ApprobationRequise`).
-    ApprobationRequise { resume: String },
 }
 
 impl RefusOutil {
@@ -174,7 +172,6 @@ impl RefusOutil {
             RefusOutil::ScriptNonWhiteliste { .. } => "script_non_whiteliste",
             RefusOutil::MutationInterdite { .. } => "mutation_interdite",
             RefusOutil::TropGros { .. } => "trop_gros",
-            RefusOutil::ApprobationRequise { .. } => "approbation_requise",
         }
     }
 
@@ -187,7 +184,6 @@ impl RefusOutil {
             RefusOutil::ScriptNonWhiteliste { message } => message.clone(),
             RefusOutil::MutationInterdite { message } => message.clone(),
             RefusOutil::TropGros { message } => message.clone(),
-            RefusOutil::ApprobationRequise { resume } => resume.clone(),
         }
     }
 
@@ -216,12 +212,16 @@ pub struct ArgsGlob {
     pub repertoire: Option<String>,
 }
 
-/// `write_artifact` — chemin sous `_bmad-output/**` + contenu.
+/// `write_artifact` — chemin sous `_bmad-output/**` + contenu + `resume` OPTIONNEL (décision B
+/// E08 S4 : additif au schéma publié, hors `required` — le modèle peut expliquer son geste
+/// destructeur ; le moteur le relie VERBATIM dans `ApprobationRequise.resume`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArgsWriteArtifact {
     pub chemin: String,
     pub contenu: String,
+    #[serde(default)]
+    pub resume: Option<String>,
 }
 
 /// `run_script` — script whitelisté + argv array (jamais une chaîne shell).
@@ -233,28 +233,38 @@ pub struct ArgsRunScript {
     pub args: Vec<String>,
 }
 
-/// `update_state` — mutation ticket tree (toujours approbation en S3, AD-13).
+/// `update_state` — mutation ticket tree (toujours destructrice, AD-13 ; S4 : suspension
+/// `ApprobationRequise` côté moteur, exécution médiatisée via `tickets.py mark`). `resume`
+/// OPTIONNEL (décision B E08 S4 — relayé verbatim).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArgsUpdateState {
     pub dossier: String,
     pub ticket: String,
     pub etat: String,
+    #[serde(default)]
+    pub resume: Option<String>,
 }
 
 /// Les arguments VALIDÉS d'un appel — prêts pour le point d'exécution unique (`bmad-engine`).
-/// `update_state` n'a PAS de variante ici : en S3 il est toujours refusé
-/// [`RefusOutil::ApprobationRequise`] avant exécution (AD-13) — S4 introduira la suspension.
+/// En S4 la validation pure n'émet PLUS de refus d'approbation : `update_state` valide en
+/// [`ArgumentsValidees::MettreAJour`] et le CLASSIFICATEUR destructeur côté moteur décide de la
+/// suspension [`ApprobationRequise`](bmad_engine) (AD-13/S4). `resume` (décision B) est porté
+/// tel que vu — le moteur le relie verbatim ou synthétise un repli honnête par kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArgumentsValidees {
     /// Chemin RELATIF canonique (lexical) de la racine, confinement déjà vérifié.
     LectureChemin { chemin: String },
     /// Glob : répertoire relatif (défaut `""` = racine) + motif.
     Glob { repertoire: String, motif: String },
-    /// Écriture confinée sous `_bmad-output/` ; contenu JAMAIS au ledger.
-    EcrireArtefact { chemin: String, contenu: String },
+    /// Écriture confinée sous `_bmad-output/` ; contenu JAMAIS au ledger. Destructeur si la
+    /// cible existe déjà au disque (classificateur côté moteur).
+    EcrireArtefact { chemin: String, contenu: String, resume: Option<String> },
     /// Script whitelisté (chemin relatif exact) + argv validés.
     Script { script: String, argv: Vec<String> },
+    /// Mise à jour d'état de ticket — TOUJOURS destructrice (AD-13) : exécution médiatisée par
+    /// le moteur via `tickets.py mark` (argv fixé), après approbation explicite (S4).
+    MettreAJour { dossier: String, ticket: String, etat: String, resume: Option<String> },
 }
 
 // --- Confinement lexical (pur — le point d'exécution re-canonise au disque, défense en profondeur) ------------
@@ -419,7 +429,11 @@ pub fn valider_appel(nom: &str, arguments_bruts: &str, whitelist_scripts: &[&str
         }
         "write_artifact" => {
             let args: ArgsWriteArtifact = parser(arguments_bruts)?;
-            Ok(ArgumentsValidees::EcrireArtefact { chemin: confiner_ecriture(&args.chemin)?, contenu: args.contenu })
+            Ok(ArgumentsValidees::EcrireArtefact {
+                chemin: confiner_ecriture(&args.chemin)?,
+                contenu: args.contenu,
+                resume: args.resume,
+            })
         }
         "run_script" => {
             let args: ArgsRunScript = parser(arguments_bruts)?;
@@ -454,17 +468,13 @@ pub fn valider_appel(nom: &str, arguments_bruts: &str, whitelist_scripts: &[&str
             }
             Ok(ArgumentsValidees::Script { script: confine, argv: args.args })
         }
-        // `update_state` : destructeur TOUJOURS (AD-13). En S3 le mécanisme d'approbation n'existe
-        // pas — refus typé `approbation_requise`, tracé, rendu au modèle, JAMAIS exécuté. S4
-        // remplacera CE point de refus par la suspension `ApprobationRequise`.
+        // `update_state` : destructeur TOUJOURS (AD-13) — mais la validation PURE ne refuse plus
+        // (S4) : elle valide en `MettreAJour` ; le classificateur destructeur côté moteur suspend
+        // l'appel (`ApprobationRequise`) et l'exécute médiatisé via `tickets.py mark` après
+        // approbation explicite. Le modèle n'écrit JAMAIS le ledger (AD-4).
         "update_state" => {
             let args: ArgsUpdateState = parser(arguments_bruts)?;
-            Err(RefusOutil::ApprobationRequise {
-                resume: format!(
-                    "mise à jour de l'état du ticket {} ({}) — approbation explicite requise (S3 : refusé sans exécution)",
-                    args.ticket, args.etat
-                ),
-            })
+            Ok(ArgumentsValidees::MettreAJour { dossier: args.dossier, ticket: args.ticket, etat: args.etat, resume: args.resume })
         }
         _ => unreachable!("OUTILS garde le nom"),
     }
@@ -624,15 +634,32 @@ mod tests {
         }
     }
 
-    /// AD-13 en S3 : `update_state` TOUJOURS refusé approbation_requise — schéma d'abord.
+    /// AD-13 en S4 : `update_state` VALIDE en `MettreAJour` — le refus d'approbation n'existe
+    /// plus dans la validation pure (la suspension `ApprobationRequise` vit côté moteur) ; le
+    /// schéma passe TOUJOURS avant (champ requis absent = schema_invalide).
     #[test]
-    fn update_state_toujours_approbation_requise() {
-        let refus = valider("update_state", serde_json::json!({"dossier": "e1", "ticket": "3", "etat": "done"})).unwrap_err();
-        assert_eq!(refus.code(), "approbation_requise");
-        assert!(refus.message().contains("3"));
-        // Le schéma passe AVANT le refus d'approbation.
+    fn update_state_valide_mettre_a_jour() {
+        assert_eq!(
+            valider("update_state", serde_json::json!({"dossier": "e1", "ticket": "3", "etat": "done"})).unwrap(),
+            ArgumentsValidees::MettreAJour {
+                dossier: "e1".to_owned(),
+                ticket: "3".to_owned(),
+                etat: "done".to_owned(),
+                resume: None,
+            }
+        );
+        // Décision B (E08 S4) : `resume` OPTIONNEL, relu tel quel dans les arguments validées.
+        assert_eq!(
+            valider("update_state", serde_json::json!({"dossier": "e1", "ticket": "3", "etat": "done", "resume": "je passe le ticket en done"})).unwrap(),
+            ArgumentsValidees::MettreAJour {
+                dossier: "e1".to_owned(),
+                ticket: "3".to_owned(),
+                etat: "done".to_owned(),
+                resume: Some("je passe le ticket en done".to_owned()),
+            }
+        );
         let refus = valider("update_state", serde_json::json!({"dossier": "e1"})).unwrap_err();
-        assert_eq!(refus.code(), "schema_invalide");
+        assert_eq!(refus.code(), "schema_invalide", "le schéma passe avant tout");
     }
 
     /// Nominal : arguments validées pour les 4 outils exécutables.
@@ -648,7 +675,16 @@ mod tests {
         );
         assert_eq!(
             valider("write_artifact", serde_json::json!({"chemin": "_bmad-output/a/b.md", "contenu": "texte"})).unwrap(),
-            ArgumentsValidees::EcrireArtefact { chemin: "_bmad-output/a/b.md".to_owned(), contenu: "texte".to_owned() }
+            ArgumentsValidees::EcrireArtefact { chemin: "_bmad-output/a/b.md".to_owned(), contenu: "texte".to_owned(), resume: None }
+        );
+        // Décision B (E08 S4) : `resume` optionnel sur `write_artifact` aussi.
+        assert_eq!(
+            valider("write_artifact", serde_json::json!({"chemin": "_bmad-output/a/b.md", "contenu": "texte", "resume": "rafraîchis la note"})).unwrap(),
+            ArgumentsValidees::EcrireArtefact {
+                chemin: "_bmad-output/a/b.md".to_owned(),
+                contenu: "texte".to_owned(),
+                resume: Some("rafraîchis la note".to_owned()),
+            }
         );
         assert_eq!(
             valider("run_script", serde_json::json!({"script": "_bmad/scripts/knowledge.py", "args": ["--json"]})).unwrap(),

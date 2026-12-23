@@ -81,6 +81,12 @@ pub enum EngineCommand {
     Envoyer { session: String, texte: Option<String> },
     /// Demande d'arrêt ; agit sur le stream (AD-3) ; acquitté par [`EngineEvent::TourAnnule`].
     Annuler { session: String },
+    /// E08 S4 (AD-13) — décision explicite sur une sortie destructrice en attente. `approbation`
+    /// porte l'id ÉMIS par [`EngineEvent::ApprobationRequise`] : id inconnu ou attente déjà
+    /// consumée = no-op honnête (jamais d'exécution fantôme). L'approbation EST le geste
+    /// explicite (INV-1) : cette commande ne déclenche JAMAIS un outil par elle-même — elle ne
+    /// débloque qu'un appel déjà suspendu par le moteur.
+    RepondreApprobation { session: String, approbation: String, decision: bool },
     /// Le moteur émet immédiatement le snapshot complet de vivacité, puis les transitions (AD-5).
     Souscrire,
     /// Shutdown propre : `session_end{raison:"app_exit"}` par session ouverte, puis arrêt (AD-5).
@@ -147,11 +153,20 @@ pub enum EngineEvent {
     /// E08 S3 (AD-14, additif) — résultat/refus d'un appel d'outil. `statut` : `ok` /
     /// `refus_garde_fou` / `refus_utilisateur` / `erreur` / `timeout` ; `extrait` borné, une ligne.
     OutilTermine { session: String, tour: u32, appel: u32, nom: String, statut: String, extrait: String },
-    /// E08 S3 (AD-13/AD-14) — sortie destructrice en attente d'approbation explicite.
-    /// Variant AJOUTÉ en S3 (REQ-20 verbatim + surface AD-14) mais NON ÉMIS en S3 : le mécanisme
-    /// d'approbation EST la story S4 — en S3 un destructeur est refusé typé `approbation_requise`
-    /// (tracé `tool_result`, rendu au modèle, jamais exécuté). Émis par S4.
-    ApprobationRequise { session: String, tour: u32, appel: u32, nom: String, cible: String, resume: String },
+    /// E08 S4 (AD-13/AD-14) — sortie destructrice en attente d'approbation explicite : le tour
+    /// est SUSPENDU (handle + `verrou_tour` tenus, annulable à tout instant, SANS minuteur).
+    /// `approbation` = id à rejouer tel quel dans [`EngineCommand::RepondreApprobation`] ;
+    /// `nom`/`cible`/`resume` sont rendus VERBATIM par l'UI (INV-2 — jamais reformulés) ; `resume`
+    /// vient des arguments du modèle (décision B) ou d'une synthèse honnête par kind côté moteur.
+    ApprobationRequise {
+        session: String,
+        tour: u32,
+        appel: u32,
+        approbation: String,
+        nom: String,
+        cible: String,
+        resume: String,
+    },
 }
 
 /// Borne d'appels d'outils par tour utilisateur (AD-10 — valeur PROPOSÉE, tous appels internes
@@ -173,6 +188,11 @@ pub struct OptionsMoteur {
     pub whitelist_scripts: Option<Vec<String>>,
     /// Surcharge du budget de contexte (AD-6/AD-20) ; `None` = [`BUDGET_TOKENS`] (16 384).
     pub budget_tokens: Option<usize>,
+    /// Surcharge du script FIXÉ de `update_state` médiatisé (E08 S4, AD-13) ; `None` =
+    /// [`crate::outils::SCRIPT_TICKETS_PY_DEFAUT`] (`_bmad/method/scripts/tickets.py`). Les
+    /// tests surchargent avec un script factice sous racine temp ; le modèle ne choisit jamais
+    /// le script ni le chemin (argv fixé par le moteur).
+    pub script_tickets_py: Option<String>,
 }
 
 /// Les deux canaux du moteur + l'acquit de fin de thread (shutdown vérifiable : `fini` ne se
@@ -241,7 +261,8 @@ impl Default for Config {
 }
 
 /// Une session ouverte : le handle AD-5. Naît au premier envoi, meurt sur `Quitter`.
-struct Session {
+/// (crate-visible : le point d'exécution d'outils porte le contexte d'approbation S4.)
+pub(crate) struct Session {
     /// Id ledger `<YYYYMMDD-HHMMSS>-<4hex>` — porté au `SessionCreee` à la naissance ; vivant
     /// depuis S2 : c'est la clé de la reprise (« Reprendre » continue le MÊME fichier, contrat Q1).
     id: String,
@@ -278,6 +299,12 @@ struct Session {
     /// Marqueur d'arrêt app (AE-2) — posé par `shutdown` AVANT l'annulation ; `acquitter_annulation`
     /// écrit alors le marqueur `interrompu:"app_exit"` au lieu de `"user"` (marqueur typé, BUG-02).
     arret_app: AtomicBool,
+    /// E08 S4 (AD-13) — attente d'approbation destructrice : `(id émis, émetteur de décision)`.
+    /// UN SEUL slot (borne AD-10 : la boucle suspend un appel à la fois) ; l'arm
+    /// [`EngineCommand::RepondreApprobation`] compare l'id et envoie la décision ; id inconnu /
+    /// attente déjà consumée = no-op honnête. Posé par le point d'exécution pendant la
+    /// suspension, effacé dès la décision ou l'annulation (garde d'id).
+    approbation: Mutex<Option<(String, tokio::sync::oneshot::Sender<bool>)>>,
     ledger: Mutex<LedgerWriter>,
 }
 
@@ -453,6 +480,20 @@ async fn boucle_commandes(
                 if let Some(s) = registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&session) {
                     if let Some((_, tx)) = s.annulation_tour.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                         let _ = tx.send(true); // le tour en vol le voit en select! (AD-3).
+                    }
+                }
+            }
+            EngineCommand::RepondreApprobation { session, approbation, decision } => {
+                // E08 S4 (AD-13/INV-1) — décision explicite sur l'attente pendante : l'id porté
+                // par la commande doit matcher l'id ÉMIS par `ApprobationRequise`. Id inconnu,
+                // session inconnue ou attente déjà consumée = no-op honnête — JAMAIS d'exécution
+                // fantôme (la décision ne peut pas courir derrière un geste périmé).
+                if let Some(s) = registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&session) {
+                    let mut attente = s.approbation.lock().unwrap_or_else(|e| e.into_inner());
+                    if attente.as_ref().is_some_and(|(id, _)| *id == approbation) {
+                        if let Some((_, tx)) = attente.take() {
+                            let _ = tx.send(decision); // la suspension en select! la voit.
+                        }
                     }
                 }
             }
@@ -670,6 +711,7 @@ fn preparer_envoi(
             relache: AtomicBool::new(false),
             verrou_tour: tokio::sync::Mutex::new(()),
             arret_app: AtomicBool::new(false),
+            approbation: Mutex::new(None), // E08 S4 (AD-13) : un seul slot d'attente par session.
             ledger, // déjà un `Mutex<LedgerWriter>` (writer sérialisé par session).
         });
         registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_owned(), state.clone());
@@ -822,6 +864,10 @@ async fn tour(
     let borne = options.borne_appels_outils.unwrap_or(BORNE_APPELS_OUTILS_PAR_TOUR);
     let budget = options.budget_tokens.unwrap_or(BUDGET_TOKENS);
     let timeout_script = options.timeout_script.unwrap_or(crate::outils::TIMEOUT_SCRIPT_DEFAUT);
+    // E08 S4 (AD-13) — script FIXÉ de `update_state` médiatisé : le modèle ne choisit jamais ni
+    // le script ni le chemin (surcharge de test via `OptionsMoteur::script_tickets_py`).
+    let script_tickets_py =
+        options.script_tickets_py.clone().unwrap_or_else(|| crate::outils::SCRIPT_TICKETS_PY_DEFAUT.to_owned());
     let whitelist: Vec<String> = options
         .whitelist_scripts
         .clone()
@@ -1098,10 +1144,22 @@ async fn tour(
                 );
             }
 
-            // Point d'exécution UNIQUE (AD-11) : validation pure + garde-fous + exécution bornée.
-            // `None` = annulation en plein script (AD-15) : le processus est tué (kill_on_drop).
+            // Point d'exécution UNIQUE (AD-11) : validation pure + classificateur destructeur
+            // (S4 : suspension `ApprobationRequise`) + exécution bornée. `None` = annulation
+            // (AD-15) : en plein script le processus est tué (kill_on_drop) ; en attente
+            // d'approbation l'appel suspendu est tracé `annule` par le point d'exécution lui-même.
+            let contexte = crate::outils::ContexteApprobation {
+                session: &session,
+                evt_tx: &evt_tx,
+                cle: &cle,
+                tour,
+                appel,
+                cible: &cible,
+                script_tickets_py: &script_tickets_py,
+            };
             let sortie =
-                crate::outils::executer_appel(&racine, &nom, &call.arguments, &whitelist, timeout_script, &mut annulation).await;
+                crate::outils::executer_appel(&racine, &nom, &call.arguments, &whitelist, timeout_script, &mut annulation, &contexte)
+                    .await;
             *session.compteur_appels.lock().unwrap_or_else(|e| e.into_inner()) = appel;
             let Some(sortie) = sortie else {
                 acquitter_annulation(&session, &cle, &evt_tx, tour, texte_tour).await;

@@ -86,6 +86,29 @@ pub fn traduire_gestes_chat(
         // `reessayer_aucune_bulle_puis_envoyer_none`.
         portee.emettre(EngineCommand::Envoyer { session: chat::SESSION_CLE.to_owned(), texte: None });
     }
+    // E08 S4 (AD-13/V8) — décisions du bandeau d'approbation : `RepondreApprobation` avec
+    // l'id ÉMIS par le moteur (jamais fabriqué ici — INV-2), retrait IMMÉDIAT du bandeau (la
+    // décision est faite, le geste est confirmé) et ligne FAINT nommée au refus. Pas de bandeau
+    // pendu = ZÉRO commande (le geste n'a plus d'objet — jamais d'exécution fantôme). Gardé par
+    // `approbation_decide_commande_id_recu` et `decision_sans_bandeau_zero_commande`.
+    if gestes.approuver || gestes.refuser {
+        if let Some(etat) = chat.as_mut() {
+            if let Some(approb) = etat.approbation.as_ref() {
+                let decision = gestes.approuver;
+                portee.emettre(EngineCommand::RepondreApprobation {
+                    session: chat::SESSION_CLE.to_owned(),
+                    approbation: approb.id.clone(),
+                    decision,
+                });
+                etat.approbation = None; // retrait immédiat — la vie du bandeau est l'attente.
+                if !decision {
+                    // Refus : ligne FAINT nommée dans le fil (figée, VERBATIM) — jamais rouge ;
+                    // les détails (nom, cible) vivent au ledger et dans le message du modèle.
+                    etat.ligne_refus = Some(chat::W_REFUS_TRANSMIS.to_owned());
+                }
+            }
+        }
+    }
 }
 
 /// État que le pompage mute — tous ces champs appartiennent au shell (`BmaStudioApp`).
@@ -224,6 +247,78 @@ mod tests_pont {
         assert!(matches!(portee.envoyees[0], EngineCommand::Envoyer { .. }));
         assert!(matches!(portee.envoyees[1], EngineCommand::Annuler { .. }));
         assert!(matches!(portee.envoyees[2], EngineCommand::Envoyer { texte: None, .. }));
+    }
+
+    // --- E08 S4 : décisions du bandeau d'approbation (AD-13/V8) ---------------------------------------
+
+    fn gestes_decision(approuver: bool, refuser: bool) -> rail::GestesPile {
+        rail::GestesPile { approuver, refuser, ..Default::default() }
+    }
+
+    fn chat_avec_approbation(id: &str) -> Option<chat::EtatChat> {
+        let mut chat = chat_ouvert();
+        chat.as_mut().unwrap().approbation = Some(chat::DonneesApprobation {
+            id: id.to_owned(),
+            nom: "write_artifact".to_owned(),
+            cible: "_bmad-output/a.md".to_owned(),
+            resume: "écrase la note".to_owned(),
+            complet: true,
+        });
+        chat
+    }
+
+    /// AD-13 — « Approuver » : commande EXACTE `RepondreApprobation` avec l'id ÉMIS (jamais
+    /// fabriqué), bandeau retiré IMMÉDIATEMENT, aucune ligne de refus.
+    #[test]
+    fn approbation_decide_commande_id_recu() {
+        let mut chat = chat_avec_approbation("appr_1_2");
+        let mut portee = PorteeTest::default();
+        traduire_gestes_chat(&gestes_decision(true, false), &mut chat, &mut portee);
+        assert_eq!(portee.envoyees.len(), 1);
+        match &portee.envoyees[0] {
+            EngineCommand::RepondreApprobation { session, approbation, decision } => {
+                assert_eq!(session, chat::SESSION_CLE);
+                assert_eq!(approbation, "appr_1_2", "l'id émis par `ApprobationRequise` rejoué tel quel");
+                assert!(*decision);
+            }
+            autre => panic!("commande attendue RepondreApprobation, reçu : {autre:?}"),
+        }
+        let etat = chat.as_ref().unwrap();
+        assert!(etat.approbation.is_none(), "bandeau retiré immédiatement");
+        assert!(etat.ligne_refus.is_none(), "approbation : aucune ligne de refus");
+    }
+
+    /// AD-13 — « Refuser » : commande `decision: false`, bandeau retiré, ligne FAINT nommée
+    /// (figée, VERBATIM — jamais rouge).
+    #[test]
+    fn refus_decision_fausse_ligne_fige() {
+        let mut chat = chat_avec_approbation("appr_1_2");
+        let mut portee = PorteeTest::default();
+        traduire_gestes_chat(&gestes_decision(false, true), &mut chat, &mut portee);
+        match &portee.envoyees[0] {
+            EngineCommand::RepondreApprobation { approbation, decision, .. } => {
+                assert_eq!(approbation, "appr_1_2");
+                assert!(!*decision);
+            }
+            autre => panic!("commande attendue RepondreApprobation, reçu : {autre:?}"),
+        }
+        let etat = chat.as_ref().unwrap();
+        assert!(etat.approbation.is_none());
+        assert_eq!(etat.ligne_refus.as_deref(), Some(chat::W_REFUS_TRANSMIS));
+    }
+
+    /// Pas de bandeau pendu = ZÉRO commande (le geste n'a plus d'objet — jamais d'exécution
+    /// fantôme) ; chat fermé = rien à muter, pas de panic.
+    #[test]
+    fn decision_sans_bandeau_zero_commande() {
+        let mut chat = chat_ouvert();
+        let mut portee = PorteeTest::default();
+        traduire_gestes_chat(&gestes_decision(true, false), &mut chat, &mut portee);
+        assert!(portee.envoyees.is_empty(), "aucun bandeau → aucune commande");
+        let mut chat_ferme = None;
+        traduire_gestes_chat(&gestes_decision(false, true), &mut chat_ferme, &mut portee);
+        assert!(chat_ferme.is_none());
+        assert!(portee.envoyees.is_empty(), "chat fermé → toujours aucune commande");
     }
 
     // --- pompage (E06 + AI-6 au call site réel du pont) -----------------------------------------

@@ -1715,10 +1715,11 @@ fn tour_outil_nominal_read_file() {
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 
-/// Matrice de refus BOUT EN BOUT (E08-REQ-03..08) : un seul pas modèle portant SIX appels —
+/// Matrice de refus BOUT EN BOUT (E08-REQ-03..08) : un seul pas modèle portant CINQ appels —
 /// schéma inconnu, hors racine, hors whitelist d'écriture, script non whitelisté, `tickets.py`
-/// mutation, `update_state` destructeur. Chaque refus : tracé `tool_result` avec son code,
-/// JAMAIS exécuté, ET rendu au modèle comme résultat d'outil (E08-REQ-09).
+/// mutation. Chaque refus : tracé `tool_result` avec son code, JAMAIS exécuté, ET rendu au
+/// modèle comme résultat d'outil (E08-REQ-09). `update_state` a QUITTÉ cette matrice en S4 :
+/// il n'est plus refusé typé mais SUSPENDU (`ApprobationRequise`) — matrice S4 dédiée plus bas.
 #[test]
 fn matrice_refus_bout_en_bout() {
     let h = harnais(None);
@@ -1741,7 +1742,6 @@ fn matrice_refus_bout_en_bout() {
                             ("c3", "write_artifact", json!({"chemin": "src/x.rs", "contenu": "x"})),
                             ("c4", "run_script", json!({"script": "outillage/inconnu.py"})),
                             ("c5", "run_script", json!({"script": "_bmad/method/scripts/tickets.py", "args": ["mark", "x"]})),
-                            ("c6", "update_state", json!({"dossier": "d", "ticket": "3", "etat": "done"})),
                         ],
                         None
                     )
@@ -1756,13 +1756,13 @@ fn matrice_refus_bout_en_bout() {
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
     let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // Refus RENDUS au modèle (E08-REQ-09) : six messages `role:"tool"`, codes citables.
-    for code in ["schema_invalide", "hors_racine", "hors_whitelist_ecriture", "script_non_whiteliste", "mutation_interdite", "approbation_requise"] {
+    // Refus RENDUS au modèle (E08-REQ-09) : cinq messages `role:"tool"`, codes citables.
+    for code in ["schema_invalide", "hors_racine", "hors_whitelist_ecriture", "script_non_whiteliste", "mutation_interdite"] {
         assert!(vus[1].contains(code), "refus {code} rendu au modèle comme résultat d'outil");
     }
-    assert_eq!(vus[1].matches("\"role\":\"tool\"").count(), 6, "un message tool par appel — protocole intact");
+    assert_eq!(vus[1].matches("\"role\":\"tool\"").count(), 5, "un message tool par appel — protocole intact");
 
-    // Relecture ledger : six couples corrélés, statuts `refus_garde_fou`, causes citables.
+    // Relecture ledger : cinq couples corrélés, statuts `refus_garde_fou`, causes citables.
     let fichiers = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap();
     let fichier = fichiers.map(|f| f.unwrap().path()).next().expect("un fichier ledger");
     let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
@@ -1785,22 +1785,443 @@ fn matrice_refus_bout_en_bout() {
             (3, "refus_garde_fou".to_owned(), Some("hors_whitelist_ecriture".to_owned())),
             (4, "refus_garde_fou".to_owned(), Some("script_non_whiteliste".to_owned())),
             (5, "refus_garde_fou".to_owned(), Some("mutation_interdite".to_owned())),
-            (6, "refus_garde_fou".to_owned(), Some("approbation_requise".to_owned())),
         ],
         "couple tool_call+tool_result par appel soumis, causes citables, `appel` croissant"
     );
     let nb_appels = ledger.iter().filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).count();
-    assert_eq!(nb_appels, 6, "CHAQUE appel soumis est tracé — refus compris (E08-REQ-19)");
+    assert_eq!(nb_appels, 5, "CHAQUE appel soumis est tracé — refus compris (E08-REQ-19)");
     // JAMAIS exécuté : aucun fichier créé hors whitelist.
     assert!(!h.racine.join("src").exists(), "hors_whitelist_ecriture jamais exécuté");
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 
-/// `write_artifact` fichier NEUF : exécuté (fichier sur disque), ledger cible + octets, contenu
-/// JAMAIS au ledger ; `write_artifact` cible EXISTANTE : destructeur S3 → refus typé
-/// `approbation_requise`, JAMAIS exécuté (AD-13 — le fichier d'origine survit intact).
+/// E08-REQ-18 (scission S4 de l'ancien test S3 `write_artifact_neuf_execite_existante_refuse`) :
+/// `write_artifact` fichier NEUF → exécuté SANS approbation (aucun `ApprobationRequise`, aucune
+/// friction ajoutée) ; fichier sur disque, ledger cible + octets, contenu JAMAIS au ledger.
 #[test]
-fn write_artifact_neuf_execite_existante_refuse() {
+fn write_artifact_neuf_execite_sans_approbation() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("w1", "write_artifact", json!({"chemin": "_bmad-output/neuf.md", "contenu": "TEXTE-ARTEFACT"}))],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écris".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/neuf.md")).unwrap(), "TEXTE-ARTEFACT");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok");
+    let brut = std::fs::read_to_string(&fichier).unwrap();
+    assert!(!brut.contains("TEXTE-ARTEFACT"), "contenu JAMAIS au ledger (E08-REQ-19)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+// --- E08 S4 : sortie destructrice sous approbation explicite (AD-13/AD-14, E08-REQ-14..18) --------------
+//
+// Matrice S4 sur le harnais stub : suspension write_artifact (événement + payload verbatim),
+// décision approuver/refuser/annuler, update_state médiatisé via tickets.py mark (argv capturé
+// par script factice), id inconnu ignoré, `v:1` conservé.
+
+/// E08-REQ-14/15 — `write_artifact` cible EXISTANTE : SUSPENSION `ApprobationRequise` (payload
+/// verbatim — repli honnête sans `resume` du modèle), puis « Approuver l'écrasement » →
+/// exécution + `tool_result{statut:"ok"}` relu + boucle reprend jusqu'au texte final.
+#[test]
+fn approbation_write_artifact_existant_suspension_puis_approbation() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/existe.md"), "ORIGINAL").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(&[("w2", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+
+    // Suspension : événement émis AVANT toute décision — payload VERBATIM (repli honnête car
+    // le modèle n'a pas porté de `resume`).
+    let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    match &suspendu {
+        EngineEvent::ApprobationRequise { approbation, nom, cible, resume, tour, appel, .. } => {
+            assert_eq!(approbation, "appr_1_1", "id `<tour>_<appel>` rejouable dans RepondreApprobation");
+            assert_eq!(*tour, 1);
+            assert_eq!(*appel, 1);
+            assert_eq!(nom, "write_artifact");
+            assert_eq!(cible, "_bmad-output/existe.md", "cible verbatim (même texte que tool_call.cible)");
+            assert_eq!(resume, "Le fichier `_bmad-output/existe.md` existe déjà — l'appel l'écraserait.", "repli honnête par kind (décision B)");
+        }
+        _ => unreachable!(),
+    }
+
+    // Décision explicite (INV-1 : l'approbation EST le geste) avec l'id ÉMIS.
+    envoyer(
+        &h.moteur,
+        EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: true },
+    );
+
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Exécution preuve : fichier ÉCRASÉ sur disque ; `tool_result{ok}` relu au ledger.
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "NOUVEAU");
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("\"role\":\"tool\""), "le résultat reprend la boucle (re-POST)");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultats: Vec<(String, String)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| (l["statut"].as_str().unwrap().to_owned(), l["nom"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(resultats, vec![("ok".to_owned(), "write_artifact".to_owned())], "décision tracée au ledger (INV-3)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-15 — « Refuser » : résultat typé « refusé par l'utilisateur » rendu au modèle au
+/// re-POST (`role:"tool"`), `OutilTermine{statut:"refus_utilisateur"}`, `tool_result` tracé au
+/// ledger, boucle reprend sous les mêmes bornes (texte final) — fichier d'origine INTACT.
+#[test]
+fn approbation_refus_resulte_au_modele_boucle_reprend() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/existe.md"), "ORIGINAL").unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("compris", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("w1", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU", "resume": "je rafraîchis la note"}))],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    // Décision B : le `resume` du modèle est reliné VERBATIM (jamais reformulé).
+    match &suspendu {
+        EngineEvent::ApprobationRequise { resume, approbation, .. } => {
+            assert_eq!(resume, "je rafraîchis la note");
+            assert_eq!(approbation, "appr_1_1");
+        }
+        _ => unreachable!(),
+    }
+
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: false });
+
+    let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "refus_utilisateur"));
+    assert!(matches!(termine, EngineEvent::OutilTermine { appel: 1, .. }));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }), );
+
+    // Refus RENDU au modèle : message `role:"tool"` typé au re-POST ; fichier INTACT.
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("\"role\":\"tool\""), "le refus reprend la boucle (jamais un silence)");
+    assert!(vus[1].contains("refusé par l'utilisateur"), "résultat typé au modèle");
+    assert!(vus[1].contains("refus_utilisateur"), "code citable");
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "ORIGINAL", "refus → JAMAIS exécuté");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "refus_utilisateur", "INV-3 : décision citable au ledger");
+    assert_eq!(resultat["cause"], "refus_utilisateur");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-16 — « ■ Arrêter » PENDANT l'attente : acquit avec partiel (règle d'or, K3a) +
+/// `tool_result{statut:"annule"}` tracé au ledger ; fichier d'origine INTACT (jamais exécuté).
+/// Aucun minuteur n'a cou — l'annulation est la seule sortie.
+#[test]
+fn approbation_annulee_acquit_partiel_et_resultat_annule() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/existe.md"), "ORIGINAL").unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(
+            &mut flux,
+            &format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(
+                    &[("w1", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU"}))],
+                    None
+                )
+            ),
+        );
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    let acquit = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { .. }));
+    assert!(matches!(acquit, EngineEvent::TourAnnule { .. }), "acquit borné — jamais un hang");
+
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "ORIGINAL", "annulé → jamais exécuté");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).expect("annulation tracée au ledger");
+    assert_eq!(resultat["statut"], "annule", "INV-3 : décision d'annulation citable");
+    assert!(ledger.iter().any(|l| l.get("kind").and_then(|k| k.as_str()) == Some("turn_abort")), "règle d'or : acquit du tour");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-17 — `update_state` approuvé : mutation MÉDIATISÉE via `uv run <tickets.py> --project-
+/// root <racine> mark <dossier> <ticket> <etat>` — argv FIXÉ capturé par le script factice
+/// (surcharge `OptionsMoteur.script_tickets_py`) ; `tool_result{ok}`. Sortie NON NULLE (état
+/// invalide) = `erreur` typée tracée, JAMAIS un faux vert (INV-2).
+#[test]
+fn update_state_approuve_argv_tickets_py_fixe() {
+    let h = harnais_avec(OptionsMoteur { script_tickets_py: Some("tickets_test.py".to_owned()), ..Default::default() });
+    // Script factice : capture son argv (une ligne par argument) puis quitte en 0.
+    std::fs::write(
+        h.racine.join("tickets_test.py"),
+        "import pathlib, sys\npathlib.Path(\"_bmad-output/argv-capture.txt\").write_text(\"\\n\".join(sys.argv[1:]))\nprint(\"marké\")\n",
+    )
+    .unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("u1", "update_state", json!({"dossier": "epic-x", "ticket": "3", "etat": "done"}))],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("passe en done".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    match &suspendu {
+        EngineEvent::ApprobationRequise { nom, cible, resume, approbation, .. } => {
+            assert_eq!(nom, "update_state", "toujours destructeur — suspension systématique");
+            assert_eq!(cible, "epic-x #3 → done");
+            assert_eq!(resume, "3 passerait à « done » — la mutation passe par tickets.py, médiatisée par le moteur.");
+            assert_eq!(approbation, "appr_1_1");
+        }
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: true });
+
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Argv FIXÉ capturé : le MODÈLE n'a rien choisi — le moteur a monté l'appel.
+    let argv = std::fs::read_to_string(h.racine.join("_bmad-output/argv-capture.txt")).expect("tickets.py mark bien lancé");
+    let lignes: Vec<&str> = argv.lines().collect();
+    assert_eq!(lignes[0], "--project-root", "argv fixé par le moteur");
+    assert_eq!(std::path::Path::new(lignes[1]), h.racine.as_path(), "racine réelle du projet");
+    assert_eq!(&lignes[2..], &["mark", "epic-x", "3", "done"], "sous-commande mark + arguments validés");
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("marké"), "sortie du script rendue au modèle");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-17 (INV-2) — `update_state` approuvé mais `tickets.py mark` quitte NON NULLE (état
+/// invalide…) : statut « erreur », cause `exit_2` citable, texte signalant le CODE DE SORTIE —
+/// jamais un faux vert.
+#[test]
+fn update_state_approuve_sortie_non_nulle_erreur_pas_faux_vert() {
+    let h = harnais_avec(OptionsMoteur { script_tickets_py: Some("tickets_rate.py".to_owned()), ..Default::default() });
+    std::fs::write(
+        h.racine.join("tickets_rate.py"),
+        "import sys\nprint(\"état invalide\", file=sys.stderr)\nraise SystemExit(2)\n",
+    )
+    .unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        let reponse = if corps.contains("\"role\":\"tool\"") {
+            reponse_texte("compris", None)
+        } else {
+            reponse_tool_calls(&[("u1", "update_state", json!({"dossier": "d", "ticket": "3", "etat": "brate"}))], None)
+        };
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse));
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("mark".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: true });
+
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "erreur"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "erreur");
+    assert_eq!(resultat["cause"], "exit_2", "cause citable — jamais un faux vert");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VG-1 — repli `resume` VIDE/whitespace : le modèle porte un `resume` présent mais vide (ou
+/// uniquement des espaces) sur un appel destructeur → `ApprobationRequise.resume` émis = la
+/// SYNTHÈSE honnête par kind (pince le filtre trim : le repli part d'un `resume` vide, pas
+/// seulement absent — sinon l'UI recevrait un payload incomplet et Gilles n'aurait plus de
+/// boutons de décision).
+#[test]
+fn approbation_resume_vide_ou_blanc_repli_synthese_honnete() {
+    for resume_modele in ["", "   "] {
+        let h = harnais(None);
+        std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+        std::fs::write(h.racine.join("_bmad-output/existe.md"), "ORIGINAL").unwrap();
+
+        let resume_capture = resume_modele.to_owned();
+        let (url, _) = stub(move |mut flux, _entetes, corps| {
+            let reponse = if corps.contains("\"role\":\"tool\"") {
+                reponse_texte("fait", None)
+            } else {
+                reponse_tool_calls(
+                    &[("w1", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU", "resume": resume_capture.as_str()}))],
+                    None,
+                )
+            };
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse));
+        });
+
+        configurer(&h.moteur, &url);
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+        attendre(&h.moteur, est_session_creee);
+        let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+        match &suspendu {
+            EngineEvent::ApprobationRequise { resume, .. } => {
+                assert_eq!(
+                    resume,
+                    "Le fichier `_bmad-output/existe.md` existe déjà — l'appel l'écraserait.",
+                    "resume {resume:?} → synthèse honnête par kind (jamais un payload incomplet)"
+                );
+            }
+            _ => unreachable!(),
+        }
+        envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: false });
+        attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+        let _ = std::fs::remove_dir_all(&h.racine);
+    }
+}
+
+/// EC-3 — garde argv `update_state` : `dossier`/`ticket`/`etat` vides ou `-`-préfixés ne partent
+/// JAMAIS vers argparse (`tickets.py mark -h …` imprime l'aide et sort en 0 = faux vert possible) ;
+/// un `dossier` absolu ou à composants `..` est REJETÉ de même — `tickets.py locate_dir` l'emploierait
+/// TEL QUEL et muterait un arbre de tickets HORS de la racine projet, dossier que le payload
+/// d'approbation (`cible` = « {ticket} → {etat} ») n'expose PAS. Refus TYPÉ tracé au ledger ;
+/// le script factice n'est JAMAIS lancé (marqueur absent).
+#[test]
+fn update_state_approuve_garde_argv_pas_de_faux_vert() {
+    for arguments in [
+        // `etat: "-h"` — sans garde, argparse imprimerait l'aide et sortirait en 0.
+        json!({"dossier": "epic-x", "ticket": "3", "etat": "-h"}),
+        // `dossier` hors racine — `locate_dir` l'emploierait tel quel (cwd du script = racine).
+        json!({"dossier": "../hors-racine", "ticket": "3", "etat": "done"}),
+    ] {
+        let h = harnais_avec(OptionsMoteur { script_tickets_py: Some("tickets_test.py".to_owned()), ..Default::default() });
+        std::fs::write(
+            h.racine.join("tickets_test.py"),
+            "import pathlib\npathlib.Path(\"_bmad-output/lance.txt\").write_text(\"lancé\")\nprint(\"marké\")\n",
+        )
+        .unwrap();
+
+        let args = arguments.clone();
+        let (url, _) = stub(move |mut flux, _entetes, corps| {
+            let reponse = if corps.contains("\"role\":\"tool\"") {
+                reponse_texte("compris", None)
+            } else {
+                reponse_tool_calls(&[("u1", "update_state", args.clone())], None)
+            };
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse));
+        });
+
+        configurer(&h.moteur, &url);
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("mark".to_owned()) });
+        attendre(&h.moteur, est_session_creee);
+        attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+        envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: true });
+
+        attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "erreur"));
+        attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+        // Script JAMAIS lancé (marqueur absent) ; erreur typée citable au ledger.
+        assert!(!h.racine.join("_bmad-output/lance.txt").exists(), "garde argv : aucun lancement de script");
+        let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+        let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+        let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+        assert_eq!(resultat["statut"], "erreur", "jamais un faux vert (INV-2)");
+        assert_eq!(resultat["cause"], "argument_invalide", "cause citable");
+        let _ = std::fs::remove_dir_all(&h.racine);
+    }
+}
+
+/// E08-REQ-15 (défensif) — `RepondreApprobation` avec un id qui ne matche PAS l'attente pendante
+/// (ou aucune attente) : ignoré honnêtement — aucune exécution, aucun effet fantôme (INV-1).
+/// La vraie attente reste intacte et se décide ensuite normalement.
+#[test]
+fn repondre_approbation_id_inconnu_ignore() {
     let h = harnais(None);
     std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
     std::fs::write(h.racine.join("_bmad-output/existe.md"), "ORIGINAL").unwrap();
@@ -1814,10 +2235,56 @@ fn write_artifact_neuf_execite_existante_refuse() {
                 &format!(
                     "{}{}",
                     reponse_200(),
+                    reponse_tool_calls(&[("w1", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU"}))], None)
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    // Id inconnu AVANT toute attente : no-op honnête.
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_fantome".to_owned(), decision: true });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+
+    // Mauvais id PENDANT l'attente : ignoré — le fichier survit, l'attente vit encore.
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_9_9".to_owned(), decision: true });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "ORIGINAL", "aucune exécution fantôme");
+
+    // La vraie décision débloque la suspension.
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: true });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "NOUVEAU");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E08-REQ-18 — appels NON destructeurs (`read_file` + `glob`, soumis par ce test) : exécutés
+/// SANS `ApprobationRequise`, aucune friction ajoutée (matrice S3 conservée — ce test garde le
+/// invariant « pas de suspension intempestive » au niveau événement). Le script whitelisté est
+/// couvert par la matrice S3 existante (`run_script_uv_run_sain` n'émet aucune approbation) —
+/// pas re-soumis ici.
+#[test]
+fn non_destructeurs_sans_approbation() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/notes.md"), "CONTENU").unwrap();
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fin", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
                     reponse_tool_calls(
                         &[
-                            ("w1", "write_artifact", json!({"chemin": "_bmad-output/neuf.md", "contenu": "TEXTE-ARTEFACT"})),
-                            ("w2", "write_artifact", json!({"chemin": "_bmad-output/existe.md", "contenu": "NOUVEAU"})),
+                            ("r1", "read_file", json!({"chemin": "_bmad-output/notes.md"})),
+                            ("g1", "glob", json!({"motif": "_bmad-output/*"})),
                         ],
                         None
                     )
@@ -1827,32 +2294,14 @@ fn write_artifact_neuf_execite_existante_refuse() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écris".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("liste".to_owned()) });
     attendre(&h.moteur, est_session_creee);
+    // Le tour se termine — et TOUT ce qui reste dans le canal ne contient AUCUNE approbation
+    // (un `ApprobationRequise` émis serait encore en attente : on ne filtre que `TourFini`).
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
-
-    // Fichier neuf écrit sur disque (la preuve watch, INV-3) ; cible existante INTACTE.
-    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/neuf.md")).unwrap(), "TEXTE-ARTEFACT");
-    assert_eq!(std::fs::read_to_string(h.racine.join("_bmad-output/existe.md")).unwrap(), "ORIGINAL", "destructeur jamais exécuté en S3");
-
-    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
-    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
-    let resultats: Vec<(String, String, Option<String>)> = ledger
-        .iter()
-        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
-        .map(|l| {
-            (
-                l.get("nom").and_then(|s| s.as_str()).unwrap().to_owned(),
-                l.get("statut").and_then(|s| s.as_str()).unwrap().to_owned(),
-                l.get("cause").and_then(|c| c.as_str()).map(str::to_owned),
-            )
-        })
-        .collect();
-    assert_eq!(resultats[0], ("write_artifact".to_owned(), "ok".to_owned(), None));
-    assert_eq!(resultats[1], ("write_artifact".to_owned(), "refus_garde_fou".to_owned(), Some("approbation_requise".to_owned())));
-    // Contenu JAMAIS au ledger (E08-REQ-19) — cible + octets seulement.
-    let brut = std::fs::read_to_string(&fichier).unwrap();
-    assert!(!brut.contains("TEXTE-ARTEFACT") && !brut.contains("NOUVEAU"));
+    while let Ok(evt) = h.moteur.evenements.try_recv() {
+        assert!(!matches!(evt, EngineEvent::ApprobationRequise { .. }), "non destructeur → aucune approbation (E08-REQ-18)");
+    }
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 

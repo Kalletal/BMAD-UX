@@ -20,7 +20,7 @@ const ITEM_RADIUS: f32 = 11.0; // comp `.ritem{border-radius:11px}`
 const RAIL_GAP: f32 = 5.0; // comp `.rail{gap:5px}`
 const RAIL_PAD_TOP: f32 = 12.0; // comp `.rail{padding:12px 0}`
 const ICON_BOX: f32 = 19.0; // comp `.ritem svg{width/height:19px}` — viewBox 16×16
-const FOCUS_RING_W: f32 = 2.0; // EXPERIENCE.md « focus ring accent discret 2 px »
+pub(crate) const FOCUS_RING_W: f32 = 2.0; // EXPERIENCE.md « focus ring accent discret 2 px »
 
 /// `--softacc` : fond actif des items rail (comp `.ritem.on`) — dérivé EXCLUSIVEMENT de --accent,
 /// même dérivation que la sélection texte de `transplanted_visuals`.
@@ -141,6 +141,12 @@ pub enum Couche {
 pub enum Stop {
     Rail(usize),
     ChampPalette,
+    /// E08 S4 (ligne clavier V8, finding IA-1) — bouton de décision « Approuver l'écrasement » /
+    /// « Approuver la mise à jour » du bandeau d'approbation. `Stop` n'est NI la pile `Couche`
+    /// NI le vocabulaire des dots (tous deux gelés) : un simple élément-focus du cycle Tab.
+    BoutonApprouver,
+    /// E08 S4 (ligne clavier V8) — bouton de décision « Refuser » du bandeau d'approbation.
+    BoutonRefuser,
 }
 
 #[derive(Clone, Copy)]
@@ -167,6 +173,10 @@ pub struct NavState {
     tween: Option<TweenRail>,
     /// Machine à états du tooltip rail — réutilise l'idiome P1 (délai ~150 ms, jamais OS).
     astuce_rail: super::TipState,
+    /// E08 S4 (ligne clavier V8) — attente d'approbation destructrice pendante ET panneau chat
+    /// au-dessus ? Posé par le shell chaque frame ; les deux stops de décision n'entrent dans le
+    /// cycle QUE pendant cette attente (jamais de stop fantôme sur un bandeau invisible).
+    approbation_attendue: bool,
 }
 
 impl NavState {
@@ -239,14 +249,21 @@ impl NavState {
     }
 
     /// Ordre des éléments-focus pour Tab/cycles : icônes rail (si le rail est visible — cible,
-    /// pas l'animation), puis le champ de la palette ouverte. Les placeholders texte n'apportent
-    /// AUCUN stop : aucune action clavier attachée (Design Notes du plan).
+    /// pas l'animation), puis les deux boutons de décision du bandeau d'approbation (UNIQUEMENT
+    /// pendant l'attente pendante et panneau chat au-dessus — même borne que le clic : on ne
+    /// décide jamais à l'aveugle d'un geste couvert), puis le champ de la palette ouverte (en
+    /// dernier). Les placeholders texte n'apportent AUCUN stop : aucune action clavier attachée
+    /// (Design Notes du plan).
     pub fn ordre_stops(&self) -> Vec<Stop> {
         let mut stops = Vec::new();
         if !self.rail_cachee {
             for i in 0..NB_ITEMS {
                 stops.push(Stop::Rail(i));
             }
+        }
+        if self.approbation_attendue && self.couches.last() == Some(&Couche::Chat) {
+            stops.push(Stop::BoutonApprouver);
+            stops.push(Stop::BoutonRefuser);
         }
         if self.couches.contains(&Couche::Palette) {
             stops.push(Stop::ChampPalette);
@@ -271,6 +288,16 @@ impl NavState {
             }
         };
         self.focus = Some(stops[next]);
+    }
+
+    /// E08 S4 — branchement nav↔approbation par le shell (chaque frame). À toute fin d'attente
+    /// (décision, `TourFini`/`TourAnnule`/`TourErreur`, fermeture du chat) les deux stops
+    /// disparaissent du cycle ; un focus posé sur l'un d'eux est libéré — jamais un focus périmé.
+    pub fn set_approbation_attendue(&mut self, attendu: bool) {
+        self.approbation_attendue = attendu;
+        if !attendu && matches!(self.focus, Some(Stop::BoutonApprouver) | Some(Stop::BoutonRefuser)) {
+            self.focus = None;
+        }
     }
 
     /// Survol d'une icône rail ce frame — machine à états du tooltip, idiome P1 (`TipState`).
@@ -914,6 +941,11 @@ pub struct GestesPile {
     pub retour_sessions: bool,
     /// E06-REQ-03 (S2) : clic sur une ligne du panneau Sessions — index dans `lignes`.
     pub ligne_session: Option<usize>,
+    /// E08 S4 (AD-13/V8) — « Approuver l'écrasement »/« Approuver la mise à jour » du bandeau
+    /// d'approbation : décision positive (l'id émis voyage dans le pont, jamais fabriqué ici).
+    pub approuver: bool,
+    /// E08 S4 (AD-13/V8) — « Refuser » du bandeau : décision négative.
+    pub refuser: bool,
 }
 
 /// Wording FIGÉ du roster vide (EXPERIENCE § sélecteur, mot pour mot) — pas d'impasse rouge.
@@ -1360,6 +1392,7 @@ pub fn dessiner_couches(
                             d + 1 == n,
                             alpha,
                             *budget,
+                            nav.focus,
                         );
                         if retours.envoyer.is_some() {
                             gestes.envoyer = retours.envoyer;
@@ -1367,6 +1400,11 @@ pub fn dessiner_couches(
                         gestes.annuler |= retours.annuler;
                         gestes.reessayer |= retours.reessayer;
                         gestes.ouvrir_reglages |= retours.ouvrir_reglages;
+                        // E08 S4 (AD-13/V8) — décisions du bandeau d'approbation : la pile Esc
+                        // et le vocabulaire des couches restent GELÉS (le bandeau est un état du
+                        // panneau chat, jamais une `Couche`).
+                        gestes.approuver |= retours.approuver;
+                        gestes.refuser |= retours.refuser;
                         if retours.prefill.is_some() {
                             gestes.prefill = retours.prefill;
                         }
@@ -1645,6 +1683,62 @@ mod tests_nav {
         nu.avancer_focus(false);
         nu.avancer_focus(true);
         assert_eq!(nu.focus, None);
+    }
+
+    /// E08 S4 (ligne clavier V8, finding IA-1) — les deux stops de décision du bandeau
+    /// d'approbation : présents UNIQUEMENT pendant l'attente pendante ET panneau chat au-dessus,
+    /// positionnés APRÈS les stops rail et AVANT le champ palette ; Tab les atteint ; à toute fin
+    /// d'attente (ou chat couvert/pilé) ils disparaissent et un focus posé dessus est libéré.
+    #[test]
+    fn stops_bandeau_approbation_cycle_et_fin_attente() {
+        let bandeau = |stops: &[Stop]| stops.iter().any(|s| matches!(s, Stop::BoutonApprouver | Stop::BoutonRefuser));
+
+        // Pas d'attente : aucun stop bandeau, même chat ouvert.
+        let mut nav = NavState::default();
+        nav.couches.push(Couche::Chat);
+        assert_eq!(nav.ordre_stops().len(), NB_ITEMS);
+
+        // Attente pendante + chat au-dessus : les deux stops après les rail stops.
+        nav.set_approbation_attendue(true);
+        let mut attendu: Vec<Stop> = (0..NB_ITEMS).map(Stop::Rail).collect();
+        attendu.push(Stop::BoutonApprouver);
+        attendu.push(Stop::BoutonRefuser);
+        assert_eq!(nav.ordre_stops(), attendu, "ordre : rail → décisions → (palette en dernier)");
+
+        // `ChampPalette` en dernier : palette OUVERTE AU-DESSUS du chat → le chat n'est plus
+        // au-dessus, les stops bandeau disparaissent (jamais de geste délibéré à l'aveugle).
+        nav.ouvrir_palette();
+        assert!(!bandeau(&nav.ordre_stops()));
+        assert_eq!(nav.ordre_stops().last(), Some(&Stop::ChampPalette));
+        nav.pop_couche(); // palette fermée : chat de nouveau au-dessus → les stops reviennent.
+        assert!(bandeau(&nav.ordre_stops()));
+
+        // Tab atteint les deux boutons dans le cycle (anneau = focus, activés par le shell).
+        nav.focus = Some(Stop::Rail(NB_ITEMS - 1));
+        nav.avancer_focus(false);
+        assert_eq!(nav.focus, Some(Stop::BoutonApprouver));
+        nav.avancer_focus(false);
+        assert_eq!(nav.focus, Some(Stop::BoutonRefuser));
+        nav.avancer_focus(false); // cycle en boucle : retour au premier stop rail.
+        assert_eq!(nav.focus, Some(Stop::Rail(0)));
+
+        // Fin d'attente (décision, TourFini/TourAnnule/TourErreur) : stops retirés et focus
+        // périmé libéré — le setter du shell pose cette vérité chaque frame.
+        nav.focus = Some(Stop::BoutonRefuser);
+        nav.set_approbation_attendue(false);
+        assert!(!bandeau(&nav.ordre_stops()));
+        assert_eq!(nav.focus, None, "focus libéré — jamais un focus sur un stop disparu");
+
+        // Chat fermé (pile vide) : aucun stop bandeau même en attente « posée ».
+        nav.couches.clear();
+        nav.set_approbation_attendue(true);
+        assert!(!bandeau(&nav.ordre_stops()));
+
+        // Rail replié : les stops bandeau subsistent (les stops rail, eux, disparaissent).
+        let mut replie = NavState { rail_cachee: true, ..NavState::default() };
+        replie.couches.push(Couche::Chat);
+        replie.set_approbation_attendue(true);
+        assert_eq!(replie.ordre_stops(), vec![Stop::BoutonApprouver, Stop::BoutonRefuser]);
     }
 
     /// E06-REQ-03 / INV-2 — le dot Sessions n'utilise les couleurs « preuve » QUE via l'état

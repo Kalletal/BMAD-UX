@@ -195,6 +195,25 @@ fn transplanted_visuals() -> egui::Visuals {
     visuals
 }
 
+/// E08 S4 (ligne clavier V8, finding revue) — routage de `Entrée` sur le focus clavier : décision
+/// à router (`true` = approuver, `false` = refuser) ou `None` = AUCUNE décision. Pure et testée
+/// (« la sémantique vit ici » — même discipline que `chat::appliquer`) :
+/// - face-pop ouvert → chrome bloqué (miroir de la garde Ctrl+K) → `None` ;
+/// - composer focusé → `Entrée` lui appartient (gel E06), JAMAIS routé vers une décision
+///   destructrice pendant la saisie (INV-1 « la décision reste un geste délibéré ») → `None` ;
+/// - focus sur un bouton de décision → la décision du bouton focusé (le bouton focusé gagne) ;
+/// - tout autre focus (rail, palette, aucun) → `None`.
+fn decision_entree(focus: Option<rail::Stop>, focus_compositeur: bool, facepop_ouvert: bool) -> Option<bool> {
+    if facepop_ouvert || focus_compositeur {
+        return None;
+    }
+    match focus {
+        Some(rail::Stop::BoutonApprouver) => Some(true),
+        Some(rail::Stop::BoutonRefuser) => Some(false),
+        _ => None,
+    }
+}
+
 fn main() -> eframe::Result {
     // E02-REQ-05 : racine du « projet ouvert » — premier argument CLI optionnel avec repli sur
     // le cwd (OQ1, tranché Gilles 2026-12-19) ; `PathBuf` vide résout en répertoire courant.
@@ -809,15 +828,36 @@ impl eframe::App for BmaStudioApp {
             self.nav.avancer_focus(backward); // cycle en boucle ; liste vide = no-op.
             ctx.request_repaint(); // le ring suit immédiatement, sans event souris pour redessiner.
         }
+        // E08 S4 (ligne clavier V8) — branchement nav↔approbation par frame : les deux stops de
+        // décision n'existent QUE pendant une attente d'approbation COMPLÈTE et panneau chat au
+        // dessus (même borne que le clic — jamais de geste délibéré à l'aveugle).
+        let attente_approbation = self
+            .chat
+            .as_ref()
+            .and_then(|c| c.approbation.as_ref())
+            .is_some_and(|a| a.complet);
+        let chat_au_dessus = self.nav.couches.last() == Some(&rail::Couche::Chat);
+        self.nav.set_approbation_attendue(attente_approbation && chat_au_dessus);
+
+        // `Entrée` sur un bouton de décision focusé = LE MÊME geste que le clic (mêmes
+        // `GestesChat` → pont → moteur) ; consommé après la peinture des couches, ci-dessous.
+        // La sémantique de routage vit dans [`decision_entree`] (pure, table de vérité testée).
+        let mut entree_decision: Option<bool> = None;
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             // Garde face-pop en miroir de Ctrl+K ci-dessus : les couches peignent désormais
             // AU-DESSUS du face-pop (Area Order::Middle > panneaux) — empiler une couche sur un
             // face-pop ouvert masquerait ce dernier ; chrome bloqué tant que la couche est ouverte.
-            if self.facepop.opened_at.is_none() {
+            let facepop_ouvert = self.facepop.opened_at.is_some();
+            if !facepop_ouvert {
                 if let Some(rail::Stop::Rail(i)) = self.nav.focus {
                     self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
                 }
             }
+            // Le composer focusé gagne : quand l'utilisateur édite le composeur, `Entrée` lui
+            // appartient (gelé en attente d'approbation) — jamais routé vers un focus bandeau
+            // périmé d'un Tab précédent.
+            let focus_compositeur = ctx.memory(|m| m.has_focus(egui::Id::new("chat_composer")));
+            entree_decision = decision_entree(self.nav.focus, focus_compositeur, facepop_ouvert);
         }
         // Pile Esc : Échap referme la couche du DESSUS ; pile vide → no-op silencieux, jamais
         // d'effet sur le catalogue. Le face-pop E01 lit sa propre touche quand il est seul — les
@@ -961,6 +1001,14 @@ impl eframe::App for BmaStudioApp {
         // « Annuler » — chaque garantie gardée par `tests_pont` (AGG-7). Le reste du dispatch
         // (sélecteur Sessions, lignes, ping, gate, prefill) reste ici : navigation de pile, pas
         // glu moteur (hors couverture E08-REQ-25/26).
+        // E08 S4 (ligne clavier V8) — `Entrée` sur le bouton de décision focusé : MÊME geste que
+        // le clic (mêmes champs `GestesChat` → pont → `RepondreApprobation`, id ÉMIS par le moteur).
+        if let Some(true) = entree_decision {
+            gestes.approuver = true;
+        }
+        if let Some(false) = entree_decision {
+            gestes.refuser = true;
+        }
         pont::traduire_gestes_chat(&gestes, &mut *chat, &mut pont::PorteeMoteur(&mut *engine_tx));
         if let Some(texte) = gestes.prefill {
             // Clic carte-suggestion = PRÉ-REMPLIT + focus du composer, JAMAIS d'envoi auto (INV-1).
@@ -1488,7 +1536,7 @@ fn press_anim_scale(a: &PressAnim) -> f32 {
 /// frames ; un re-pressage en cours de retour repart de la pose COURANTE (interruption comme un
 /// `transition` CSS). Le repaint est redemandé tant que le tween tourne pour achever l'animation
 /// pointeur immobile.
-fn pressed_scale(ui: &egui::Ui, id: Id, is_down: bool) -> f32 {
+pub(crate) fn pressed_scale(ui: &egui::Ui, id: Id, is_down: bool) -> f32 {
     let now = std::time::Instant::now();
     let mut anim = ui
         .data_mut(|d| d.get_temp::<PressAnim>(id))
@@ -2184,6 +2232,34 @@ fn draw_window_icon(
                 stroke,
             );
         }
+    }
+}
+
+/// E08 S4 (ligne clavier V8) — table de vérité de [`decision_entree`] : le routage `Entrée`
+/// n'active QUE le bouton de décision focusé, et cède au composer focusé comme au face-pop
+/// ouvert (INV-1 — jamais de décision destructrice pendant la saisie ni sous un backdrop).
+#[cfg(test)]
+mod tests_decision_entree {
+    use super::decision_entree;
+    use crate::rail::Stop;
+
+    #[test]
+    fn table_de_verite_decision_entree() {
+        // Bouton de décision focusé → la décision du bouton focusé (comportement V8 figé).
+        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), false, false), Some(true));
+        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), false, false), Some(false));
+        // Composer focusé gagne : `Entrée` lui appartient — JAMAIS de décision à l'aveugle (INV-1).
+        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), true, false), None);
+        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), true, false), None);
+        // Face-pop ouvert : chrome bloqué (miroir de la garde Ctrl+K).
+        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), false, true), None);
+        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), false, true), None);
+        // Le compositeur focusé ET le face-pop restent prioritaires sur tout.
+        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), true, true), None);
+        // Tout autre focus : aucune décision.
+        assert_eq!(decision_entree(Some(Stop::Rail(0)), false, false), None);
+        assert_eq!(decision_entree(Some(Stop::ChampPalette), false, false), None);
+        assert_eq!(decision_entree(None, false, false), None);
     }
 }
 

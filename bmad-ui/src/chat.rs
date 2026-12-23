@@ -45,6 +45,36 @@ pub const W_ENVOYER: &str = "Envoyer";
 pub const W_PIED: &str = "Échap referme · clic hors panneau";
 pub const W_HINT_COMPOSER: &str = "Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne";
 
+// --- Wordings FIGÉS du bandeau V8 (EXPERIENCE § « Approbation destructrice », addendum E08 S4) ------
+//
+// Mots pour mots : le titre, les libellés sensibles au cas, la ligne d'honnêteté, la ligne FAINT
+// de refus nommée et le hint d'attente. Le payload (`nom`/`cible`/`resume`) est rendu TEL QUE
+// ÉMIS — jamais reformulé (INV-2) ; ce ne sont PAS des wordings d'UI par-dessus le payload.
+/// Titre du bandeau V8 (figé) — la phrase exacte du solution-design (« sortie destructrice »).
+pub const W_APPROBATION_TITRE: &str = "Sortie destructrice — l'agent attend ton accord";
+/// Bouton primaire — cas `write_artifact` cible existante (le bouton nomme ce qu'il autorise).
+pub const W_APPRUVER_ECRASAGE: &str = "Approuver l'écrasement";
+/// Bouton primaire — cas `update_state` (toujours destructeur, AD-13).
+pub const W_APPRUVER_MISE_A_JOUR: &str = "Approuver la mise à jour";
+/// Bouton primaire — repli pour un nom d'outil inconnu (outils P5) : « Approuver » seul.
+pub const W_APPRUVER: &str = "Approuver";
+/// Bouton secondaire — idioome fantôme (« Refuser », jamais un OK générique).
+pub const W_REFUSER: &str = "Refuser";
+/// Ligne d'honnêteté FAINT au-dessus des boutons (figée) — les deux issues dites, rien d'inventé.
+pub const W_APPROBATION_HONNETETE: &str =
+    "Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste.";
+/// Ligne FAINT nommée dans le fil après un refus (figée, VERBATIM) — jamais rouge : le refus est
+/// une décision légitime qui a empêché une destruction (AD-14 : statut normal au même titre que `ok`).
+pub const W_REFUS_TRANSMIS: &str = "Refus transmis au modèle — l'appel n'a pas été exécuté.";
+/// Hint du composer pendant l'attente (figé) — remplace le hint idle : « Entrée envoie » pendant
+/// l'attente serait un faux geste (le tour détient son verrou, l'envoi reviendra à la décision).
+pub const W_ATTENTE_ACCORD: &str =
+    "Le tour attend ton accord — l'envoi reviendra à la décision du bandeau.";
+/// Ligne honnête INV-2 (figée) : payload d'approbation INCOMPLET = cette ligne à la place du
+/// bandeau — JAMAIS un bouton fabriqué, jamais un champ deviné.
+pub const W_APPROBATION_INDISPONIBLE: &str =
+    "approbation indisponible — le moteur a émis un appel incomplet";
+
 /// Timeout cité tel quel dans la phrase-racine FIGÉE (« Pas de réponse du serveur depuis 30 s » —
 /// EXPERIENCE figée : même phrase-racine pour l'idle par frame et la connexion ; le littéral 30 s
 /// ne bouge jamais. `timeout_s` des Réglages reste le timeout de CONNEXION côté moteur, il n'est
@@ -159,6 +189,21 @@ pub struct ErreurAffichee {
     pub cause: CauseEchec,
 }
 
+/// E08 S4 (AD-13/V8) — payload d'une attente d'approbation, rendu TEL QUE ÉMIS (INV-2 :
+/// `nom`/`cible`/`resume` verbatim, jamais reformulés). UN SEUL slot par session : un second
+/// `ApprobationRequise` REMPLACE ce contenu, jamais il ne s'empile.
+#[derive(Debug, Clone)]
+pub struct DonneesApprobation {
+    /// Id émis par le moteur — rejoué tel quel dans `EngineCommand::RepondreApprobation`.
+    pub id: String,
+    pub nom: String,
+    pub cible: String,
+    pub resume: String,
+    /// INV-2 : payload COMPLET (aucun champ vide) — un payload incomplet rend la ligne honnête
+    /// `W_APPROBATION_INDISPONIBLE` à la place du bandeau, JAMAIS un bouton fabriqué.
+    pub complet: bool,
+}
+
 /// État complet du panneau chat — la sémantique vit ici (testée), la peinture ne fait que rendre.
 pub struct EtatChat {
     pub session_cle: String,
@@ -183,6 +228,13 @@ pub struct EtatChat {
     pub tokens_affiches: Option<usize>,
     /// Ligne muted du collage non-texte — s'efface à la prochaine saisie réelle.
     pub ligne_mutee: Option<String>,
+    /// E08 S4 (AD-13/V8) — attente d'approbation destructrice pendante (UN SEUL slot : un second
+    /// événement remplace le contenu, jamais il ne s'empile). Retirée à toute fin d'attente
+    /// (`TourFini`/`TourAnnule`/`TourErreur`) et par la décision (pont).
+    pub approbation: Option<DonneesApprobation>,
+    /// E08 S4 (V8) — ligne FAINT nommée « Refus transmis au modèle — l'appel n'a pas été
+    /// exécuté. » posée dans le fil au refus (surface seule — le registre est le ledger).
+    pub ligne_refus: Option<String>,
     /// Focus du composer à demander au prochain frame (ouverture, clic carte, envoi).
     pub focus_composer: bool,
     /// Détection collage : snapshot du composer AU CTRL+V (avant que le TextEdit ne traite le
@@ -210,6 +262,8 @@ impl EtatChat {
             composer: String::new(),
             tokens_affiches: None,
             ligne_mutee: None,
+            approbation: None,
+            ligne_refus: None,
             focus_composer: true, // le composer reçoit le focus à l'ouverture (contrat clavier).
             collage_surveille: false,
             composer_avant_collage: String::new(),
@@ -304,6 +358,9 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
                 }
             }
             etat.erreur = None;
+            // E08 S4 — un NOUVEAU tour ne peut pas hériter d'une attente d'approbation périmée
+            // (défensif : la vie du bandeau est l'attente, jamais le tour suivant).
+            etat.approbation = None;
             etat.phase = Phase::Attente;
             etat.tour_courant = *tour;
         }
@@ -322,6 +379,8 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
         }
         EngineEvent::TourFini { session, usage, tokens_est, .. } if session == &etat.session_cle => {
             etat.phase = Phase::Repos;
+            // E08 S4 — fin d'attente : le bandeau se retire (la vie du bandeau = l'attente).
+            etat.approbation = None;
             // Correction en en-tête sur la MÊME quantité que l'estimation live (completion seul,
             // AD-6) — `total_tokens` (prompt+completion) ferait sauter le compteur d'un coup
             // (24 → 241 tok). Masqué tant que 0 token (matrice E06-REQ-04).
@@ -330,6 +389,9 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
         }
         EngineEvent::TourAnnule { session, .. } if session == &etat.session_cle => {
             etat.phase = Phase::Repos;
+            // E08 S4 (E08-REQ-16) — annulation pendant l'attente : le bandeau se retire (K3a
+            // mot pour mot reste porté par la note FAINT de la bulle partielle).
+            etat.approbation = None;
             if let Some(derniere) = etat.bulles.last_mut() {
                 if !derniere.moi {
                     derniere.note = Some(NoteBulle::Interrompu);
@@ -338,7 +400,24 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
         }
         EngineEvent::TourErreur { session, cause, .. } if session == &etat.session_cle => {
             etat.phase = Phase::Repos;
+            // E08 S4 — fin d'attente : le bandeau se retire avec le tour.
+            etat.approbation = None;
             etat.erreur = Some(ErreurAffichee { cause: cause.clone() });
+        }
+        // E08 S4 (AD-13/V8) — CONSOMMATION de l'approbation destructrice : UN SEUL slot par
+        // session, le payload rendu TEL QUE ÉMIS (INV-2 — jamais reformulé). Un second
+        // `ApprobationRequise` REMPLACE le contenu, jamais il ne s'empile. Payload incomplet
+        // (champ vide) = ligne honnête `W_APPROBATION_INDISPONIBLE` à la place du bandeau —
+        // JAMAIS un bouton fabriqué. Aucune bulle ajoutée : le bandeau est un état du panneau,
+        // pas un message du fil (V6 inchangé par ailleurs).
+        EngineEvent::ApprobationRequise { session, approbation, nom, cible, resume, .. } if session == &etat.session_cle => {
+            etat.approbation = Some(DonneesApprobation {
+                id: approbation.clone(),
+                nom: nom.clone(),
+                cible: cible.clone(),
+                resume: resume.clone(),
+                complet: !approbation.is_empty() && !nom.is_empty() && !cible.is_empty() && !resume.is_empty(),
+            });
         }
         _ => {}
     }
@@ -362,6 +441,11 @@ pub struct GestesChat {
     pub ouvrir_reglages: bool,
     /// Clic carte-suggestion : texte à pré-remplir (`None` = focus seul) + focus du composer.
     pub prefill: Option<String>,
+    /// E08 S4 (AD-13/V8) — « Approuver l'écrasement »/« Approuver la mise à jour » : décision
+    /// POSITIVE sur l'attente pendante (l'id émis voyage dans le pont, jamais fabriqué ici).
+    pub approuver: bool,
+    /// E08 S4 (AD-13/V8) — « Refuser » : décision NÉGATIVE ; la ligne FAINT nommée suit au pont.
+    pub refuser: bool,
 }
 
 /// Couleur avatar d'un hue [0,360) — saturation/luminosité FIXES (couleur-data persistante,
@@ -453,6 +537,158 @@ fn galley_wrap(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, largeu
     ui.ctx().fonts(|f| f.layout(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Proportional), couleur, largeur))
 }
 
+/// Galley MONOSPACE enveloppé (E08 S4 V8) — `nom`/`cible` du bandeau d'approbation : monospace
+/// 11 px, `overflow-wrap:anywhere` côté jetons longs (idiome gelé des jetons).
+fn galley_mono_wrap(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, largeur: f32) -> std::sync::Arc<egui::Galley> {
+    ui.ctx().fonts(|f| f.layout(texte.to_owned(), egui::FontId::new(taille, egui::FontFamily::Monospace), couleur, largeur))
+}
+
+/// E08 S4 (V8) — libellé du bouton primaire SENSIBLE AU CAS (whitelist P4 fermée = exactement
+/// deux kinds destructeurs) ; nom inconnu (outils P5) → repli « Approuver ».
+pub fn libelle_approuver(nom: &str) -> &'static str {
+    match nom {
+        "write_artifact" => W_APPRUVER_ECRASAGE,
+        "update_state" => W_APPRUVER_MISE_A_JOUR,
+        _ => W_APPRUVER,
+    }
+}
+
+/// E08 S4 (V8) — hauteur du bandeau d'approbation pour un contenu donné (mesure AVANT placement :
+/// le bandeau grandit avec son contenu, jamais de troncature silencieuse).
+fn hauteur_bandeau_approbation(ui: &egui::Ui, approb: &DonneesApprobation, largeur: f32, p: f32) -> f32 {
+    let pad = 12.0 * p;
+    let w = largeur - 2.0 * pad;
+    let g_titre = galley_wrap(ui, W_APPROBATION_TITRE, 12.5, Color32::WHITE, w);
+    let g_nom = galley_mono_wrap(ui, &approb.nom, 11.0, Color32::WHITE, w);
+    let g_cible = galley_mono_wrap(ui, &approb.cible, 11.0, Color32::WHITE, w);
+    let g_resume = galley_wrap(ui, &approb.resume, 12.5, Color32::WHITE, w);
+    let g_hon = galley_wrap(ui, W_APPROBATION_HONNETETE, 10.5, Color32::WHITE, w);
+    let g_boutons = galley(ui, libelle_approuver(&approb.nom), 12.0, Color32::WHITE);
+    let hauteur_boutons = (g_boutons.size().y + 12.0 * p).max(30.0 * p);
+    2.0 * pad + g_titre.size().y + g_nom.size().y + g_cible.size().y + g_resume.size().y + g_hon.size().y
+        + hauteur_boutons + 5.0 * 6.0 * p
+}
+
+/// E08 S4 (V8) — peinture du bandeau entre le fil et le composer : skin idioomes DESIGN.md
+/// (`panel-2-dark` + hairline `line-dark`, pas d'ombre, AUCUNE pulsation — la preuve « vivant »
+/// est le dot pulsé), payload VERBATIM (`nom` mono 11 accent, `cible` mono 11 muted, `resume`
+/// prose enveloppée), ligne d'honnêteté FAINT au-dessus des boutons nommés. Ni ✕, ni auto-focus :
+/// les deux boutons sont atteignables au Tab ; `Entrée` n'active que le bouton focusé.
+/// `focus_clavier` = focus clavier courant du shell (ligne clavier V8) : le bouton focusé porte
+/// l'anneau 2 px accent (`FOCUS_RING_W`) ; l'activation par `Entrée` est routée par le shell.
+pub fn peindre_bandeau_approbation(
+    ui: &egui::Ui,
+    rect: Rect,
+    approb: &DonneesApprobation,
+    alpha: f32,
+    p: f32,
+    actif: bool,
+    focus_clavier: Option<super::rail::Stop>,
+    gestes: &mut GestesChat,
+) {
+    let r = CornerRadius::same((12.0 * p).round() as u8); // rounded.md.
+    ui.painter().rect_filled(rect, r, teinte(super::P2, alpha));
+    ui.painter().rect_stroke(rect, r, Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+
+    let pad = 12.0 * p;
+    let w = rect.width() - 2.0 * pad;
+    let mut y = rect.min.y + pad;
+    let g_titre = galley_wrap(ui, W_APPROBATION_TITRE, 12.5, teinte(super::TEXT, alpha), w);
+    ui.painter().galley(pos2(rect.min.x + pad, y), g_titre.clone(), teinte(super::TEXT, alpha));
+    y += g_titre.size().y + 6.0 * p;
+    let g_nom = galley_mono_wrap(ui, &approb.nom, 11.0, teinte(super::ACCENT, alpha), w);
+    let h_nom = g_nom.size().y;
+    ui.painter().galley(pos2(rect.min.x + pad, y), g_nom, teinte(super::ACCENT, alpha));
+    y += h_nom + 2.0 * p;
+    let g_cible = galley_mono_wrap(ui, &approb.cible, 11.0, teinte(super::MUTED, alpha), w);
+    let h_cible = g_cible.size().y;
+    ui.painter().galley(pos2(rect.min.x + pad, y), g_cible, teinte(super::MUTED, alpha));
+    y += h_cible + 6.0 * p;
+    let g_resume = galley_wrap(ui, &approb.resume, 12.5, teinte(super::TEXT, alpha), w);
+    let h_resume = g_resume.size().y;
+    ui.painter().galley(pos2(rect.min.x + pad, y), g_resume, teinte(super::TEXT, alpha));
+    y += h_resume + 6.0 * p;
+    let g_hon = galley_wrap(ui, W_APPROBATION_HONNETETE, 10.5, teinte(super::FAINT, alpha), w);
+    let h_hon = g_hon.size().y;
+    ui.painter().galley(pos2(rect.min.x + pad, y), g_hon, teinte(super::FAINT, alpha));
+    y += h_hon + 8.0 * p;
+
+    // Boutons nommés : primaire aplati (button-primary DESIGN.md, idioome du composer) +
+    // fantôme (panel-2-dark + liseré line-dark, comme « ■ Arrêter »). Pas d'auto-focus ; clic
+    // seulement si la couche est au-dessus (discipline pile E03). Ligne clavier V8 : l'anneau
+    // 2 px accent (`FOCUS_RING_W`) entoure le bouton FOCUSÉ ; les deux boutons se contractent à
+    // .98 au pressage (idiome `PRESSED_SCALE` « États cliquables ») — `Entrée` sur le bouton
+    // focusé est routé par le shell (même geste que le clic).
+    let hauteur_bouton = 30.0 * p;
+    let g_primaire = galley(ui, libelle_approuver(&approb.nom), 12.0, Color32::from_rgb(0xF4, 0xFA, 0xFF));
+    let largeur_primaire = g_primaire.size().x + 24.0 * p;
+    let rect_primaire = Rect::from_min_size(pos2(rect.min.x + pad, y), egui::vec2(largeur_primaire, hauteur_bouton));
+    let r_bouton = CornerRadius::same((8.0 * p).round() as u8); // rounded.sm.
+    let g_refus = galley(ui, W_REFUSER, 12.0, teinte(super::TEXT, alpha));
+    let largeur_refus = g_refus.size().x + 24.0 * p;
+    let rect_refus = Rect::from_min_size(
+        pos2(rect_primaire.max.x + 8.0 * p, y),
+        egui::vec2(largeur_refus, hauteur_bouton),
+    );
+
+    let mut scale_primaire = 1.0;
+    let mut scale_refus = 1.0;
+    if actif {
+        // Décision délibérée : aucun raccourci global, aucun bouton par défaut — seuls les clics
+        // (ou Entrée sur le bouton FOCUSÉ, routé par le shell) décident.
+        let rep_primaire = ui.interact(rect_primaire, Id::new("chat_approuver"), Sense::click());
+        let rep_refus = ui.interact(rect_refus, Id::new("chat_refuser"), Sense::click());
+        scale_primaire = super::pressed_scale(ui, Id::new("chat_approuver_press"), rep_primaire.is_pointer_button_down_on());
+        scale_refus = super::pressed_scale(ui, Id::new("chat_refuser_press"), rep_refus.is_pointer_button_down_on());
+        if rep_primaire.clicked() {
+            gestes.approuver = true;
+        }
+        if rep_refus.clicked() {
+            gestes.refuser = true;
+        }
+    }
+
+    // Anneau de focus clavier (idiome rail : accent 2 px, `StrokeKind::Middle`) — autour du
+    // bouton focusé, pose stable (le ring ne se contracte pas avec le pressage).
+    for (rect_bouton, focus) in [(rect_primaire, super::rail::Stop::BoutonApprouver), (rect_refus, super::rail::Stop::BoutonRefuser)] {
+        if focus_clavier == Some(focus) {
+            ui.painter().rect_stroke(
+                rect_bouton.expand(super::rail::FOCUS_RING_W * p),
+                CornerRadius::same(((8.0 + super::rail::FOCUS_RING_W) * p).round() as u8),
+                Stroke::new(super::rail::FOCUS_RING_W * p, teinte(super::ACCENT, alpha)),
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
+
+    // Peinture à l'échelle pressée (scale .98 figé au pressage, retour fluide — idiome main.rs).
+    let rect_primaire_peint = rect_a_lechelle(rect_primaire, scale_primaire);
+    ui.painter().rect_filled(rect_primaire_peint, r_bouton, teinte(Color32::from_rgb(0x46, 0x92, 0xF0), alpha));
+    ui.painter().galley(
+        pos2(rect_primaire_peint.center().x - g_primaire.size().x * 0.5, rect_primaire_peint.center().y - g_primaire.size().y * 0.5),
+        g_primaire,
+        teinte(Color32::from_rgb(0xF4, 0xFA, 0xFF), alpha),
+    );
+    let rect_refus_peint = rect_a_lechelle(rect_refus, scale_refus);
+    ui.painter().rect_filled(rect_refus_peint, r_bouton, teinte(super::P2, alpha));
+    ui.painter().rect_stroke(rect_refus_peint, r_bouton, Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+    ui.painter().galley(
+        pos2(rect_refus_peint.center().x - g_refus.size().x * 0.5, rect_refus_peint.center().y - g_refus.size().y * 0.5),
+        g_refus,
+        teinte(super::TEXT, alpha),
+    );
+}
+
+/// E08 S4 (ligne clavier V8) — rect centré à l'échelle `s` (idiome pressé .98 « États
+/// cliquables ») : le bouton se contracte vers son CENTRE, jamais vers un coin.
+fn rect_a_lechelle(rect: Rect, s: f32) -> Rect {
+    if (s - 1.0).abs() < f32::EPSILON {
+        return rect;
+    }
+    let taille = rect.size() * s;
+    Rect::from_min_size(rect.center() - taille / 2.0, taille)
+}
+
 /// Galley bicolore du flux streaming : texte + caret « ▍ » accent PULSANT en fin (K2 — la preuve
 /// visuelle que le moteur vit). Les couleurs de section sont respectées par `Painter::galley`
 /// (le paramètre `fallback` ne s'applique qu'aux sections sans couleur).
@@ -492,6 +728,7 @@ pub fn peindre_chat(
     actif: bool,
     tween: f32,
     budget: Option<usize>,
+    focus_clavier: Option<super::rail::Stop>,
 ) -> GestesChat {
     let mut gestes = GestesChat::default();
     let p = ui.pixels_per_point();
@@ -536,7 +773,9 @@ pub fn peindre_chat(
     let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer(lignes, p) };
     let composer_haut = rect.bottom() - pied_h - hauteur_compo - 8.0 * p;
 
-    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes, &mut gestes);
+    let focus_bandeau =
+        matches!(focus_clavier, Some(super::rail::Stop::BoutonApprouver) | Some(super::rail::Stop::BoutonRefuser));
+    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes, focus_bandeau, &mut gestes);
 
     // Ligne muted du collage non-texte (au-dessus du composer, s'efface à la saisie réelle).
     if let Some(mutee) = &etat.ligne_mutee {
@@ -544,7 +783,30 @@ pub fn peindre_chat(
         ui.painter().galley(pos2(rect.left() + pad, composer_haut - g.size().y - 8.0 * p), g, teinte(super::MUTED, alpha));
     }
 
-    let fil_rect = Rect::from_min_max(pos2(rect.left() + 6.0 * p, corps_haut), pos2(rect.right() - 6.0 * p, composer_haut - 10.0 * p));
+    // E08 S4 (V8) — le bandeau d'approbation vit ENTRE le fil et le composer : il prend sa
+    // place dans le flex du fil (jamais scrollé, toujours visible), géométrie du panneau gelée.
+    // Payload INCOMPLET (INV-2) = ligne honnête à sa place — jamais un bouton fabriqué.
+    let bas_fil = composer_haut - 10.0 * p;
+    let bas_fil = match etat.approbation.as_ref() {
+        Some(approb) if approb.complet => {
+            let largeur = rect.width() - 2.0 * pad;
+            let hauteur = hauteur_bandeau_approbation(ui, approb, largeur, p);
+            let bas = composer_haut - 8.0 * p;
+            let haut = bas - hauteur;
+            peindre_bandeau_approbation(ui, Rect::from_min_max(pos2(rect.left() + pad, haut), pos2(rect.right() - pad, bas)), approb, alpha, p, actif, focus_clavier, &mut gestes);
+            haut - 6.0 * p
+        }
+        Some(_) => {
+            // INV-2 — payload incomplet : la ligne honnête à la place du bandeau (aucun bouton).
+            let g = galley_wrap(ui, W_APPROBATION_INDISPONIBLE, 10.5, teinte(super::FAINT, alpha), rect.width() - 2.0 * pad);
+            let hauteur = g.size().y;
+            let bas = composer_haut - 8.0 * p;
+            ui.painter().galley(pos2(rect.left() + pad, bas - hauteur), g, teinte(super::FAINT, alpha));
+            bas - hauteur - 6.0 * p
+        }
+        None => bas_fil,
+    };
+    let fil_rect = Rect::from_min_max(pos2(rect.left() + 6.0 * p, corps_haut), pos2(rect.right() - 6.0 * p, bas_fil));
     peindre_fil(ui, fil_rect, etat, modele_vide, alpha, p, &mut gestes);
 
     // Pied contractuel FAINT 10.5 px (idiome des couches E03).
@@ -773,6 +1035,17 @@ fn peindre_fin_fil(
     p: f32,
     gestes: &mut GestesChat,
 ) {
+    // E08 S4 (V8) — ligne FAINT nommée après un refus : « Refus transmis au modèle — l'appel
+    // n'a pas été exécuté. » (figée, VERBATIM). Jamais rouge : le refus est une décision
+    // légitime qui a empêché une destruction ; les détails (nom, cible) vivent au ledger.
+    if let Some(refus) = &etat.ligne_refus {
+        let g = galley_wrap(ui, refus, 10.5, teinte(super::FAINT, alpha), ui.available_size().x);
+        let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_size().x, g.size().y));
+        ui.allocate_rect(rangee, Sense::hover());
+        ui.painter().galley(rangee.min, g, teinte(super::FAINT, alpha));
+        ui.add_space(8.0 * p);
+    }
+
     // K4 relu (S2) : ligne FAINT contractuelle — le transcript est relu depuis le ledger.
     // Elle survit tant que le handle n'est pas rouvert (premier envoi → `SessionCreee`).
     if etat.relue && !etat.session_creee {
@@ -895,6 +1168,7 @@ fn peindre_composer(
     composer_haut: f32,
     hauteur_compo: f32,
     lignes: usize,
+    focus_bandeau: bool,
     gestes: &mut GestesChat,
 ) {
     let pad = 20.0 * p;
@@ -924,6 +1198,12 @@ fn peindre_composer(
     let shift = actif && ui.input(|i| i.modifiers.shift);
     let streaming = matches!(etat.phase, Phase::Attente | Phase::Streaming | Phase::ArretEnCours);
     if entree_pressed && !shift {
+        if focus_bandeau {
+            // E08 S4 (ligne clavier V8) : le bouton de décision FOCUSÉ gagne — `Entrée` est
+            // routée par le shell vers le MÊME geste que le clic ; le gate composer cède sans
+            // avaler le geste dans l'envoi (le bouton focusé n'a jamais de faux « Entrée envoie »).
+            return;
+        }
         if streaming {
             etat.focus_composer = true; // Entrée avalée sans effet (contractuel).
             return;
@@ -958,7 +1238,9 @@ fn peindre_composer(
         .id(Id::new("chat_composer"))
         .font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional))
         .text_color(teinte(super::TEXT, alpha))
-        .hint_text(W_HINT_COMPOSER)
+        // E08 S4 (V8) — pendant l'attente d'approbation, le hint gelé « Entrée envoie » serait
+        // un faux geste : le hint honnête d'attente le remplace (saisie toujours permise).
+        .hint_text(if etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else { W_HINT_COMPOSER })
         .frame(false)
         .desired_rows(1)
         // Sémantique textarea native : l'enveloppe suit la largeur du champ, pas le défaut
@@ -1030,6 +1312,9 @@ fn peindre_composer(
 fn envoyer(etat: &mut EtatChat, gestes: &mut GestesChat, texte: String) {
     etat.composer.clear();
     etat.ligne_mutee = None;
+    // E08 S4 — le prochain geste utilisateur emporte la ligne FAINT de refus (trace nommée du
+    // refus courant ; le registre, lui, est le ledger).
+    etat.ligne_refus = None;
     etat.collage_surveille = false;
     etat.phase = Phase::Attente;
     etat.erreur = None;
@@ -1419,7 +1704,7 @@ mod tests {
                 egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None);
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None);
                     });
                 },
             );
@@ -1504,11 +1789,97 @@ mod tests {
             "clic carte → prefill"
         );
         assert!(ret_carte.envoyer.is_none(), "clic carte → JAMAIS d'envoi auto (INV-1)");
+
+        // 7) E08 S4 (V8, E08-REQ-15/INV-1) — routage clic → geste des boutons de décision du
+        // bandeau d'approbation : `etat.approbation` pendu (complet:true), clic sur le primaire →
+        // `approuver`, clic « Refuser » → `refuser` — le geste explicite que le pont consomme.
+        // Rects capturés avec les MÊMES formules que `peindre_chat`/`peindre_bandeau_approbation`
+        // (pad bandeau 12, p=1) — une source unique de vérité pour la géométrie du test.
+        etat.phase = Phase::Repos;
+        etat.composer.clear();
+        etat.ligne_mutee = None;
+        etat.collage_surveille = false;
+        etat.approbation = Some(DonneesApprobation {
+            id: "appr_1_1".into(),
+            nom: "write_artifact".into(),
+            cible: "_bmad-output/existe.md".into(),
+            resume: "écrase la note".into(),
+            complet: true,
+        });
+        let rect_primaire: std::cell::RefCell<egui::Rect> = std::cell::RefCell::new(egui::Rect::NOTHING);
+        let rect_refus: std::cell::RefCell<egui::Rect> = std::cell::RefCell::new(egui::Rect::NOTHING);
+        let run_bandeau = |ctx: &egui::Context,
+                          etat: &mut EtatChat,
+                          events: Vec<egui::Event>,
+                          retours: &mut GestesChat| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        // MÊMES formules que la peinture (mesure galley comprise).
+                        let approb = etat.approbation.as_ref().unwrap();
+                        let pad_b = 12.0;
+                        let w = rect.width() - 2.0 * pad_b;
+                        let g_titre = galley_wrap(ui, W_APPROBATION_TITRE, 12.5, Color32::WHITE, w);
+                        let g_nom = galley_mono_wrap(ui, &approb.nom, 11.0, Color32::WHITE, w);
+                        let g_cible = galley_mono_wrap(ui, &approb.cible, 11.0, Color32::WHITE, w);
+                        let g_resume = galley_wrap(ui, &approb.resume, 12.5, Color32::WHITE, w);
+                        let g_hon = galley_wrap(ui, W_APPROBATION_HONNETETE, 10.5, Color32::WHITE, w);
+                        let g_primaire = galley(ui, libelle_approuver(&approb.nom), 12.0, Color32::WHITE);
+                        let g_refus = galley(ui, W_REFUSER, 12.0, Color32::WHITE);
+                        let hauteur_boutons = (g_primaire.size().y + 12.0).max(30.0);
+                        let hauteur = 2.0 * pad_b + g_titre.size().y + g_nom.size().y + g_cible.size().y
+                            + g_resume.size().y + g_hon.size().y + hauteur_boutons + 5.0 * 6.0;
+                        let bas = composer_haut - 8.0;
+                        let mut y = bas - hauteur + pad_b;
+                        y += g_titre.size().y + 6.0 + g_nom.size().y + 2.0 + g_cible.size().y + 6.0
+                            + g_resume.size().y + 6.0 + g_hon.size().y + 8.0;
+                        *rect_primaire.borrow_mut() = Rect::from_min_size(
+                            pos2(rect.min.x + pad_b, y),
+                            egui::vec2(g_primaire.size().x + 24.0, 30.0),
+                        );
+                        *rect_refus.borrow_mut() = Rect::from_min_size(
+                            pos2(rect_primaire.borrow().max.x + 8.0, y),
+                            egui::vec2(g_refus.size().x + 24.0, 30.0),
+                        );
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None);
+                    });
+                },
+            );
+        };
+
+        let mut ret_b = GestesChat::default();
+        run_bandeau(&ctx, &mut etat, vec![], &mut ret_b); // chauffe (rects du pass précédent).
+        let centre_a = rect_primaire.borrow().center();
+        run_bandeau(&ctx, &mut etat, vec![clic(centre_a, true), clic(centre_a, false)], &mut ret_b);
+        assert!(ret_b.approuver, "clic « Approuver l'écrasement » → approuver (E08-REQ-15)");
+        assert!(!ret_b.refuser, "le primaire ne produit que `approuver`");
+        let centre_r = rect_refus.borrow().center();
+        run_bandeau(&ctx, &mut etat, vec![clic(centre_r, true), clic(centre_r, false)], &mut ret_b);
+        assert!(ret_b.refuser, "clic « Refuser » → refuser (E08-REQ-15)");
+        assert!(!ret_b.approuver, "« Refuser » ne produit que `refuser`");
+
+        // 8) INV-2 — payload INCOMPLET : la ligne honnête tient lieu de bandeau, AUCUN bouton
+        // fabriqué cliquable — cliquer où les boutons auraient été ne sort AUCUN geste.
+        etat.approbation.as_mut().unwrap().complet = false;
+        let mut ret_i = GestesChat::default();
+        run_bandeau(&ctx, &mut etat, vec![], &mut ret_i); // chauffe.
+        let centre_a = rect_primaire.borrow().center();
+        let centre_r = rect_refus.borrow().center();
+        run_bandeau(
+            &ctx,
+            &mut etat,
+            vec![clic(centre_a, true), clic(centre_a, false), clic(centre_r, true), clic(centre_r, false)],
+            &mut ret_i,
+        );
+        assert!(!ret_i.approuver && !ret_i.refuser, "payload incomplet → aucun geste (INV-2)");
+        assert!(ret_i.envoyer.is_none(), "aucun envoi fantôme non plus");
     }
 
     /// E08 S3 (E08-REQ-21, V6 [ADOPTED] — watch seul en P4) : le chat IGNORE les événements
-    /// outils (`OutilAppele`/`OutilTermine`/`ApprobationRequise`) — aucune bulle, aucune chip,
-    /// phase et compteur inchangés. La preuve reste le watch ; le rendu chips est le run Sally.
+    /// d'ACTIVITÉ outils (`OutilAppele`/`OutilTermine`) — aucune bulle, aucune chip, phase et
+    /// compteur inchangés. Scindé en S4 : `ApprobationRequise` n'est PLUS ignoré — c'est un
+    /// geste obligatoire posé par le moteur, consommé par `appliquer` (test dédié ci-dessous).
     #[test]
     fn evenements_outils_ignores_par_le_chat_v6() {
         let mut etat = EtatChat::nouveau("w", "W", "", true);
@@ -1532,22 +1903,130 @@ mod tests {
                 extrait: "première ligne".into(),
             },
         );
-        appliquer(
-            &mut etat,
-            &EngineEvent::ApprobationRequise {
-                session: SESSION_CLE.into(),
-                tour: 1,
-                appel: 2,
-                nom: "write_artifact".into(),
-                cible: "_bmad-output/a.md".into(),
-                resume: "écraser l'artefact".into(),
-            },
-        );
 
         let bulles_apres: Vec<(bool, String)> = etat.bulles.iter().map(|b| (b.moi, b.texte.clone())).collect();
         assert_eq!(bulles_apres, bulles_avant, "aucune bulle d'outil (V6)");
         assert_eq!(etat.phase, phase_avant, "Phase inchangée en P4 — l'activité vit dans les événements");
         assert_eq!(etat.tokens_affiches, tokens_avant, "compteur « completion seule » inchangé");
+        assert!(etat.approbation.is_none(), "V6 : aucun état d'approbation fantôme");
+    }
+
+    // --- E08 S4 : bandeau d'approbation V8 (consommation, unicité, INV-2, fins d'attente) ----------
+
+    fn event_approbation(id: &str, nom: &str, cible: &str, resume: &str) -> EngineEvent {
+        EngineEvent::ApprobationRequise {
+            session: SESSION_CLE.into(),
+            tour: 1,
+            appel: 2,
+            approbation: id.into(),
+            nom: nom.into(),
+            cible: cible.into(),
+            resume: resume.into(),
+        }
+    }
+
+    /// AD-13/V8 — `ApprobationRequise` EST consommé : l'état `approbation` porte le payload
+    /// VERBATIM (jamais reformulé, INV-2) ; AUCUNE bulle ajoutée par le bandeau (c'est un état
+    /// du panneau, pas un message du fil) ; un second événement REMPLACE le contenu — jamais
+    /// il ne s'empile (état `Option` = unicité par construction).
+    #[test]
+    fn approbation_consommee_remplacee_jamais_empilee() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        appliquer(&mut etat, &delta("texte visible"));
+        let bulles_avant = etat.bulles.len();
+
+        appliquer(&mut etat, &event_approbation("appr_1_2", "write_artifact", "_bmad-output/a.md", "écrase la note"));
+        let approb = etat.approbation.as_ref().expect("bandeau pendu");
+        assert!(approb.complet);
+        assert_eq!(approb.id, "appr_1_2", "l'id émis voyage tel quel vers la décision");
+        assert_eq!(approb.nom, "write_artifact", "nom verbatim");
+        assert_eq!(approb.cible, "_bmad-output/a.md", "cible verbatim");
+        assert_eq!(approb.resume, "écrase la note", "resume verbatim — jamais reformulé (INV-2)");
+        assert_eq!(etat.bulles.len(), bulles_avant, "le bandeau n'ajoute AUCUNE bulle");
+
+        // Second `ApprobationRequise` : REMPLACE le contenu, jamais s'empile.
+        appliquer(&mut etat, &event_approbation("appr_1_3", "update_state", "e #3 → done", "passe en done"));
+        let approb = etat.approbation.as_ref().expect("toujours un seul bandeau");
+        assert_eq!(approb.id, "appr_1_3");
+        assert_eq!(approb.nom, "update_state");
+        assert_eq!(etat.bulles.len(), bulles_avant, "toujours aucune bulle");
+    }
+
+    /// INV-2 — payload INCOMPLET (champ vide) : état `complet: false` — la peinture rendra la
+    /// ligne honnête `W_APPROBATION_INDISPONIBLE` à la place du bandeau, JAMAIS un bouton
+    /// fabriqué. La sémantique garde ici le drapeau ; la peinture n'alloue aucun bouton sur
+    /// `complet: false` (gardé par routage des gestes).
+    #[test]
+    fn approbation_incomplete_ligne_honnete_pas_de_boutons() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        for (id, nom, cible, resume) in [
+            ("", "write_artifact", "_bmad-output/a.md", "r"),
+            ("appr_1_2", "", "_bmad-output/a.md", "r"),
+            ("appr_1_2", "write_artifact", "", "r"),
+            ("appr_1_2", "write_artifact", "_bmad-output/a.md", ""),
+        ] {
+            appliquer(&mut etat, &event_approbation(id, nom, cible, resume));
+            assert!(!etat.approbation.as_ref().expect("événement consommé").complet, "{id:?} {nom:?} {cible:?} {resume:?}");
+        }
+        // Wording figé de la ligne honnête (mot pour mot).
+        assert_eq!(W_APPROBATION_INDISPONIBLE, "approbation indisponible — le moteur a émis un appel incomplet");
+    }
+
+    /// E08-REQ-16 / V8 « Vie » — toute FIN d'attente retire le bandeau : `TourFini`,
+    /// `TourAnnule` (annulation en attente, règle d'or K3a portée par la note FAINT),
+    /// `TourErreur`. Le tour successeur n'hérite jamais d'une attente périmée.
+    #[test]
+    fn fin_attente_retire_le_bandeau() {
+        let cas: Vec<EngineEvent> = vec![
+            EngineEvent::TourFini { session: SESSION_CLE.into(), tour: 1, usage: None, tokens_est: 0, ttft_ms: 1, tok_s: None },
+            EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: String::new() },
+            EngineEvent::TourErreur {
+                session: SESSION_CLE.into(),
+                tour: 1,
+                cause: CauseEchec::Timeout,
+            },
+        ];
+        for evenement in cas {
+            let mut etat = EtatChat::nouveau("w", "W", "", true);
+            appliquer(&mut etat, &event_approbation("appr_1_2", "write_artifact", "_bmad-output/a.md", "r"));
+            assert!(etat.approbation.is_some());
+            appliquer(&mut etat, &evenement);
+            assert!(etat.approbation.is_none(), "fin d'attente → bandeau retiré ({:?})", evenement);
+        }
+        // Tour successeur : aucune attente héritée.
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        appliquer(&mut etat, &event_approbation("appr_1_2", "write_artifact", "c", "r"));
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 2 });
+        assert!(etat.approbation.is_none());
+    }
+
+    /// E08-REQ-14 — corrélation : l'approbation d'UNE AUTRE session ne touche pas le panneau
+    /// (même discipline que `correlation_session`).
+    #[test]
+    fn approbation_autre_session_ignores() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true);
+        let mut evt = event_approbation("appr_1_2", "write_artifact", "c", "r");
+        if let EngineEvent::ApprobationRequise { session, .. } = &mut evt {
+            *session = "autre".into();
+        }
+        appliquer(&mut etat, &evt);
+        assert!(etat.approbation.is_none());
+    }
+
+    /// V8 — libellés sensibles au cas du bouton primaire (whitelist P4 fermée) + wordings figés
+    /// vérifiés mot pour mot contre la section « Approbation destructrice » d'EXPERIENCE.md.
+    #[test]
+    fn wordings_v8_figes_et_boutons_sensibles() {
+        assert_eq!(libelle_approuver("write_artifact"), W_APPRUVER_ECRASAGE);
+        assert_eq!(libelle_approuver("update_state"), W_APPRUVER_MISE_A_JOUR);
+        assert_eq!(libelle_approuver("outil_p5"), W_APPRUVER, "repli pour un nom inconnu");
+        assert_eq!(W_APPROBATION_TITRE, "Sortie destructrice — l'agent attend ton accord");
+        assert_eq!(W_APPRUVER_ECRASAGE, "Approuver l'écrasement");
+        assert_eq!(W_APPRUVER_MISE_A_JOUR, "Approuver la mise à jour");
+        assert_eq!(W_REFUSER, "Refuser");
+        assert_eq!(W_APPROBATION_HONNETETE, "Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste.");
+        assert_eq!(W_REFUS_TRANSMIS, "Refus transmis au modèle — l'appel n'a pas été exécuté.");
+        assert_eq!(W_ATTENTE_ACCORD, "Le tour attend ton accord — l'envoi reviendra à la décision du bandeau.");
     }
 
 }
