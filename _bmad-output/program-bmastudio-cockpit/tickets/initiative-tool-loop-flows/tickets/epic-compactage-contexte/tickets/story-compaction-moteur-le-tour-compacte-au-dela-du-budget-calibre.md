@@ -43,16 +43,17 @@ complet survit intact (INV-3). Lane `bmad-engine` uniquement — parallèle d'E1
   base de données : le compactage ne réécrit ni ne purge jamais le ledger, seul le contexte envoyé.
 - Must not change : le gate budget sous budget (délestage + arrêt typé existants en deçà du seuil de
   compactage) ; les wordings figés E06/E08 ; `lib.rs` hors chemin d'assemblage sans correctif révélé.
-- Non-goal : corriger l'estimation `est_tokens` (bug id 9 debout séparément — articulation au contrat
-  Winston) ; compactage inter-sessions.
+- Non-goal : corriger l'estimation `est_tokens` en elle-même (AD-21 retient la règle de mesure
+  revue — facteur de sécurité + auto-calibration sur `usage.prompt` ; bug id 9 fermé par cette
+  story) ; compactage inter-sessions.
 
 ## Verification
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| [E11-REQ-01] | Contexte assemblé au-delà du budget calibré (harnais stub, skill volumineux simulé) | Compactage selon contrat, tour achevé — aucun `flux_budget` | Matrice d'intégration étendue (suite verte) |
-| [E11-REQ-02] | Tours sous budget / au-delà, appels internes successifs | Compactage aux seuils du contrat uniquement ; zéro appel modèle sans geste (INV-1) | Tests + listings avant/après |
-| [E11-REQ-03] | Relecture ledger après compactage | Historique JSONL complet intact + événement typé (méthode, compte) | `lire_ledger` / cat+jq dans les tests |
+| [E11-REQ-01] | Contexte assemblé au-delà du seuil AD-21 (défaut 93,75 % du budget, réglable) — harnais stub, skill volumineux simulé | Compactage HYBRIDE : délestage d'abord, résumé par le modèle du tour en second recours, queue récente verbatim, garantie de progression (pas d'exit mort) — tour achevé, aucun `flux_budget` | Matrice d'intégration étendue (suite verte) |
+| [E11-REQ-02] | Tours sous / au-delà du seuil, appels internes successifs | Compactage à CHAQUE appel interne au-delà du seuil uniquement ; règle de mesure revue : facteur initial ×2,5 PROPOSÉ + auto-calibration sur `usage.prompt` bornes [1 ; 4] ; zéro appel modèle hors tour lancé (INV-1) | Tests + listings avant/après |
+| [E11-REQ-03] | Relecture ledger après compactage | Historique JSONL complet intact (INV-3) + événement typé `compactage` (méthode, compte) — source de vérité V10 | `lire_ledger` / cat+jq dans les tests |
 | Régression | Tour sous budget inchangé | Aucune compactage superflue, fil identique | Suite existante E06/E08/E09 verte |
 
 Verify : `cargo test -p bmad-engine` vert (baseline intacte + nouveaux cas) ; `cargo build --workspace`
@@ -61,13 +62,18 @@ propre zéro warning ; revues thorough step-04 épinglées.
 ## References
 
 - parent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-compactage-contexte/epic-compactage-contexte.md, Requirements E11-REQ-01..03 + Done when
-- contrat — run arch Winston de ce epic (spike backlog id 10) : méthode + automatisme + seuils — prerequisite [ADOPTED] avant raffinage
+- contrat — AD-21 livrée [ADOPTED] Gilles 2026-12-23 : _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-compactage-contexte/decision-record-compactage-contexte/decision-record-compactage-contexte.md (méthode hybride, automatisme à chaque appel interne, règle de mesure revue, événements ledger typés, knobs fermes)
 - precedent — _bmad-output/backlog/bug-gate-budget-sous-estime-tour-meu-flux-budget.md (constat démo E09 S3, ledgers 20261223-1723/1433)
 - precedent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (AD-6/AD-20)
 
 ## Notes
 
+- Raffinage livré 2026-12-23 (Sofia) : critères et verify repliés sur AD-21 [ADOPTED] — méthode hybride,
+  seuil défaut 93,75 % réglable, automatisme à chaque appel interne, règle de mesure revue,
+  événement typé `compactage`. Le COMPORTEMENT observable reste contracté ici ; l'algorithme vit au
+  decision-record.
 - Assumption : la méthode et les seuils ne sont pas devinés ici — ils viennent du contrat Winston ;
   cette story contracte le COMPORTEMENT observable (acheve, typé, ledger intact), pas l'algorithme.
-- Le bug id 9 (estimation sous-estime) reste debout séparément : si le contrat Winston retient une
-  règle de mesure revue, elle est tranchée là-bas, pas dans ce ticket.
+- AD-21 [ADOPTED] tranche la règle de mesure : facteur de sécurité initial ×2,5 (PROPOSÉ, à recaler
+  sur les ledgers de la démo S3) + auto-calibration sur `usage.prompt` (bornes [1 ; 4]) — le bug id 9
+  se ferme avec cette story S1 ; `est_tokens` elle-même n'est pas modifiée.

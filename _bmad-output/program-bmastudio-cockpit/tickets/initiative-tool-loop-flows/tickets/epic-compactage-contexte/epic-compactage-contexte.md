@@ -10,11 +10,12 @@ sources:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/initiative-tool-loop-flows.md
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # budget contexte AD-6, risque « pression sur le contexte (templates BMAD volumineux) » (l.190), posture « coût maîtrisé côté tokens locaux »
   - _bmad-output/backlog/bug-gate-budget-sous-estime-tour-meu-flux-budget.md   # id 9 : le constat démo E09 S3 (flux_budget en plein stream ; est_tokens sous-estime les contextes riches en tool_calls)
-  - _bmad-output/backlog/spike-compactage-auto-contexte.md   # id 10 : la question de contrat — portée par le run arch Winston de ce epic
+  - _bmad-output/backlog/spike-compactage-auto-contexte.md   # id 10 : la question de contrat — portée par le run arch Winston de ce epic (clos par le record)
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-compactage-contexte/decision-record-compactage-contexte/decision-record-compactage-contexte.md   # AD-21 [ADOPTED] Gilles 2026-12-23 — contrat de compactage : hybride, automatisme à chaque appel interne, seuil défaut 93,75 %, règle de mesure revue, événement typé `compactage`
 companions:
-  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md   # contrat surfaces P4 (Sally, V1..V9 [ADOPTED]) — addendum V10 « compactage » à produire pour S2
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md   # contrat surfaces P4 (Sally, V1..V10 [ADOPTED]) — addendum V10 « compactage » produit et adopté le 2026-12-23 (« je valide ») — S2 peut se rafiner
 after: [epic-gestionnaire-sessions-annulation]
-refined: false
+refined: true
 risk: medium   # chemin d'assemblage du contexte touché + surface Réglages ; aucun outil destructeur neuf, INV-1/INV-2/INV-3 liées
 ---
 
@@ -106,11 +107,12 @@ contrat Winston — ces lignes dirent le WHAT observable. -->
 ## Boundaries
 
 - Non-goal : purgue/rotation des ledgers (INV-3) ; compactage inter-sessions (chaque session compacte SON contexte) ; débit/latence promis — gate P6.
-- Non-goal : corriger l'estimation `est_tokens` en elle-même — le bug id 9 reste debout séparément ; le compactage change ce qui se passe AU-DELÀ du budget, pas la règle de mesure (articulation tracée au contrat Winston).
+- Non-goal : corriger l'estimation `est_tokens` en elle-même. Amendé AD-21 ([ADOPTED] Gilles 2026-12-23) : le contrat retient une règle de mesure revue (facteur de sécurité initial + auto-calibration sur `usage.prompt`) — le bug backlog id 9 se ferme avec S1 ; `est_tokens` elle-même reste inchangée.
 - Touch point: assemblage contexte (`bmad-engine/src/lib.rs`, `assembler_tour`) — owner: epic-compactage-contexte ; surface Réglages/affichage (`bmad-ui/src/reglages.rs`, `chat.rs`) partagée avec epic-surfaces-p4 en aval (lane S2 après E10).
 
 ## References
 
+- contract — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-compactage-contexte/decision-record-compactage-contexte/decision-record-compactage-contexte.md (AD-21, [ADOPTED] Gilles 2026-12-23 — méthode hybride, automatisme, seuils, knobs fermes, fermeture bug id 9)
 - [parent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/initiative-tool-loop-flows.md, Description + Decisions]
 - [contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, Proposed solution (assemblage sous budget, coût maîtrisé) + risque « pression sur le contexte » (l.190)]
 - [precedent — _bmad-output/backlog/bug-gate-budget-sous-estime-tour-meu-flux-budget.md (constat démo E09 S3, ledgers 20261223-1723/1433)]
@@ -119,4 +121,7 @@ contrat Winston — ces lignes dirent le WHAT observable. -->
 ## Notes
 
 - Decision: 2026-12-23 — décision Gilles : le compactage est une fonctionnalité essentielle à traiter maintenant ; quatre directives : niveau graphique, paramétrable, méthode de compactage, automatisme du compactage. Package approuvé (« oui ») : ce epic en P4 après E09, 3 stories (S1 moteur ∥ E10 ; S2 Réglages+affichage après E10 ; S3 preuve hitl), run arch Winston pour le contrat (spike backlog id 10 porté par ce run), addendum Sally V10 au run ux-epic-surfaces-p4.
+- Decision: 2026-12-23 — contrat Winston livré et [ADOPTED] par Gilles (« ok je valide ») : AD-21 recordée dans `decision-record-compactage-contexte/decision-record-compactage-contexte.md` (amendement AD-6/AD-20). Méthode hybride (délestage puis résumé par le modèle du tour, garantie de progression) ; seuil défaut 93,75 % du budget, réglable ; budget global réglable ; automatisme à chaque appel interne ; règle de mesure revue embarquée ; bug backlog id 9 fermé avec S1. Jeu de knobs ferme transmis au brief Sally (V10 se réajuste avant son verdict). S1/S3 débloquées pour raffinage ; S2 attend l'addendum V10.
 - Decision: 2026-12-23 — les stories ne se rafinent (`refined: true`) qu'après les deux contrats : contrat Winston (méthode/automatisme/seuils) pour S1/S3, addendum V10 pour S2 ; jeu de knobs provisoire déclaré au brief Sally (réajustement avant [ADOPTED] si le contrat Winston en change).
+- Decision: 2026-12-23 — raffinage livré (Sofia) : contrats AD-21 [ADOPTED] et V10 [ADOPTED] repliés mot pour mot dans les trois stories — S1 : hybride + seuil défaut 93,75 % + automatisme à chaque appel interne + règle de mesure revue + événement typé `compactage` (bug id 9 fermé avec S1) ; S2 : knobs/contrôles/micro-labels/intro figés V10, option A budget→`budget_calibre`, surfaces 1-3 (suffixe « · compacté » sur événement seulement, ligne FAINT au fil sur `resume`, colonne défilante overlay 8 px fenêtre gelée) ; S3 : preuve hybride + `usage.prompt` réels pour la calibration ; epic `refined: true`, stories `refined: false` en attente d'approbation Gilles ; tickets.toml verify aligné sur les trois ; checks : status/trace clean.
+- Note: 2026-12-23 — addendum Sally **V10 livré** au run ux-epic-surfaces-p4 (section ancrable « Compactage du contexte », 3 captures comp `reglages-compactage` · `budget-compacte` · `note-tour-compacte`) : les 4 knobs du jeu AD-21 en section « Compactage du contexte » en bout de l'onglet Serveur d'inférence (boîtes numérique/sélecteur/switch, idiomes existants — aucun champ texte libre) ; **option A décidée par Gilles en session** : le knob budget écrit `budget_calibre` (clé unique), la branche V5 « masquée sans budget » devient repli inutilisé ; seuil = boîte numérique « % du contexte » 50–100 (décimales, clamp) ; affichage honnêt : suffixe caption « · compacté » sur événement typé `compactage` seulement (INV-2), note FAINT par tour sur méthode `resume` (« Historique résumé pour tenir dans le budget — le modèle voit un résumé ; tout reste au ledger. ») ; liste des événements moteur dont l'affichage dépend contractée au contrat + lectures moteur non lieuses notées pour Winston/Amelia (moment d'écriture de l'événement ; méthode knob vs événement). Verdict **[ADOPTED] — Gilles 2026-12-23 (« je valide »)** ; S1/S3 déjà débloquées par AD-21, S2 débloquée pour raffinage par ce stamp (prérequis des deux contrats remplis).

@@ -2,7 +2,7 @@
 # Lanes : S1 moteur (bmad-engine/src/lib.rs, assembler_tour — même lane qu'E08/E09, parallèle d'E10 qui est bmad-ui) ;
 # S2 Réglages+affichage (bmad-ui reglages.rs/chat.rs — APRÈS epic-surfaces-p4 : collision sur les mêmes fichiers,
 # et réutilisation de la barre de budget d'E10) ; S3 preuve hitl après S1 (preuve moteur-niveau ; captures AGENTS.md).
-# Contrats prerequisites : Winston (méthode/automatisme/seuils, spike backlog id 10) pour S1/S3 ; addendum Sally V10
+# Contrats prerequisites : Winston (AD-21 [ADOPTED] 2026-12-23, decision-record-compactage-contexte/) pour S1/S3 ; addendum Sally V10
 # pour S2. Le gate d'epic (after initiative) porte « machinerie E09 stabilisée + constat bug id 9 ».
 
 [[entry]]
@@ -10,7 +10,7 @@ id = 1
 type = "story"
 title = "Compaction moteur : le tour compacte au-delà du budget calibré au lieu de mourir en flux_budget"
 description = "La machinerie d'assemblage (assembler_tour, gate AD-6/AD-20) compacte selon le contrat d'architecture au-delà du budget : méthode et automatisme du contrat Winston, événements typés au ledger, ledger complet intact (INV-3), zéro appel implicite (INV-1). Lane bmad-engine uniquement — parallèle d'E10."
-verify = "Matrice d'intégration étendue sur le harnais stub : contexte assemblé au-delà du budget calibré → compactage selon contrat → le tour acheve (aucun flux_budget) ; événement typé au ledger à chaque compactage (méthode, compte) ; relecture ledger = historique complet après compactage (INV-3) ; zéro requête modèle sans geste (INV-1) ; régression : un tour sous budget est inchangé (aucune compactage superflue)."
+verify = "Matrice d'intégration étendue sur le harnais stub : contexte au-delà du seuil AD-21 (défaut 93,75 % du budget, réglable) → compactage hybride (délestage puis résumé du tour en second recours, queue récente verbatim, garantie de progression) → le tour acheve (aucun flux_budget) ; compactage à chaque appel interne au-delà du seuil ; règle de mesure revue (facteur ×2,5 PROPOSÉ + auto-calibration usage.prompt bornes [1;4]) ; événement typé `compactage` au ledger (méthode, compte) ; relecture ledger = historique complet (INV-3) ; zéro requête modèle sans geste (INV-1) ; régression : tour sous budget inchangé."
 covers = ["E11-REQ-01", "E11-REQ-02", "E11-REQ-03"]
 invariants = ["INV-1", "INV-3"]
 after = []
@@ -29,7 +29,7 @@ id = 2
 type = "story"
 title = "Réglages : paramètres de compactage persistés et état compacté affiché honnêtement"
 description = "Les knobs du contrat (seuil, méthode, automatisme selon ce que le contrat retient) vivent dans la fenêtre Réglages — persistés en config app, lus par le moteur à chaque assemblage, jamais de champ texte libre (idiome Réglages). L'état compacté s'affiche honnêtement : greffe sur la barre/caption de budget d'E10 selon l'addendum Sally V10, note nommée quand un tour a reçu un historique résumé (INV-2). Lane bmad-ui après epic-surfaces-p4."
-verify = "Tests glue purs sur les paramètres (persistance config → lecture moteur à chaque assemblage) ; affichage : état compacté nommé selon V10, jamais de faux « contexte complet » ; revue visuelle AGENTS.md avec captures (Réglages + barre/caption + note de tour compacté) ; config absente = défauts du contrat, aucun crash."
+verify = "Tests glue purs sur les quatre knobs V10 (budget → budget_calibre option A ; seuil % boîte numérique 50–100 clamp Timeout ; méthode Délestage seul/Hybride ; automatisme interrupteur) — persistance config lue à chaque assemblage, défauts 16 384/93,75/Hybride/Activé sans crash ; affichage : suffixe « · compacté » seulement sur événement typé `compactage`, ligne FAINT au fil au mot figé sur `resume` (une note par tour), delestage_seul = suffixe sans ligne ; colonne gauche défilante overlay 8 px, fenêtre gelée E05-REQ-08 ; revue visuelle AGENTS.md avec captures."
 covers = ["E11-REQ-04", "E11-REQ-05"]
 invariants = ["INV-1", "INV-2"]
 after = [1, "epic-surfaces-p4"]
@@ -48,7 +48,7 @@ id = 3
 type = "story"
 title = "Preuve hitl : une session longue survit au compactage sur le LM Studio réel"
 description = "Gilles mène une conversation longue avec un skill BMad sur son LM Studio réel : le contexte dépasse le budget calibré, le moteur compacte selon contrat, le tour acheve — zéro flux_budget. Story de preuve (geste hitl) : choix de la session longue laissé à Gilles au geste (précédent E08 S5 / E09 S3) ; captures avant/pendant/après au plan (AGENTS.md) + relecture des deux chemins : ledger complet (INV-3) vs contexte envoyé compacté."
-verify = "Démo build réel : tour achevé au-delà du budget (pas de flux_budget), captures datées au plan ; ledger re-read cat+jq = historique complet après compactage ; événements typés de compactage présents au ledger ; listings avant/après prouvent zéro appel implicite (INV-1) ; tout écart consigné comme finding daté et localisé, jamais omis en silence."
+verify = "Démo build réel : tour achevé au-delà du seuil AD-21 par compactage hybride (pas de flux_budget), captures datées au plan ; ledger re-read cat+jq = historique complet + événements typés `compactage` ; listings avant/après prouvent zéro appel implicite (INV-1) ; usage.prompt des tours réels consignés (recalibrage règle de mesure + spike id 2) ; tout écart consigné comme finding daté et localisé, jamais omis en silence."
 covers = ["E11-REQ-06"]
 invariants = ["INV-1", "INV-2", "INV-3"]
 after = [1]

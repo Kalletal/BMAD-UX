@@ -17,9 +17,10 @@ risk: medium
 ## Description
 
 La preuve vue live du compactage : Gilles mène une conversation longue avec un skill BMad sur son
-LM Studio réel — le contexte dépasse le budget calibré, le moteur compacte selon contrat, le tour
-acheve. C'est le constat du bug backlog id 9 (tour mort en `flux_budget` en plein stream, démo E09
-S3) qui disparaît de ce chemin. Story de preuve, geste hitl : le choix de la session longue est
+LM Studio réel — le contexte dépasse le seuil AD-21 (défaut 93,75 % du budget, knobs par défaut), le
+moteur compacte selon le contrat [ADOPTED] — hybride : délestage d'abord, résumé du tour en second
+recours — et le tour acheve. C'est le constat du bug backlog id 9 (tour mort en `flux_budget` en
+plein stream, démo E09 S3) qui disparaît de ce chemin. Story de preuve, geste hitl : le choix de la session longue est
 laissé à Gilles au geste (précédent E08 S5 / E09 S3 — la story contracte le comportement, pas un
 nom). Revue visuelle AGENTS.md : captures avant/pendant/après au plan + relecture des deux chemins —
 ledger complet (INV-3) vs contexte envoyé compacté (événements typés).
@@ -41,10 +42,11 @@ ledger complet (INV-3) vs contexte envoyé compacté (événements typés).
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| [E11-REQ-06] | Session longue au-delà du budget calibré, LM Studio réel | Tour achevé via compactage — zéro `flux_budget` | Démo build réel + captures datées au plan (AGENTS.md) |
-| [INV-3] | Relecture ledger après démo | Historique JSONL complet intact + événements typés de compactage | `cat` + jq / `lire_ledger` |
+| [E11-REQ-06] | Session longue au-delà du seuil AD-21 (défaut 93,75 %), LM Studio réel | Compactage hybride observé : événement typé `compactage` au ledger, tour achevé — zéro `flux_budget` | Démo build réel + captures datées au plan (AGENTS.md) |
+| [INV-3] | Relecture ledger après démo | Historique JSONL complet intact + événements typés `compactage` (méthode, compte) | `cat` + jq / `lire_ledger` |
 | [INV-1] | Listings avant démo puis après | Zéro requête modèle ni ledger neuf hors gestes | Inspection ledger + logs |
-| [INV-2] | Affichage pendant/après le tour compacté | État compacté nommé (selon V10 si S2 livré, sinon événement lisible au plan) | Revue visuelle + relecture |
+| [INV-2] | Affichage pendant/après le tour compacté | Suffixe caption « · compacté » + ligne FAINT au fil si S2 livré ; sinon événement typé lisible au plan — jamais d'état inventé | Revue visuelle + relecture |
+| Calibration | `usage.prompt` des tours réels de la démo | Données consignées au plan pour la règle de mesure AD-21 (facteur ×2,5 PROPOSÉ, bornes [1 ; 4]) et le spike id 2 | Relecture ledger |
 
 Verify : tout écart visuel ou comportemental consigné comme finding daté et localisé au plan, jamais
 omis en silence ; si l'environnement rend une étape impossible, le dire explicitement au plan.
@@ -62,3 +64,6 @@ omis en silence ; si l'environnement rend une étape impossible, le dire explici
   geste — porté au memlog d'épique, à confirmer avant la démo (précédent E08 S5/E09 S3).
 - Cette démo produit aussi des données réelles de contexte par tier (usage serveur) — utiles à la
   calibration du contrat Winston et au spike backlog id 2 ; les consigner au plan.
+- Raffinage livré 2026-12-23 (Sofia) : contrat AD-21 replié (hybride, seuil défaut 93,75 %, événement
+  `compactage` source de vérité) ; la démo produit les `usage.prompt` réels qui recalibrent la règle
+  de mesure PROPOSÉE par le contrat.
