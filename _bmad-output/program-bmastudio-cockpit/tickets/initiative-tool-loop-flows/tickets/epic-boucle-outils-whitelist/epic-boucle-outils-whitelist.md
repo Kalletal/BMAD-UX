@@ -15,6 +15,7 @@ companions:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md   # précédents de seams réutilisés : AD-2 (runtime), AD-3 (annulation), AD-4 (ledger), AD-6 (budget) + cablage tools[] livré par E07
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-surfaces-p4/ux-epic-surfaces-p4/EXPERIENCE.md   # surfaces P4 (Sally) — V6 [ADOPTED] watch seul (S3), addendum V8 approbation (S4, verdict [ADOPTED]) ; compagnon partagé d'E10
 after: []
+status: done
 refined: true
 risk: high   # exécution réelle = seule surface à risque ; garde-fous durs non négociables
 ---
