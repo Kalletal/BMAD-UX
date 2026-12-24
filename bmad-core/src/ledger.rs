@@ -108,6 +108,26 @@ pub enum Details {
         #[serde(skip_serializing_if = "Option::is_none")]
         extrait: Option<String>,
     },
+    /// E11 S1 (AD-21, additif) — compactage EFFECTIF du contexte envoyé : méthode employée
+    /// (`delestage_seul` / `resume`), comptes estimés CORRIGÉS avant/après, tokens gagnés,
+    /// tour + appel interne. Le résumé lui-même N'ENTRE JAMAIS au ledger (INV-3 : l'historique
+    /// reste intact — seul le contexte ENVOYÉ compactionne) ; cette ligne est append-only comme
+    /// toutes les autres et est l'unique source de vérité pour l'affichage (V10, S2).
+    Compactage {
+        tour: u32,
+        appel: u32,
+        /// `delestage_seul` (le délestage seul a suffi) ou `resume` (résumé par le modèle du tour).
+        methode: String,
+        /// Compte estimé CORRIGÉ (estimation × facteur) du contexte envoyé AVANT compactage.
+        avant_est: usize,
+        /// Compte estimé CORRIGÉ du contexte envoyé APRÈS compactage.
+        apres_est: usize,
+        /// `usage.prompt` serveur si émis (sinon absent — AD-6 : jamais de faux comptage).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage_prompt: Option<u64>,
+        /// Tokens gagnés par le compactage (`avant_est - apres_est`, saturé à zéro).
+        tokens_gagnes: usize,
+    },
 }
 
 /// Usage serveur du chunk final (contrat OpenAI `stream_options.include_usage`).
@@ -369,7 +389,8 @@ mod tests {
     }
 
     /// E08 S3 (REQ-20, readers intacts) : `resume_session` et `relire_fil` IGNORENT les kinds
-    /// outil (`tool_call`/`tool_result`) comme les kinds inconnus — zéro changement reader E06.
+    /// outil (`tool_call`/`tool_result`) et le compactage (E11 S1, AD-21) comme les kinds
+    /// inconnus — zéro changement reader E06.
     #[test]
     fn readers_ignorent_les_kinds_outil() {
         let lignes = vec![
@@ -377,6 +398,7 @@ mod tests {
             v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"salut","tour":1}"#),
             v(r#"{"v":1,"ts":"t","kind":"tool_call","tour":1,"appel":1,"nom":"read_file","cible":"a.md","octets":20}"#),
             v(r#"{"v":1,"ts":"t","kind":"tool_result","tour":1,"appel":1,"nom":"read_file","statut":"ok","octets":120}"#),
+            v(r#"{"v":1,"ts":"t","kind":"compactage","tour":1,"appel":2,"methode":"resume","avant_est":100,"apres_est":40,"tokens_gagnes":60}"#),
             v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"voici","tour":1}"#),
             v(r#"{"v":1,"ts":"t","kind":"turn_done","tokens_est":3,"ttft_ms":0,"budget":16384,"appels":2}"#),
             v(r#"{"v":1,"ts":"t","kind":"session_end","raison":"user"}"#),
@@ -386,9 +408,36 @@ mod tests {
         assert_eq!(resume.tokens, 3, "turn_done compté — `appels` additionnel ignoré");
         assert_eq!(resume.close, Cloture::Terminee);
         let fil = relire_fil(&lignes);
-        assert_eq!(fil.len(), 2, "les kinds outil ne deviennent JAMAIS des bulles");
+        assert_eq!(fil.len(), 2, "les kinds outil et compactage ne deviennent JAMAIS des bulles");
         assert_eq!(fil[0].role, "user");
         assert_eq!(fil[1].role, "assistant");
+    }
+
+    /// E11 S1 (AD-21) — schéma de la ligne `compactage` : vocabulaire du kind, champs complets
+    /// (méthode, comptes avant/après, tokens gagnés, tour, appel interne), optionnel `usage_prompt`
+    /// ABSENT quand None (estimation-seule — jamais de faux comptage).
+    #[test]
+    fn compactage_schema_et_optionnels() {
+        let avec = Details::Compactage { tour: 2, appel: 3, methode: "resume".to_owned(), avant_est: 17_000, apres_est: 9_000, usage_prompt: Some(16_900), tokens_gagnes: 8_000 };
+        let json = ecrire_ligne(&Ligne::nouvelle("ts", avec));
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["kind"], "compactage");
+        assert_eq!(v["v"], 1);
+        assert_eq!(v["tour"], 2);
+        assert_eq!(v["appel"], 3);
+        assert_eq!(v["methode"], "resume");
+        assert_eq!(v["avant_est"], 17_000);
+        assert_eq!(v["apres_est"], 9_000);
+        assert_eq!(v["usage_prompt"], 16_900);
+        assert_eq!(v["tokens_gagnes"], 8_000);
+        assert!(json.ends_with('\n'), "flush par ligne : LF final");
+        // Estimation-seule : usage absent → aucune clé `usage_prompt` fantôme (discipline additive).
+        let sans = Details::Compactage { tour: 1, appel: 1, methode: "delestage_seul".to_owned(), avant_est: 100, apres_est: 40, usage_prompt: None, tokens_gagnes: 60 };
+        let json_sans = ecrire_ligne(&Ligne::nouvelle("ts", sans));
+        assert!(!json_sans.contains("usage_prompt"));
+        let v: serde_json::Value = serde_json::from_str(&json_sans).unwrap();
+        assert_eq!(v["methode"], "delestage_seul");
+        assert_eq!(v["tokens_gagnes"], 60);
     }
 
     /// Relecture défensive : garbage écarté ligne à ligne, valides conserves dans l'ordre.

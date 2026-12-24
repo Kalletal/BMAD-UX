@@ -46,6 +46,7 @@ pub use sse::{Frame, ParseurSse};
 pub use ticket_tree::{load_ticket_tree, Epic, Initiative, TicketEntry, TicketKind, TicketState, TicketTree, TreeError};
 pub use wire::{
     erreur_depuis_payload, fusionner_tool_calls, ChunkFlux, ErreurFluxWire, FonctionDeltaWire, FonctionWire,
-    MessageFonctionWire, MessageToolCallWire, MessageWire, OptionsFlux, RequeteGate, RequeteTour,
+    MessageFonctionWire, MessageToolCallWire, MessageWire, OptionsFlux, RequeteGate, RequeteResume,
+    RequeteTour,
     ToolCallAccumule, ToolCallDeltaWire, ToolSpecWire, Usage,
 };

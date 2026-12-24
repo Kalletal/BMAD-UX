@@ -115,6 +115,25 @@ impl RequeteTour {
     }
 }
 
+/// AD-21 (E11 S1) — l'appel de RÉSUMÉ du compactage hybride a SA PROPRE forme JSON :
+/// `stream:false` (réponse JSON régulière, pas de flux), `max_tokens` plafonné par la constante
+/// interne du moteur, SANS `tools` (sélection et synthèse par le modèle du tour lui-même —
+/// AD-21 point 1). La réponse est parsée défensivement côté moteur
+/// (`choices[0].message.content` + `usage` optionnel).
+#[derive(Debug, Clone, Serialize)]
+pub struct RequeteResume {
+    pub model: String,
+    pub messages: Vec<MessageWire>,
+    pub stream: bool,
+    pub max_tokens: usize,
+}
+
+impl RequeteResume {
+    pub fn nouveau(modele: impl Into<String>, messages: Vec<MessageWire>, max_tokens: usize) -> Self {
+        Self { model: modele.into(), messages, stream: false, max_tokens }
+    }
+}
+
 /// La requête du gate capacité (E07-REQ-02) : même contrat AD-3 qu'un tour, PLUS `tools[]`
 /// optionnel pour les probes outil. `tools` absent → sérialisé absent (chat et passe 1
 /// n'emportent jamais la clé).
@@ -491,6 +510,19 @@ mod tests {
         let brut = serde_json::to_string(&assistant).unwrap();
         let relu: MessageWire = serde_json::from_str(&brut).unwrap();
         assert_eq!(relu, assistant);
+    }
+
+    /// AD-21 (E11 S1) — requête de résumé : `stream:false` + `max_tokens`, JAMAIS `tools` ni
+    /// `stream_options` (forme propre au compactage hybride).
+    #[test]
+    fn requete_resume_sans_tools_stream_faux() {
+        let req = RequeteResume::nouveau("qwen4", vec![MessageWire::user("x")], 1024);
+        let json = serde_json::to_value(&req).unwrap();
+        assert_eq!(json["stream"], false);
+        assert_eq!(json["max_tokens"], 1024);
+        assert!(json.get("tools").is_none(), "l'appel de résumé ne porte JAMAIS d'outils");
+        assert!(json.get("stream_options").is_none());
+        assert_eq!(json["model"], "qwen4");
     }
 
     /// Frame d'erreur milieu de flux : code citable (chaîne OU nombre) + message.

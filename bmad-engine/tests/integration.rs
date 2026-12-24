@@ -11,7 +11,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use bmad_engine::{
-    demarrer_options, est_tokens, lire_ledger, CauseEchec, EngineCommand, EngineEvent, OptionsMoteur,
+    demarrer_options, est_tokens, lire_ledger, CauseEchec, EngineCommand, EngineEvent, MethodeCompactage,
+    OptionsMoteur,
 };
 
 const CLE: &str = "principale";
@@ -2107,8 +2108,10 @@ fn reprise_fichier_absent_repli_sans_panne() {
 }
 
 /// VF-3 (E08-REQ-23/24) — branche `budget` : message au-delà du budget 16 384 estimés →
-/// `TourErreur{ErreurFlux{code:"budget"}}` + `turn_error` au ledger, ZÉRO appel modèle (le gate
-/// budget précède tout POST — AD-6).
+/// `TourErreur{ErreurFlux{code:"budget"}}` + `turn_error` au ledger. Cœur INCOMPACTABLE
+/// (message courant seul au-dessus du budget) : dans CE scénario, zéro appel modèle — l'arrêt
+/// typé survient avant tout POST. Inchangé par AD-21 : l'arrêt typé `budget` reste réservé aux
+/// cœurs incompactables (en Hybride, un tour compactable achève au lieu de s'arrêter).
 #[test]
 fn branche_budget_tour_echoue_type() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
@@ -2985,7 +2988,10 @@ fn non_destructeurs_sans_approbation() {
 fn plafond_lecture_marqueur_explicite() {
     // Budget surchargé : la sortie bornée 256 KiB (≈ 87k tokens) doit tenir dans le fil re-POSTé
     // pour observer le marqueur — le gate budget sous sortie volumineuse est testé séparément.
-    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(200_000), ..Default::default() });
+    // RECALAGE AD-21 (200 000 → 400 000) : le compte CORRIGÉ (×2.5) pèse ≈ 221 000 pour cette
+    // sortie — un budget de 200 000 tuerait le tour en cœur incompactable ; l'INTENT (marqueur
+    // rendu au modèle, octets au ledger) veut un budget qui couvre la sortie corrigée.
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(400_000), ..Default::default() });
     std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
     std::fs::write(h.racine.join("_bmad-output/gros.md"), "x".repeat(300_000)).unwrap();
 
@@ -3054,11 +3060,15 @@ fn borne_appels_arret_type_limite_outils() {
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 
-/// E08-REQ-12 : budget 16 384 vérifié à CHAQUE appel interne — résultat d'outil volumineux →
+/// E08-REQ-12 : budget vérifié à CHAQUE appel interne — résultat d'outil volumineux →
 /// dépassement au pas suivant → arrêt typé `budget` tracé (surcharge `budget_tokens`).
+/// RECALAGE AD-21 (60 → 5000) : le compte corrigé (×2.5 initial + specs outils, ~2 590 corrigés
+/// pour system+user+specs) dépasserait un budget de 60 AVANT le premier POST — l'INTENT
+/// (« arrêt typé APRÈS l'échange tracé ») exige un premier POST, d'où 5 000 : premier pas sous
+/// seuil, second pas (résultat 6 000 chars) au-delà → cœur incompactable → arrêt typé.
 #[test]
 fn budget_depassement_arret_type() {
-    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(60), ..Default::default() });
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(5_000), ..Default::default() });
     std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
     std::fs::write(h.racine.join("_bmad-output/gros.md"), "x".repeat(6_000)).unwrap();
 
@@ -3092,9 +3102,13 @@ fn budget_depassement_arret_type() {
 
 /// E08-REQ-12 (échanges entiers) : sous budget serré, les paires ANCIENTES sont tronquées mais
 /// les échanges outils EN VOL restent ENTIERS au fil re-POSTé (jamais coupés — protocole).
+/// RECALAGE AD-21 (120 → 4 000) : les specs outils seules pèsent ~2 510 corrigés (×2.5) — un
+/// budget de 120 tuerait le tour avant tout échange ; l'INTENT (« paires anciennes tronquées,
+/// échanges entiers, tour achevé ») veut un budget qui couvre le cœur (system+specs+échanges)
+/// mais pas la paire ancienne : 4 000 le préserve exactement.
 #[test]
 fn budget_echanges_en_vol_entiers_paires_anciennes_tronquees() {
-    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(120), ..Default::default() });
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(4_000), ..Default::default() });
     // Reprise : historique ancien volumineux (2 messages de 3 000 caractères).
     std::fs::create_dir_all(h.racine.join("_bmad-output/chat")).unwrap();
     let fid = "20260101-000000-aaaa";
@@ -3604,5 +3618,462 @@ fn tool_call_sans_id_server_repli_deterministe() {
     let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
     let tool_call = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).unwrap();
     assert_eq!(tool_call["id"], "call_1_1", "id déterministe au ledger aussi");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+// --- E11 S1 (AD-21) : compactage moteur au-delà du budget calibré ---------------------------------------
+//
+// La matrice E11 prouve le contrat AD-21 côté moteur : mesure corrigée (×2.5 initial +
+// auto-calibration `usage.prompt` bornée [1 ; 4]) au gate ET au trigger, compactage HYBRIDE à
+// progression garantie à CHAQUE appel interne au-delà du seuil, événement typé `compactage` au
+// ledger (INV-3 — ledger jamais réécrit), zéro appel modèle hors tour lancé (INV-1).
+
+/// E11 — simule un skill volumineux (bug id 9) : le SKILL.md de l'agent sous la racine de test
+/// porte une description géante ; le system prompt assemblé en hérite (`read_skill` → frontmatter
+/// v7.2.1, scalaire simple).
+fn ecrire_skill_volumineux(racine: &std::path::Path, description: &str) {
+    let dir = racine.join(".agents").join("skills").join(AGENT);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {AGENT}\ndescription: {description}\n---\n\n# Corps du skill\n"),
+    )
+    .unwrap();
+}
+
+/// Écrit un ledger de reprise `<fid>.jsonl` : session_start + les messages (rôle, contenu)
+/// DONNÉS — les rôles sont explicites (jamais inférés du contenu : un renommage silencieux
+/// ne doit pas pouvoir inverser des rôles et corrompre les fixtures).
+fn ecrire_historique_reprise(racine: &std::path::Path, fid: &str, messages: &[(&str, String)]) {
+    std::fs::create_dir_all(racine.join("_bmad-output/chat")).unwrap();
+    let mut brut = format!("{{\"v\":1,\"ts\":\"t\",\"kind\":\"session_start\",\"agent\":\"{AGENT}\",\"modele\":\"{MODELE}\"}}\n");
+    for (role, contenu) in messages {
+        brut.push_str(&format!("{{\"v\":1,\"ts\":\"t\",\"kind\":\"message\",\"role\":\"{role}\",\"contenu\":\"{contenu}\",\"tour\":1}}\n"));
+    }
+    std::fs::write(racine.join("_bmad-output/chat").join(format!("{fid}.jsonl")), brut).unwrap();
+}
+
+/// E11-REQ-01/03 — tour au-delà du seuil ACHEVÉ via compactage hybride (délestage borné d'abord,
+/// résumé par le modèle du tour en second recours, queue récente verbatim) : zéro `flux_budget`.
+/// Le stub simule le skill volumineux + le résumé DISCRIMINÉ AU CORPS (`stream:false`,
+/// `max_tokens`, SANS tools) ; la forme propre de l'appel de résumé est vérifiée ; ledger INTACT
+/// (INV-3) + ligne typée `compactage` complète ; le résumé N'ENTRE JAMAIS au ledger ; l'appel de
+/// résumé est compté honnêtement dans `turn_done` (coût réel).
+#[test]
+fn e11_tour_au_dela_du_seuil_acheve_via_compactage() {
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(8_000), ..Default::default() });
+    ecrire_skill_volumineux(&h.racine, &"S".repeat(3_000));
+    // Reprise : historique ancien volumineux (3 petites paires + 1 grosse paire).
+    let fid = "20260101-000001-eeee";
+    let mut ancien: Vec<(&str, String)> = Vec::new();
+    for i in 0..3 {
+        ancien.push(("user", format!("HISTORIQUE-E11-{i}-{}", "u".repeat(300))));
+        ancien.push(("assistant", format!("REP-E11-{i}-{}", "r".repeat(300))));
+    }
+    ancien.push(("user", format!("GROS-U-{}", "g".repeat(3_000))));
+    ancien.push(("assistant", format!("GROS-R-{}", "g".repeat(3_000))));
+    ecrire_historique_reprise(&h.racine, fid, &ancien);
+
+    // Réponse JSON régulière de l'appel de résumé (pas de flux) — usage petit : le recalage ne
+    // peut que raboter le facteur (clamp bas), la réduction du résumé reste observable.
+    let corps_resume = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"RÉSUMÉ-ANCIEN-SYNTHETISÉ\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":400,\"completion_tokens\":40,\"total_tokens\":440}}";
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"stream\":false") {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{corps_resume}",
+                    corps_resume.len()
+                ),
+            );
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-COMPACTAGE-E11", Some(USAGE_FIXTURE))));
+        }
+    });
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    // E11-REQ-01 : le tour ACHEVE — aucun arrêt `flux_budget` ne l'interrompt.
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+
+    assert_eq!(requetes.load(Ordering::Relaxed), 2, "résumé + POST principal — aucun appel en plus (INV-1)");
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Forme PROPRE de l'appel de résumé : stream:false + max_tokens plafonné, SANS tools.
+    assert!(vus[0].contains("\"stream\":false"), "le résumé est un POST non-streamé");
+    assert!(vus[0].contains("\"max_tokens\":"), "max_tokens plafonné par la constante interne");
+    assert!(!vus[0].contains("\"tools\""), "l'appel de résumé ne porte JAMAIS d'outils");
+    assert!(vus[0].contains("compression de contexte"), "instructions fixes en français");
+    // Contexte envoyé compacté : le résumé libellé y joins ; la partie ancienne a disparu du fil.
+    assert!(vus[1].contains("résumé compacté de l'historique ancien"), "résumé libellé au contexte envoyé");
+    assert!(vus[1].contains("RÉSUMÉ-ANCIEN-SYNTHETISÉ"));
+    assert!(!vus[1].contains("HISTORIQUE-E11-0"), "partie ancienne compactée hors du contexte envoyé");
+
+    let ledger = lire_ledger(&h.racine, &fid);
+    // INV-3 : historique JSONL complet INTACT après compactage.
+    assert!(
+        ledger.iter().any(|l| l["contenu"].as_str().unwrap_or("").contains("HISTORIQUE-E11-0")),
+        "ledger intact (INV-3) — seul le contexte ENVOYÉ compactionne"
+    );
+    // E11-REQ-03 : ligne typée `compactage` complète.
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 1, "une compactage effective par tour ici");
+    let c = compactages[0];
+    assert_eq!(c["methode"], "resume", "méthode hybride : le résumé a réduit le total");
+    assert_eq!(c["tour"], 2);
+    assert!(c["appel"].as_u64().unwrap() >= 1, "appel interne tracé");
+    assert!(c["avant_est"].as_u64().unwrap() > c["apres_est"].as_u64().unwrap(), "comptes avant/après");
+    assert_eq!(
+        c["tokens_gagnes"].as_u64().unwrap(),
+        c["avant_est"].as_u64().unwrap() - c["apres_est"].as_u64().unwrap()
+    );
+    assert_eq!(c["usage_prompt"], 400, "usage serveur si disponible");
+    // Le résumé N'ENTRE JAMAIS au ledger ni dans session.historique (INV-3).
+    let brut = std::fs::read_to_string(h.racine.join("_bmad-output/chat").join(format!("{fid}.jsonl"))).unwrap();
+    assert!(!brut.contains("RÉSUMÉ-ANCIEN-SYNTHETISÉ"), "le résumé ne rejoint jamais le ledger");
+    assert!(!brut.contains("flux_budget"), "zéro flux_budget (E11-REQ-01)");
+    // Coût réel : l'appel de résumé compte dans `turn_done` (jamais de faux état, INV-2).
+    let done = ledger.iter().find(|l| bmad_core::kind(l) == Some("turn_done")).unwrap();
+    assert_eq!(done["appels"], 2, "résumé + appel principal comptés");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11-REQ-02 + INV-1 — compactage à CHAQUE appel interne au-delà du seuil UNIQUEMENT, et zéro
+/// appel hors tour lancé : ouvrir une session SANS geste ne produit AUCUN appel (listings
+/// avant/après) ; les appels SOUS seuil ne compactent PAS (le nombre de paires `HISTORIQUE-B-`
+/// au fil re-POSTé est inchangé d'un pas à l'autre — seul l'échange outil du pas ajouté change
+/// le corps) ; chaque compactage effective porte sa ligne typée
+/// avec SON appel ; le ledger garde l'intégralité de l'historique malgré les compactages.
+#[test]
+fn e11_compactage_a_chaque_appel_interne_au_dela_du_seuil() {
+    let h = harnais_avec(OptionsMoteur {
+        budget_tokens: Some(9_000),
+        methode_compactage: Some(MethodeCompactage::DelestageSeul),
+        ..Default::default()
+    });
+    // Reprise : 10 paires anciennes de ~1 000 caractères (tour 2 par numérotation de reprise).
+    let fid = "20260101-000002-ffff";
+    let mut ancien: Vec<(&str, String)> = Vec::new();
+    for i in 0..10 {
+        ancien.push(("user", format!("HISTORIQUE-B-{i}-{}", "u".repeat(1_000))));
+        ancien.push(("assistant", format!("REP-B-{i}-{}", "r".repeat(1_000))));
+    }
+    ecrire_historique_reprise(&h.racine, fid, &ancien);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/moyen.md"), "m".repeat(300)).unwrap();
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let pas = Arc::new(AtomicUsize::new(0));
+    let compteur = Arc::clone(&pas);
+    let capture = Arc::clone(&corps_vus);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        let n = compteur.fetch_add(1, Ordering::Relaxed);
+        if n < 5 {
+            ecrire(
+                &mut flux,
+                &format!("{}{}", reponse_200(), reponse_tool_calls(&[("b", "read_file", json!({"chemin": "_bmad-output/moyen.md"}))], None)),
+            );
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-E11-B", Some(USAGE_FIXTURE))));
+        }
+    });
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    // INV-1 : ouvrir une session SANS geste → zéro appel modèle (listing AVANT envoi).
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "INV-1 : aucun appel modèle hors tour lancé");
+
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    // Listing APRÈS : exactement 6 appels internes (5 tours d'outils + texte final) — aucun autre.
+    assert_eq!(requetes.load(Ordering::Relaxed), 6, "six appels internes, pas un de plus");
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let nb_paires = |corps: &str| corps.matches("HISTORIQUE-B-").count();
+    // Pas 1 (au-delà du seuil) : compactage — 7 paires sur 10 délestées.
+    assert_eq!(nb_paires(&vus[0]), 3, "premier pas compacté : les 3 dernières paires subsistent");
+    // Pas 2 et 3 SOUS seuil : fil identique, AUCUNE compactage superflue.
+    assert_eq!(nb_paires(&vus[1]), 3, "pas sous seuil : contexte inchangé");
+    assert_eq!(nb_paires(&vus[2]), 3, "pas sous seuil : contexte inchangé");
+    // Pas 4 au-delà du seuil : compactage — une paire de plus délestée.
+    assert_eq!(nb_paires(&vus[3]), 2, "quatrième pas compacté à son tour");
+
+    let ledger = lire_ledger(&h.racine, &fid);
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 2, "compactage aux pas 1 et 4 uniquement (au-delà du seuil)");
+    let appels: Vec<u64> = compactages.iter().map(|c| c["appel"].as_u64().unwrap()).collect();
+    assert_eq!(appels, vec![1, 4], "chaque ligne porte SON appel interne");
+    for c in &compactages {
+        assert_eq!(c["methode"], "delestage_seul");
+        assert_eq!(c["tour"], 2);
+    }
+    // INV-3 : l'intégralité de l'historique survit aux deux compactages.
+    for i in 0..10 {
+        assert!(
+            ledger.iter().any(|l| l["contenu"].as_str().unwrap_or("").contains(&format!("HISTORIQUE-B-{i}-"))),
+            "ledger intact malgré le compactage (INV-3)"
+        );
+    }
+    assert!(ledger.iter().all(|l| l["cause"].as_str().unwrap_or("") != "flux_budget"));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11-REQ-02 — calibration honnête dans [1 ; 4], jamais en deçà de 1 : un `usage.prompt`
+/// serveur géant force le facteur à la borne haute (4) → le pas suivant, AU-DELÀ du seuil sous
+/// le facteur calibré, se compacte (alors qu'au facteur initial ×2.5 il serait passé) ; un
+/// `usage.prompt` minimal rabote le facteur à la borne basse (1) → le tour suivant, qui se serait
+/// compacté au ×2.5 initial, NON. La mesure corrigée suit le comptage serveur.
+#[test]
+fn e11_calibration_dans_bornes_jamais_en_deca_de_un() {
+    let h = harnais_avec(OptionsMoteur {
+        budget_tokens: Some(6_000),
+        methode_compactage: Some(MethodeCompactage::DelestageSeul),
+        ..Default::default()
+    });
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/c1200.md"), "c".repeat(1_200)).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/c7000.md"), "c".repeat(7_000)).unwrap();
+
+    let usage_geant = r#"{"choices":[],"usage":{"prompt_tokens":5000,"completion_tokens":5,"total_tokens":5005}}"#;
+    let usage_minimal = r#"{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":5,"total_tokens":6}}"#;
+    let pas = Arc::new(AtomicUsize::new(0));
+    let compteur = Arc::clone(&pas);
+    let (url, requetes) = stub(move |mut flux, _entetes, _corps| {
+        let n = compteur.fetch_add(1, Ordering::Relaxed);
+        match n {
+            // Tour 1, appel 1 : tool call + usage GÉANT (5 000 pour ~1 037 estimés → ratio 4.8
+            // borné à 4 par la calibration). Le résultat fait passer le pas 2 AU-DELÀ du seuil
+            // sous le facteur calibré (5 796 > 5 625) tout en gardant le cœur sous budget.
+            0 => ecrire(
+                &mut flux,
+                &format!("{}{}", reponse_200(), reponse_tool_calls(&[("c", "read_file", json!({"chemin": "_bmad-output/c1200.md"}))], Some(usage_geant))),
+            ),
+            // Tour 1, appel 2 : texte final.
+            1 => ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-C", Some(USAGE_FIXTURE)))),
+            // Tour 2, appel 1 : tool call volumineux + usage MINIMAL (1 → facteur raboté à 1).
+            2 => ecrire(
+                &mut flux,
+                &format!("{}{}", reponse_200(), reponse_tool_calls(&[("c", "read_file", json!({"chemin": "_bmad-output/c7000.md"}))], Some(usage_minimal))),
+            ),
+            // Tour 2, appel 2 : texte final.
+            _ => ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-C2", Some(USAGE_FIXTURE)))),
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question".to_owned()) });
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question2".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    let _ = id;
+
+    assert_eq!(requetes.load(Ordering::Relaxed), 4, "deux tours × deux appels internes");
+    let ledger = lire_ledger(&h.racine, &id);
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    // Le tour 1 se compacte APRÈS le recalage à la borne haute ; le tour 2 (facteur raboté à 1)
+    // ne se compacte PAS alors que son contexte pèserait 8 470 corrigés au ×2.5 initial.
+    assert_eq!(compactages.len(), 1, "compactage uniquement au tour 1 calibré");
+    let c = compactages[0];
+    assert_eq!(c["tour"], 1);
+    assert_eq!(c["methode"], "delestage_seul");
+    // Délestage seul : AUCUN `usage_prompt` — la ligne ne consigne l'usage que lorsqu'il
+    // provient de l'appel de résumé de CETTE compactage (jamais d'héritage d'un appel sans rapport).
+    assert!(c.get("usage_prompt").is_none(), "aucun usage hérité sur une ligne delestage_seul");
+    let tours: Vec<u64> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("turn_done")).map(|l| l["tour"].as_u64().unwrap_or(0)).collect();
+    assert_eq!(tours.len(), 2, "les deux tours achevent");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11-REQ-02 (knob automatisme) — désactivé : PAS de résumé (zéro appel `stream:false`), la
+/// compactage reste le délestage seul ; le tour achève honnêtement.
+#[test]
+fn e11_automatisme_desactive_pas_de_resume() {
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(8_000), automatisme_compactage: Some(false), ..Default::default() });
+    ecrire_skill_volumineux(&h.racine, &"S".repeat(3_000));
+    let fid = "20260101-000003-aaaa";
+    let mut ancien: Vec<(&str, String)> = Vec::new();
+    for i in 0..4 {
+        ancien.push(("user", format!("HISTORIQUE-D-{i}-{}", "u".repeat(1_500))));
+        ancien.push(("assistant", format!("REP-D-{i}-{}", "r".repeat(1_500))));
+    }
+    ecrire_historique_reprise(&h.racine, fid, &ancien);
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-D", Some(USAGE_FIXTURE))));
+    });
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+
+    assert_eq!(requetes.load(Ordering::Relaxed), 1, "un seul POST — aucun appel de résumé");
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(!vus[0].contains("\"stream\":false"), "automatisme désactivé : PAS de résumé");
+    let ledger = lire_ledger(&h.racine, &fid);
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 1, "le délestage seul a compacté");
+    assert_eq!(compactages[0]["methode"], "delestage_seul");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11 matrice (méthode `delestage_seul`) — cœur incompactable (system seul au-dessus du budget,
+/// skill volumineux) : arrêt typé `budget` HONNÊTE, zéro POST, aucune ligne `compactage`
+/// (pas de compactage effective).
+#[test]
+fn e11_delestage_seul_incompactable_arret_type() {
+    let h = harnais_avec(OptionsMoteur {
+        budget_tokens: Some(3_000),
+        methode_compactage: Some(MethodeCompactage::DelestageSeul),
+        ..Default::default()
+    });
+    ecrire_skill_volumineux(&h.racine, &"S".repeat(3_000));
+    let (url, requetes) = stub(|_flux, _entetes, _corps| {});
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
+    match erreur {
+        EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "budget"),
+        _ => unreachable!(),
+    }
+    assert_eq!(requetes.load(Ordering::Relaxed), 0, "cœur incompactable : zéro POST");
+    let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
+    let ledger = bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap());
+    assert!(ledger.iter().any(|l| bmad_core::kind(l) == Some("turn_error") && l["cause"] == "flux_budget"));
+    assert!(ledger.iter().all(|l| bmad_core::kind(l) != Some("compactage")), "pas de compactage effective");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11-REQ-01 (contrat figé) — échec du résumé (HTTP ≠ 200 ici ; corps illisible ou contenu
+/// vide traités de même) : durcissement du délestage, JAMAIS d'exit mort — le tour ACHEVE par
+/// délestage seul ; le résumé échoué est compté honnêtement dans `turn_done` (coût réel) ; la
+/// ligne `compactage` porte `delestage_seul` et AUCUN `usage_prompt` hérité d'un autre appel.
+#[test]
+fn e11_resume_echoue_durcissement_jamais_mort() {
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(8_000), ..Default::default() });
+    ecrire_skill_volumineux(&h.racine, &"S".repeat(3_000));
+    let fid = "20260101-000004-cccc";
+    let mut ancien: Vec<(&str, String)> = Vec::new();
+    for i in 0..3 {
+        ancien.push(("user", format!("HISTORIQUE-E-{i}-{}", "u".repeat(300))));
+        ancien.push(("assistant", format!("REP-E-{i}-{}", "r".repeat(300))));
+    }
+    ancien.push(("user", format!("GROS-U-E-{}", "g".repeat(3_000))));
+    ancien.push(("assistant", format!("GROS-R-E-{}", "g".repeat(3_000))));
+    ecrire_historique_reprise(&h.racine, fid, &ancien);
+
+    let (url, requetes) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"stream\":false") {
+            // Appel de résumé : HTTP 500 — Echec, puis durcissement du délestage.
+            ecrire(&mut flux, "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-E", Some(USAGE_FIXTURE))));
+        }
+    });
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    // E11-REQ-01 : le tour ACHEVE — l'échec du résumé ne tue JAMAIS le tour.
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 2, "résumé échoué + POST principal");
+
+    let ledger = lire_ledger(&h.racine, &fid);
+    assert!(ledger.iter().all(|l| l["cause"].as_str().unwrap_or("") != "flux_budget"), "zéro flux_budget");
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 1);
+    assert_eq!(compactages[0]["methode"], "delestage_seul", "la réduction vient du durcissement, pas du résumé");
+    assert!(compactages[0].get("usage_prompt").is_none(), "aucun usage hérité d'un appel sans rapport");
+    let done = ledger.iter().find(|l| bmad_core::kind(l) == Some("turn_done")).unwrap();
+    assert_eq!(done["appels"], 2, "le résumé échoué est compté honnêtement (coût réel)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11 — garantie de progression : un résumé SURDIMENSIONNEL (plus gros que la partie ancienne
+/// délestée) est JETÉ — la réduction vient du durcissement du délestage, pas du résumé : son
+/// texte ne rejoint JAMAIS le contexte envoyé et la ligne porte `delestage_seul`.
+#[test]
+fn e11_resume_surdimensionnel_rejete_durcissement() {
+    let h = harnais_avec(OptionsMoteur { budget_tokens: Some(8_000), ..Default::default() });
+    ecrire_skill_volumineux(&h.racine, &"S".repeat(3_000));
+    let fid = "20260101-000005-dddd";
+    let mut ancien: Vec<(&str, String)> = Vec::new();
+    for i in 0..3 {
+        ancien.push(("user", format!("HISTORIQUE-F-{i}-{}", "u".repeat(300))));
+        ancien.push(("assistant", format!("REP-F-{i}-{}", "r".repeat(300))));
+    }
+    ancien.push(("user", format!("GROS-U-F-{}", "g".repeat(3_000))));
+    ancien.push(("assistant", format!("GROS-R-F-{}", "g".repeat(3_000))));
+    ecrire_historique_reprise(&h.racine, fid, &ancien);
+
+    // Résumé SURDIMENSIONNEL (~5 000 chars, plus gros que la partie ancienne ~318 estimés) —
+    // SANS usage (estimation-seule) pour que le facteur reste inchangé pendant la comparaison.
+    let corps_resume = format!(
+        "{{\"choices\":[{{\"index\":0,\"message\":{{\"role\":\"assistant\",\"content\":\"SURDIMENSION-{}\"}},\"finish_reason\":\"stop\"}}]}}",
+        "X".repeat(5_000)
+    );
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"stream\":false") {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{corps_resume}",
+                    corps_resume.len()
+                ),
+            );
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-F", Some(USAGE_FIXTURE))));
+        }
+    });
+
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 2, "résumé (jeté) + POST principal");
+
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[0].contains("\"stream\":false"), "l'appel de résumé a bien eu lieu");
+    assert!(!vus[1].contains("SURDIMENSION"), "le résumé non-réducteur est jeté — son texte ne part jamais");
+
+    let ledger = lire_ledger(&h.racine, &fid);
+    assert!(ledger.iter().all(|l| l["cause"].as_str().unwrap_or("") != "flux_budget"), "zéro flux_budget");
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 1);
+    assert_eq!(compactages[0]["methode"], "delestage_seul", "la réduction vient du durcissement, pas du résumé");
     let _ = std::fs::remove_dir_all(&h.racine);
 }

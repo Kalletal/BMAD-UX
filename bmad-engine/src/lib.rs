@@ -40,7 +40,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bmad_core::{
     ecrire_ligne, erreur_depuis_payload, fusionner_tool_calls, read_skill, ParseurSse, ChunkFlux, Details,
-    Frame, Ligne, MessageToolCallWire, MessageWire, RequeteTour, ToolCallDeltaWire, Usage,
+    Frame, Ligne, MessageToolCallWire, MessageWire, RequeteResume, RequeteTour, ToolCallDeltaWire,
+    Usage,
 };
 use bmad_core::outils::{cible_pour_ledger, specs_outils, WHITELIST_SCRIPTS};
 use futures_util::StreamExt;
@@ -60,6 +61,39 @@ pub const IDLE_PAR_FRAME: Duration = Duration::from_secs(30);
 /// Borne PAR SESSION : appliquée sériellement à chaque session en vol, donc pire cas N × 1 s sur
 /// N sessions bloquées — toujours borné, jamais un hang.
 const BORNE_ACQUIT_SHUTDOWN: Duration = Duration::from_secs(1);
+
+// --- AD-21 — Compactage du contexte (E11 S1) : défauts moteur + constantes internes ------------------
+
+/// AD-21 — seuil de compactage par défaut : 93,75 % du budget (knob réglable — surface UI en S2).
+pub const SEUIL_COMPACTAGE_DEFAUT: f64 = 0.9375;
+/// AD-21 — facteur de sécurité initial appliqué à `est_tokens` (bug id 9 : les contextes riches
+/// en `tool_calls` sont sous-estimés ×2,5). `est_tokens` elle-même n'est JAMAIS modifiée — c'est
+/// la règle appliquée à son résultat qui change (non-goal S1 respecté).
+pub const FACTEUR_SECURITE_INITIAL: f64 = 2.5;
+/// AD-21 — borne basse de l'auto-calibration sur `usage.prompt` — le facteur n'est JAMAIS < 1.
+pub const FACTEUR_BORNE_MIN: f64 = 1.0;
+/// AD-21 — borne haute de l'auto-calibration sur `usage.prompt` [1 ; 4].
+pub const FACTEUR_BORNE_MAX: f64 = 4.0;
+/// AD-21 — plafond interne de longueur du résumé (PAS un knob) : `max_tokens` de l'appel de
+/// résumé, modelé sur le coût mesuré (~1 000 tokens en sortie sur le LM Studio local).
+pub const PLAFOND_RESUME_TOKENS: usize = 1_024;
+/// AD-21 — queue récente conservée VERBATIM par le résumé (nombre de messages, coupe alignée
+/// sur des unités d'échange complètes — jamais de coupe au milieu d'un échange `tool_calls`).
+pub const QUEUE_VERBATIM_RESUME: usize = 6;
+
+/// AD-21 — instructions FIXES en français de l'appel de résumé (sélection et synthèse par le
+/// modèle du tour lui-même — AD-21 point 1, pas un agent tiers).
+const INSTRUCTIONS_RESUME: &str = "Tu es un moteur de compression de contexte. Synthétise l'historique ancien ci-dessous en un résumé dense et factuel en français : préserve les décisions, les faits, les chemins, les chiffres et les actions en attente. Ne réponds que par le résumé, sans préambule ni commentaire.";
+
+/// AD-21 — méthode de compactage (knob ; défaut hybride — AD-21 point 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MethodeCompactage {
+    /// Délestage seul (idiome existant) — zéro appel modèle pour le compactage.
+    DelestageSeul,
+    /// Hybride : délestage d'abord, puis résumé de la partie ancienne par le modèle du tour.
+    #[default]
+    Hybride,
+}
 
 // --- Contrat public : commandes UI → moteur, événements moteur → UI --------------------------------
 
@@ -188,6 +222,17 @@ pub struct OptionsMoteur {
     pub whitelist_scripts: Option<Vec<String>>,
     /// Surcharge du budget de contexte (AD-6/AD-20) ; `None` = [`BUDGET_TOKENS`] (16 384).
     pub budget_tokens: Option<usize>,
+    /// Surcharge AD-21 du seuil de compactage (fraction du budget) ; `None` =
+    /// [`SEUIL_COMPACTAGE_DEFAUT`] (0.9375).
+    pub seuil_compactage: Option<f64>,
+    /// Surcharge AD-21 de la méthode de compactage ; `None` = [`MethodeCompactage::Hybride`].
+    pub methode_compactage: Option<MethodeCompactage>,
+    /// Surcharge AD-21 de l'automatisme (résumé à chaque appel interne au-delà du seuil) ;
+    /// `None` = true. Désactivé : délestage seul, zéro appel modèle pour le compactage.
+    pub automatisme_compactage: Option<bool>,
+    /// Surcharge AD-21 du facteur de sécurité initial ; `None` =
+    /// [`FACTEUR_SECURITE_INITIAL`] (×2.5, borné [1 ; 4]).
+    pub facteur_initial: Option<f64>,
     /// Surcharge du script FIXÉ de `update_state` médiatisé (E08 S4, AD-13) ; `None` =
     /// [`crate::outils::SCRIPT_TICKETS_PY_DEFAUT`] (`_bmad/method/scripts/tickets.py`). Les
     /// tests surchargent avec un script factice sous racine temp ; le modèle ne choisit jamais
@@ -780,38 +825,254 @@ fn system_prompt(racine: &Path, agent: &str) -> String {
     }
 }
 
-/// Assemblage E08 S3 (AD-20) : system + historique tronqué par paires anciennes + ÉCHANGES
-/// OUTILS EN VOL TOUJOURS ENTIERS (jamais tronqués — couper un `assistant{tool_calls}` de ses
-/// résultats `tool` violerait le protocole OpenAI). `None` = fil complet (échanges compris) au-
-/// dessus du budget → arrêt typé `budget` à l'appelant. Le gate s'applique à CHAQUE appel interne.
-fn assembler_tour(historique: &[MessageWire], system: &str, en_vol: &[MessageWire], budget: usize) -> Option<Vec<MessageWire>> {
-    // Revue E08 S3 : le gate budget doit VOIR les `arguments` des `tool_calls` (jusqu'à 256 KiB
-    // chacun) — sinon un `write_artifact` volumineux en vol n'entre jamais dans `total` et
-    // l'arrêt typé `budget` (AD-20/REQ-12) ne se déclencherait pas.
-    let est = |m: &MessageWire| {
-        let args: usize =
-            m.tool_calls.as_ref().map(|calls| calls.iter().map(|c| est_tokens(&c.function.arguments)).sum()).unwrap_or(0);
-        est_tokens(&m.content) + args
-    };
-    let mut historique = historique.to_vec();
-    let total_en_vol: usize = en_vol.iter().map(est).sum();
-    let mut total = est_tokens(system) + total_en_vol + historique.iter().map(est).sum::<usize>();
-    while total > budget && historique.len() >= 2 {
-        let a = historique.remove(0);
-        let b = historique.remove(0);
-        total -= est(&a) + est(&b);
+// --- AD-21 — Noyau de compactage : logique PURE (mesure, coupe, progression, cœur incompactable) ------
+//
+// Seul le POST de résumé touche le réseau (dans `tour()`, donc INV-1 tient par construction) ;
+// tout ce qui suit est pur et testable sans I/O. Le ledger n'est JAMAIS réécrit (INV-3) — seul
+// le contexte ENVOYÉ compactionne, mémorisé PAR TOUR (jamais `session.historique`).
+
+/// Estimation d'un message fil : contenu + `arguments` des `tool_calls` (revue E08 S3 — le gate
+/// doit VOIR les arguments des tool calls, jusqu'à 256 KiB chacun).
+fn est_message(m: &MessageWire) -> usize {
+    let args: usize = m
+        .tool_calls
+        .as_ref()
+        .map(|calls| calls.iter().map(|c| est_tokens(&c.function.arguments)).sum())
+        .unwrap_or(0);
+    est_tokens(&m.content) + args
+}
+
+/// AD-21 point 4 — compte CORRIGÉ du contexte envoyé : (messages assemblés + specs outils) ×
+/// facteur. Le gate ET le trigger de compactage décident sur ce compte (AD-21 pt 4).
+fn est_corrige(messages: &[MessageWire], specs_est: usize, facteur: f64) -> usize {
+    let brut = messages.iter().map(est_message).sum::<usize>() + specs_est;
+    (brut as f64 * facteur) as usize
+}
+
+/// AD-21 point 4 — auto-calibration honnête depuis l'usage serveur : `usage.prompt` ÷ estimation
+/// d'avant-envoi DE CET appel (messages assemblés + specs — Constats b, pas le seul message
+/// utilisateur), clamp [1 ; 4] — jamais en dessous de 1. Estimation nulle → pas de recalage ;
+/// usage absent → l'appelant ne rappelle pas (jamais de faux comptage, AD-6).
+fn recalibrer_facteur(facteur: f64, usage_prompt: u64, est_avant_envoi: usize) -> f64 {
+    if est_avant_envoi == 0 {
+        return facteur;
     }
-    // Dépassé même après troncature (system seul, échanges en vol seuls, ou message courant
-    // seul au-dessus du budget) : arrêt honnête — idiom E06 préservé (test
-    // `branche_budget_tour_echoue_type`).
-    if total > budget {
+    (usage_prompt as f64 / est_avant_envoi as f64).clamp(FACTEUR_BORNE_MIN, FACTEUR_BORNE_MAX)
+}
+
+/// Plages protégées du contexte (AD-20) : chaque `assistant{tool_calls}` et ses résultats
+/// `role:"tool"` forment UNE unité atomique — la compactage ne les coupe JAMAIS, ne les retire
+/// JAMAIS (couper un échange violerait le protocole OpenAI).
+fn plages_echanges(contexte: &[MessageWire]) -> Vec<(usize, usize)> {
+    let mut plages = Vec::new();
+    let mut i = 0;
+    while i < contexte.len() {
+        if contexte[i].role == "assistant" && contexte[i].tool_calls.is_some() {
+            let mut fin = i + 1;
+            while fin < contexte.len() && contexte[fin].role == "tool" {
+                fin += 1;
+            }
+            plages.push((i, fin));
+            i = fin;
+        } else {
+            i += 1;
+        }
+    }
+    plages
+}
+
+fn dans_echange(index: usize, plages: &[(usize, usize)]) -> bool {
+    plages.iter().any(|(a, b)| index >= *a && index < *b)
+}
+
+/// Premier index que la compactage peut retirer : après le `system` de tête (prompt de l'agent).
+/// Le résumé compacté (`system` en tête après un premier compactage) RESTE compactable — un
+/// appel ultérieur au-delà du seuil peut le re-résumer.
+fn debut_compactable(contexte: &[MessageWire]) -> usize {
+    if contexte.first().is_some_and(|m| m.role == "system") { 1 } else { 0 }
+}
+
+/// AD-21 — délestage léger (idiome existant, comptes CORRIGÉS) : retire les paires TEXTUELLES
+/// les plus anciennes (user+assistant) tant que le compte corrigé dépasse la cible, ou jusqu'à
+/// épuisement du retiretable. La tête `system`, les échanges (AD-20) et le DERNIER message ne
+/// sont JAMAIS lâchés. Progression monotone : chaque passe retire au moins un message —
+/// terminaison bornée. Renvoie true si la cible est atteinte.
+///
+/// Mode GARDÉ (`garde_ancien = true`, phase 1 de l'hybride AD-21) : les paires sont retirées
+/// uniquement sous la queue récente verbatim, et la dernière unité de la partie ancienne est
+/// PRÉSERVÉE pour le résumé — pas de perte d'historique aveugle là où le résumé la préserve
+/// (connote « délestage agressif seul » d'AD-21). La passe de durcissement (messages seuls) est
+/// réservée au mode non gardé — le durcissement vient APRÈS le résumé, jamais avant.
+fn delestage(contexte: &mut Vec<MessageWire>, specs_est: usize, cible: usize, facteur: f64, garde_ancien: bool) -> bool {
+    loop {
+        if est_corrige(contexte, specs_est, facteur) <= cible {
+            return true;
+        }
+        let plages = plages_echanges(contexte);
+        let debut = debut_compactable(contexte);
+        let derniere = contexte.len().saturating_sub(1);
+        // Borne de la queue récente verbatim : au-delà, rien n'est retiré en mode gardé.
+        let limite = if garde_ancien && contexte.len().saturating_sub(debut) > QUEUE_VERBATIM_RESUME {
+            Some(contexte.len() - QUEUE_VERBATIM_RESUME)
+        } else {
+            None
+        };
+        // Passe préférée : la PREMIÈRE paire textuelle retiretable (user + assistant), la plus
+        // ancienne d'abord (idiome E08 S3 préservé). Une paire ne peut JAMAIS embrasser le
+        // dernier message (`i + 1 < derniere`) — le message courant n'est jamais lâché.
+        let mut paire: Option<usize> = None;
+        let mut i = debut;
+        while i + 1 < derniere {
+            let sous_queue = limite.map_or(true, |l| i + 1 < l);
+            // Mode gardé : ne retirer la paire que si la partie ancienne CONSERVE au moins une
+            // unité (2 messages retiretables sous la queue) pour le résumé — pas de perte
+            // d'historique aveugle là où le résumé la préserve.
+            let ancien_suffisant = limite.map_or(true, |l| (debut..l).filter(|j| !dans_echange(*j, &plages)).count() >= 4);
+            if sous_queue
+                && ancien_suffisant
+                && !dans_echange(i, &plages)
+                && !dans_echange(i + 1, &plages)
+                && contexte[i].role == "user"
+                && contexte[i + 1].role == "assistant"
+                && contexte[i + 1].tool_calls.is_none()
+            {
+                paire = Some(i);
+                break;
+            }
+            i += 1;
+        }
+        if let Some(i) = paire {
+            contexte.remove(i);
+            contexte.remove(i);
+            continue;
+        }
+        if limite.is_some() {
+            return false; // mode gardé : paires seulement — le durcissement vient après le résumé.
+        }
+        // Passe de DURCISSEMENT (mode non gardé) : plus de paire complète — un message seul
+        // retiretable subsiste (résumé orphelin, message isolé) : on en retire UN, jamais le dernier.
+        let i = (debut..derniere).find(|&i| !dans_echange(i, &plages));
+        let Some(i) = i else {
+            return false; // cœur : system + échanges + dernier message — plus rien à délever.
+        };
+        contexte.remove(i);
+    }
+}
+
+/// AD-21 — point de coupe du résumé : sépare la partie ANCIENNE (résumée) de la queue RÉCENTE
+/// gardée verbatim ([`QUEUE_VERBATIM_RESUME`] messages). La coupe ne tombe JAMAIS au milieu d'un
+/// échange `tool_calls`/`tool` (AD-20 — la queue garde des unités complètes) ; `None` s'il n'y a
+/// pas de partie ancienne à résumer (tout est déjà récent).
+fn point_de_coupe_resume(contexte: &[MessageWire]) -> Option<usize> {
+    let plages = plages_echanges(contexte);
+    let debut = debut_compactable(contexte);
+    if contexte.len().saturating_sub(debut) <= QUEUE_VERBATIM_RESUME {
+        return None; // tout est déjà récent.
+    }
+    let mut coupe = contexte.len() - QUEUE_VERBATIM_RESUME;
+    while coupe > debut && dans_echange(coupe, &plages) {
+        coupe -= 1; // aligner le début de la queue sur une unité d'échange complète.
+    }
+    // La partie ancienne doit contenir au moins un message retiretable.
+    if !(debut..coupe).any(|i| !dans_echange(i, &plages)) {
         return None;
     }
-    let mut messages =
-        vec![MessageWire { role: "system".to_owned(), content: system.to_owned(), tool_calls: None, tool_call_id: None }];
-    messages.extend(historique);
-    messages.extend(en_vol.iter().cloned());
-    Some(messages)
+    Some(coupe)
+}
+
+/// AD-21 — le résumé rejoint le contexte envoyé comme message `role:"system"` libellé
+/// « résumé compacté de l'historique ancien » — il N'ENTRE JAMAIS au ledger ni dans
+/// `session.historique` (INV-3) ; le prompt system de l'agent est conservé en tête.
+fn appliquer_resume(contexte: &[MessageWire], coupe: usize, texte: &str) -> Vec<MessageWire> {
+    let mut nouveau = Vec::with_capacity(contexte.len() + 1);
+    if contexte.first().is_some_and(|m| m.role == "system") {
+        nouveau.push(contexte[0].clone());
+    }
+    nouveau.push(MessageWire {
+        role: "system".to_owned(),
+        content: format!("résumé compacté de l'historique ancien :\n{texte}"),
+        tool_calls: None,
+        tool_call_id: None,
+    });
+    nouveau.extend_from_slice(&contexte[coupe..]);
+    nouveau
+}
+
+/// Usage serveur cumulé (AD-20 : chaque POST renvoie son prompt — `turn_done.usage` = SOMME ;
+/// le compteur UI garde la sémantique « completion seule » — décision E06 n°3 inchangée).
+fn usage_cumule_suivant(courant: Option<Usage>, pas: Usage) -> Usage {
+    match courant {
+        None => pas,
+        Some(c) => Usage {
+            prompt_tokens: c.prompt_tokens + pas.prompt_tokens,
+            completion_tokens: c.completion_tokens + pas.completion_tokens,
+            total_tokens: c.total_tokens + pas.total_tokens,
+        },
+    }
+}
+
+/// Issue de l'appel de résumé (AD-21 — un échec ne tue JAMAIS le tour : durcissement du
+/// délestage, garantie de progression).
+enum SortieResume {
+    /// Texte de résumé reçu (+ usage serveur si la réponse non-streamée le portait).
+    Texte(String, Option<Usage>),
+    /// Tour annulé pendant le résumé — l'annulation est acquittée honnêtement (règle d'or).
+    Annulee,
+    /// Échec (HTTP ≠ 200, timeout, corps illisible, contenu vide) : durcissement du délestage.
+    Echec(Option<Usage>),
+}
+
+/// AD-21 — l'appel de résumé : POST JSON NON-streamé ([`RequeteResume`] — `stream:false`,
+/// `max_tokens` plafonné, SANS tools), le modèle du tour, instructions fixes en français,
+/// annulation en `select!` + idle borné. SEUL point réseau du compactage — dans `tour()`, donc
+/// INV-1 tient par construction (zéro token hors geste).
+async fn appeler_resume(
+    client: &reqwest::Client,
+    url: &str,
+    config: &Config,
+    modele: &str,
+    messages: Vec<MessageWire>,
+    idle: Duration,
+    annulation: &mut tokio::sync::watch::Receiver<bool>,
+) -> SortieResume {
+    let requete = RequeteResume::nouveau(modele, messages, PLAFOND_RESUME_TOKENS);
+    let mut req = client.post(url).json(&requete);
+    if !config.cle.is_empty() {
+        req = req.bearer_auth(&config.cle);
+    }
+    let corps = tokio::select! {
+        biased;
+        _ = annulation_pose(annulation) => return SortieResume::Annulee,
+        r = tokio::time::timeout(idle, async {
+            let reponse = req.send().await.ok()?;
+            if reponse.status().as_u16() != 200 {
+                return None;
+            }
+            reponse.text().await.ok()
+        }) => match r {
+            Ok(Some(corps)) => corps,
+            _ => return SortieResume::Echec(None), // timeout ou échec transport.
+        },
+    };
+    let valeur: serde_json::Value = match serde_json::from_str(&corps) {
+        Ok(v) => v,
+        Err(_) => return SortieResume::Echec(None), // corps illisible : durcissement du délestage.
+    };
+    let usage = valeur.get("usage").and_then(|u| serde_json::from_value::<Usage>(u.clone()).ok());
+    let texte = valeur
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if texte.is_empty() {
+        return SortieResume::Echec(usage);
+    }
+    SortieResume::Texte(texte, usage)
 }
 
 
@@ -873,18 +1134,25 @@ async fn tour(
         .clone()
         .unwrap_or_else(|| WHITELIST_SCRIPTS.iter().map(|s| (*s).to_string()).collect());
 
+    // AD-21 — knobs de compactage côté MOTEUR (défets AD-21 + surcharges `OptionsMoteur` de
+    // test ; les knobs Réglages + affichage = S2) : seuil (défaut 93,75 %), méthode (hybride),
+    // automatisme (chaque appel interne), facteur initial (×2.5, recalage borné [1 ; 4]).
+    // AD-21 — validation du seuil : (0 ; 1] ; hors plage ou NaN → défaut (jamais saturé à 0 —
+    // compactage à CHAQUE appel interne, historique pelé jusqu'au cœur — ni au-dessus du budget —
+    // l'arrêt typé `budget`, qui vit dans la branche au-delà du seuil, ne se déclencherait plus).
+    let seuil_brut = options.seuil_compactage.unwrap_or(SEUIL_COMPACTAGE_DEFAUT);
+    let seuil_pct = if seuil_brut > 0.0 && seuil_brut <= 1.0 { seuil_brut } else { SEUIL_COMPACTAGE_DEFAUT };
+    let seuil = ((budget as f64) * seuil_pct) as usize;
+    let methode = options.methode_compactage.unwrap_or_default();
+    let automatisme = options.automatisme_compactage.unwrap_or(true);
+    let mut facteur =
+        options.facteur_initial.unwrap_or(FACTEUR_SECURITE_INITIAL).clamp(FACTEUR_BORNE_MIN, FACTEUR_BORNE_MAX);
+    // La mesure corrigée VOIT les specs outils — chaque POST de la boucle les porte (AD-9).
+    let specs = specs_outils();
+    let specs_est = est_tokens(&serde_json::to_string(&specs).unwrap_or_default());
+
     let system = system_prompt(&racine, &session.agent);
     let historique = session.historique.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // AD-20 : gate budget sur le fil complet DÉJÀ avant le premier POST (system prompt seul au-
-    // dessus du budget = erreur honnête, cas quasi impossible en P3 — idiom existant préservé).
-    if assembler_tour(&historique, &system, &[], budget).is_none() {
-        let cause = CauseEchec::ErreurFlux {
-            code: "budget".to_owned(),
-            message: format!("le contexte dépasse le budget provisoire de {budget} tokens estimés"),
-        };
-        echouer(&session, &cle, &evt_tx, tour, cause, String::new()).await;
-        return;
-    }
 
     if session.modele.is_empty() {
         let cause = CauseEchec::ErreurFlux {
@@ -904,31 +1172,156 @@ async fn tour(
     let url = format!("{}/chat/completions", config.url.trim_end_matches('/'));
 
     // État de la boucle interne bornée (AD-9) : texte visible accumulé À TRAVERS le tour
-    // (règle d'or — une seule ligne `message{assistant}` en fin de tour), échanges outils en vol
-    // (TOUJOURS entiers, AD-20), usage cumulé et nombre d'appels modèle internes (AD-20/REQ-13).
+    // (règle d'or — une seule ligne `message{assistant}` en fin de tour), CONTEXTE DE TRAVAIL du
+    // tour (AD-21 — compacté sur place, mémorisé PAR TOUR, jamais `session.historique` — INV-3),
+    // usage cumulé et nombre d'appels modèle internes (AD-20/REQ-13).
     let mut texte_tour = String::new();
-    let mut en_vol: Vec<MessageWire> = Vec::new();
+    let mut travail: Vec<MessageWire> = Vec::new();
+    let mut travail_charge = false;
     let mut usage_cumule: Option<Usage> = None;
     let mut ttft_ms: Option<u64> = None;
     let mut appels_modele = 0u32;
 
     loop {
-        // AD-20 : gate budget sur le fil complet à CHAQUE appel interne — les échanges en vol
-        // sont conservés ENTIERS par `assembler_tour` (jamais tronqués) ; dépassement = arrêt
-        // typé `budget` (idiome existant, code déjà citable) — jamais un hang.
-        let Some(messages) = assembler_tour(&historique, &system, &en_vol, budget) else {
-            let cause = CauseEchec::ErreurFlux {
-                code: "budget".to_owned(),
-                message: format!("le contexte dépasse le budget provisoire de {budget} tokens estimés (échanges outils en vol compris)"),
-            };
-            echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
-            return;
-        };
+        // AD-21 — premier appel interne : le contexte de travail naît (system + historique +
+        // échanges en vol, TOUJOURS entiers — AD-20). Dès lors il EST le contexte envoyé,
+        // éventuellement compacté : les appels suivants repartent du contexte compacté (état
+        // LOCAL au tour — `session.historique` et le ledger restent intacts, INV-3).
+        if !travail_charge {
+            travail.push(MessageWire { role: "system".to_owned(), content: system.clone(), tool_calls: None, tool_call_id: None });
+            travail.extend(historique.iter().cloned());
+            travail_charge = true;
+        }
+        // AD-21 point 4 — mesure CORRIGÉE au gate : (messages assemblés + specs outils) × facteur.
+        let corrige = est_corrige(&travail, specs_est, facteur);
+
+        // AD-21 — compactage à CHAQUE appel interne au-delà du seuil (automatisme) : hybride à
+        // progression garantie — délestage d'abord, puis résumé de la partie ancienne par le
+        // modèle du tour en second recours, queue récente verbatim, échanges `tool_calls` jamais
+        // coupés (AD-20). L'arrêt typé `budget` est réservé aux cœurs incompactables (system
+        // seul / message courant seul / échanges en vol seuls au-dessus du budget).
+        if corrige > seuil {
+            // Référence du contexte AVANT compactage — re-estimée AU facteur courant avant de
+            // gater la ligne : une comparaison de comptes ne franchit JAMAIS deux facteurs
+            // différents (un saut de clamp peut inverser un résumé réducteur).
+            let avant_contexte = travail.clone();
+            let resume_possible = automatisme && methode == MethodeCompactage::Hybride;
+            // 1) Délestage d'abord — gratuit tant que possible (AD-21 pt 1). En mode hybride,
+            // la partie ancienne est PRÉSERVÉE pour le résumé (borné à la queue verbatim).
+            delestage(&mut travail, specs_est, seuil, facteur, resume_possible);
+            let mut apres_delestage = est_corrige(&travail, specs_est, facteur);
+            let mut methode_employee: Option<&'static str> = None;
+            // Usage du résumé DE CETTE compactage — seule source honnête de la ligne `compactage`
+            // (jamais une valeur héritée d'un appel antérieur sans rapport).
+            let mut usage_resume: Option<u64> = None;
+            // 2) En second recours si nécessaire : résumé de la partie ancienne par le modèle du
+            // tour (AD-21 point 1 — sélection par le modèle lui-même, pas un agent tiers).
+            if apres_delestage > seuil && resume_possible {
+                if let Some(coupe) = point_de_coupe_resume(&travail) {
+                    let debut_old = debut_compactable(&travail);
+                    let mut msgs_resume = vec![MessageWire {
+                        role: "system".to_owned(),
+                        content: INSTRUCTIONS_RESUME.to_owned(),
+                        tool_calls: None,
+                        tool_call_id: None,
+                    }];
+                    msgs_resume.extend(travail[debut_old..coupe].iter().cloned());
+                    // Estimation d'avant-envoi DE CET appel de résumé (pas de specs — il n'en porte).
+                    let est_resume = msgs_resume.iter().map(est_message).sum::<usize>();
+                    match appeler_resume(&client, &url, &config, &session.modele, msgs_resume, idle, &mut annulation).await {
+                        SortieResume::Annulee => {
+                            // Annulation pendant le résumé : le tour est acquitté honnêtement
+                            // (règle d'or — le partiel est écrit au ledger).
+                            acquitter_annulation(&session, &cle, &evt_tx, tour, texte_tour).await;
+                            return;
+                        }
+                        SortieResume::Texte(texte, usage) => {
+                            // L'appel de résumé EST un appel interne : usage + compteur ajoutés
+                            // honnêtement à `turn_done` (coût réel, jamais de faux état — INV-2).
+                            appels_modele += 1;
+                            if let Some(u) = usage {
+                                usage_cumule = Some(usage_cumule_suivant(usage_cumule, u));
+                                facteur = recalibrer_facteur(facteur, u.prompt_tokens, est_resume);
+                                // Référence du délestage recalée AU facteur courant — la
+                                // comparaison d'acceptation ne franchit pas deux facteurs.
+                                apres_delestage = est_corrige(&travail, specs_est, facteur);
+                            }
+                            let texte = texte.trim().to_owned();
+                            if !texte.is_empty() {
+                                let candidat = appliquer_resume(&travail, coupe, &texte);
+                                let apres = est_corrige(&candidat, specs_est, facteur);
+                                // Garantie de progression : un résumé qui ne réduit PAS le total
+                                // → durcissement du délestage (résumé jeté), jamais d'exit mort
+                                // (panne Bionic #2784 évitée par construction).
+                                if apres < apres_delestage {
+                                    travail = candidat;
+                                    methode_employee = Some("resume");
+                                    usage_resume = usage.map(|u| u.prompt_tokens);
+                                }
+                            }
+                        }
+                        SortieResume::Echec(usage) => {
+                            // Échec/timeout/corps vide : appel interne quand même (coût réel),
+                            // puis durcissement du délestage — jamais de mort de tour pour ça.
+                            appels_modele += 1;
+                            if let Some(u) = usage {
+                                usage_cumule = Some(usage_cumule_suivant(usage_cumule, u));
+                                facteur = recalibrer_facteur(facteur, u.prompt_tokens, est_resume);
+                                apres_delestage = est_corrige(&travail, specs_est, facteur);
+                            }
+                        }
+                    }
+                }
+            }
+            // 3) Durcissement du délestage : résumé inutile, jeté (pas de réduction) ou échoué —
+            // on délestage COMPLET (plus de garde), terminaison bornée (jamais d'exit mort,
+            // panne Bionic #2784 évitée par construction).
+            if est_corrige(&travail, specs_est, facteur) > seuil {
+                delestage(&mut travail, specs_est, seuil, facteur, false);
+            }
+            // 4) Ligne typée `compactage` à CHAQUE compactage effective (append-only, INV-3 :
+            // historique et fichier restent intacts — seul le contexte ENVOYÉ compactionne).
+            // ÉCRITE AVANT le contrôle d'arrêt typé : un compactage réellement survenu est
+            // TOUJOURS tracé, même si le tour meurt ensuite sur un cœur incompactable — aucune
+            // fenêtre de perte d'audit. Comptes avant/après AU MÊME facteur courant.
+            let final_corrige = est_corrige(&travail, specs_est, facteur);
+            let avant_courant = est_corrige(&avant_contexte, specs_est, facteur);
+            if final_corrige < avant_courant {
+                let (ts, _) = maintenant_local();
+                session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
+                    ts,
+                    Details::Compactage {
+                        tour,
+                        appel: appels_modele + 1,
+                        methode: methode_employee.unwrap_or("delestage_seul").to_owned(),
+                        avant_est: avant_courant,
+                        apres_est: final_corrige,
+                        usage_prompt: usage_resume,
+                        tokens_gagnes: avant_courant - final_corrige,
+                    },
+                );
+            }
+            // 5) Arrêt typé `budget` — réservé aux cœurs INCOMPACTABLES : même system + échanges
+            // en vol + message courant au-dessus du budget (compte corrigé). Idiom E06 préservé.
+            if final_corrige > budget {
+                let cause = CauseEchec::ErreurFlux {
+                    code: "budget".to_owned(),
+                    message: format!("le contexte dépasse le budget provisoire de {budget} tokens estimés (cœur incompactable : system, échanges en vol et message courant compris)"),
+                };
+                echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
+                return;
+            }
+        }
+        // Le contexte EFFECTIF part d'APRÈS compactage (le travail compacté sur place) ;
+        // l'estimation d'avant-envoi est recalée sur CE qui part vraiment au POST — c'est elle
+        // que l'`usage.prompt` serveur recalibrera honnêtement (AD-21 Constats b).
+        let messages = travail.clone();
+        let est_avant_envoi = messages.iter().map(est_message).sum::<usize>() + specs_est;
         appels_modele += 1;
 
         // Chaque appel interne ré-entre en phase connexion bornée (AD-16) — et porte `tools[]`
         // (AD-9 : whitelist Annexe A, uniquement ces 5 outils, E08-REQ-03).
-        let mut requete = client.post(&url).json(&RequeteTour::avec_tools(session.modele.clone(), messages, specs_outils()));
+        let mut requete = client.post(&url).json(&RequeteTour::avec_tools(session.modele.clone(), messages, specs.clone()));
         if !config.cle.is_empty() {
             requete = requete.bearer_auth(&config.cle);
         }
@@ -1063,14 +1456,11 @@ async fn tour(
         // Usage de CET appel interne cumulé honnêtement (AD-20 : chaque POST renvoie son prompt —
         // `turn_done.usage` = SOMME ; mode estimation-seule si aucun serveur ne l'émet, AD-6).
         if let Some(u) = usage_pas {
-            usage_cumule = Some(match usage_cumule {
-                None => u,
-                Some(c) => Usage {
-                    prompt_tokens: c.prompt_tokens + u.prompt_tokens,
-                    completion_tokens: c.completion_tokens + u.completion_tokens,
-                    total_tokens: c.total_tokens + u.total_tokens,
-                },
-            });
+            usage_cumule = Some(usage_cumule_suivant(usage_cumule, u));
+            // AD-21 point 4 — auto-calibration : `usage.prompt` ÷ estimation d'avant-envoi de
+            // CET appel (messages assemblés + specs). Usage absent → pas de recalage ce pas-là
+            // (jamais de faux comptage, AD-6).
+            facteur = recalibrer_facteur(facteur, u.prompt_tokens, est_avant_envoi);
         }
 
         let tool_calls = fusionner_tool_calls(&deltas);
@@ -1101,9 +1491,10 @@ async fn tour(
             .map(|(i, call)| call.id.clone().unwrap_or_else(|| format!("call_{tour}_{}", depart_appels + i as u32 + 1)))
             .collect();
 
-        // `assistant{tool_calls}` rejoint le fil EN VOL — jamais l'historique de session (celui-ci
-        // ne porte que le texte final du tour ; la reprise relit des lignes `message` texte).
-        en_vol.push(MessageWire::assistant_outils(
+        // `assistant{tool_calls}` rejoint le contexte de travail — JAMAIS l'historique de session
+        // (celui-ci ne porte que le texte final du tour ; la reprise relit des lignes `message`
+        // texte). Les échanges restent ENTIERS (AD-20) : la compactage ne les coupe jamais.
+        travail.push(MessageWire::assistant_outils(
             texte_pas.clone(),
             tool_calls
                 .iter()
@@ -1198,9 +1589,10 @@ async fn tour(
             }
             // E08-REQ-09 : le résultat OU le refus typé est rendu au modèle comme résultat
             // d'outil — jamais un silence (le modèle peut corriger chemin/arguments).
-            en_vol.push(MessageWire::tool_result(id, sortie.texte_pour_modele()));
+            travail.push(MessageWire::tool_result(id, sortie.texte_pour_modele()));
         }
-        // Re-POST avec les échanges — le fil re-assemblé est re-gaté au pas suivant (AD-20).
+        // Re-POST avec les échanges — le contexte re-assemblé est re-gaté au pas suivant
+        // (AD-20/AD-21 : compactage re-évalué à CHAQUE appel interne).
     }
 
     // --- Fin de tour saine : UNE SEULE ligne `message{assistant}` avec TOUT le texte accumulé
@@ -1396,27 +1788,153 @@ mod tests {
         assert_eq!(est_tokens("éééé"), 2, "caractères, pas octets");
     }
 
-    /// Gate budget : les paires les plus anciennes sautent d'abord ; system prompt et message
-    /// courant ne sont JAMAIS lâchés ; system seul au-dessus du budget → `None` (erreur honnête).
+    /// AD-21 point 4 — mesure corrigée : (messages + specs) × facteur ; auto-calibration clamp
+    /// [1 ; 4] — jamais < 1 ; estimation nulle → pas de recalage (jamais de faux comptage).
     #[test]
-    fn assembler_tronque_par_paires_anciennes() {
-        let system = "sys";
-        // Historique énorme : 100 paires user/assistant de 30 000 caractères chacune.
-        let gros = "x".repeat(30_000);
-        let mut historique = Vec::new();
-        for i in 0..100 {
-            historique.push(MessageWire::user(format!("{gros}{i}")));
-            historique.push(MessageWire::assistant(format!("{gros}{i}")));
-        }
-        historique.push(MessageWire::user("question courante".to_owned()));
-        let messages = assembler_tour(&historique, system, &[], BUDGET_TOKENS).expect("system seul tient sous le budget");
-        assert_eq!(messages[0].role, "system");
-        assert_eq!(messages.last().unwrap().content, "question courante", "message courant jamais lâché");
-        assert!(messages.len() < historique.len() + 1, "les paires anciennes sont lâchées");
+    fn mesure_corrigee_et_calibration_bornes() {
+        let msgs = vec![MessageWire::user("x".repeat(30))]; // est 10
+        assert_eq!(est_corrige(&msgs, 0, 2.5), 25, "est × facteur initial");
+        assert_eq!(est_corrige(&msgs, 6, 2.0), 32, "les specs outils entrent dans le compte");
+        assert_eq!(recalibrer_facteur(2.5, 100, 10), 4.0, "clamp borne haute");
+        assert_eq!(recalibrer_facteur(2.5, 5, 10), 1.0, "jamais en dessous de 1");
+        assert_eq!(recalibrer_facteur(2.5, 20, 10), 2.0, "recalage nominal usage ÷ estimation");
+        assert_eq!(recalibrer_facteur(3.0, 7, 0), 3.0, "estimation nulle → pas de recalage");
+    }
 
-        // System prompt seul au-dessus du budget : honnêtement impossible.
-        let system_geant = "x".repeat(BUDGET_TOKENS * 3 * 2);
-        assert!(assembler_tour(&[MessageWire::user("q".repeat(30))], &system_geant, &[], BUDGET_TOKENS).is_none());
+    /// AD-20/AD-21 — délestage : les paires textuelles les plus anciennes sautent d'abord (comptes
+    /// CORRIGÉS) ; la tête `system` et le message courant ne sont JAMAIS lâchés ; les échanges
+    /// (`assistant{tool_calls}` + `role:"tool"`) ne sont ni coupés ni retirés.
+    #[test]
+    fn delestage_paires_anciennes_echanges_intacts() {
+        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        let echange = vec![
+            MessageWire::assistant_outils("", vec![MessageToolCallWire::fonction("c1", "read_file", "{}")]),
+            MessageWire::tool_result("c1", "R".repeat(30)),
+        ];
+        let mut contexte = vec![system];
+        for (u, a) in [("A", "B"), ("C", "D")] {
+            contexte.push(MessageWire::user(u.repeat(3_000)));
+            contexte.push(MessageWire::assistant(a.repeat(3_000)));
+        }
+        contexte.extend(echange.clone());
+        contexte.push(MessageWire::user("question courante".to_owned()));
+        let atteint = delestage(&mut contexte, 0, 100, 2.5, false);
+        assert!(atteint, "la cible est atteinte par le délestage seul");
+        assert_eq!(contexte[0].content, "sys", "tête system jamais lâchée");
+        assert_eq!(contexte.last().unwrap().content, "question courante", "message courant jamais lâché");
+        assert!(
+            !contexte.iter().any(|m| m.content.starts_with('A') || m.content.starts_with('B') || m.content.starts_with('C') || m.content.starts_with('D')),
+            "les paires anciennes sont lâchées"
+        );
+        assert!(contexte.iter().any(|m| m.role == "tool"), "échange en vol conservé ENTIER (AD-20)");
+    }
+
+    /// AD-21 — progression monotone du délestage : chaque passe réduit strictement le compte
+    /// corrigé ; terminaison bornée sur le cœur (system + dernier message) ; une passe supplémentaire
+    /// sur un cœur épuisé est un no-op (jamais de boucle).
+    #[test]
+    fn progression_monotone_delestage() {
+        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        let mut contexte = vec![system];
+        for i in 0..50 {
+            contexte.push(MessageWire::user(format!("u{i}{}", "x".repeat(3_000))));
+            contexte.push(MessageWire::assistant(format!("a{i}{}", "x".repeat(3_000))));
+        }
+        let avant = est_corrige(&contexte, 0, 2.5);
+        // Cible inatteignable : le délestage épuise le retiretable et s'arrête sur le cœur.
+        assert!(!delestage(&mut contexte, 0, 10, 2.5, false));
+        let apres = est_corrige(&contexte, 0, 2.5);
+        assert!(apres < avant, "progression stricte");
+        assert_eq!(contexte.len(), 2, "terminaison bornée sur le cœur : system + dernier message");
+        // Deuxième passe sur cœur épuisé : no-op honnête, jamais de boucle.
+        delestage(&mut contexte, 0, 10, 2.5, false);
+        assert_eq!(contexte.len(), 2);
+    }
+
+    /// AD-20/AD-21 — point de coupe du résumé : la queue récente verbatim est choisie par
+    /// UNITÉS D'ÉCHANGE COMPLÈTES ; la coupe ne tombe jamais au milieu d'un échange
+    /// `tool_calls`/`tool` ; pas de partie ancienne → `None` (rien à résumer).
+    #[test]
+    fn point_de_coupe_echanges_entiers() {
+        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        // 9 messages : system + 3 paires + échange OUTIL — la coupe brute (len-6 = 3) tomberait
+        // AU MILIEU de l'échange (index 3 = assistant{tool_calls}).
+        let mut contexte = vec![system.clone()];
+        for i in 0..3 {
+            contexte.push(MessageWire::user(format!("u{i}")));
+            contexte.push(MessageWire::assistant(format!("a{i}")));
+        }
+        contexte.push(MessageWire::assistant_outils("", vec![MessageToolCallWire::fonction("c1", "read_file", "{}")]));
+        contexte.push(MessageWire::tool_result("c1", "resultat"));
+        contexte.push(MessageWire::user("u2b".to_owned()));
+        contexte.push(MessageWire::assistant("a2b".to_owned()));
+        let coupe = point_de_coupe_resume(&contexte).expect("il existe une partie ancienne");
+        let plages = plages_echanges(&contexte);
+        assert!(!dans_echange(coupe, &plages), "la coupe ne tombe JAMAIS au milieu d'un échange");
+        // L'échange entier (assistant + tool) est dans la queue verbatim.
+        assert!(contexte[coupe..].iter().any(|m| m.role == "tool"), "échange complet dans la queue verbatim");
+        assert!(contexte[coupe..].iter().any(|m| m.role == "assistant" && m.tool_calls.is_some()));
+        // La partie ancienne contient au moins une paire textuelle.
+        assert!(contexte[1..coupe].iter().any(|m| m.role == "user"));
+        // Tout récent (queue ≥ contexte) → pas de partie ancienne.
+        let court = vec![system, MessageWire::user("q".to_owned())];
+        assert_eq!(point_de_coupe_resume(&court), None);
+    }
+
+    /// AD-21 — délestage GARDÉ (phase 1 de l'hybride) : les paires anciennes sautent d'abord,
+    /// mais la DERNIÈRE unité de la partie ancienne est PRÉSERVÉE pour le résumé (pas de perte
+    /// d'historique aveugle) ; le durcissement non gardé, lui, l'épuise jusqu'au cœur.
+    #[test]
+    fn delestage_garde_partie_ancienne_pour_resume() {
+        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        let mut contexte = vec![system];
+        // Deux petites paires anciennes + une GROSSE paire ancienne + queue de 6 messages.
+        contexte.push(MessageWire::user("petit-u1".to_owned()));
+        contexte.push(MessageWire::assistant("petit-a1".to_owned()));
+        contexte.push(MessageWire::user("petit-u2".to_owned()));
+        contexte.push(MessageWire::assistant("petit-a2".to_owned()));
+        contexte.push(MessageWire::user("G".repeat(3_000)));
+        contexte.push(MessageWire::assistant("G".repeat(3_000)));
+        for i in 0..6 {
+            contexte.push(MessageWire::user(format!("q{i}")));
+        }
+        // Mode gardé, cible inatteignable : les petites paires sautent, la GROSSE paire est
+        // PRÉSERVÉE (dernière unité ancienne) — le résumé aura quelque chose à résumer.
+        assert!(!delestage(&mut contexte, 0, 10, 2.5, true));
+        assert!(contexte.iter().any(|m| m.content.starts_with("GG") || m.content.len() == 3_000), "grosse paire préservée");
+        assert!(!contexte.iter().any(|m| m.content.contains("petit")), "petites paires lâchées");
+        // Durcissement (non gardé), cible inatteignable : épuise jusqu'au cœur — terminaison
+        // bornée (le résumé a eu son unité ; le durcissement, lui, ne ménage plus rien).
+        assert!(!delestage(&mut contexte, 0, 2, 2.5, false));
+        assert_eq!(contexte.len(), 2, "cœur : system + dernier message");
+    }
+
+    /// AD-21 — cœur incompactable : system seul (ou message courant seul) au-dessus du budget →
+    /// le délestage n'atteint jamais la cible, il n'y a pas de point de coupe, et le cœur est
+    /// préservé intact (l'arrêt typé `budget` leur est réservé).
+    #[test]
+    fn noyau_incompactable() {
+        let system_geant = MessageWire { role: "system".to_owned(), content: "x".repeat(30_000), tool_calls: None, tool_call_id: None };
+        // System seul au-dessus du budget.
+        let mut contexte = vec![system_geant, MessageWire::user("q".repeat(30))];
+        assert!(!delestage(&mut contexte, 0, 100, 2.5, false), "cible inatteignable — rien de retiretable");
+        assert_eq!(contexte.len(), 2, "system et message courant préservés");
+        assert_eq!(point_de_coupe_resume(&contexte), None, "pas de partie ancienne à résumer");
+        // Message courant seul au-dessus du budget : préservé par le délestage, le cœur sera
+        // détecté par l'appelant (compte corrigé > budget → arrêt typé).
+        let mut contexte2 = vec![
+            MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None },
+            MessageWire::user("x".repeat(30_000)),
+        ];
+        assert!(!delestage(&mut contexte2, 0, 100, 2.5, false));
+        assert_eq!(contexte2.len(), 2, "le message courant n'est JAMAIS lâché");
+        // Le résumé préserve le prompt system de l'agent et libelle le résumé.
+        let resume = appliquer_resume(&contexte2, 1, "MON-RÉSUMÉ");
+        assert_eq!(resume[0].content, "sys");
+        assert_eq!(resume[1].role, "system");
+        assert!(resume[1].content.contains("résumé compacté de l'historique ancien"));
+        assert!(resume[1].content.contains("MON-RÉSUMÉ"));
+        assert_eq!(resume[2].content, "x".repeat(30_000), "queue verbatim intacte");
     }
 
     /// Session-id : format `<YYYYMMDD-HHMMSS>-<4hex>`, unique au sein du process (compteur).
@@ -1447,3 +1965,4 @@ mod tests {
         assert_eq!(brut.len(), 15, "<YYYYMMDD-HHMMSS> — {brut}");
     }
 }
+
