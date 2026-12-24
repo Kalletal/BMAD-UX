@@ -22,6 +22,10 @@ use std::time::Instant;
 use bmad_core::TreeError;
 use egui::{pos2, vec2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 
+// E10 — parseur markdown PUR + peinture egui partagée (aperçu Documents ET couche dédiée).
+use crate::markdown::{self, DocMd};
+use crate::md_peinture::{self, Echelle};
+
 // --- Recompute disque (INV-3) : lu à chaque appel, jamais mis en cache -------------------------
 
 /// Une entrée de `_bmad-output/` — dossier OU fichier. `chemin_relatif` est le chemin depuis la
@@ -118,6 +122,15 @@ pub const APERCU_OCTETS_MAX: usize = 256 * 1024;
 /// image géante figerait le panneau ; au-delà, l'état nommé porte sa raison — jamais une dégradation muette.
 pub const APERCU_IMAGE_OCTETS_MAX: u64 = 16 * 1024 * 1024; // 16 MiB
 
+/// Méta FIGÉE de l'aperçu markdown (contrat E10-REQ-01 — mot pour mot, remplace « lecture seule… »
+/// pour les fichiers `.md`/`.markdown` uniquement).
+pub const W_META_MARKDOWN: &str = "markdown rendu — relu du disque à chaque snapshot vN";
+/// Méta de l'aperçu texte brut (inchangée pour tout ce qui n'est pas markdown).
+pub const W_META_LIRE_SEULE: &str = "lecture seule — relu du disque à chaque snapshot vN";
+/// Refus typé d'un lien hors du projet ouvert (contrat V2 [ADOPTED] — mot pour mot ; FAINT sous
+/// le lien dans l'aperçu, au fil dans le chat — jamais un geste factice, jamais d'app externe).
+pub const W_HORS_PROJET: &str = "hors du projet ouvert — pas d'aperçu";
+
 /// Corps d'un aperçu — toujours honnête sur ce qui a été réellement lu du disque.
 #[derive(Debug)]
 pub enum CorpsApercu {
@@ -140,10 +153,53 @@ pub enum CorpsApercu {
 #[derive(Debug)]
 pub struct ApercuDoc {
     pub nom: String,
-    /// Chemin relatif depuis `_bmad-output/` — sert à la relecture ET à l'état « introuvable ».
+    /// Chemin relatif AFFICHÉ (depuis `_bmad-output/` en drill-down, depuis la racine pour la
+    /// couche dédiée) — sert à l'état « introuvable ».
     pub chemin_relatif: String,
+    /// Source de relecture ABSOLUE (INV-3 — le cache se recharge de CE chemin, jamais d'une copie).
+    pub chemin_absolu: PathBuf,
     pub corps: CorpsApercu,
+    /// Parse markdown du contenu (`.md`/`.markdown` APRÈS magic bytes) — `None` = texte brut tel quel.
+    pub md: Option<DocMd>,
     vn: u64,
+}
+
+/// Extension markdown (`.md`/`.markdown`, insensible à la casse) — le sniff MAGIC BYTES a déjà eu
+/// lieu : ce n'est que pour le TEXTE que l'extension choisit brut vs rendu (contrat V1).
+pub fn est_markdown(chemin: &Path) -> bool {
+    chemin
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+        .unwrap_or(false)
+}
+
+/// Construit le cache d'affichage d'un aperçu : chargement PUR (magic bytes d'abord — un
+/// « README.md » aux octets PNG reste l'état image), puis détection `.md` APRÈS magic bytes →
+/// parse markdown (queue brute incluse). Partagée par le drill-down et la couche dédiée.
+fn construire_apercu(chemin_absolu: &Path, chemin_relatif: &str, vn: u64) -> ApercuDoc {
+    let corps = charger_apercu(chemin_absolu);
+    let md = match (&corps, est_markdown(chemin_absolu)) {
+        (CorpsApercu::Contenu { texte, .. }, true) => Some(markdown::parse(texte)),
+        _ => None,
+    };
+    let nom = chemin_absolu
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| chemin_relatif.to_owned());
+    ApercuDoc { nom, chemin_relatif: chemin_relatif.to_owned(), chemin_absolu: chemin_absolu.to_path_buf(), corps, md, vn }
+}
+
+/// Méta de l'en-tête d'aperçu selon le format — figée par le contrat (E10-REQ-01). La méta image
+/// garde SES dimensions (discipline existante — le rendu markdown ne change pas le reste).
+pub fn meta_apercu(ap: &ApercuDoc) -> String {
+    match &ap.corps {
+        CorpsApercu::Contenu { .. } if ap.md.is_some() => W_META_MARKDOWN.to_owned(),
+        CorpsApercu::Image { largeur, hauteur, .. } => {
+            format!("aperçu image — ajustée au cadre · {}×{} px", largeur, hauteur)
+        }
+        _ => W_META_LIRE_SEULE.to_owned(),
+    }
 }
 
 /// Chargement PUR d'un fichier pour l'aperçu : les MAGIC BYTES sont sniffrés en premier (en-tête de
@@ -309,6 +365,13 @@ pub struct EtatDocs {
     pub scroll: f32,
     /// Cache d'affichage de l'aperçu actif — jamais une source de vérité (rechargé à chaque vN).
     apercu: Option<ApercuDoc>,
+    /// E10 — refus FAINT « hors du projet ouvert — pas d'aperçu » posé SOUS le lien cliqué
+    /// (y = offset dans le contenu du corps, indépendant du scroll). Effacé à navigation et au
+    /// recalage vN (contrat E10-REQ-01).
+    pub refus_lien: Option<(String, f32)>,
+    /// E10 — hauteur MESURÉE du corps markdown rendu (points non mis à l'échelle, frame précédente)
+    /// — le bornage PAR FRAME la consomme ; 0 = pas encore mesurée (repli : lignes telles que lues).
+    md_hauteur: f32,
 }
 
 impl EtatDocs {
@@ -323,6 +386,7 @@ impl EtatDocs {
         // un héritage de position serait trompeur sur un contenu différent.
         self.transit = Some(Transit { depuis: std::mem::replace(&mut self.page, vers), debut: maintenant });
         self.scroll = 0.0;
+        self.refus_lien = None; // E10 — la navigation efface le refus de lien (contrat).
     }
 
     /// Page qui sort pendant un glissement (la peinture la recalcule depuis le listing frais).
@@ -359,28 +423,35 @@ impl EtatDocs {
         self.scroll = (self.scroll + delta).clamp(0.0, overflow);
     }
 
-    /// Ouvre l'aperçu d'un fichier : charge le texte brut DU DISQUE maintenant et pose la page.
-    /// `version_vn` horodate le cache pour la relecture au snapshot suivant (INV-3).
+    /// Ouvre l'aperçu d'un fichier : charge le texte brut DU DISQUE maintenant (markdown rendu
+    /// si `.md` APRÈS magic bytes) et pose la page. `version_vn` horodate le cache pour la
+    /// relecture au snapshot suivant (INV-3).
     pub fn ouvrir_apercu(&mut self, chemin_relatif: &str, nom: &str, racine_projet: &Path, version_vn: u64) {
-        let corps = charger_apercu(&chemin_absolu(racine_projet, chemin_relatif));
-        self.apercu = Some(ApercuDoc { nom: nom.to_owned(), chemin_relatif: chemin_relatif.to_owned(), corps, vn: version_vn });
+        let abs = chemin_absolu(racine_projet, chemin_relatif);
+        self.apercu = Some(construire_apercu(&abs, chemin_relatif, version_vn));
+        self.refus_lien = None; // le refus vit la page fichier courante : navigation = effacement.
+        self.md_hauteur = 0.0;
         let dir: Vec<String> = Path::new(chemin_relatif)
             .parent()
             .map(|p| p.to_string_lossy().split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect())
             .unwrap_or_default();
-        self.aller(Page::Fichier { dir, nom: nom.to_owned() }, Instant::now());
+        let nom_affiche = self.apercu.as_ref().map(|a| a.nom.clone()).unwrap_or_else(|| nom.to_owned());
+        self.aller(Page::Fichier { dir, nom: nom_affiche }, Instant::now());
     }
 
     /// Relecture du cache d'aperçu quand un vN STRICTEMENT plus récent est arrivé et que la page
     /// fichier reste courante (INV-3). Les autres pages ne sont jamais préchargées en cachette.
-    pub fn rafraichir_apercu_si_vn(&mut self, version_vn: u64, racine_projet: &Path) {
+    /// Le refus FAINT de lien est effacé au recalage (contrat E10-REQ-01).
+    pub fn rafraichir_apercu_si_vn(&mut self, version_vn: u64, _racine_projet: &Path) {
         if !matches!(self.page, Page::Fichier { .. }) {
             return;
         }
         if let Some(ap) = self.apercu.as_mut() {
             if version_vn > ap.vn {
-                ap.corps = charger_apercu(&chemin_absolu(racine_projet, &ap.chemin_relatif));
-                ap.vn = version_vn;
+                let rel = ap.chemin_relatif.clone();
+                *ap = construire_apercu(&ap.chemin_absolu, &rel, version_vn);
+                self.refus_lien = None; // effacée au recalage vN.
+                self.md_hauteur = 0.0;
             }
         }
     }
@@ -481,7 +552,21 @@ fn hauteur_page(lignes: &[LigneDoc], etat: &EtatDocs, p: f32) -> f32 {
     match etat.page {
         Page::Fichier { .. } => etat.apercu().map_or(0.0, |ap| match &ap.corps {
             CorpsApercu::Contenu { texte, note } => {
-                (texte.lines().count() as f32 + if note.is_some() { 1.0 } else { 0.0 }) * LIGNE_APERCU_PTS * p + 64.0 * p
+                if ap.md.is_some() {
+                    // Corps RENDU : hauteur mesurée à la frame précédente (première frame : repli
+                    // honnête sur les lignes telles que lues — le bornage se resserre au frame 2).
+                    // `md_hauteur` est DÉJÀ en points écran (planifier scale par p) — ne pas
+                    // recompter × p, sinon scroll en p² sur écran mis à l'échelle (BH-01) ;
+                    // le repli lignes-tes-ques-lues est en pts non scalés, × p ici.
+                    let contenu = if etat.md_hauteur > 0.0 {
+                        etat.md_hauteur
+                    } else {
+                        texte.lines().count() as f32 * LIGNE_APERCU_PTS * p
+                    };
+                    contenu + 64.0 * p
+                } else {
+                    (texte.lines().count() as f32 + if note.is_some() { 1.0 } else { 0.0 }) * LIGNE_APERCU_PTS * p + 64.0 * p
+                }
             }
             // Images ajustées au cadre : pas de défilement textuel — hauteur de contenu nulle,
             // le thumb de scrollbar reste honnêtement absent (bornage PAR FRAME conservé).
@@ -739,6 +824,9 @@ fn peindre_corps(
         Fil(Page),
         Dossier(Page),
         Apercu { rel: String, nom: String },
+        /// E10 — clic sur un lien markdown de l'aperçu : cible BRUTE + rect peint (la résolution
+        /// Projet/HorsProjet/Externe/Ancre a lieu APRÈS la peinture, avec l'état courant).
+        Lien(String, Rect),
         Rien,
     }
     let mut action = Action::Rien;
@@ -795,17 +883,37 @@ fn peindre_corps(
 
     // --- Peinture : une page stable, ou DEUX pages pendant le glissement -------------------------
     let scroll = etat.scroll;
+    // E10 — sorties de la peinture d'aperçu : hauteur mesurée du corps markdown + clic de lien.
+    let mut sorties = SortiesApercu::default();
+    let refus_courant = etat.refus_lien.as_ref();
     {
         let mut peintre = ui.painter().clone();
         peintre.set_clip_rect(corps); // set_clip_rect REMPLACE (with_clip_rect INTERSECTE — discipline E01/E03).
         match etat.progression(maintenant) {
-            None => peindre_page(ui, &mut peintre, corps, lignes, etat.apercu(), &etat.page.clone(), scroll, 0.0, 1.0, survolee),
+            None => peindre_page(
+                ui,
+                &mut peintre,
+                corps,
+                lignes,
+                etat.apercu(),
+                &etat.page.clone(),
+                scroll,
+                0.0,
+                1.0,
+                survolee,
+                interactive,
+                profondeur,
+                refus_courant,
+                &mut sorties,
+            ),
             Some(e) => {
                 let depart = etat.page_de_depart().cloned().unwrap_or_default();
                 let retour = etat.page.pseudo_profondeur() < depart.pseudo_profondeur();
                 let signe = if retour { 1.0 } else { -1.0 };
                 // Sortie vers ∓30 % en se fanant, entrée en miroir depuis ±60 % — fondu croisé (comp `.page`).
-                peindre_page(ui, &mut peintre, corps, lignes, etat.apercu(), &depart, scroll, signe * e * corps.width() * 0.3, 1.0 - e, None);
+                // Pendant le glissement : AUCUN geste de lien (pas de faux geste en mouvement).
+                let mut dummy = SortiesApercu::default();
+                peindre_page(ui, &mut peintre, corps, lignes, etat.apercu(), &depart, scroll, signe * e * corps.width() * 0.3, 1.0 - e, None, false, profondeur, None, &mut dummy);
                 peindre_page(
                     ui,
                     &mut peintre,
@@ -817,18 +925,37 @@ fn peindre_corps(
                     -signe * (1.0 - e) * corps.width() * 0.6,
                     e,
                     None,
+                    false,
+                    profondeur,
+                    None,
+                    &mut dummy,
                 );
             }
         }
     }
+    // La hauteur mesurée du corps rendu alimente le bornage PAR FRAME de la frame suivante.
+    if sorties.md_hauteur > 0.0 {
+        etat.md_hauteur = sorties.md_hauteur;
+    }
 
     // --- Application de l'action APRÈS la peinture (aucune mutation pendant le borrow) -----------
+    if let Some((cible, rect)) = sorties.clic.take() {
+        action = Action::Lien(cible, rect);
+    }
     let apres = Instant::now();
     let declenche = !matches!(action, Action::Rien);
     match &action {
         Action::Fil(cible) => etat.aller(cible.clone(), apres),
         Action::Dossier(cible) => etat.aller(cible.clone(), apres),
         Action::Apercu { rel, nom } => etat.ouvrir_apercu(rel, nom, racine_projet, version_vn),
+        // E10 — lien markdown de l'aperçu : résolution déléguée à `appliquer_clic_lien`
+        // (extraite pour testabilité — la matrice « LIEN PROJET (Documents) » exige la
+        // navigation en place, prouvée par `clic_lien_apercu_navigue_en_place_ou_refuse`).
+        Action::Lien(cible, rect) => {
+            if let Some(porteur) = etat.apercu().map(|a| a.chemin_absolu.clone()) {
+                appliquer_clic_lien(etat, cible, *rect, corps, scroll, p, &porteur, racine_projet, version_vn);
+            }
+        }
         Action::Rien => {}
     }
     if declenche || etat.en_mouvement(apres) {
@@ -836,10 +963,96 @@ fn peindre_corps(
     }
 }
 
+/// E10 — résolution d'un clic de lien markdown depuis l'aperçu courant (application APRÈS la
+/// peinture de `peindre_corps`, extraite pour testabilité — matrice E10-REQ-01 « LIEN PROJET
+/// (Documents) »). Projet sous `_bmad-output/` → navigation EN PLACE (page suivante, fil
+/// d'ariane mis à jour) ; Projet sous la racine mais hors `_bmad-output`, ou HorsProjet →
+/// refus FAINT sous le lien (effacé à navigation/recalage vN) ; Externe/Ancre → rien (jamais
+/// d'app externe lancée).
+fn appliquer_clic_lien(
+    etat: &mut EtatDocs,
+    cible: &str,
+    rect_clic: Rect,
+    corps: Rect,
+    scroll: f32,
+    p: f32,
+    porteur_absolu: &Path,
+    racine_projet: &Path,
+    version_vn: u64,
+) {
+    let dossier = porteur_absolu.parent().unwrap_or(racine_projet).to_path_buf();
+    match markdown::resoudre_lien(cible, &dossier, racine_projet) {
+        markdown::CibleLien::Projet(chemin) => {
+            let base = racine_projet.join("_bmad-output");
+            match chemin.strip_prefix(&base) {
+                Ok(rel) => {
+                    let rel = rel.to_string_lossy().replace('\\', "/");
+                    let nom = chemin
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| rel.clone());
+                    etat.ouvrir_apercu(&rel, &nom, racine_projet, version_vn);
+                }
+                // Sous la racine mais HORS `_bmad-output` : le drill-down ne couvre
+                // que `_bmad-output/` — refus typé, jamais un geste factice.
+                Err(_) => {
+                    let y = rect_clic.bottom() + 4.0 * p - (corps.top() + 46.0 * p - scroll);
+                    etat.refus_lien = Some((W_HORS_PROJET.to_owned(), y));
+                }
+            }
+        }
+        markdown::CibleLien::HorsProjet => {
+            let y = rect_clic.bottom() + 4.0 * p - (corps.top() + 46.0 * p - scroll);
+            etat.refus_lien = Some((W_HORS_PROJET.to_owned(), y));
+        }
+        markdown::CibleLien::Externe | markdown::CibleLien::Ancre => {
+            // EC-03 — un refus périmé (« hors du projet ouvert ») ne survit pas au clic suivant.
+            etat.refus_lien = None;
+        }
+    }
+}
+
+/// E10-REQ-02 — résolution d'un clic de lien de BULLE assistante : le dispatch du shell, extrait
+/// pour testabilité (VG-A/IA-08 — la matrice « LIEN PROJET (bulle) » doit casser bruyamment).
+/// Projet → preview partagée empilée AU-DESSUS du chat (pile UNIQUE, remplacée en place) ;
+/// HorsProjet → refus FAINT au fil ; Externe/Ancre → RIEN (jamais d'app externe lancée) +
+/// refus périmé effacé (EC-03).
+pub fn appliquer_clic_lien_bulle(
+    etat_apercu: &mut ApercuCouche,
+    couches: &mut Vec<super::rail::Couche>,
+    etat_chat: Option<&mut super::chat::EtatChat>,
+    cible: &str,
+    racine_projet: &Path,
+    version_vn: u64,
+) {
+    match markdown::resoudre_lien(cible, racine_projet, racine_projet) {
+        markdown::CibleLien::Projet(chemin) => {
+            let rel = chemin
+                .strip_prefix(racine_projet)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| chemin.to_string_lossy().into_owned());
+            etat_apercu.ouvrir_absolu(&chemin, &rel, version_vn);
+            // Une seule preview empilée à la fois : l'ancienne est remplacée en place.
+            couches.retain(|c| *c != super::rail::Couche::Apercu);
+            couches.push(super::rail::Couche::Apercu);
+        }
+        markdown::CibleLien::HorsProjet => {
+            if let Some(etat_chat) = etat_chat {
+                etat_chat.refus_lien = Some(W_HORS_PROJET.to_owned());
+            }
+        }
+        markdown::CibleLien::Externe | markdown::CibleLien::Ancre => {
+            if let Some(etat_chat) = etat_chat {
+                etat_chat.refus_lien = None;
+            }
+        }
+    }
+}
+
 /// Peint une page (dossier OU aperçu) décalée de `dx` et fondue à `alpha`. `survolee = None`
 /// pendant un glissement — aucune surbrillance fantôme en mouvement. Toutes les dégradations sont
 /// des états peints nommés, jamais un blanc muet (INV-2).
-#[allow(clippy::too_many_arguments)] // panneau = chrome + corps + pages : les passes gardent leurs paramètres séparés pour rester hors borrow d'`etat`.
+#[allow(clippy::too_many_arguments)] // idiom du module : passes séparées hors borrow d'`etat`.
 fn peindre_page(
     ui: &egui::Ui,
     peintre: &mut egui::Painter,
@@ -851,9 +1064,13 @@ fn peindre_page(
     dx: f32,
     alpha: f32,
     survolee: Option<usize>,
+    interactive: bool,
+    profondeur: usize,
+    refus: Option<&(String, f32)>,
+    sorties: &mut SortiesApercu,
 ) {
     match page {
-        Page::Fichier { .. } => peindre_page_apercu(ui, peintre, zone, ap, dx, scroll, alpha),
+        Page::Fichier { .. } => peindre_page_apercu(ui, peintre, zone, ap, dx, scroll, alpha, interactive, profondeur, refus, sorties),
         Page::Dossier(_) => match page_courante(lignes, page) {
             None => {} // théoriquement atteint jamais : Dossier renvoie toujours un rendu.
             Some(PageRendu::Introuvable { chemin_affiche }) => etat_centre(
@@ -977,23 +1194,16 @@ fn texture_de_l_apercu(ui: &egui::Ui, ap: &ApercuDoc) -> Option<egui::TextureHan
     Some(handle)
 }
 
-/// Page image de l'aperçu : nom + méta adaptée (« ajustée au cadre · W×H px »), puis la texture
-/// ajustée au cadre disponible — centrée, avec le décalage `dx` du glissement et son fondu (le tint
-/// multiplie la couleur échantillonnée : même sémantique que l'alpha d'un galley pendant un transit).
-fn peindre_page_image(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, ap: &ApercuDoc, dx: f32, alpha: f32) {
+/// Corps IMAGE de l'aperçu : la texture ajustée au cadre disponible — centrée, avec le décalage
+/// `dx` du glissement et son fondu (le tint multiplie la couleur échantillonnée : même sémantique
+/// que l'alpha d'un galley pendant un transit). L'en-tête (nom + méta) est porté par l'appelant.
+fn peindre_texture_apercu(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, ap: &ApercuDoc, dx: f32, alpha: f32) {
     let p = ui.pixels_per_point();
-
-    // En-tête — même contrat que l'aperçu texte (nom en TEXT, méta en FAINT).
-    let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, teinte(super::TEXT, alpha));
-    peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
 
     let (largeur_u32, hauteur_u32) = match &ap.corps {
         CorpsApercu::Image { largeur, hauteur, .. } => (*largeur, *hauteur),
         _ => return, // théoriquement atteint jamais : l'appelant arme cette branche sur Image.
     };
-    let meta = format!("aperçu image — ajustée au cadre · {}×{} px", largeur_u32, hauteur_u32);
-    let g_meta = galley(ui, &meta, 10.5, teinte(super::FAINT, alpha));
-    peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p + g_nom.size().y + 3.0 * p), g_meta.clone(), teinte(super::FAINT, alpha));
 
     // Cadre disponible sous l'en-tête (le slot scrollbar reste libre — discipline des autres pages).
     let marge = 16.0 * p;
@@ -1019,36 +1229,84 @@ fn peindre_page_image(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, ap
     }
 }
 
-/// Page d'aperçu en place : nom + méta « relu du disque à chaque snapshot vN », note honnête
-/// éventuelle (troncature / lossy / lecture impossible), puis le TEXTE BRUT en monospace — ou la
-/// TEXTURE décodée pour une image PNG/JPEG. Les états Introuvable et ImageIllisible sont nommés et
-/// centrés avec leur motif — jamais un blanc muet ni du charabia (INV-2).
-fn peindre_page_apercu(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, ap: Option<&ApercuDoc>, dx: f32, scroll: f32, alpha: f32) {
-    let p = ui.pixels_per_point();
-    let Some(ap) = ap else { return };
+/// Sorties de la peinture d'un corps d'aperçu (E10) — collectées pendant la peinture, appliquées
+/// APRÈS (aucune mutation pendant le borrow).
+#[derive(Default)]
+pub struct SortiesApercu {
+    /// Hauteur MESURÉE du corps markdown rendu (points écran — planifier scale déjà par p) ; 0 = pas de corps md.
+    pub md_hauteur: f32,
+    /// Clic de lien markdown : cible BRUTE + rect peint (résolution au apply dans `peindre_corps`).
+    pub clic: Option<(String, Rect)>,
+}
 
+/// Corps d'un aperçu EN DESSOUS de son en-tête fixe (nom + méta) — corps défilant rendu markdown
+/// (`.md` APRÈS magic bytes) ou TEXTE BRUT en monospace tel que lu, note honnête éventuelle
+/// (troncature / lossy / lecture impossible) en tête du corps, refus FAINT de lien sous le lien
+/// cliqué. Partagé par la page fichier du drill-down et la couche dédiée `Couche::Aperçu`.
+#[allow(clippy::too_many_arguments)]
+fn peindre_corps_apercu(
+    ui: &egui::Ui,
+    peintre: &mut egui::Painter,
+    zone: Rect,
+    ap: &ApercuDoc,
+    scroll: f32,
+    dx: f32,
+    alpha: f32,
+    interactive: bool,
+    profondeur: usize,
+    refus: Option<&(String, f32)>,
+    sorties: &mut SortiesApercu,
+) {
+    let p = ui.pixels_per_point();
     match &ap.corps {
         CorpsApercu::Contenu { texte, note } => {
-            // En-tête fixe : nom + méta (le scroll ne porte que le corps du fichier — comme le comp).
-            let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, teinte(super::TEXT, alpha));
-            peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
-            let g_meta = galley(ui, "lecture seule — relu du disque à chaque snapshot vN", 10.5, teinte(super::FAINT, alpha));
-            peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p + g_nom.size().y + 3.0 * p), g_meta.clone(), teinte(super::FAINT, alpha));
+            let marge = 16.0 * p;
+            let x = zone.left() + marge + dx;
+            let y_corps = zone.top() + 46.0 * p - scroll;
+            let mut y = 0.0;
 
-            let y_notes = zone.top() + 8.0 * p + g_nom.size().y + g_meta.size().y + 10.0 * p;
+            // Note honnête (troncature / lossy / lecture impossible) — en tête du corps défilant.
             if let Some(n) = note {
                 let g_note = galley(ui, &couper(n, 84), 10.5, teinte(super::MUTED, alpha));
-                peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_notes - 14.0 * p * scroll.max(0.0)), g_note.clone(), teinte(super::MUTED, alpha));
+                peintre.galley(pos2(x, y_corps + y), g_note.clone(), teinte(super::MUTED, alpha));
+                y += g_note.size().y + 6.0 * p;
             }
 
-            // Corps défilant : une galley MONOSPACE par ligne du texte brut — tel que lu du disque.
-            let y_texte = zone.top() + 46.0 * p - scroll;
-            for (i, ligne) in texte.lines().enumerate() {
-                let g_l = galley_mono(ui, &couper(ligne, 84), 11.0, teinte(super::TEXT, alpha));
-                peintre.galley(pos2(zone.left() + 16.0 * p + dx, y_texte + i as f32 * LIGNE_APERCU_PTS * p), g_l.clone(), teinte(super::TEXT, alpha));
+            if let Some(doc) = &ap.md {
+                // Corps RENDU : markdown au vocabulaire contracté (titres, graisse/italique,
+                // listes, citation, hr, code, liens, tables) + queue brute telle que lue.
+                let largeur = (zone.width() - 2.0 * marge - super::SB_SLOT * p).max(1.0);
+                let plan = md_peinture::planifier(ui, doc, &doc.brut_queue, None, largeur, Echelle::Apercu, alpha);
+                let clic = md_peinture::peindre(
+                    &plan,
+                    ui,
+                    peintre,
+                    pos2(x, y_corps + y),
+                    interactive,
+                    Id::new(("docs_lien", profondeur)),
+                );
+                y += plan.hauteur;
+                if let Some((cible, rect)) = clic {
+                    sorties.clic = Some((cible, rect));
+                }
+                // Refus FAINT sous le lien (effacé à navigation/recalage vN).
+                if interactive {
+                    if let Some((wording, y_refus)) = refus {
+                        let g = galley(ui, wording, 10.5, teinte(super::FAINT, alpha));
+                        peintre.galley(pos2(x, y_corps + y_refus), g.clone(), teinte(super::FAINT, alpha));
+                        y = y.max(y_refus + g.size().y);
+                    }
+                }
+                sorties.md_hauteur = y + 18.0;
+            } else {
+                // Texte BRUT : une galley MONOSPACE par ligne — tel que lu du disque (inchangé).
+                for (i, ligne) in texte.lines().enumerate() {
+                    let g_l = galley_mono(ui, &couper(ligne, 84), 11.0, teinte(super::TEXT, alpha));
+                    peintre.galley(pos2(x, y_corps + y + i as f32 * LIGNE_APERCU_PTS * p), g_l.clone(), teinte(super::TEXT, alpha));
+                }
             }
         }
-        CorpsApercu::Image { .. } => peindre_page_image(ui, peintre, zone, ap, dx, alpha),
+        CorpsApercu::Image { .. } => peindre_texture_apercu(ui, peintre, zone, ap, dx, alpha),
         CorpsApercu::ImageIllisible { motif } => etat_centre(
             ui, peintre, zone, dx, alpha,
             "Fichier image non affichable", super::MUTED,
@@ -1059,6 +1317,238 @@ fn peindre_page_apercu(ui: &egui::Ui, peintre: &mut egui::Painter, zone: Rect, a
             "Fichier introuvable", super::MUTED,
             &format!("plus rien sur disque dans « {} » — relit à chaque snapshot vN", couper(&ap.chemin_relatif, 60)), super::FAINT,
         ),
+    }
+}
+
+/// Page d'aperçu en place : nom + méta figée (markdown rendu OU lecture seule selon le format),
+/// puis le corps défilant partagé. Les états Introuvable et ImageIllisible sont nommés et centrés
+/// avec leur motif — jamais un blanc muet ni du charabia (INV-2).
+#[allow(clippy::too_many_arguments)]
+fn peindre_page_apercu(
+    ui: &egui::Ui,
+    peintre: &mut egui::Painter,
+    zone: Rect,
+    ap: Option<&ApercuDoc>,
+    dx: f32,
+    scroll: f32,
+    alpha: f32,
+    interactive: bool,
+    profondeur: usize,
+    refus: Option<&(String, f32)>,
+    sorties: &mut SortiesApercu,
+) {
+    let p = ui.pixels_per_point();
+    let Some(ap) = ap else { return };
+
+    // En-tête fixe : nom + méta (le scroll ne porte que le corps du fichier — comme le comp).
+    let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, teinte(super::TEXT, alpha));
+    peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p), g_nom.clone(), teinte(super::TEXT, alpha));
+    let g_meta = galley(ui, &meta_apercu(ap), 10.5, teinte(super::FAINT, alpha));
+    peintre.galley(pos2(zone.left() + 16.0 * p + dx, zone.top() + 8.0 * p + g_nom.size().y + 3.0 * p), g_meta.clone(), teinte(super::FAINT, alpha));
+
+    peindre_corps_apercu(ui, peintre, zone, ap, scroll, dx, alpha, interactive, profondeur, refus, sorties);
+}
+
+// --- Couche dédiée `Couche::Aperçu` (E10-REQ-01 — preview empilée au-dessus du chat) ----------------
+
+/// Cache d'affichage de la preview partagée (680×540, géométrie `PANNEAU_W/H`) empilée AU-DESSUS
+/// du chat quand un lien de bulle vise un fichier du projet — même discipline qu'`EtatDocs::apercu`
+/// : rechargé du disque à chaque vN strictement supérieur (INV-3), jamais une source. `scroll`
+/// borné PAR FRAME ; `refus_lien` = refus FAINT sous le lien cliqué DANS cette couche.
+#[derive(Default)]
+pub struct ApercuCouche {
+    ap: Option<ApercuDoc>,
+    pub scroll: f32,
+    md_hauteur: f32,
+    refus_lien: Option<(String, f32)>,
+}
+
+impl ApercuCouche {
+    /// Ouvre un fichier ABSOLU (cible résolue d'un lien de bulle) — la preview s'affiche en place.
+    /// `chemin_relatif_affiche` = chemin cité par l'état « introuvable » (depuis la racine).
+    pub fn ouvrir_absolu(&mut self, chemin: &Path, chemin_relatif_affiche: &str, vn: u64) {
+        self.ap = Some(construire_apercu(chemin, chemin_relatif_affiche, vn));
+        self.scroll = 0.0;
+        self.md_hauteur = 0.0;
+        self.refus_lien = None;
+    }
+
+    /// Relecture à chaque vN STRICTEMENT supérieur (INV-3) — no-op sinon ; le refus est effacé au
+    /// recalage (contrat E10-REQ-01).
+    pub fn rafraichir_si_vn(&mut self, vn: u64) {
+        if let Some(ap) = self.ap.as_mut() {
+            if vn > ap.vn {
+                let rel = ap.chemin_relatif.clone();
+                *ap = construire_apercu(&ap.chemin_absolu, &rel, vn);
+                self.refus_lien = None;
+                self.md_hauteur = 0.0;
+            }
+        }
+    }
+
+    /// Aperçu actif — lecture seule (tests + inspectivité du shell).
+    #[allow(dead_code)] // usage hors tests : le shell passe par `peindre_apercu_dedie`.
+    pub fn apercu(&self) -> Option<&ApercuDoc> {
+        self.ap.as_ref()
+    }
+
+    /// Dossier porteur du fichier courant — résolution des liens cliqués EN PLACE dans la couche.
+    #[allow(dead_code)] // idem : la résolution en place vit dans `peindre_apercu_dedie`.
+    pub fn dossier_porteur(&self) -> Option<&Path> {
+        self.ap.as_ref().and_then(|a| a.chemin_absolu.parent())
+    }
+}
+
+/// Peint la couche dédiée : frame + en-tête (nom + méta figée) + corps défilant partagé — même
+/// discipline que `peindre_panneau` (bornage PAR FRAME, scrollbar overlay 8 px avec thumb
+/// draggable, molette). Le lien cliqué est résolu EN PLACE par la couche elle-même
+/// ([`markdown::resoudre_lien`] : page suivante, refus FAINT, ou rien pour externe/ancre).
+pub fn peindre_apercu_dedie(
+    ui: &egui::Ui,
+    rect: Rect,
+    etat: &mut ApercuCouche,
+    docs_version: u64,
+    racine_projet: &Path,
+    interactive: bool,
+    profondeur: usize,
+) {
+    let p = ui.pixels_per_point();
+
+    // Relecture honnête du cache si un vN plus récent est arrivé (INV-3).
+    etat.rafraichir_si_vn(docs_version);
+
+    // Frame du panneau — même idiom que les autres couches (radius 14, PANEL/LINE).
+    let r = CornerRadius::same((14.0 * p).round() as u8);
+    ui.painter().rect_filled(rect, r, super::PANEL);
+    ui.painter().rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+
+    let entree_h = 46.0 * p;
+    let Some(ap) = etat.ap.as_ref() else {
+        // Couche ouverte sans fichier : état nommé honnête (jamais un blanc muet — INV-2).
+        let g = galley(ui, "Aucun fichier à prévisualiser", 13.0, super::MUTED);
+        ui.painter().galley(rect.center() - egui::vec2(g.size().x * 0.5, g.size().y * 0.5), g, super::MUTED);
+        return;
+    };
+
+    // En-tête fixe : pastille ACCENT + nom + méta figée (markdown rendu OU lecture seule).
+    let cy_entree = rect.top() + entree_h * 0.5;
+    ui.painter().circle_filled(pos2(rect.left() + 20.0 * p, cy_entree), 6.0 * p, super::ACCENT);
+    let g_nom = galley(ui, &couper(&ap.nom, 56), 13.0, super::TEXT);
+    ui.painter().galley(pos2(rect.left() + 20.0 * p + 16.0 * p, cy_entree - 12.0 * p), g_nom.clone(), super::TEXT);
+    let g_meta = galley(ui, &meta_apercu(ap), 10.5, super::FAINT);
+    ui.painter().galley(pos2(rect.left() + 20.0 * p + 16.0 * p, cy_entree + 2.0 * p), g_meta, super::FAINT);
+    ui.painter().line_segment(
+        [pos2(rect.left(), rect.top() + entree_h), pos2(rect.right(), rect.top() + entree_h)],
+        Stroke::new(p, super::LINE),
+    );
+
+    let corps = Rect::from_min_max(
+        pos2(rect.left(), rect.top() + entree_h),
+        pos2(rect.right(), rect.bottom()),
+    );
+
+    // Corps défilant : bornage PAR FRAME sur la hauteur mesurée (repli : lignes telles que lues).
+    let hauteur = match &ap.corps {
+        CorpsApercu::Contenu { texte, .. } => {
+            let contenu = if ap.md.is_some() {
+                // `md_hauteur` déjà en points écran (BH-01) ; repli non scalé × p ici.
+                if etat.md_hauteur > 0.0 { etat.md_hauteur } else { texte.lines().count() as f32 * LIGNE_APERCU_PTS * p }
+            } else {
+                texte.lines().count() as f32 * LIGNE_APERCU_PTS * p
+            };
+            contenu + 18.0 * p
+        }
+        _ => 0.0,
+    };
+    let overflow = (hauteur - corps.height()).max(0.0);
+    if interactive {
+        etat.scroll = etat.scroll.clamp(0.0, overflow);
+    }
+    let scroll = etat.scroll;
+
+    // Molette : pointeur posé sur le corps, page stable (même filtrage que le drill-down).
+    if interactive && overflow > 0.0 {
+        let survol_corps = ui.interact(corps, Id::new(("apercu_couche_corps", profondeur)), Sense::hover()).hovered();
+        if survol_corps {
+            let zoom_mod = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            if !zoom_mod {
+                etat.scroll = (etat.scroll - ui.input(|i| i.raw_scroll_delta.y)).clamp(0.0, overflow);
+            }
+        }
+    }
+
+    // Peinture du corps (peintre clippé au corps — le scroll ne déborde jamais hors panneau).
+    let mut sorties = SortiesApercu::default();
+    let refus_courant = etat.refus_lien.as_ref();
+    {
+        let mut peintre = ui.painter().clone();
+        peintre.set_clip_rect(corps);
+        peindre_corps_apercu(
+            ui,
+            &mut peintre,
+            corps,
+            ap,
+            scroll,
+            0.0,
+            1.0,
+            interactive,
+            profondeur + 1000, // ids distincts du drill-down (deux aperçus peuvent coexister).
+            refus_courant,
+            &mut sorties,
+        );
+    }
+    if sorties.md_hauteur > 0.0 {
+        etat.md_hauteur = sorties.md_hauteur;
+    }
+
+    // Thumb contractuel (idiome scrollbar overlay 8 px du drill-down).
+    if overflow > 0.0 {
+        let (y_rel, thumb_len) = geometrie_thumb(corps.height(), hauteur, scroll, p);
+        let y_thumb = corps.top() + y_rel;
+        let travel = (corps.height() - thumb_len).max(1.0);
+        let thumb_rect = Rect::from_min_max(
+            pos2(rect.right() - super::SB_SLOT * p, y_thumb),
+            pos2(rect.right(), (y_thumb + thumb_len).min(corps.bottom())),
+        );
+        if interactive {
+            let resp = ui.interact(thumb_rect, Id::new(("apercu_couche_thumb", profondeur)), Sense::drag());
+            if resp.dragged() {
+                etat.scroll = (etat.scroll + resp.drag_delta().y * (overflow / travel)).clamp(0.0, overflow);
+            }
+        }
+        peindre_thumb(
+            &mut ui.painter().clone(),
+            pos2(rect.right() - super::SB_SLOT * p * 0.5, y_thumb + thumb_len * 0.5),
+            thumb_len,
+            4.0 * p,
+        );
+    }
+
+    // Résolution du clic de lien EN PLACE : Projet → navigation dans la couche (page suivante) ;
+    // HorsProjet / sous la racine mais hors `_bmad-output` → refus FAINT sous le lien.
+    let Some(clic) = sorties.clic else { return; };
+    if !interactive {
+        return;
+    }
+    let porteur = etat.ap.as_ref().map(|a| a.chemin_absolu.clone());
+    let Some(porteur) = porteur else { return };
+    let dossier = porteur.parent().unwrap_or(racine_projet).to_path_buf();
+    match markdown::resoudre_lien(&clic.0, &dossier, racine_projet) {
+        markdown::CibleLien::Projet(chemin) => {
+            let rel = chemin
+                .strip_prefix(racine_projet)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| chemin.to_string_lossy().into_owned());
+            etat.ouvrir_absolu(&chemin, &rel, docs_version);
+        }
+        markdown::CibleLien::HorsProjet => {
+            let y = clic.1.bottom() + 4.0 * p - (corps.top() + 46.0 * p - scroll);
+            etat.refus_lien = Some((W_HORS_PROJET.to_owned(), y));
+        }
+        markdown::CibleLien::Externe | markdown::CibleLien::Ancre => {
+            // EC-03 — un refus périmé ne survit pas au clic suivant.
+            etat.refus_lien = None;
+        }
     }
 }
 
@@ -1488,5 +1978,244 @@ mod tests {
             |ctx| dessiner(ctx, &mut etat),
         );
         assert!(etat.scroll <= overflow + 1.0, "scroll borné à l'overflow");
+    }
+
+    // --- E10-REQ-01 : détection markdown + parse à l'ouverture + couche dédiée -------------------
+
+    /// E10-REQ-01 — détection `.md`/`.markdown` INSENSIBLE À LA CASSE ; toute autre extension
+    /// (y compris « .md.txt ») reste texte brut tel que lu.
+    #[test]
+    fn est_markdown_insensible_casse_et_extensions() {
+        assert!(est_markdown(Path::new("a.md")));
+        assert!(est_markdown(Path::new("a.MD")));
+        assert!(est_markdown(Path::new("a.markdown")));
+        assert!(est_markdown(Path::new("dossier/x.Md")));
+        assert!(!est_markdown(Path::new("a.txt")));
+        assert!(!est_markdown(Path::new("a.md.txt")));
+        assert!(!est_markdown(Path::new("sans_extension")));
+    }
+
+    /// E10-REQ-01 — l'ouverture d'un `.md` le PARSE (blocs + queue brute) ; un `.txt` reste brut ;
+    /// la méta d'en-tête est figée par le contrat (W_META_MARKDOWN vs W_META_LIRE_SEULE).
+    #[test]
+    fn apercu_md_parse_a_l_ouverture_txt_brut() {
+        let t = TempDir::nouveau("md-parse");
+        std::fs::create_dir_all(t.0.join("_bmad-output/docs")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/x.md"), b"# titre\n\ncorps **gras**\n\n```rust\nlet x = ").unwrap();
+
+        let ap = construire_apercu(&t.0.join("_bmad-output/docs/x.md"), "docs/x.md", 7);
+        let md = ap.md.as_ref().expect("parse markdown attendu pour .md");
+        assert!(matches!(md.blocs.first(), Some(markdown::BlocMd::Titre { niveau: 1, .. })), "{:?}", md.blocs);
+        assert!(
+            md.brut_queue.ends_with("```rust\nlet x = "),
+            "fence non fermée → queue brute verbatim : {:?}",
+            md.brut_queue
+        );
+        assert_eq!(meta_apercu(&ap), W_META_MARKDOWN, "méta figée E10-REQ-01");
+
+        std::fs::write(t.0.join("_bmad-output/docs/y.txt"), b"# pas un titre").unwrap();
+        let ap_txt = construire_apercu(&t.0.join("_bmad-output/docs/y.txt"), "docs/y.txt", 7);
+        assert!(ap_txt.md.is_none(), ".txt = texte brut tel que lu");
+        assert_eq!(meta_apercu(&ap_txt), W_META_LIRE_SEULE);
+
+        // Extension en CAPITALES : toujours du markdown rendu.
+        std::fs::write(t.0.join("_bmad-output/docs/z.MD"), b"du texte").unwrap();
+        let ap_md = construire_apercu(&t.0.join("_bmad-output/docs/z.MD"), "docs/z.MD", 7);
+        assert!(ap_md.md.is_some());
+    }
+
+    /// E10-REQ-01 / INV-3 — le cache de la couche dédiée `Couche::Aperçu` : ouvre un chemin ABSOLU
+    /// (cible résolue d'un lien de bulle), se recharge du disque + re-parse le markdown à chaque vN
+    /// strictement supérieur, no-op sinon ; fichier disparu = état nommé Introuvable (md None).
+    #[test]
+    fn apercu_couche_ouvre_recharge_et_disparus() {
+        let t = TempDir::nouveau("couche-md");
+        std::fs::create_dir_all(t.0.join("_bmad-output/docs")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/x.md"), b"# v1\n").unwrap();
+
+        let mut couche = ApercuCouche::default();
+        assert!(couche.apercu().is_none(), "pas de fichier au départ");
+        couche.ouvrir_absolu(&t.0.join("_bmad-output/docs/x.md"), "docs/x.md", 1);
+        let ap = couche.apercu().expect("aperçu ouvert");
+        assert_eq!(ap.nom, "x.md");
+        assert!(ap.md.is_some(), "markdown parsé à l'ouverture");
+        assert_eq!(couche.dossier_porteur(), Some(t.0.join("_bmad-output/docs").as_path()));
+
+        // vN pas strictement supérieur : no-op — le cache n'est pas rechargé pour du vent.
+        std::fs::write(t.0.join("_bmad-output/docs/x.md"), b"# v2\n").unwrap();
+        couche.rafraichir_si_vn(1);
+        let CorpsApercu::Contenu { texte, .. } = &couche.apercu().unwrap().corps else { panic!("v1") };
+        assert_eq!(texte, "# v1\n");
+
+        // vN supérieur : relecture du disque ET re-parse markdown (« relu du disque à chaque
+        // snapshot vN » — wording figé W_META_MARKDOWN).
+        couche.rafraichir_si_vn(2);
+        let CorpsApercu::Contenu { texte, .. } = &couche.apercu().unwrap().corps else { panic!("v2") };
+        assert_eq!(texte, "# v2\n");
+
+        // Fichier disparu entre deux vN : état nommé Introuvable, md None — jamais un blanc muet.
+        std::fs::remove_file(t.0.join("_bmad-output/docs/x.md")).unwrap();
+        couche.rafraichir_si_vn(3);
+        assert!(matches!(couche.apercu().unwrap().corps, CorpsApercu::Introuvable));
+        assert!(couche.apercu().unwrap().md.is_none());
+    }
+
+    /// E10-REQ-01 — le refus FAINT « hors du projet ouvert — pas d'aperçu » est effacé par la
+    /// navigation utilisateur (ouverture d'un autre fichier) et par le recalage vN — jamais un
+    /// refus périmé à l'écran.
+    #[test]
+    fn refus_lien_efface_par_navigation_et_vn() {
+        let t = TempDir::nouveau("refus-lien");
+        std::fs::create_dir_all(t.0.join("_bmad-output/docs")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/x.md"), b"v1").unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/y.md"), b"y").unwrap();
+
+        let mut etat = EtatDocs::default();
+        etat.ouvrir_apercu("docs/x.md", "x.md", &t.0, 1);
+        etat.refus_lien = Some((W_HORS_PROJET.to_owned(), 42.0));
+
+        // Recalage vN strictement supérieur : effacé.
+        etat.rafraichir_apercu_si_vn(2, &t.0);
+        assert!(etat.refus_lien.is_none(), "effacé au recalage vN");
+
+        // Navigation vers un autre fichier : effacé.
+        etat.refus_lien = Some((W_HORS_PROJET.to_owned(), 42.0));
+        etat.ouvrir_apercu("docs/y.md", "y.md", &t.0, 3);
+        assert!(etat.refus_lien.is_none(), "effacé par la navigation");
+    }
+
+    /// E10-REQ-01 « MAGIC BYTES » — un « README.md » aux octets PNG reste l'ÉTAT IMAGE décodée :
+    /// l'extension ment, les octets non (le sniff passe AVANT la détection `.md`, et le cache
+    /// partagé `construire_apercu` ne parse jamais de markdown sur un corps image).
+    #[test]
+    fn md_aux_octets_png_reste_image() {
+        let t = TempDir::nouveau("png-md");
+        std::fs::create_dir_all(t.0.join("_bmad-output")).unwrap();
+        // PNG réel encodé ici même (même décodeur que charger_apercu) — 3×2 px.
+        let img = image::DynamicImage::new_rgb8(3, 2);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Png).expect("encodage PNG du fixture");
+        std::fs::write(t.0.join("_bmad-output/README.md"), buf.into_inner()).unwrap();
+
+        let ap = construire_apercu(&t.0.join("_bmad-output/README.md"), "README.md", 1);
+        match ap.corps {
+            CorpsApercu::Image { largeur, hauteur, .. } => {
+                assert_eq!((largeur, hauteur), (3, 2), "octets PNG = état image décodée");
+            }
+            autre => panic!("l'extension ment, les octets non — état image attendu : {autre:?}"),
+        }
+        assert!(ap.md.is_none(), "jamais de parse markdown sur un corps image");
+        assert_eq!(meta_apercu(&ap), "aperçu image — ajustée au cadre · 3×2 px");
+    }
+
+    /// E10-REQ-02 — dispatch des clics de lien de BULLE (VG-A/IA-08) : les quatre classes
+    /// de la matrice gelée, via le résolveur pur extrait du shell.
+    #[test]
+    fn clic_lien_bulle_resout_les_quatre_classes() {
+        let t = TempDir::nouveau("lien-bulle");
+        std::fs::create_dir_all(t.0.join("_bmad-output/docs")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/x.md"), "# X\n").unwrap();
+        let racine = t.0.to_path_buf();
+        let mut etat_apercu = ApercuCouche::default();
+        let mut etat_chat = crate::chat::EtatChat::nouveau("w", "W", "", true, crate::chat::SESSION_CLE);
+        let mut couches: Vec<crate::rail::Couche> = vec![crate::rail::Couche::Chat];
+
+        // Projet → preview empilée AU-DESSUS du chat, pile UNIQUE.
+        appliquer_clic_lien_bulle(
+            &mut etat_apercu,
+            &mut couches,
+            Some(&mut etat_chat),
+            &format!("{}/_bmad-output/docs/x.md", racine.display()),
+            &racine,
+            1,
+        );
+        assert!(etat_apercu.ap.is_some(), "projet → aperçu ouvert");
+        assert_eq!(
+            couches.iter().filter(|c| **c == crate::rail::Couche::Apercu).count(),
+            1,
+            "pile UNIQUE de preview"
+        );
+        assert!(matches!(couches.last(), Some(crate::rail::Couche::Apercu)), "preview au-dessus");
+
+        // HorsProjet → refus FAINT au fil.
+        appliquer_clic_lien_bulle(
+            &mut etat_apercu,
+            &mut couches,
+            Some(&mut etat_chat),
+            "/hors/projet/x.md",
+            &racine,
+            1,
+        );
+        assert_eq!(etat_chat.refus_lien.as_deref(), Some(W_HORS_PROJET));
+
+        // Externe → RIEN + refus périmé effacé (EC-03).
+        etat_chat.refus_lien = Some(W_HORS_PROJET.to_owned());
+        appliquer_clic_lien_bulle(
+            &mut etat_apercu,
+            &mut couches,
+            Some(&mut etat_chat),
+            "https://exemple.fr",
+            &racine,
+            1,
+        );
+        assert!(etat_chat.refus_lien.is_none(), "externe : pas de refus, refus périmé effacé");
+
+        // Ancre → idem (rien en P4).
+        etat_chat.refus_lien = Some(W_HORS_PROJET.to_owned());
+        appliquer_clic_lien_bulle(
+            &mut etat_apercu,
+            &mut couches,
+            Some(&mut etat_chat),
+            "#ancre",
+            &racine,
+            1,
+        );
+        assert!(etat_chat.refus_lien.is_none(), "ancre : rien en P4");
+    }
+
+    /// E10-REQ-01 « LIEN PROJET (Documents) » — le clic d'un lien de l'aperçu navigue EN PLACE :
+    /// page suivante + fil d'ariane mis à jour (la résolution est `appliquer_clic_lien`, appelée
+    /// par `peindre_corps` après la peinture). Cible hors `_bmad-output` ou hors racine → refus
+    /// FAINT ; externe/ancre → rien (jamais d'app externe lancée).
+    #[test]
+    fn clic_lien_apercu_navigue_en_place_ou_refuse() {
+        let t = TempDir::nouveau("lien-apercu");
+        std::fs::create_dir_all(t.0.join("_bmad-output/docs")).unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/a.md"), b"[vers b](b.md)").unwrap();
+        std::fs::write(t.0.join("_bmad-output/docs/b.md"), b"# b").unwrap();
+
+        let mut etat = EtatDocs::default();
+        etat.ouvrir_apercu("docs/a.md", "a.md", &t.0, 1);
+        let porteur = etat.apercu().unwrap().chemin_absolu.clone();
+        let corps = Rect::from_min_size(pos2(0.0, 50.0), vec2(600.0, 400.0));
+        let rect_clic = Rect::from_min_size(pos2(10.0, 100.0), vec2(40.0, 14.0));
+
+        // Projet sous `_bmad-output/` → navigation EN PLACE vers b.md (fil d'ariane docs/).
+        appliquer_clic_lien(&mut etat, "b.md", rect_clic, corps, 0.0, 1.0, &porteur, &t.0, 1);
+        match &etat.page {
+            Page::Fichier { dir, nom } => {
+                assert_eq!(dir, &vec!["docs".to_string()], "fil d'ariane mis à jour");
+                assert_eq!(nom, "b.md", "page suivante = la cible");
+            }
+            ref autre => panic!("page fichier attendue : {autre:?}"),
+        }
+        assert_eq!(etat.apercu().unwrap().nom, "b.md");
+
+        // Sous la racine mais HORS `_bmad-output` → refus FAINT (jamais un geste factice).
+        etat.ouvrir_apercu("docs/a.md", "a.md", &t.0, 2);
+        let porteur = etat.apercu().unwrap().chemin_absolu.clone();
+        appliquer_clic_lien(&mut etat, "../../hors.md", rect_clic, corps, 0.0, 1.0, &porteur, &t.0, 2);
+        assert_eq!(etat.refus_lien.as_ref().map(|(w, _)| w.as_str()), Some(W_HORS_PROJET));
+
+        // HorsProjet (évasion au-delà de la racine) → même refus nommé.
+        appliquer_clic_lien(&mut etat, "../../../etc/passwd", rect_clic, corps, 0.0, 1.0, &porteur, &t.0, 2);
+        assert_eq!(etat.refus_lien.as_ref().map(|(w, _)| w.as_str()), Some(W_HORS_PROJET));
+
+        // Externe / ancre → RIEN (jamais d'app externe lancée, jamais de geste factice).
+        etat.refus_lien = None;
+        appliquer_clic_lien(&mut etat, "https://exemple.fr", rect_clic, corps, 0.0, 1.0, &porteur, &t.0, 2);
+        assert!(etat.refus_lien.is_none(), "externe : pas de refus, pas de geste");
+        appliquer_clic_lien(&mut etat, "#section", rect_clic, corps, 0.0, 1.0, &porteur, &t.0, 2);
+        assert!(etat.refus_lien.is_none(), "ancre : rien en P4");
     }
 }

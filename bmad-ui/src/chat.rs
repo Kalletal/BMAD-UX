@@ -16,6 +16,10 @@
 use bmad_engine::{CauseEchec, EngineEvent};
 use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 
+// E10 — markdown rendu des bulles assistant (même vocabulaire de blocs que la preview) :
+// parseur PUR + peinture egui partagée avec l'aperçu Documents.
+use crate::{markdown, md_peinture};
+
 /// Clé des NOUVELLES conversations (E09 — sémantique CONTINUE E06 conservée) : un chat né de
 /// « ＋ Nouvelle conversation » porte cette clé, un seul handle dessous (né au premier envoi).
 /// Ce n'est PLUS la « clé de panneau unique » (EXPERIENCE § Sessions honnêtes, P3) : une ligne
@@ -238,6 +242,10 @@ pub struct EtatChat {
     /// E08 S4 (V8) — ligne FAINT nommée « Refus transmis au modèle — l'appel n'a pas été
     /// exécuté. » posée dans le fil au refus (surface seule — le registre est le ledger).
     pub ligne_refus: Option<String>,
+    /// E10-REQ-01/02 — refus FAINT « hors du projet ouvert — pas d'aperçu » au fil après un clic
+    /// sur un lien de bulle hors de la racine ouverte (remplacé au clic suivant, effacé au geste
+    /// utilisateur suivant — jamais un geste factice, jamais d'app externe).
+    pub refus_lien: Option<String>,
     /// Focus du composer à demander au prochain frame (ouverture, clic carte, envoi).
     pub focus_composer: bool,
     /// Détection collage : snapshot du composer AU CTRL+V (avant que le TextEdit ne traite le
@@ -276,6 +284,7 @@ impl EtatChat {
             ligne_mutee: None,
             approbation: None,
             ligne_refus: None,
+            refus_lien: None,
             focus_composer: true, // le composer reçoit le focus à l'ouverture (contrat clavier).
             collage_surveille: false,
             composer_avant_collage: String::new(),
@@ -458,6 +467,11 @@ pub struct GestesChat {
     pub approuver: bool,
     /// E08 S4 (AD-13/V8) — « Refuser » : décision NÉGATIVE ; la ligne FAINT nommée suit au pont.
     pub refuser: bool,
+    /// E10 — clic sur un lien markdown d'une bulle ASSISTANTE : cible BRUTE du lien (le shell
+    /// résout — [`crate::markdown::resoudre_lien`] : preview empilée au-dessus du chat, refus
+    /// FAINT au fil, ou rien pour externe/ancre). Les bulles UTILISATEUR n'ont AUCUNE affordance
+    /// de lien (brut verbatim — contrat E10-REQ-02).
+    pub lien: Option<String>,
 }
 
 /// Couleur avatar d'un hue [0,360) — saturation/luminosité FIXES (couleur-data persistante,
@@ -819,7 +833,7 @@ pub fn peindre_chat(
         None => bas_fil,
     };
     let fil_rect = Rect::from_min_max(pos2(rect.left() + 6.0 * p, corps_haut), pos2(rect.right() - 6.0 * p, bas_fil));
-    peindre_fil(ui, fil_rect, etat, modele_vide, alpha, p, &mut gestes);
+    peindre_fil(ui, fil_rect, etat, modele_vide, alpha, p, actif, &mut gestes);
 
     // Pied contractuel FAINT 10.5 px (idiome des couches E03).
     let g_aide = galley(ui, W_PIED, 10.5, teinte(super::FAINT, alpha));
@@ -929,6 +943,7 @@ fn peindre_fil(
     modele_vide: bool,
     alpha: f32,
     p: f32,
+    actif: bool,
     gestes: &mut GestesChat,
 ) {
     if modele_vide {
@@ -975,51 +990,123 @@ fn peindre_fil(
             .show(ui, |ui| {
                 let derniere = etat.bulles.len().saturating_sub(1);
                 for (i, bulle) in etat.bulles.iter().enumerate() {
-                    peindre_bulle(ui, bulle, alpha, p, streaming && i == derniere, caret);
+                    peindre_bulle(ui, bulle, alpha, p, streaming && i == derniere, caret, i, actif, gestes);
                 }
                 peindre_fin_fil(ui, etat, alpha, p, gestes);
             });
     });
 }
 
+/// Placement du caret « au bout de la queue brute si le rendu est en retard » : dans la QUEUE
+/// si elle existe, sinon dans le DERNIER bloc rendu (section accent pulsante de `md_peinture`).
+/// Pur — le placement est asserté par `placement_du_caret_assert` (VG-B/IA-04).
+fn placer_caret_dans_queue(caret: bool, queue_non_vide: bool) -> bool {
+    caret && queue_non_vide
+}
+
 /// Une bulle : chat-bubble-me (gradient deep→accent aplati — même arbitrage que le core du logo)
 /// ou chat-bubble-ai (panel-2-dark + liseré line-dark) ; max-width 78 %, jeton long casse
 /// (wrap), note FAINT dessous si annulation/relecture.
-fn peindre_bulle(ui: &mut egui::Ui, bulle: &Bulle, alpha: f32, p: f32, caret: bool, couleur_caret: Color32) {
+///
+/// E10-REQ-02 : la bulle ASSISTANTE est rendue en markdown (même vocabulaire de blocs que la
+/// preview) avec sa queue brute en texte verbatim (jamais de marqueurs parasites une frame) et
+/// son caret en bout de queue ; la bulle UTILISATEUR reste brute verbatim — jamais rendu, jamais
+/// affordance lien (les mots de Gilles sont immuables à l'écran).
+#[allow(clippy::too_many_arguments)]
+fn peindre_bulle(
+    ui: &mut egui::Ui,
+    bulle: &Bulle,
+    alpha: f32,
+    p: f32,
+    caret: bool,
+    couleur_caret: Color32,
+    idx: usize,
+    actif: bool,
+    gestes: &mut GestesChat,
+) {
     let largeur_dispo = ui.available_size().x;
     let max_largeur = (largeur_dispo * 0.78).min(560.0 * p);
     let couleur_texte = teinte(super::TEXT, alpha);
-    let g = if caret {
-        galley_avec_caret(ui, &bulle.texte, 13.0, couleur_texte, couleur_caret, max_largeur)
-    } else {
-        galley_wrap(ui, &bulle.texte, 13.0, couleur_texte, max_largeur)
-    };
     let pad_x = 12.0 * p;
     let pad_y = 9.0 * p;
     let r_bulle = CornerRadius::same((12.0 * p).round() as u8); // rounded.md ~11-13.
-    let largeur_bulle = (g.size().x + 2.0 * pad_x).min(largeur_dispo);
-    let hauteur = g.size().y + 2.0 * pad_y;
 
-    // Rangée pleine largeur allouée (le fil reste dans le layout du ScrollArea), bulle positionnée
-    // à droite (moi) ou à gauche (agent) dedans.
-    let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(largeur_dispo, hauteur));
-    ui.allocate_rect(rangee, Sense::hover());
-    let x_bulle = if bulle.moi { rangee.max.x - largeur_bulle } else { rangee.min.x };
-    let rect = Rect::from_min_size(pos2(x_bulle, rangee.min.y), egui::vec2(largeur_bulle, hauteur));
+    let rect = if !bulle.moi {
+        // --- Bulle ASSISTANTE : markdown rendu + queue brute -------------------------------
+        let (rendable, mut queue) = markdown::separer_rendable(&bulle.texte);
+        // Caret « au bout de la queue brute si le rendu est en retard » : dans la queue si elle
+        // existe, sinon dans le dernier bloc rendu (section accent pulsant de `md_peinture`).
+        let caret_dans_queue = placer_caret_dans_queue(caret, !queue.is_empty());
+        if caret_dans_queue {
+            queue.push('▍');
+        }
+        let doc = markdown::parse(&rendable);
+        let plan = md_peinture::planifier(
+            ui,
+            &doc,
+            &queue,
+            if caret && !caret_dans_queue { Some(couleur_caret) } else { None },
+            max_largeur,
+            md_peinture::Echelle::Bulle,
+            alpha,
+        );
+        let hauteur = plan.hauteur + 2.0 * pad_y;
+        let largeur_bulle = (plan.largeur_contenu + 2.0 * pad_x).min(largeur_dispo);
 
-    let (fill, bordure) = if bulle.moi {
+        // Rangée pleine largeur allouée (le fil reste dans le layout du ScrollArea).
+        let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(largeur_dispo, hauteur));
+        ui.allocate_rect(rangee, Sense::hover());
+        let rect = Rect::from_min_size(pos2(rangee.min.x, rangee.min.y), egui::vec2(largeur_bulle, hauteur));
+        ui.painter().rect_filled(rect, r_bulle, teinte(super::P2, alpha));
+        ui.painter().rect_stroke(rect, r_bulle, Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+        // Contenu rendu : clip INTERSECTÉ (viewport du ScrollArea ∩ bulle). `set_clip_rect`
+        // REMPLACE le clip : sans ça, la partie haute d'une bulle haute — que `stick_to_bottom`
+        // pousse au-dessus du viewport — échappait au viewport et fuyait hors du panneau par-
+        // dessus le titlebar et l'en-tête (bug signalé par Gilles, revue visuelle 2026-12-24,
+        // capture `.tmp-review/captures-e10/bmad-e10-revue-03-bug-gilles.png`).
+        let mut peintre = ui.painter().with_clip_rect(rect);
+        let clic = md_peinture::peindre(
+            &plan,
+            ui,
+            &mut peintre,
+            pos2(rect.min.x + pad_x, rect.min.y + pad_y),
+            actif,
+            Id::new(("chat_lien", idx)),
+        );
+        if let Some((cible, _rect)) = clic {
+            gestes.lien = Some(cible);
+        }
+        rect
+    } else {
+        // --- Bulle UTILISATEUR : brute verbatim, AUCUNE affordance (contrat E10-REQ-02) ------
+        let g = if caret {
+            galley_avec_caret(ui, &bulle.texte, 13.0, couleur_texte, couleur_caret, max_largeur)
+        } else {
+            galley_wrap(ui, &bulle.texte, 13.0, couleur_texte, max_largeur)
+        };
+        let hauteur = g.size().y + 2.0 * pad_y;
+        let largeur_bulle = (g.size().x + 2.0 * pad_x).min(largeur_dispo);
+
+        let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(largeur_dispo, hauteur));
+        ui.allocate_rect(rangee, Sense::hover());
+        let x_bulle = rangee.max.x - largeur_bulle;
+        let rect = Rect::from_min_size(pos2(x_bulle, rangee.min.y), egui::vec2(largeur_bulle, hauteur));
         // chat-bubble-me : linear-gradient(135deg, rgba(61,127,232,.28), rgba(90,162,255,.12))
         // + border rgba(90,162,255,.4) — aplati au milieu de la famille (arbitrage acté).
-        (
+        ui.painter().rect_filled(
+            rect,
+            r_bulle,
             Color32::from_rgba_unmultiplied(0x4A, 0x92, 0xF0, (0.20 * 255.0 * alpha) as u8),
-            Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), (0.40 * 255.0 * alpha) as u8),
-        )
-    } else {
-        (teinte(super::P2, alpha), teinte(super::LINE, alpha))
+        );
+        ui.painter().rect_stroke(
+            rect,
+            r_bulle,
+            Stroke::new(p, Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), (0.40 * 255.0 * alpha) as u8)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(pos2(rect.min.x + pad_x, rect.min.y + pad_y), g, couleur_texte);
+        rect
     };
-    ui.painter().rect_filled(rect, r_bulle, fill);
-    ui.painter().rect_stroke(rect, r_bulle, Stroke::new(p, bordure), egui::StrokeKind::Inside);
-    ui.painter().galley(pos2(rect.min.x + pad_x, rect.min.y + pad_y), g, couleur_texte);
 
     // Note FAINT dessous (règle d'or : l'info vit dessous, la bulle reste).
     if let Some(note) = bulle.note {
@@ -1047,6 +1134,17 @@ fn peindre_fin_fil(
     p: f32,
     gestes: &mut GestesChat,
 ) {
+    // E10-REQ-01/02 — refus « hors du projet ouvert — pas d'aperçu » au fil après un clic sur un
+    // lien de bulle hors racine : FAINT, jamais rouge, jamais un geste factice (contrat V2).
+    // Remplacée au clic suivant, effacée au geste utilisateur suivant (`envoyer`).
+    if let Some(refus) = &etat.refus_lien {
+        let g = galley_wrap(ui, refus, 10.5, teinte(super::FAINT, alpha), ui.available_size().x);
+        let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_size().x, g.size().y));
+        ui.allocate_rect(rangee, Sense::hover());
+        ui.painter().galley(rangee.min, g, teinte(super::FAINT, alpha));
+        ui.add_space(8.0 * p);
+    }
+
     // E08 S4 (V8) — ligne FAINT nommée après un refus : « Refus transmis au modèle — l'appel
     // n'a pas été exécuté. » (figée, VERBATIM). Jamais rouge : le refus est une décision
     // légitime qui a empêché une destruction ; les détails (nom, cible) vivent au ledger.
@@ -1327,6 +1425,8 @@ fn envoyer(etat: &mut EtatChat, gestes: &mut GestesChat, texte: String) {
     // E08 S4 — le prochain geste utilisateur emporte la ligne FAINT de refus (trace nommée du
     // refus courant ; le registre, lui, est le ledger).
     etat.ligne_refus = None;
+    // E10 — idem pour le refus de lien hors projet (remplacé au clic suivant, effacé ici).
+    etat.refus_lien = None;
     etat.collage_surveille = false;
     etat.phase = Phase::Attente;
     etat.erreur = None;
@@ -2050,6 +2150,93 @@ mod tests {
         assert_eq!(W_APPROBATION_HONNETETE, "Approuver l'exécute. Refuser le renvoie au modèle — rien ne bouge sans ton geste.");
         assert_eq!(W_REFUS_TRANSMIS, "Refus transmis au modèle — l'appel n'a pas été exécuté.");
         assert_eq!(W_ATTENTE_ACCORD, "Le tour attend ton accord — l'envoi reviendra à la décision du bandeau.");
+    }
+
+    /// E10-REQ-01/02 — le refus FAINT de lien disparaît au prochain geste utilisateur (« Envoyer ») :
+    /// remplacé au clic suivant, jamais affiché périmé (contrat V2 figé).
+    #[test]
+    fn envoyer_efface_le_refus_de_lien() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        let mut gestes = GestesChat::default();
+        etat.refus_lien = Some(crate::documents_view::W_HORS_PROJET.to_owned());
+        envoyer(&mut etat, &mut gestes, "salut".into());
+        assert!(etat.refus_lien.is_none(), "le prochain geste utilisateur emporte le refus");
+        assert_eq!(gestes.envoyer.as_deref(), Some("salut"), "l'envoi est toujours porté");
+    }
+
+    /// E10-REQ-02 — fumée headless : bulle ASSISTANTE avec markdown (titre, graisse, lien, fence
+    /// non fermée → queue brute) + bulle UTILISATEUR intacte + refus au fil — peint SANS panique ;
+    /// la peinture seule ne déclenche AUCUN geste (un lien ne part QUE sur clic réel — routage
+    /// mesuré couvert par les tests `md_peinture` à rects mesurés).
+    #[test]
+    fn bulle_assistante_rendue_utilisateur_brut_smoke() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        etat.bulles.push(Bulle { moi: true, texte: "**littéral** pour l'utilisateur".into(), note: None });
+        etat.bulles.push(Bulle {
+            moi: false,
+            texte: "# Titre\n\n**gras** et [doc](x.md)\n\n```rust\nlet x = ".into(),
+            note: None,
+        });
+        etat.refus_lien = Some(crate::documents_view::W_HORS_PROJET.to_owned());
+
+        let sortie = std::cell::RefCell::new(None);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let reponse = egui::CentralPanel::default().show(ctx, |ui| {
+                peindre_chat(ui, rect, &mut etat, "modele-test", true, 1.0, None, None)
+            });
+            *sortie.borrow_mut() = Some(reponse.inner);
+        });
+        let gestes = sortie.into_inner().expect("une frame peinte");
+        assert!(gestes.lien.is_none(), "la peinture ne déclenche pas de lien");
+        assert!(gestes.envoyer.is_none());
+    }
+
+    /// E10-REQ-02 « STREAM » — file pas encore rendable proprement : la bulle assistante peinte
+    /// en phase Streaming garde sa queue brute (le caret `▍` pend au bout de la queue — chemin
+    /// `caret_dans_queue` de `peindre_bulle`), et le partiel ne disparaît JAMAIS de l'état
+    /// (règle d'or : la peinture n'y touche pas — annulation/erreur conservent tout texte reçu).
+    /// VG-B/IA-04 — le placement du caret « au bout de la queue » est asserté par lui-même
+    /// (le test `stream_file_brute_caret_en_bout_et_partiel_intact` ne couvrait que
+    /// `separer_rendable` ; une régression du placement passait silencieusement).
+    #[test]
+    fn placement_du_caret_assert() {
+        assert!(super::placer_caret_dans_queue(true, true), "queue présente → caret dans la queue");
+        assert!(!super::placer_caret_dans_queue(true, false), "pas de queue → caret au dernier bloc rendu");
+        assert!(!super::placer_caret_dans_queue(false, true), "pas de caret → rien");
+    }
+
+    #[test]
+    fn stream_file_brute_caret_en_bout_et_partiel_intact() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        etat.bulles.push(Bulle {
+            moi: false,
+            texte: "# Titre rendu\n\ndu **gras** et [doc](x.md)\n\n```rust\nlet x = ".into(),
+            note: None,
+        });
+        etat.phase = Phase::Streaming;
+
+        let avant = etat.bulles[0].texte.clone();
+        let sortie = std::cell::RefCell::new(None);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let reponse = egui::CentralPanel::default().show(ctx, |ui| {
+                peindre_chat(ui, rect, &mut etat, "modele-test", true, 1.0, None, None)
+            });
+            *sortie.borrow_mut() = Some(reponse.inner);
+        });
+        let gestes = sortie.into_inner().expect("une frame peinte");
+        assert!(gestes.lien.is_none(), "la peinture ne déclenche aucun geste");
+
+        // Règle d'or : le texte reçu reste TEL QUE LUS dans l'état — la peinture n'y touche pas.
+        assert_eq!(etat.bulles[0].texte, avant, "le partiel ne disparaît jamais au rendu");
+        // Le caret en bout de queue s'appuie sur la queue brute : la séparation la porte
+        // (fence non fermée → queue verbatim — le caret y pend dans `peindre_bulle`).
+        let (_, queue) = markdown::separer_rendable(&avant);
+        assert!(!queue.is_empty(), "fence non fermée → queue brute (caret y pend)");
+        assert!(queue.ends_with("let x = "), "queue verbatim telle que lue : {queue:?}");
     }
 
 }

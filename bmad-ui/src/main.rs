@@ -37,6 +37,16 @@ mod reglages;
 // `data[].id`, thread std + canal mpsc typé) ; le shell ne fait que câbler clic → ping → pompage.
 mod ping;
 
+// E10 (epic surfaces P4, story « markdown rendu et cliquable ») : parseur markdown PUR du
+// sous-ensemble contracté (titres, graisse/italique, listes, citation, hr, code, liens, tables)
+// + résolution des cibles de liens (projet / hors projet / externe / ancre). Sémantique PURE
+// testable sans egui ; la peinture vit dans `md_peinture`.
+mod markdown;
+
+// E10 — peinture egui du `DocMd` (deux échelles : preview Documents / bulle chat), tokens
+// DESIGN.md exclusivement, liens accent soulignés (fichiers) ou accent seul (externes sans geste).
+mod md_peinture;
+
 // E06 (epic chat streaming fenêtre, story « conversation live ») : panneau chat natif — état et
 // sémantique testables dans le module (états K0–K4, wordings figés, règle d'or) ; le shell spawn
 // le moteur au boot (AUCUN appel réseau au boot, INV-1), pompe ses événements chaque frame et
@@ -552,6 +562,11 @@ struct BmaStudioApp {
     /// E06 — dernière configuration envoyée au moteur (`Configurer`) : renvoyée à chaque édition
     /// des Réglages (le moteur ne lit JAMAIS la config app lui-même).
     config_envoyee: String,
+    /// E10-REQ-01 — cache d'affichage de la couche `Couche::Aperçu` (preview partagée empilée
+    /// au-dessus du chat après un clic de lien de bulle). L'état vit dans le module Documents
+    /// (relu du disque à chaque vN strictement supérieur — INV-3) ; le shell ne fait que le
+    /// porter au dispatch de la couche et résoudre les clics de lien de bulle.
+    etat_apercu: documents_view::ApercuCouche,
 }
 
 impl BmaStudioApp {
@@ -586,7 +601,7 @@ impl BmaStudioApp {
             timeout_s: reglages.timeout_s,
         });
         let _ = engine_tx.send(EngineCommand::Souscrire);
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, etat_apercu: documents_view::ApercuCouche::default() }
     }
 }
 
@@ -958,7 +973,7 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, .. } = self;
+        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, etat_apercu, .. } = self;
         // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
         // geste derrière le voile modifierait la liste hors champ de vision (même raison
         // que le blocage face-pop E01, finding F3 slice REQ-06).
@@ -1029,6 +1044,9 @@ impl eframe::App for BmaStudioApp {
                         chat_args,
                         sessions,
                         *chat_ouvert_at,
+                        // E10-REQ-01 — couche `Couche::Aperçu` : cache porté par l'app, peint par
+                        // le dispatch rail (même corps rendu que le drill-down Documents).
+                        Some(etat_apercu),
                     )
                 })
                 .inner;
@@ -1076,6 +1094,26 @@ impl eframe::App for BmaStudioApp {
                 etat_chat.composer = texte;
                 etat_chat.focus_composer = true;
             }
+        }
+        // E10-REQ-02 — clic sur un lien markdown d'une bulle ASSISTANTE : la cible BRUTE est
+        // résolue ici (contrat V2 [ADOPTED], mêmes classes que depuis Documents) : projet →
+        // preview partagée empilée AU-DESSUS du chat ; hors projet → refus FAINT au fil ;
+        // externe/ancre → RIEN (jamais d'app externe lancée). Le dossier porteur d'une bulle
+        // est la racine ouverte (le fil n'est pas un fichier — même discipline que le listing).
+        if let Some(cible) = gestes.lien_bulle.take() {
+            // La résolution vit dans `documents_view::appliquer_clic_lien_bulle` (pure, testée
+            // sur les 4 classes — VG-A/IA-08) ; le shell ne fait que l'appliquer.
+            documents_view::appliquer_clic_lien_bulle(
+                // Reborrow explicite : `etat_apercu` vient de la déstructuration `let Self { … } = self`
+                // (mode de liaison `ref mut`) — on réemprunte le pointé, jamais le lien lui-même.
+                &mut *etat_apercu,
+                &mut nav.couches,
+                chat.as_mut(),
+                &cible,
+                racine_projet,
+                *docs_version,
+            );
+            ctx.request_repaint();
         }
         if gestes.ouvrir_reglages {
             if !nav.couches.contains(&rail::Couche::Reglages) {

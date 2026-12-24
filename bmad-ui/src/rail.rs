@@ -134,6 +134,10 @@ pub enum Couche {
     /// Sessions (cascade native +30,+26 par profondeur) ; Esc referme le chat d'abord et rend
     /// Sessions avec la session dedans. Géométrie dédiée 720×min(600,84vh) clamp 94vw.
     Chat,
+    /// E10-REQ-01 — preview partagée empilée AU-DESSUS du chat quand un lien de bulle vise un
+    /// fichier du projet (contrat V2 [ADOPTED]) : géométrie panneau partagé 680×540
+    /// (`PANNEAU_W/H`) ; `Esc` referme d'abord l'aperçu et rend le chat avec son fil intact.
+    Apercu,
 }
 
 /// Élément-focus de la navigation clavier — le focus ring 2 px accent l'entoure.
@@ -870,6 +874,15 @@ fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect 
             center,
             egui::vec2((720.0 * p).min(screen.width() * 0.94), (600.0 * p).min(screen.height() * 0.84)),
         ),
+        // E10-REQ-01 — preview partagée : géométrie panneau partagé 680×540 (constantes
+        // `PANNEAU_W/H` non touchées), même gabarit que Sprint/Documents/Sessions.
+        Couche::Apercu => Rect::from_center_size(
+            center,
+            egui::vec2(
+                (super::tickets_view::PANNEAU_W * p).min(screen.width() * 0.94),
+                (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
+            ),
+        ),
         _ => carte_geom(screen, profondeur, p),
     }
 }
@@ -976,6 +989,9 @@ pub struct GestesPile {
     pub approuver: bool,
     /// E08 S4 (AD-13/V8) — « Refuser » du bandeau : décision négative.
     pub refuser: bool,
+    /// E10-REQ-02 — clic sur un lien markdown d'une bulle ASSISTANTE : cible BRUTE (le shell
+    /// résout — preview empilée au-dessus du chat, refus FAINT au fil, ou rien).
+    pub lien_bulle: Option<String>,
 }
 
 /// Wording FIGÉ du roster vide (EXPERIENCE § sélecteur, mot pour mot) — pas d'impasse rouge.
@@ -1308,6 +1324,9 @@ pub fn dessiner_couches(
     // E06-REQ-01 — instant d'ouverture du chat (tween 120–180 ms sans face-pop) ; `None` = pas
     // de tween (la couche est déjà ouverte depuis longtemps).
     chat_ouvert_at: Option<std::time::Instant>,
+    // E10-REQ-01 — cache d'affichage de la preview partagée (couche dédiée `Couche::Aperçu`) :
+    // état porté par l'app, rechargé du disque à chaque vN strictement supérieur (INV-3).
+    mut apercu: Option<&mut super::documents_view::ApercuCouche>,
 ) -> GestesPile {
     if nav.couches.is_empty() {
         return GestesPile::default();
@@ -1438,9 +1457,35 @@ pub fn dessiner_couches(
                         if retours.prefill.is_some() {
                             gestes.prefill = retours.prefill;
                         }
+                        // E10-REQ-02 — clic sur un lien de bulle assistante : la cible BRUTE
+                        // remonte au shell (résolution projet/hors projet/externe au même titre
+                        // que depuis Documents — contrat V2).
+                        if retours.lien.is_some() {
+                            gestes.lien_bulle = retours.lien;
+                        }
                         if retours.fermer {
                             gestes.fermer = true;
                         }
+                        continue;
+                    }
+                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                }
+                // E10-REQ-01 — la preview partagée empilée au-dessus du chat délègue sa peinture
+                // au module Documents (même corps rendu, même discipline de cache vN). SEULE la
+                // couche du DESSUS est interactive — mêmes bornes que les autres.
+                Couche::Apercu => {
+                    if let Some(etat) = apercu.as_deref_mut() {
+                        // Le lien cliqué est résolu EN PLACE par la couche (plus de pipeline
+                        // mort vers le shell — BH-03/EC-02/EC-06/VG-O1/IA-03).
+                        super::documents_view::peindre_apercu_dedie(
+                            ui,
+                            geom_couche(screen, d, p, *couche),
+                            etat,
+                            docs_version,
+                            racine_projet,
+                            d + 1 == n,
+                            d,
+                        );
                         continue;
                     }
                     dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
@@ -1521,6 +1566,9 @@ fn dessiner_carte(
         // E05-REQ-01 — repli uniquement si l'état Réglages n'est pas câblé (impossible via le
         // shell, qui le passe toujours) : la vraie peinture vit dans `reglages::peindre_panneau`.
         Couche::Reglages => ("Réglages", "Configuration du serveur d'inférence."),
+        // E10 — repli uniquement si l'état de la preview dédiée n'est pas câblé (impossible via
+        // le shell, qui pousse la couche depuis un clic de lien résolu).
+        Couche::Apercu => ("Aperçu", "La preview partagée s'ouvre depuis un lien de conversation."),
         // E06 — repli uniquement si l'état chat n'est pas câblé (impossible via le shell, qui le
         // passe toujours) : la vraie peinture vit dans `chat::peindre_chat`.
         Couche::Chat => ("Conversation", "Le panneau chat natif s'ouvre au-dessus de Sessions."),
@@ -2052,6 +2100,7 @@ mod tests_couches {
                         None,
                         &mut sessions,
                         None,
+                        None, // E10 — aperçu non câblé dans ce test de couche.
                     );
                 });
             },
@@ -2084,6 +2133,7 @@ mod tests_couches {
                         None,
                         &mut sessions,
                         None,
+                        None, // E10 — aperçu non câblé dans ce test de couche.
                     );
                 });
             },
@@ -2147,6 +2197,7 @@ mod tests_couches {
                             None,
                             &mut sessions,
                             None,
+                            None, // E10 — aperçu non câblé dans ce test de couche.
                         );
                     });
                 },
@@ -2237,6 +2288,7 @@ mod tests_couches {
                             None,
                             &mut sessions,
                             None,
+                            None, // E10 — aperçu non câblé dans ce test de couche.
                         );
                     });
                 },
@@ -2750,5 +2802,32 @@ mod tests_glue_pures {
         // (AD-4) — leur fraîcheur passe par le déclencheur de rescan, gardé ailleurs.
         assert_eq!(ligne.resume.nb_messages, 3, "partials compris");
         assert_eq!(ligne.resume.close, bmad_core::Cloture::NonCloturee, "pas de session_end ici");
+    }
+}
+
+/// E10-REQ-01 — couche dédiée `Couche::Aperçu` : géométrie panneau partagé 680×540
+/// (`PANNEAU_W/H`, même gabarit que Sprint/Documents/Sessions) + pile : `Esc` referme d'abord
+/// l'aperçu (le chat dessous garde son fil intact).
+#[cfg(test)]
+mod tests_e10_apercu {
+    use super::*;
+
+    #[test]
+    fn couche_apercu_geometrie_panneau_et_pile_esc() {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let r = geom_couche(screen, 0, 1.0, Couche::Apercu);
+        assert_eq!(
+            r.size(),
+            egui::vec2(super::super::tickets_view::PANNEAU_W, super::super::tickets_view::PANNEAU_H),
+            "géométrie panneau partagé 680×540"
+        );
+
+        let mut nav = NavState::default();
+        nav.couches.push(Couche::Chat);
+        nav.couches.push(Couche::Apercu);
+        nav.pop_couche(); // Esc : l'aperçu (dessus) se referme en premier.
+        assert_eq!(nav.couches, vec![Couche::Chat], "le chat dessous garde son fil");
+        nav.pop_couche();
+        assert!(nav.couches.is_empty(), "pile vide = no-op silencieux");
     }
 }
