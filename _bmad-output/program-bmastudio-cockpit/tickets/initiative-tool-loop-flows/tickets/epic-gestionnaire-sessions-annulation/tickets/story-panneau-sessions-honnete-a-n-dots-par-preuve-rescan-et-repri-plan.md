@@ -3,7 +3,7 @@ title: 'Panneau Sessions honnête à N : dots par preuve, rescan et reprise par 
 type: feature
 ticket: '2'
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '8fcff642c532077cedb79d5594f7d36454cd6219' # capturé au step-03 avant tout changement de code
 route: 'full'
 route_source: 'auto'

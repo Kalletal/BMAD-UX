@@ -3,7 +3,7 @@ title: "Deux tours porteurs d'outils en parallèle : annulation croisée indépe
 type: feature
 ticket: '1'
 created: '2026-12-23'
-status: built
+status: done
 baseline_revision: '981199ef2aca1c7ccff4667b2dbce426f697bc8b'
 route: full
 route_source: auto
