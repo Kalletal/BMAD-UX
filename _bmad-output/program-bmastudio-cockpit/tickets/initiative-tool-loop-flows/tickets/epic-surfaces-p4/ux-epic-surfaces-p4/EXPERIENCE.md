@@ -1,9 +1,9 @@
 ---
 name: "BMAStudio — contrat UX des surfaces P4 (epic E10 epic-surfaces-p4)"
 template: ux-epic
-status: final — verdicts V1…V9 [ADOPTED] Gilles le 2026-12-22 (« Je valide » pour V1..V7, « Oui, je valide » pour V8, « Ok, alors je valide » pour V9) ; compagnon d'E10 ; addendum V8 (approbation destructrice, AD-13) livré et adopté le 2026-12-22 ; addendum V9 (badge/astuce Sessions sous N — wording compté, E09-REQ-09) livré et adopté le 2026-12-22
+status: final — verdicts V1…V9 [ADOPTED] Gilles le 2026-12-22 (« Je valide » pour V1..V7, « Oui, je valide » pour V8, « Ok, alors je valide » pour V9) ; compagnon d'E10 ; addendum V8 (approbation destructrice, AD-13) livré et adopté le 2026-12-22 ; addendum V9 (badge/astuce Sessions sous N — wording compté, E09-REQ-09) livré et adopté le 2026-12-22 ; addendum V10 (compactage du contexte — AD-21 : knobs Réglages, greffe « · compacté », note de tour résumé) livré et adopté le 2026-12-23 (« je valide »)
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 companions: [ux-epic-surfaces-p4.md]
 sources:
   - ../epic-surfaces-p4.md                                                                            # E10 — Done when, Boundaries, INV-2/INV-3
@@ -16,12 +16,16 @@ sources:
   - ../../epic-gestionnaire-sessions-annulation/epic-gestionnaire-sessions-annulation.md                                        # E09 — E09-REQ-09, INV-2, Done when 2 (repli V9 après verdict)
   - ../../epic-gestionnaire-sessions-annulation/tickets/story-panneau-sessions-honnete-a-n-dots-par-preuve-rescan-et-repri.md    # E09 S2 — repli du wording compté (critères/verify) après verdict
   - ../../../../../../backlog/spike-chiffrage-budgets-contexte.md                                        # budget_calibre = 16384 calibré (AD-6), caption prouvée en app réelle
+  - ../../epic-compactage-contexte/epic-compactage-contexte.md                                        # E11 — E11-REQ-04..05, INV-1/2/3, Done when
+  - ../../epic-compactage-contexte/decision-record-compactage-contexte/decision-record-compactage-contexte.md  # AD-21 [ADOPTED] — jeu de knobs ferme, événement typé `compactage`, hybride + seuil 93,75 %
+  - ../../epic-compactage-contexte/tickets/story-reglages-parametres-de-compactage-persistes-et-etat-compacte.md  # E11 S2 — ce que la surface V10 doit prouver
+  - ../../../sally-brief-compactage-contexte-v10.md                                         # brief Sally — périmètre V10 : trois surfaces, rien de neuf au chrome
 mockups: [mockups/surfaces-p4.html, mockups/captures/]
 ---
 
 # Contrat UX — surfaces P4 (epic E10)
 
-Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquable, palette Ctrl+K sur données réelles, budget affiché — plus l'arbitrage « activité des outils dans le chat » que E08 a tracé en open question, plus en addendum **V8** la surface d'approbation des sorties destructrices (AD-13), plus en addendum **V9** le badge/astuce comptés de l'entrée Sessions du rail sous N sessions vivantes (E09-REQ-09 — repli après verdict). Hérite de `DESIGN.md` en lecture seule ; ne repose aucune règle globale. Les stories de l'epic E10 s'ancrent sur les sections `##` ci-dessous ; les IDs `E10-REQ-01…06` sont déclarés ici (`E10-REQ-06` proposé par l'addendum V8) ; Sofia les repliera dans le fichier epic au raffinage, après verdict [ADOPTED] de Gilles.
+Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquable, palette Ctrl+K sur données réelles, budget affiché — plus l'arbitrage « activité des outils dans le chat » que E08 a tracé en open question, plus en addendum **V8** la surface d'approbation des sorties destructrices (AD-13), plus en addendum **V9** le badge/astuce comptés de l'entrée Sessions du rail sous N sessions vivantes (E09-REQ-09 — repli après verdict), plus en addendum **V10** le compactage du contexte (AD-21 — knobs de Réglages, greffe « · compacté » sur la barre/caption E10, note de tour résumé ; livré et adopté le 2026-12-23 (« je valide »)). Hérite de `DESIGN.md` en lecture seule ; ne repose aucune règle globale. Les stories de l'epic E10 s'ancrent sur les sections `##` ci-dessous ; les IDs `E10-REQ-01…06` sont déclarés ici (`E10-REQ-06` proposé par l'addendum V8) ; Sofia les repliera dans le fichier epic au raffinage, après verdict [ADOPTED] de Gilles.
 
 **Nature de ce run : AJOUT, pas modification.** Les contrats gelés ne sont pas rouverts — spine v2 (palette « Fuzzy skills/agents ; Enter copie la commande », barre de statut 26 px, pile Esc) et contrat E06 (règle d'or, géométrie chat, capabilités composer) restent valables tels quels. Chaque section ci-dessous étend un contrat existant ou comble un silence ; les ajouts proposés au spine sont listés en fin de fichier, à replier à l'adoption — jamais appliqués par ce run.
 
@@ -37,6 +41,7 @@ Contrat écran/état/microcopy des trois surfaces P4 : preview markdown cliquabl
 - [Activité des outils — arbitrage watch seul](#activité-des-outils--arbitrage-watch-seul) (E10-REQ-05)
 - [Approbation destructrice — surface du geste](#approbation-destructrice--surface-du-geste) (E10-REQ-06, proposé — addendum V8)
 - [Sessions vivantes à N — badge et astuce comptés](#sessions-vivantes-à-n--badge-et-astuce-comptés) (E09-REQ-09 — addendum V9)
+- [Compactage du contexte — knobs et état compacté](#compactage-du-contexte--knobs-et-etat-compacté) (E11-REQ-04..05 — addendum V10)
 - [Microcopy et voix](#microcopy-et-voix)
 - [Clavier et accessibilité](#clavier-et-accessibilité)
 - [Mockups et références visuelles](#mockups-et-références-visuelles)
@@ -76,6 +81,9 @@ Aucune surface nouvelle au sens IA — trois surfaces existantes passent sur don
 | Preuve d'exécution (barre de statut, Documents, dot Sessions) | Comme E03/E06 | **Rien n'ajoute** — l'activité des outils reste prouvée par le watch en P4 | E10-REQ-05 |
 | Panneau chat — bandeau d'approbation *(addendum V8)* | Session dont un tour est suspendu par `ApprobationRequise` (AD-13) | Surface du geste explicite : approuver / refuser une sortie destructrice — annulable, sans minuteur | E10-REQ-06 (proposé) |
 | Rail Sessions — badge + astuce *(addendum V9)* | Rail (toujours visible) | Lecture honnête comptée des sessions vivantes — l'astuce compte, le dot reste gelé | E09-REQ-09 (repli — [ADOPTED]) |
+| Réglages — section compactage *(addendum V10)* | Rail → Réglages, onglet Serveur d'inférence, bout de colonne gauche | Les 4 knobs du contrat AD-21, persistés en config app — aucun champ texte libre | E11-REQ-04 |
+| Panneau chat — caption/barre *(addendum V10)* | Comme E10 | État « compacté » nommé sur événement typé `compactage` seulement | E11-REQ-05 |
+| Panneau chat — note de tour *(addendum V10)* | Session dont un tour a reçu un historique résumé | Le fait dit en ligne FAINT au fil — ni panique ni modal | E11-REQ-05 |
 
 ## Preview markdown — Documents
 
@@ -375,6 +383,95 @@ Voix = E06 : français chaud, dit le fait → dit où vit la preuve. Le wording 
 
 Captures : [mockups/captures/sessions-n0.png](mockups/captures/sessions-n0.png) (N=0 — panneau non vide, compte 0, dot FAINT + astuce gelée), [mockups/captures/sessions-n1.png](mockups/captures/sessions-n1.png) (N=1 — singulier compté, ligne terminée hors compte), [mockups/captures/sessions-n3.png](mockups/captures/sessions-n3.png) (N=3 — compte = trois dots pulsés, source unique REQ-09), [mockups/captures/sessions-grand.png](mockups/captures/sessions-grand.png) (N=47 — nombre tel quel, badge seul, pas de plafond).
 
+## Compactage du contexte — knobs et état compacté
+
+Handle court : **compactage**. Exige : `E11-REQ-04`, `E11-REQ-05`. Addendum **V10** (2026-12-23) : contracte la surface UI du compactage automatique du contexte — les quatre knobs de Réglages du contrat Winston AD-21 [ADOPTED] (jeu ferme validé Gilles), la greffe de l'état compacté sur la barre/caption de budget E10, et la note par tour quand l'historique a été résumé. Cette section **rend ce que le moteur émet, elle ne redesigne pas** : aucune vue ni onglet neuf, aucune géométrie neuve, aucun token neuf, aucun wording V1…V9 réécrit. La source de vérité de l'état compacté est l'**événement typé `compactage` au ledger** (AD-21) — l'affichage n'invente jamais d'état (INV-2).
+
+**Décisions prises en session V10 par Gilles (2026-12-23), confirmées au verdict V10 [ADOPTED] (« je valide », 2026-12-23) :**
+
+- **Option A — le knob « Budget de contexte » écrit `budget_calibre`** (une seule clé = une seule source, règle E10 « un seul nombre »). Conséquence assumée et nommée : la caption « · X % du contexte » et la barre sont **toujours affichées** (le budget est toujours résolu — valeur config ou défaut du contrat 16 384) ; la branche V5 [ADOPTED] « masquée sans budget » devient un repli inutilisé en opération normale (la barre reste masquée à 0 token / compteur éteint — gate existant). Le quasi-faux d'AD-6 se résout : le pourcentage porte désormais sur un budget que Gilles voit et peut changer dans Réglages. Le statut « provisoire » du 16 384 persiste jusqu'au spike id 2 (valeurs par tier) — la caption affirme le budget configuré, pas une calibration.
+- **Seuil = boîte numérique « % du contexte »** couvrant tout le domaine 50–100 avec décimales (idiome Timeout : édition brute + clamp à la perte du focus), pas un dropdown de préréglages — le domaine AD-21 n'est pas bridé.
+
+### Surface 1 — Réglages : section « Compactage du contexte »
+
+Placement : onglet **« Serveur d'inférence »**, colonne gauche, **en bout — après la carte gate capacité** (la section porte sur le choix vérifié de modèle au-dessus, même ordre de lecture que la carte). Séparateur 1 px `LINE` + micro-label, idiomes existants. Aucun onglet neuf, aucune vue neuve (brief V10).
+
+| Knob | Contrôle (idiome existant) | Défaut | Bornes et invalides |
+|---|---|---|---|
+| Budget de contexte | Boîte numérique (idiome « Timeout (s) », 110 px à droite) | 16 384 (provisoire, AD-6) | entier > 0 ; clamp à la perte du focus ; config absente/invalide → défaut du contrat, jamais de crash |
+| Seuil de compactage | Boîte numérique, même idiome, décimales autorisées (virgule) | 93,75 % | 50–100 ; clamp à la perte du focus ; config absente/invalide → défaut |
+| Méthode | Sélecteur (idiome section Modèle — face + chevron, aucune saisie libre) | Hybride | deux valeurs seulement : `Délestage seul` / `Hybride` |
+| Automatisme | Interrupteur 54×29 (idiome SearXNG) + wording d'état « Activé »/« Éteint » | Activé | binaire |
+
+Micro-labels figés : « **BUDGET DE CONTEXTE (TOKENS)** » · « **SEUIL DE COMPACTAGE (% DU CONTEXTE)** » · « **MÉTHODE DE COMPACTAGE** » · « **COMPACTAGE AUTOMATIQUE** ». Intro de section figée (MUTED 10.5 px) : « **Au-delà du seuil, le contexte envoyé se compacte : délestage d'abord, résumé par le modèle du tour si nécessaire. Rien ne tourne hors d'un tour que tu as lancé — et l'historique complet reste au ledger.** »
+
+| Règle | Contrat |
+|---|---|
+| Persistance | config app (idiome existant `budget_calibre`/`timeout_s`), lue par le moteur **à chaque assemblage** — changer un knob vaut pour l'assemblage suivant, pas de redémarrage. `budget_calibre` porte la valeur du knob (option A). |
+| Placeholders entiers | chaque contrôle affiche sa valeur effective complète — défauts du contrat quand la config est absente (16 384 / 93,75 / Hybride / Activé) ; jamais de champ vide ni de placeholder tronqué. |
+| Affichage des nombres | séparateur de milliers à la perte du focus (« 16 384 », idiome `miles`) ; brut pendant l'édition ; virgule décimale pour le seuil (« 93,75 »). |
+| Jamais de champ texte libre | les nombres se clampent (Timeout), les choix se cliquent (sélecteur, switch) — E11-REQ-04. |
+| Invalides | config absente ou valeur invalide au démarrage → défauts du contrat appliqués, aucun crash (validation S2) ; clamp silencieux à la perte du focus — normaliser vers le défaut n'est pas une erreur, pas de boîte rouge. |
+
+**Géométrie et scroll — la fenêtre gelée, la colonne qui défile.** La géométrie de la fenêtre reste gelée telle que E05-REQ-08 (min(1560 px, 98 vw) × min(840 px, 90 vh), comp `regfloat.png`, décision OQ1) — V10 ne la redimensionne pas. La section compactage ajoute ~250 px de contenu à la colonne gauche : elle devient donc une **zone de défilement vertical** (scrollbar overlay 8 px, thumb draggable — idiome spine v2 ; bornage PAR FRAME — idiome documents_view) dès que le contenu dépasse la hauteur disponible, ce qui est la **norme** en 90 vh, pas une exception. Le dernier contrôle garde le padding de colonne du bas identique au reste (le rangé « Compactage automatique » conserve la marge basse des autres rangées + l'inset bas de la zone défilante) — **rien ne touche la bordure de la fenêtre**. Le panneau droit reste statique (contenu court, pas de scroll). Le scroll ne masque aucun knob : les quatre restent atteignables au défilement, et la section garde séparateur + micro-label dans le flux défilant.
+
+### Surface 2 — barre/caption de budget : l'état nommé « compacté »
+
+Greffe sur les éléments existants de V5 [ADOPTED] — zéro géométrie neuve, zéro token neuf, zéro couleur neuve (le rouge reste destructif ; le compactage est un succès de garde-fou, famille refus V8 : FAINT pas rouge).
+
+| Règle | Contrat |
+|---|---|
+| Caption | suffixe existant greffé : « N tok · X % du contexte **· compacté** » — l'état nommé est un mot, même FAINT 10.5 px, même galley. Pas de compte, pas de date, pas de méthode sur la caption. |
+| Condition (INV-2) | le suffixe s'affiche **si et seulement si** un événement typé `compactage` existe pour le contexte affiché couramment (source unique, AD-21). Aucun événement → aucun suffixe : une baisse de compteur ne produit jamais de note résiduelle, et un contexte compacté ne prétend jamais être complet. |
+| Barre | inchangée de V5 : 3 px, remplissage = le même nombre unique (le contexte compacté). Le compactage fait baisser le remplissage — la baisse est honnête parce que la caption la nomme. |
+| Méthode `delestage_seul` | suffixe affiché (le contexte envoyé n'est plus l'intégralité de l'historique) ; **pas** de ligne au fil (surface 3) — le délestage reste l'idiome silencieux existant de l'assemblage, la caption nomme l'état sans rejouer le mécanisme. |
+| Automatisme « Éteint » | pas de compactage → jamais de suffixe ; le dépassement garde le comportement V5 (barre pleine + ligne typée existante). Le knob ne crée pas d'état. |
+| Compactages multiples | le suffixe est stable (état, pas compteur) : un événement ou dix, le même mot. Les détails (comptes avant/après, tokens gagnés) vivent au ledger, jamais sur la caption. |
+| Coexistence avec le dépassement | si le compte corrigé dépasse encore 100 % après compactage (cas incompactable), la caption lit « … · 104 % du contexte · compacté » — les deux faits sont vrais ; la conséquence reste portée par la ligne typée existante (V5). |
+
+### Surface 3 — note de tour : « historique résumé »
+
+Famille d'honnêteté V8/INV-2 : **le modèle voit un résumé, l'utilisateur doit le savoir.** Quand un événement `compactage` de méthode `resume` existe pour un tour, la surface de session le dit en une ligne — lisible, sans panique ni modal.
+
+| Règle | Contrat |
+|---|---|
+| Forme | ligne FAINT au fil (10.5 px) — même idiome que la ligne de refus V8 (« Refus transmis au modèle — … ») et la ligne K3a d'E06. Ni bulle, ni modal, ni bandeau, ni pulsation : un fait, pas une alarme. |
+| Wording figé | « **Historique résumé pour tenir dans le budget — le modèle voit un résumé ; tout reste au ledger.** » Le fait nommé → ce que voit le modèle → où vit la vérité entière. Pas de compte (anti-panique) : les tokens gagnés vivent au ledger. |
+| Position | au fil à l'endroit où le tour compacté répond : juste au-dessus de la réponse assistant produite depuis le contexte compacté (sous la bulle utilisateur qui l'a lancé). Le fil défile avec elle. |
+| Unicité par tour | **une** note par tour compacté : les événements `resume` répétés dans un même tour s'accumulent au ledger seulement (le fait est nommé une fois). |
+| Méthode `delestage_seul` | pas de ligne au fil — seul le suffixe de caption (surface 2). Le brief limite la surface 3 à l'historique résumé ; le délestage n'est pas un résumé. |
+| Vie | la note appartient au fil du tour qui l'a reçue : elle y reste comme histoire (comme les lignes V8/K3a). Fermer et rouvrir le panneau la relit du ledger — jamais devinée. |
+
+### Événements moteur dont l'affichage dépend — référence croisée AD-21
+
+L'affichage ne devra jamais inventer un état : tout ce qui suit est consommé tel qu'émis (payload verbatim, discipline INV-2).
+
+| Champ de l'événement `compactage` (AD-21) | Ce que V10 en consomme |
+|---|---|
+| méthode (`delestage_seul` / `resume`) | `resume` → note au fil (surface 3) ; toute valeur → suffixe de caption (surface 2). La méthode n'est jamais traduite en prose UI au-delà des wordings figés. |
+| comptes avant/après, tokens gagnés | **non consommés par la surface** — le ledger porte la relecture (INV-3) ; la barre affiche le compte après via le compteur corrigé existant (AD-6), pas via l'événement. |
+| tour, appel interne | identification du « contexte affiché couramment » : suffixe et note s'attachent au tour qui les a reçus, jamais à la session entière. |
+
+Lectures notées pour le build (Winston/Amelia, **non lieuses** pour la surface) : (1) l'événement `compactage` s'écrit quand le mécanisme de compactage **agit au-delà de l'assemblage ordinaire** (dépassement du seuil → délestage durci ou passe de résumé) — le délestage ordinaire en deçà du seuil reste le comportement existant silencieux, sans événement ni suffixe ; (2) le knob « Méthode » (`delestage_seul`/`hybride`) dit ce qui est réglé, la méthode de l'événement (`delestage_seul`/`resume`) dit ce qui s'est passé : l'affichage lit l'événement, jamais le knob. Si le moteur émet autrement, le contrat V10 suit le payload émis — il ne force pas le moteur.
+
+**Do / Don't (V10)**
+
+| Do | Don't |
+|---|---|
+| le knob budget écrit `budget_calibre` — un budget, un nombre (option A) | une deuxième clé budget : deux sources = risque de déviation (règle E10 « un seul nombre ») |
+| « · compacté » — un mot nomme l'état | un compteur, une date ou la méthode sur la caption : la caption dit, le ledger détaille |
+| suffixe/note sur événement typé seulement (INV-2) | deviner l'état compacté d'une baisse de compteur — une note résiduelle est un faux état |
+| clamp + défauts du contrat sur invalides, sans crash | champ texte libre ou boîte rouge d'erreur pour un knob : le clamp est la normalisation, pas une panne |
+| une note par tour compacté, ligne FAINT | modal ou bandeau pour un fait ni urgent ni bloquant (pas de panique) |
+| section en bout de l'onglet « Serveur d'inférence » | onglet ou vue neuve pour quatre knobs (brief : greffe) |
+| scroll overlay 8 px quand la colonne déborde — la fenêtre ne se redimensionne jamais (V10) | knobs collés à la bordure, ou fenêtre agrandie pour avaler la section : le gel OQ1 tient, c'est la colonne qui défile |
+
+**Mécanique au build (Amelia)** : `reglages.rs` — section neuve après la carte gate **dans une `egui::ScrollArea` verticale bornée à la colonne** (scrollbar overlay 8 px idiome spine v2, padding bas = padding de colonne), clés config (`budget_calibre` option A + seuil/méthode/automatisme), fonctions de clamp pures testables dans la glu extraite (AD-19) ; `chat.rs` — suffixe de caption depuis l'état de l'événement typé + ligne au fil sur `resume` (gardes additives, testées). L'observable est le contrat : quoi afficher quand, quels wordings, quelle source.
+
+**Verdict V10 — compactage du contexte** : section « Compactage du contexte » en bout de l'onglet Serveur d'inférence (4 knobs du jeu AD-21 ; option A : le budget écrit `budget_calibre`, amende nommée de la branche V5) ; suffixe caption « · compacté » sur événement typé seulement ; note FAINT par tour sur `resume` ; zéro géométrie/token/couleur neufs. **[ADOPTED] — Gilles 2026-12-23 (« je valide »).**
+
+Captures : [mockups/captures/reglages-compactage.png](mockups/captures/reglages-compactage.png) (section + défauts du contrat), [mockups/captures/budget-compacte.png](mockups/captures/budget-compacte.png) (suffixe « · compacté », délestage seul — pas de note au fil), [mockups/captures/note-tour-compacte.png](mockups/captures/note-tour-compacte.png) (`resume` → ligne FAINT au fil entre bulle utilisateur et réponse compactée).
+
 ## Microcopy et voix
 
 Handle court : **voix P4**. Exige : `E10-REQ-01…06`. Français chaud, verbe-first, erreurs qui disent quoi faire — hérité sans changement. Les wordings E06 figés sont réutilisés mot pour mot ; seuls les wordings suivants sont **nouveaux** :
@@ -396,6 +493,10 @@ Handle court : **voix P4**. Exige : `E10-REQ-01…06`. Français chaud, verbe-fi
 | Astuce rail Sessions — N=0 (V9) | « Sessions · aucune session en cours » (E06 mot pour mot) |
 | Astuce rail Sessions — N=1 (V9) | « Sessions · 1 session en cours » |
 | Astuce rail Sessions — N≥2 (V9) | « Sessions · {N} sessions en cours » |
+| Micro-labels section compactage (V10) | « BUDGET DE CONTEXTE (TOKENS) » · « SEUIL DE COMPACTAGE (% DU CONTEXTE) » · « MÉTHODE DE COMPACTAGE » · « COMPACTAGE AUTOMATIQUE » |
+| Intro section compactage (V10) | « Au-delà du seuil, le contexte envoyé se compacte : délestage d'abord, résumé par le modèle du tour si nécessaire. Rien ne tourne hors d'un tour que tu as lancé — et l'historique complet reste au ledger. » |
+| Suffixe caption compacté (V10) | « · compacté » (greffe sur « N tok · X % du contexte », même FAINT 10.5 px) |
+| Note de tour résumé (V10) | « Historique résumé pour tenir dans le budget — le modèle voit un résumé ; tout reste au ledger. » (FAINT au fil, une par tour) |
 
 | Do | Don't |
 |---|---|
@@ -414,6 +515,7 @@ Handle court : **voix P4**. Exige : `E10-REQ-01…06`. Français chaud, verbe-fi
 - Scroll : inchangé partout — fil du chat (suivi/en bas, pause au scroll haut), aperçu (bornage PAR FRAME), palette (nouvelle liste : même idiome).
 - Focus ring accent 2 px et état pressé scale .98 : idiomes v2 appliqués aux nouvelles cibles cliquables (lignes de résultats, liens rendus) sans exception.
 - Bandeau d'approbation (V8) : aucune couche nouvelle dans la pile Esc — `Esc` referme le panneau chat (décision pendante, dot pulsé, réouverture = bandeau de retour) ; aucun raccourci global vers « Approuver » (pas de chemin accidentel vers le destructif) ; `Tab` atteint les deux boutons (focus ring accent 2 px, pressé scale .98) ; `Entrée` n'active que le bouton focusé ; pas d'auto-focus sur un bouton de décision à l'apparition.
+- Contrôles du compactage (V10) : mêmes idiomes clavier que Réglages — `Tab` atteint boîtes numérique, sélecteur et switch (focus ring accent 2 px, pressé scale .98) ; aucun raccourci global vers un knob ; `Esc` referme la fenêtre Réglages (pile E03 intacte, aucune couche nouvelle).
 
 ## Mockups et références visuelles
 
@@ -437,6 +539,9 @@ Comp d'exploration (technologie de validation seulement — le shipped se constr
 | `sessions-n1.png` | V9 — N=1 : « 1 session en cours », ligne terminée hors compte |
 | `sessions-n3.png` | V9 — N=3 : compte = trois dots pulsés, source unique REQ-09 |
 | `sessions-grand.png` | V9 — N=47 : nombre tel quel, pas de plafond (badge seul) |
+| `reglages-compactage.png` | V10 — section « Compactage du contexte » en bout de colonne gauche (après la carte gate) : défauts du contrat visibles (16 384 / 93,75 / Hybride / Activé) ; fenêtre à la hauteur réelle min(840, 90 vh) défilée en bas de section — scroll overlay 8 px, rien ne touche la bordure |
+| `budget-compacte.png` | V10 — caption « · compacté » greffée (delestage seul), barre 60 %, aucune note au fil |
+| `note-tour-compacte.png` | V10 — événement `resume` : ligne FAINT nommée au fil entre bulle utilisateur et réponse compactée |
 
 **Finding comp, daté 2026-12-22 (addendum V8)** : `.rdot.pulse` n'avait aucune règle de fond — le dot rail Sessions ne se rendait dans **aucune** capture, y compris `watch-preuve.png` (V6, adopté — sa preuve « dot pulsé » n'était portée que par la barre de statut). Règle ajoutée (miroir de `.sdot.pulse`), captures V8 générées avec le dot visible, et `watch-preuve.png` regénéré pour être conforme à sa propre description. Aucun contrat touché — défaut de technologie d'exploration uniquement (règle v2).
 
@@ -452,7 +557,8 @@ Références : contrat E06 ([EXPERIENCE.md](../../../../initiative-engine-text-c
   1. Ligne IA « Documents » : préciser « aperçu markdown rendu depuis P4 — contrat [epic E10](../epic-surfaces-p4.md) » ;
   2. Ligne IA « Command palette Ctrl+K » : conserver le wording gelé, ajouter le pointeur vers la sortie exacte `/{slug}` de ce contrat ;
   3. Section courte « Preview markdown et budget (P4 — contrat E10) » pointant ce fichier, même idiome que la section chat E06.
-- **Différé au-delà de l'epic (nommé)** : ouverture de liens externes (P5, outillage gategardé) ; activation clavier des liens rendus ; chips d'activité d'outils dans le chat (P5, critères de promotion ci-dessus) ; parseur de commandes slash dans le chat (hors P4 — la commande copiée est une référence) ; tables markdown larges au-delà de la largeur du panneau (rendu colonnes simples sinon brut) ; généralisation de l'approbation aux sessions multiples et à l'annulation croisée (E09 — le contrat V8 est mono-session par construction).
+- **Amende V5 actée au verdict V10 (option A, décision Gilles 2026-12-23)** : le knob « Budget de contexte » écrit `budget_calibre` (clé unique = une seule source) ; la branche V5 « masquée sans budget » devient un repli inutilisé en opération normale — le budget est toujours résolu (valeur config ou défaut 16 384), la barre reste masquée à 0 token / compteur éteint (gate existant). Aucun nouveau token : boîtes/sélecteur/switch sont des idiomes Réglages existants, le suffixe « · compacté » et la note FAINT n'utilisent que des couleurs existantes.
+- **Différé au-delà de l'epic (nommé)** : ouverture de liens externes (P5, outillage gategardé) ; activation clavier des liens rendus ; chips d'activité d'outils dans le chat (P5, critères de promotion ci-dessus) ; parseur de commandes slash dans le chat (hors P4 — la commande copiée est une référence) ; tables markdown larges au-delà de la largeur du panneau (rendu colonnes simples sinon brut) ; généralisation de l'approbation aux sessions multiples et à l'annulation croisée (E09 — le contrat V8 est mono-session par construction) ; valeurs par tier du budget (spike id 2).
 
 ## Verdicts pour Gilles
 
@@ -469,6 +575,7 @@ Chaque décision de ce contrat est marquée pour arbitrage ; le run ne devient c
 | V7 | Compagnon + ajouts spine | Ce contrat devient compagnon d'E10 au [ADOPTED] ; les 3 ajouts spine sont proposés, pas appliqués | [ADOPTED] — Gilles 2026-12-22 |
 | V8 | Approbation destructrice — surface du geste (E10-REQ-06 proposé, AD-13) | Bandeau entre fil et composer (ni bulle, ni modal, pas de couche nouvelle) ; « Approuver l'écrasement »/« Approuver la mise à jour » + « Refuser » ; attente statique honnête (dot pulsé = preuve, pas de minuteur) ; « ■ Arrêter » gelé = annulation (règle d'or, K3a mot pour mot) ; refus = ligne FAINT nommée, pas rouge ; pile Esc et clavier gelés intacts | **[ADOPTED] — Gilles 2026-12-22** |
 | V9 | Badge/astuce comptés — rail Sessions sous N (E09-REQ-09, option B Gilles) | Le chiffre vit dans l'astuce seule (l'icône garde le dot gelé) ; f(0) = « aucune session en cours », f(1) = « 1 session en cours », f(N≥2) = « {N} sessions en cours » ; compte = handles ouverts seulement = même état que les dots du panneau (source unique, REQ-09) ; pas de plafond, pas de token/géométrie neufs | **[ADOPTED] — Gilles 2026-12-22** |
+| V10 | Compactage du contexte — knobs + état compacté (E11-REQ-04..05, AD-21) | Section « Compactage du contexte » en bout de l'onglet Serveur d'inférence (4 knobs jeu AD-21 ; option A : le budget écrit `budget_calibre`, amende nommée de la branche V5 ; seuil = boîte numérique « % du contexte » 50–100) ; suffixe « · compacté » sur événement typé `compactage` seulement ; note FAINT par tour sur `resume` ; zéro géométrie/token/couleur neufs ; colonne Réglages défilante (scroll overlay 8 px), fenêtre gelée OQ1 | **[ADOPTED] — Gilles 2026-12-23 (« je valide »)** |
 
 ## Open questions
 
@@ -481,3 +588,5 @@ Chaque décision de ce contrat est marquée pour arbitrage ; le run ne devient c
 | Enjeu produit : accepter le silence du chat pendant une exécution d'outils en P4 (V6) — le dot + la fraîcheur + Documents suffisent-ils au « projet vivant » ressenti ? → **accepté (« Je valide », 2026-12-22)** | Gilles | **Tranché** — watch seul tient |
 | Surface du bouton d'approbation destructrice (`ApprobationRequise` — AD-13 [ADOPTED]) : **addendum V8 livré 2026-12-22** — section ancrable « Approbation destructrice — surface du geste » + 3 captures au comp ; `E10-REQ-06` proposé | Gilles — [ADOPTED] 2026-12-22 (« Oui, je valide ») | Oui pour la story E08 « sortie destructrice » — pas pour le reste d'E10 |
 | Wording de l'astuce/badge du rail sous N sessions vivantes : **addendum V9 livré 2026-12-22** — option B (wording compté) tranchée par Gilles ; section ancrable « Sessions vivantes à N » + 4 captures au comp ; repli `E09-REQ-09` + story S2 après verdict | Gilles — [ADOPTED] 2026-12-22 (« Ok, alors je valide ») | Tranché — contrat livré avant le build d'E09 S2 |
+| Verdict V10 — compactage du contexte : **addendum livré et [ADOPTED] 2026-12-23** (« je valide ») — option A (budget = `budget_calibre`, amende V5), boîte numérique « % du contexte » et scroll overlay 8 px de la colonne Réglages actés ; raffinage de E11 S2 débloqué | Gilles — [ADOPTED] 2026-12-23 | **Tranché** — contrat livré avant le build de E11 S2 |
+| Lectures moteur du contrat d'affichage V10 (moment d'écriture de l'événement `compactage` en deçà/au-delà du seuil ; méthode knob vs méthode événement) — non lieuses : la surface suit le payload émis | Winston (+ Amelia au build) | Non |

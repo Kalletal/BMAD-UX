@@ -9,7 +9,8 @@
   panneau flottant sans backdrop (Documents — la table ronde reste le fond permanent), barre de statut 26 px,
   tokens DESIGN.md, pile Esc. États via ?etat=apercu-markdown|apercu-disparu|chat-markdown|chat-stream-brut|
   palette-reelle|palette-sans-resultat|palette-copie|budget-depasse|watch-preuve|approbation-attente|approbation-update-state|approbation-refus (V8 — approbation destructrice, AD-13)|
-  sessions-n0|sessions-n1|sessions-n3|sessions-grand (V9 — badge/astuce Sessions comptés sous N, E09-REQ-09, décision Gilles « option B »).
+  sessions-n0|sessions-n1|sessions-n3|sessions-grand (V9 — badge/astuce Sessions comptés sous N, E09-REQ-09, décision Gilles « option B »)|
+  reglages-compactage|budget-compacte|note-tour-compacte (V10 — compactage du contexte, AD-21 : knobs Réglages, greffe caption « · compacté », note de tour résumé).
   Contrat porteur : ../EXPERIENCE.md (ce comp) ; spine système : prototypes/bmad-studio-native/EXPERIENCE.md (gelé).
 -->
 <style>
@@ -181,6 +182,48 @@ body[data-etat^="sessions-"] .rail{z-index:7}
 .prow .rl{font-size:10.5px;color:var(--muted)}
 .prow .skd{font-size:10.5px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:430px}
 .pfoot.copie{color:var(--accent)}
+
+/* ---- V10 — fenêtre Réglages (flottante sans backdrop, idioome E05) + section « Compactage du contexte » ---- */
+/* V10 — hauteur réelle du comp regfloat.png (OQ1, E05-REQ-08) : min(840 px, 90 vh) centrée écran ;
+   la colonne gauche défile (zone de défilement simulée + scrollbar overlay 8 px idiome spine v2). */
+.regwin{position:absolute;left:15px;width:1490px;top:6px;height:840px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:0 50px 100px rgba(0,0,0,.5);display:flex;flex-direction:column;z-index:6;overflow:hidden}
+.reg-head{display:flex;align-items:flex-start;padding:12px 20px 8px}
+.reg-head b{font-size:16px;font-weight:800}
+.reg-head .sub{font-size:11px;color:var(--muted);margin-top:3px}
+.reg-x{margin-left:auto;width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:var(--r-sm);font-size:12px}
+.reg-web{display:flex;align-items:center;gap:12px;padding:7px 20px;background:var(--bg-soft);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.reg-web .wl{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text);font-weight:700}
+.reg-web .wst{font-size:11.5px;color:var(--muted)}
+.reg-web .wmen{margin-left:auto;font-size:10px;color:var(--faint)}
+.sw{width:54px;height:29px;border-radius:var(--r-pill);position:relative;flex:0 0 54px;border:1px solid var(--line);background:var(--panel2)}
+.sw.on{background:var(--accent);border-color:var(--accent)}
+.sw i{position:absolute;top:3px;left:4px;width:21px;height:21px;border-radius:50%;background:var(--faint)}
+.sw.on i{left:27px;background:var(--text)}
+.reg-tabs{display:flex;gap:8px;padding:10px 20px 8px}
+.regtab{padding:5px 16px;border-radius:var(--r-pill);font-size:12px;background:var(--panel);border:1px solid var(--line);color:var(--muted)}
+.regtab.on{background:var(--accent-soft);border-color:rgba(90,162,255,.55);color:var(--text)}
+.reg-body{flex:1;display:flex;min-height:0}
+.reg-left{flex:1.35;min-width:0;padding:0 22px;overflow:hidden;border-right:1px solid var(--line);position:relative}
+.regscroll{margin-top:-59px;padding:12px 0 16px}
+.rsb{position:absolute;top:4px;right:2px;bottom:4px;width:8px}
+.rsb i{position:absolute;left:0;right:0;bottom:0;height:94%;border-radius:9999px;background:var(--line);opacity:.9}
+.reg-right{flex:1;min-width:0;padding:12px 22px;overflow:hidden}
+.rlabel{font-size:10px;letter-spacing:.08em;color:var(--faint);font-weight:700;text-transform:uppercase}
+.rfield{height:39px;background:var(--bg);border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;padding:0 14px;font-size:13px;color:var(--text)}
+.rfield .ph{color:var(--faint);font-style:italic}
+.rrow{display:flex;align-items:center;gap:13px}
+.rbox{width:110px;flex:0 0 110px;height:39px;background:var(--bg);border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;padding:0 14px;font-size:13px;color:var(--text)}
+.rsep{border-top:1px solid var(--line);margin:10px 0}
+.rselect{height:39px;background:var(--bg);border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;padding:0 14px;font-size:13px;position:relative}
+.rselect .ch{position:absolute;right:14px;color:var(--muted);font-size:11px}
+.rintro{font-size:10.5px;color:var(--muted);line-height:1.45}
+.rnote{font-size:10.5px;color:var(--faint);margin-top:4px}
+.rstat{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.rstat .d{width:10px;height:10px;border-radius:50%;flex:0 0 10px}
+.rbtn{background:var(--accent);color:#F4FAFF;border-radius:8px;padding:7px 16px;font-size:12.5px;font-weight:700;width:max-content}
+.rh{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:700;margin-bottom:6px}
+.ritem2{display:flex;gap:8px;font-size:11px;color:var(--muted);margin-bottom:6px}
+.ritem2 .n{color:var(--accent);font-weight:700;flex:0 0 12px}
 
 /* vues : une seule visible à la fois */
 .vue{display:none}
@@ -467,6 +510,132 @@ fn apercu(md: &amp;str) -&gt; Galley {
       </div>
 
       <!-- ============ VUE V9 : N très grand — le nombre se rend tel quel, jamais de « 9+ » ni de suspension (badge seul, pas de panneau) ============ -->
+
+      <!-- ============ VUE V10 : Réglages — section « Compactage du contexte » (AD-21, knobs fermes) ============ -->
+      <div class="vue" id="vue-reglages-compactage">
+        <div class="regwin">
+          <div class="reg-head">
+            <div><b>Réglages</b><div class="sub">paramètre courant : Serveur d'inférence · la fenêtre flotte au-dessus du cockpit, Esc pour refermer</div></div>
+            <div class="reg-x">✕</div>
+          </div>
+          <div class="reg-web">
+            <div class="wl">Recherche web des agents</div>
+            <div class="sw"><i></i></div>
+            <div class="wst">Éteint</div>
+            <div class="wmen">Moteur libre compatible SearXNG · aucune clé API requise</div>
+          </div>
+          <div class="reg-tabs"><div class="regtab on">Serveur d'inférence</div><div class="regtab">Serveurs MCP</div></div>
+          <div class="reg-body">
+            <div class="reg-left">
+            <div class="regscroll">
+              <div class="rintro">Le serveur d'inférence sert le modèle des agents — en local ou en accès distant. Teste la connexion avant de lancer les agents.</div>
+              <div style="height:10px"></div>
+              <div class="rlabel" style="margin-bottom:5px">URL de base du serveur</div>
+              <div class="rfield">http://localhost:1234/v1</div>
+              <div style="height:8px"></div>
+              <div class="rrow">
+                <div style="flex:1">
+                  <div class="rlabel" style="margin-bottom:5px">Clé API (optionnelle)</div>
+                  <div class="rfield"><span class="ph">Aucune clé requise en local — laisse vide</span></div>
+                </div>
+                <div>
+                  <div class="rlabel" style="margin-bottom:5px">Timeout (s)</div>
+                  <div class="rbox">30</div>
+                </div>
+              </div>
+              <div style="height:8px"></div>
+              <div class="rbtn">Tester la connexion</div>
+              <div class="rsep"></div>
+              <div class="rlabel" style="margin-bottom:6px">Modèle par défaut pour l'app</div>
+              <div class="rselect" style="color:var(--faint)">—<span class="ch">▾</span></div>
+              <div class="rnote">Liste issue de GET /v1/models — jamais de saisie libre d'un nom de modèle.</div>
+              <div class="rsep"></div>
+              <div class="rlabel" style="margin-bottom:6px">Gate capacité du modèle</div>
+              <div class="rintro" style="margin-bottom:6px">Vérifie que le modèle sélectionné tient un skill BMAD : trois sondes outil et un long contexte, jugés par critères déterministes.</div>
+              <div class="rstat"><div class="d" style="background:var(--faint)"></div><div><div>Jamais testé</div><div class="rnote">choisis un modèle dans la liste vérifiée</div></div></div>
+              <div style="height:6px"></div>
+              <div class="rbtn" style="background:var(--accent)">Évaluer le modèle</div>
+              <div class="rsep"></div>
+              <div class="rlabel" style="margin-bottom:6px">Compactage du contexte</div>
+              <div class="rintro" style="margin-bottom:8px">Au-delà du seuil, le contexte envoyé se compacte : délestage d'abord, résumé par le modèle du tour si nécessaire. Rien ne tourne hors d'un tour que tu as lancé — et l'historique complet reste au ledger.</div>
+              <div class="rrow" style="margin-bottom:6px">
+                <div class="rlabel" style="flex:1">Budget de contexte (tokens)</div>
+                <div class="rbox">16 384</div>
+              </div>
+              <div class="rrow" style="margin-bottom:6px">
+                <div class="rlabel" style="flex:1">Seuil de compactage (% du contexte)</div>
+                <div class="rbox">93,75</div>
+              </div>
+              <div class="rlabel" style="margin-bottom:5px">Méthode de compactage</div>
+              <div class="rselect">Hybride<span class="ch">▾</span></div>
+              <div style="height:8px"></div>
+              <div class="rrow">
+                <div class="rlabel" style="flex:1">Compactage automatique</div>
+                <div class="sw on"><i></i></div>
+                <div class="wst">Activé</div>
+              </div>
+            </div>
+            <div class="rsb"><i></i></div>
+            </div>
+            <div class="reg-right">
+              <div class="rh">Ce que le test</div>
+              <div class="ritem2"><div class="n">1</div><div>Un seul ping côté client — GET /v1/models, gratuit (principipe zéro-token).</div></div>
+              <div class="ritem2"><div class="n">2</div><div>Les modèles réellement chargés reviennent et remplissent la liste.</div></div>
+              <div class="ritem2"><div class="n">3</div><div>Ton choix est persisté ; les dots « en cours » du dashboard s'appuient sur ce socle.</div></div>
+              <div style="height:10px"></div>
+              <div class="rh">Les trois états — pas un quatrième</div>
+              <div class="ritem2"><div class="d" style="width:9px;height:9px;border-radius:50%;background:var(--green);flex:0 0 9px;margin-top:3px"></div><div><b style="color:var(--text)">Connecté</b> — modèles chargés lisibles dans la surface.</div></div>
+              <div class="ritem2"><div class="d" style="width:9px;height:9px;border-radius:50%;background:var(--red);flex:0 0 9px;margin-top:3px"></div><div><b style="color:var(--text)">Injoignable</b> — « LM Studio semble éteint » + Réessayer. Jamais d'impasse.</div></div>
+              <div class="ritem2"><div class="d" style="width:9px;height:9px;border-radius:50%;background:var(--accent);flex:0 0 9px;margin-top:3px"></div><div><b style="color:var(--text)">Test en cours</b> — bouton désactivé, spinner natif.</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ VUE V10 : caption greffée « · compacté » (delestage seul — pas de note au fil) ============ -->
+      <div class="vue" id="vue-budget-compacte">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">9 812 tok · 60 % du contexte · compacté</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:60%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Relis tout le dossier des stories P4 et détaille chaque finding.</div>
+            <div class="bulle ai md">
+              <p>Le dossier tient à nouveau dans le budget — les anciens échanges ont été délestés à l'assemblage, la réponse suit ci-dessous :</p>
+            </div>
+          </div>
+          <div class="composer"><div class="hint">Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne</div><div class="envoyer">Envoyer</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
+
+      <!-- ============ VUE V10 : note de tour compacté (événement resume — FAINT au fil, pas de modal) ============ -->
+      <div class="vue" id="vue-note-tour-compacte">
+        <div class="ovl"><div class="panel chat">
+          <div class="chead">
+            <div class="avatar" style="background:hsl(265,70%,72%)">W</div>
+            <div><div class="nom">Winston</div><div class="honn">session en cours · suivie dans Sessions</div></div>
+            <div class="sp"></div>
+            <div class="caption">8 431 tok · 52 % du contexte · compacté</div>
+            <div class="closex">✕</div>
+          </div>
+          <div class="budgetbar"><i style="width:52%"></i></div>
+          <div class="fil">
+            <div class="bulle me">Reprends la revue complète du dossier P4 — tout le fil, pas seulement la fin.</div>
+            <div class="lignefaint">Historique résumé pour tenir dans le budget — le modèle voit un résumé ; tout reste au ledger.</div>
+            <div class="bulle ai md">
+              <p>Voici la revue reprise sur la base du résumé — les points clos sont cités tels quels, les findings restent intacts :</p>
+            </div>
+          </div>
+          <div class="composer"><div class="hint">Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne</div><div class="envoyer">Envoyer</div></div>
+          <div class="pfoot">Échap referme · clic hors panneau</div>
+        </div></div>
+      </div>
 
       <!-- ============ VUE : palette sur données réelles ============ -->
       <div class="vue" id="vue-palette-reelle">
