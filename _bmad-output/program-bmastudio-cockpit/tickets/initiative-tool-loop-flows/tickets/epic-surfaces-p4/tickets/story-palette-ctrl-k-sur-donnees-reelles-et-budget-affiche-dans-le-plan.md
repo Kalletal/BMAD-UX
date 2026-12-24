@@ -3,7 +3,7 @@ title: 'Palette Ctrl+K sur données réelles et budget affiché dans le chat'
 type: feature
 ticket: '2'
 created: '2026-12-24'
-status: built
+status: done
 baseline_revision: 'ddf7809f66119015daf8a7980cee49dd498b8af2'
 route: full
 route_source: auto

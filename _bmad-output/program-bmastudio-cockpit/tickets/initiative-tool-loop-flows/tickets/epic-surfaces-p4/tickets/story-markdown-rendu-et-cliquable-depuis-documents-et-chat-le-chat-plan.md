@@ -3,7 +3,7 @@ title: 'Markdown rendu et cliquable depuis Documents et chat — le chat reste m
 type: feature
 ticket: '1'
 created: '2026-12-24'
-status: built
+status: done
 baseline_revision: '9a813478ec99a872467ff873a72987f557d93412'
 route: full
 route_source: auto

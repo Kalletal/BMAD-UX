@@ -3,7 +3,7 @@ title: 'Compaction moteur au-delà du budget calibré (AD-21)'
 type: feature
 ticket: 1
 created: '2026-12-24'
-status: built
+status: done
 baseline_revision: '76b5024ec553286de07f3feb1847063e929fe93e'
 route: full
 route_source: auto
