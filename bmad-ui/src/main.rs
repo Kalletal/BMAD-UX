@@ -2199,7 +2199,8 @@ fn draw_key_chip(ui: &mut egui::Ui, label: &str) {
 
 /// Titlebar app-drawn (E01-REQ-02/03) : mark + titre à gauche, minimize/maximize/
 /// close à droite ; chaque bouton accomplit son action OS réelle via ViewportCommand,
-/// et la zone centrale déplace la fenêtre via StartDrag.
+/// et la zone centrale déplace la fenêtre via StartDrag (premier mouvement sous
+/// pression) ou bascule maximize/restore au double-clic.
 fn draw_titlebar(ctx: &egui::Context) {
     egui::TopBottomPanel::top("titlebar")
         .exact_height(TITLEBAR_HEIGHT)
@@ -2248,13 +2249,50 @@ fn draw_titlebar(ctx: &egui::Context) {
                 )
             });
             let down = drag_resp.is_pointer_button_down_on();
-            let was_down = ui
-                .data_mut(|d| d.get_temp::<bool>(egui::Id::new("titlebar_drag_was_down")))
-                .unwrap_or(false);
-            if down && !was_down && primary_press {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            // Convention WM attendue (décision Gilles 2026-12-24) : double-clic sur la zone drag
+            // = bascule maximize/restore via la MÊME commande que le bouton fenêtre. Le double-clic
+            // supprime le StartDrag du déplacement (sinon la session de déplacement et le
+            // maximize se curseraient côté compositeur). Les boutons fenêtre, alloués après la
+            // zone, gardent la priorité au pointeur : un double-clic sur un bouton ne vient pas ici.
+            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            let double_clic = drag_resp.double_clicked();
+            // StartDrag n'est PLUS envoyé au pressage : la session de déplacement Wayland prend
+            // un grab sur le pointeur et AVALE le relâchement (revue visuelle 2026-12-24 : l'app
+            // ne voyait que les pressages, jamais les relâchements) — envoyé au pressage, il
+            // rendait tout clic invisible à egui, dont le double-clic. Envoyé à la place au
+            // premier MOUVEMENT réel sous pression primaire (bouton toujours enfoncé), une fois
+            // par pressage.
+            // `sent` démarre à VRAI : armé (faux) uniquement par un pressage primaire tombant sur
+            // la zone (`down` = flag widget, déjà faux si un bouton fenêtre a pris la priorité
+            // pointeur) — un pressage + mouvement ailleurs dans l'app n'ouvre donc jamais une
+            // session de déplacement. Pas de front montant à surveiller : ré-armement à chaque
+            // pressage dans la zone, idempotent et survivant à l'état « relâchement avalé » où
+            // egui croit encore le bouton enfoncé après une session de déplacement.
+            let mut sent = ui
+                .data_mut(|d| d.get_temp::<bool>(egui::Id::new("titlebar_drag_sent")))
+                .unwrap_or(true);
+            if down && primary_press {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("titlebar_drag_sent"), false));
+                sent = false;
             }
-            ui.data_mut(|d| d.insert_temp(egui::Id::new("titlebar_drag_was_down"), down));
+            // Déplacement CUMULÉ depuis le pressage (pas le delta frame-par-frame : un drag
+            // lent à 1 px/frame ne l'aurait jamais franchi). Tolérance de clic propre à egui :
+            // 6 px (`InputOptions::max_click_dist`) — au-delà, le relâchement cesse d'être un
+            // clic, déplacement et double-clic ne peuvent donc pas se déclencher sur le même geste.
+            let moved_enough = ctx.input(|i| {
+                i.pointer.button_down(egui::PointerButton::Primary)
+                    && match (i.pointer.latest_pos(), i.pointer.press_origin()) {
+                        (Some(now), Some(origin)) => origin.distance(now) > 3.0,
+                        _ => false,
+                    }
+            });
+            if moved_enough && !sent && !double_clic {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("titlebar_drag_sent"), true));
+            }
+            if double_clic {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
 
             // Une seule rangée horizontale : les éléments de gauche allouent depuis le
             // curseur, puis l'enfant RTL reçoit la largeur restante et colle ses boutons
@@ -2271,7 +2309,6 @@ fn draw_titlebar(ctx: &egui::Context) {
                 );
 
                 // Boutons fenêtre à droite ; ordre de push inversé car layout RTL.
-                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Le comp n'a que `.wctl{gap:2px}` ; sans ce zero, l'item_spacing
                     // par défaut d'egui s'ajoute au gap (mesuré 52 px entre centres,
@@ -2411,6 +2448,116 @@ fn draw_window_icon(
                 stroke,
             );
         }
+    }
+}
+
+/// Chrome fenêtre : double-clic sur la zone drag = bascule maximize/restore (convention WM,
+/// décision Gilles 2026-12-24) — gardé headless via `ctx.viewport(|v| v.commands)` (temps egui
+/// figé en test : dans la séquence multi-frames [move, press, release, press, release], le
+/// second relâchement tombe dans la fenêtre de double-clic).
+#[cfg(test)]
+mod tests_titlebar {
+    use super::*;
+
+    fn bouton(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        }
+    }
+
+    /// Séquence multi-frames sur un MÊME contexte : une frame par groupe d'événements (sonde
+    /// vérifiée — un frame unique portant les quatre événements n'atteint pas l'état pointeur ;
+    /// egui construit l'interaction depuis la frame précédente).
+    fn sequence(ctx: &egui::Context, frames: Vec<Vec<egui::Event>>, cmds: &mut Vec<egui::ViewportCommand>) {
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        for events in frames {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    draw_titlebar(ctx);
+                    cmds.extend(ctx.viewport(|v| v.commands.clone()));
+                },
+            );
+        }
+    }
+
+    /// [move, press, release, press, release] : un double-clic complet sur la zone drag.
+    fn clics(pos: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        vec![
+            vec![egui::Event::PointerMoved(pos)],
+            vec![bouton(pos, true)],
+            vec![bouton(pos, false)],
+            vec![bouton(pos, true)],
+            vec![bouton(pos, false)],
+        ]
+    }
+
+    /// Double-clic sur la zone drag : maximize (état initial fenêtré) via la commande du bouton.
+    #[test]
+    fn double_clic_zone_drag_bascule_maximize() {
+        let ctx = egui::Context::default();
+        let mut cmds = Vec::new();
+        sequence(&ctx, clics(egui::pos2(600.0, TITLEBAR_HEIGHT * 0.5)), &mut cmds);
+        assert!(
+            cmds.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(true))),
+            "le double-clic maximise : {cmds:?}"
+        );
+        // Sans mouvement sous pression, aucun StartDrag : la session de déplacement avalerait
+        // les relâchements (bug Wayland constaté en revue visuelle 2026-12-24).
+        assert!(
+            !cmds.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag)),
+            "le double-clic sans mouvement n'ouvre aucune session de déplacement : {cmds:?}"
+        );
+    }
+
+    /// Mouvement réel sous pression = déplacement (StartDrag), JAMAIS maximize : le geste
+    /// simple ne doit pas avaler la branche double-clic.
+    #[test]
+    fn mouvement_sous_pression_declenche_start_drag() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(600.0, TITLEBAR_HEIGHT * 0.5);
+        let mut cmds = Vec::new();
+        sequence(
+            &ctx,
+            vec![
+                vec![egui::Event::PointerMoved(pos)],
+                vec![bouton(pos, true)],
+                vec![egui::Event::PointerMoved(egui::pos2(pos.x + 12.0, pos.y))],
+                vec![bouton(pos, false)],
+            ],
+            &mut cmds,
+        );
+        assert!(
+            cmds.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag)),
+            "le mouvement sous pression déplace la fenêtre : {cmds:?}"
+        );
+        assert!(
+            !cmds.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(_))),
+            "le geste simple ne maximise pas : {cmds:?}"
+        );
+    }
+
+    /// Pressage + relâchement SANS mouvement : aucune commande viewport — le clic reste
+    /// visible d'egui (c'est ce qui rend le double-clic possible ; un StartDrag au pressage
+    /// avalait le relâchement côté Wayland).
+    #[test]
+    fn pressage_sans_mouvement_aucune_commande() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(600.0, TITLEBAR_HEIGHT * 0.5);
+        let mut cmds = Vec::new();
+        sequence(
+            &ctx,
+            vec![
+                vec![egui::Event::PointerMoved(pos)],
+                vec![bouton(pos, true)],
+                vec![bouton(pos, false)],
+            ],
+            &mut cmds,
+        );
+        assert!(cmds.is_empty(), "pressage sans mouvement : aucune commande : {cmds:?}");
     }
 }
 
