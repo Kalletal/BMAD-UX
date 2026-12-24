@@ -1,8 +1,9 @@
 //! E10-REQ-03 — palette Ctrl+K sur données réelles (epic-surfaces-p4) : la couche
 //! `Couche::Palette` délègue sa peinture à ce module — fuzzy sur le snapshot watch courant
 //! (skills = scan réel `.agents/skills/`, agents = roster scanné du disque), groupes AGENTS puis
-//! SKILLS avec dédoublonnage, `Enter` copie `/{slug}` au presse-papiers + pied « Copié … » puis
-//! fermeture ~1,1 s (tween 150 ms). Le placeholder D2 a disparu : aucune ligne inventée (INV-2),
+//! SKILLS avec dédoublonnage, `Enter` OU clic sur une ligne copie `/{slug}` au presse-papiers +
+//! pied « Copié … » puis fermeture ~1,1 s (tween 150 ms). Le placeholder D2 a disparu : aucune
+//! ligne inventée (INV-2),
 //! aucun catalogue recopié (INV-3), aucun envoi ni ouverture (la copie est une RÉFÉRENCE — le
 //! moteur P4 n'a pas de parseur slash).
 //!
@@ -56,9 +57,22 @@ pub struct LignePalette {
     pub hue: u16,
 }
 
-/// Commande canonique copiée par `Enter` : `/{slug}` (agent → son code, skill autonome → son nom).
+/// Commande canonique copiée par `Enter` OU clic sur une ligne : `/{slug}` (agent → son code,
+/// skill autonome → son nom).
 pub fn slug_commande(ligne: &LignePalette) -> String {
     format!("/{}", ligne.slug)
+}
+
+/// Validation d'une ligne — UNE SEULE implémentation pour `Enter` ET pour le clic : copie la
+/// commande canonique [`slug_commande`] (`/{slug}`) au presse-papiers + arme la machine
+/// copie→fermeture (contrat V4 : la copie est une RÉFÉRENCE, jamais un envoi ni une ouverture).
+/// Le clic sur une ligne produit donc exactement la même action validée que `Enter` (remonté
+/// 2026-12-24 : « les résultats ne sont pas cliquables » — un clic qui ne ferait que re-sélectionner
+/// ce que le survol affiche déjà est invisible).
+fn valider_ligne(ctx: &egui::Context, etat: &mut EtatPalette, ligne: &LignePalette) {
+    ctx.copy_text(slug_commande(ligne));
+    etat.copie = Some((ligne.slug.clone(), Instant::now()));
+    ctx.request_repaint();
 }
 
 /// Prédicat PUR de requalification du shell (audit matrice step-03, ligne REQ-03 « Catalogue
@@ -243,6 +257,10 @@ struct Sources {
 pub struct EtatPalette {
     pub query: String,
     pub selection: usize,
+    /// Sélection du frame PRÉCÉDENT (privé) — l'auto-scroll de `peindre_liste` ne se déclenche
+    /// QUE sur un changement de sélection, jamais à chaque frame (sinon il ramenait le scroll
+    /// vers la sélection et tuait le drag du thumb en pleine gestuelle, 2026-12-24).
+    selection_avant: usize,
     pub lignes: Vec<LignePalette>,
     /// Version du snapshot watch au dernier build (requalification à chaque vN STRICTEMENT
     /// supérieur — contrat E10-REQ-03 ; le shell compare avant d'appeler [`EtatPalette::reconstruire`]).
@@ -515,9 +533,8 @@ pub fn peindre_palette(
         }
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !etat.lignes.is_empty() {
             if let Some(ligne) = etat.lignes.get(etat.selection) {
-                ui.ctx().copy_text(slug_commande(ligne));
-                etat.copie = Some((ligne.slug.clone(), Instant::now()));
-                ui.ctx().request_repaint();
+                let ligne = LignePalette::clone(ligne); // cloné : `valider_ligne` reprend `etat` en mut.
+                valider_ligne(ui.ctx(), etat, &ligne);
             }
         }
     }
@@ -567,7 +584,7 @@ pub fn peindre_palette(
 
 /// Liste scrollable : micro-labels AGENTS / SKILLS, lignes 40 px (agent = avatar hue + nom
 /// graisse + rôle ; skill = nom + description tronquée), sélection accent-soft + survol =
-/// sélection, clic = sélection (validation = `Enter`, contrat), scrollbar overlay 8 px.
+/// sélection, clic = la MÊME validation que `Enter` (contrat V4), scrollbar overlay 8 px.
 fn peindre_liste(
     ui: &egui::Ui,
     corps: Rect,
@@ -584,14 +601,24 @@ fn peindre_liste(
     etat.borner_selection();
 
     // Auto-scroll : la sélection reste visible (↑↓ ne peut pas lancer une ligne hors écran).
-    if let Some(&y) = positions.get(etat.selection) {
-        let haut_vis = etat.scroll;
-        let bas_vis = haut_vis + corps.height();
-        if y < haut_vis {
-            etat.scroll = y;
-        } else if y + LIGNE_H > bas_vis {
-            etat.scroll = (y + LIGNE_H - corps.height()).max(0.0);
+    // Déclenché au CHANGEMENT de sélection uniquement, et jamais tant qu'un bouton est enfoncé :
+    // un auto-scroll à chaque frame ramenait le scroll vers la sélection et tuait le drag du
+    // thumb en pleine gestuelle (« il faut relâcher la souris et re-cliquer pour reprendre la
+    // main », 2026-12-24). `selection_avant` continue de suivre la sélection pendant le geste
+    // (sans snap) pour qu'aucun snap tardif ne se déclenche après le relâchement.
+    if etat.selection != etat.selection_avant {
+        if !ui.input(|i| i.pointer.any_down()) {
+            if let Some(&y) = positions.get(etat.selection) {
+                let haut_vis = etat.scroll;
+                let bas_vis = haut_vis + corps.height();
+                if y < haut_vis {
+                    etat.scroll = y;
+                } else if y + LIGNE_H > bas_vis {
+                    etat.scroll = (y + LIGNE_H - corps.height()).max(0.0);
+                }
+            }
         }
+        etat.selection_avant = etat.selection;
     }
 
     let mut peintre = ui.painter().clone();
@@ -600,6 +627,9 @@ fn peindre_liste(
     let x_ligne = corps.left() + 12.0 * p;
     let largeur_ligne = corps.width() - 24.0 * p - super::SB_SLOT * p;
     let mut groupe_courant: Option<Groupe> = None;
+    // Ligne cliquée, validée APRÈS la boucle : l'itérateur retient un emprunt de `etat.lignes`,
+    // incompatible avec `&mut EtatPalette` dans la boucle (la ligne est clonée à la capture).
+    let mut clic: Option<LignePalette> = None;
     for (i, ligne) in etat.lignes.iter().enumerate() {
         let y_rel = positions[i];
         // Micro-label de groupe (capitales, FAINT — idiom micro DESIGN.md).
@@ -631,7 +661,12 @@ fn peindre_liste(
             etat.selection = i;
         }
         if actif && resp.clicked() {
-            etat.selection = i; // clic = sélection ; la validation reste `Enter` (contrat V4).
+            etat.selection = i;
+            // Clic = MÊME validation que `Enter` (contrat V4) — gated comme le clavier pendant
+            // la fenêtre « Copié … ».
+            if etat.copie.is_none() {
+                clic = Some(LignePalette::clone(ligne));
+            }
         }
         if selectionnee {
             peintre.rect_filled(rect, CornerRadius::same((8.0 * p).round() as u8), teinte(accent_soft(), alpha));
@@ -678,6 +713,9 @@ fn peindre_liste(
                 }
             }
         }
+    }
+    if let Some(ligne) = clic {
+        valider_ligne(ui.ctx(), etat, &ligne);
     }
 
     // Scrollbar overlay 8 px (idiome `documents_view` — thumb drag + géométrie pure testée).
@@ -1029,6 +1067,157 @@ mod tests_peinture {
         peindre_frame(&ctx, screen, carte, &mut etat, &mut nav, vec![enter()], &mut copies);
         assert!(etat.copie.is_some(), "palette ré-ouverte : vivante (copie ré-armable)");
         assert_eq!(nav.couches.len(), 1, "la palette ré-ouverte ne se pop pas instantanément");
+    }
+
+    /// Géométrie du champ et du corps de liste — même calcul que `peindre_palette` (p = 1 en
+    /// test headless) : sert à viser le thumb et les lignes sans dupliquer la peinture.
+    fn geom_test(carte: Rect) -> (Rect, Rect) {
+        let pad = 20.0;
+        let champ = Rect::from_min_size(
+            pos2(carte.left() + pad, carte.top() + pad),
+            egui::vec2(carte.width() - 2.0 * pad, 38.0),
+        );
+        let liste_haut = champ.bottom() + 10.0;
+        let pied_haut = carte.bottom() - 26.0;
+        let corps = Rect::from_min_max(pos2(carte.left(), liste_haut), pos2(carte.right(), pied_haut));
+        (champ, corps)
+    }
+
+    /// Un frame headless complet (contexte réel + commandes de sortie capturées).
+    fn peindre_une_frame(
+        ctx: &egui::Context,
+        screen: Rect,
+        carte: Rect,
+        etat: &mut EtatPalette,
+        nav: &mut super::super::rail::NavState,
+        events: Vec<egui::Event>,
+        copies: &mut Vec<egui::OutputCommand>,
+    ) {
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    peindre_palette(ui, carte, etat, true, nav, 0);
+                });
+                copies.extend(ctx.output(|o| o.commands.clone()));
+            },
+        );
+    }
+
+    /// BUG-1 (reproduction gelée) : UN SEUL geste de drag sur le thumb doit emmener le scroll
+    /// jusqu'en bas sans relâcher ni re-grabber. L'auto-scroll par frame vers la sélection
+    /// ramenait le scroll à chaque frame et tuait le contrôle en pleine gestuelle (remonté par
+    /// Gilles le 2026-12-24 : « il faut relâcher la souris et re-cliquer pour reprendre la main »).
+    #[test]
+    fn drag_thumb_un_geste_descend_tout_en_bas() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let carte = Rect::from_center_size(screen.center(), egui::vec2(560.0, 480.0));
+        let mut nav = super::super::rail::NavState::default();
+        nav.ouvrir_palette();
+        let skills: Vec<bmad_core::Skill> = (0..30)
+            .map(|i| bmad_core::Skill { name: format!("skill-{i:02}"), description: "D".to_owned() })
+            .collect();
+        let mut etat = EtatPalette::default();
+        etat.reconstruire(&skills, &[], 1);
+        let (_, corps) = geom_test(carte);
+        let hauteur = hauteur_contenu(&etat.lignes);
+        let overflow = (hauteur - corps.height()).max(0.0);
+        assert!(overflow > 0.0, "liste overflowante pour le test");
+
+        // Thumb à scroll 0 : haut du corps, slot droit de 8 px.
+        let (y_rel, thumb_len) =
+            super::super::documents_view::geometrie_thumb(corps.height(), hauteur, etat.scroll, 1.0);
+        let x_thumb = corps.right() - 4.0;
+        let press = pos2(x_thumb, corps.top() + y_rel + thumb_len * 0.5);
+        let bouton = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+
+        let mut copies: Vec<egui::OutputCommand> = Vec::new();
+        peindre_une_frame(&ctx, screen, carte, &mut etat, &mut nav, vec![], &mut copies);
+        // GESTE UNIQUE : press sur le thumb, puis déplacements continus SANS relâcher.
+        peindre_une_frame(&ctx, screen, carte, &mut etat, &mut nav, vec![bouton(press, true)], &mut copies);
+        let mut y = press.y;
+        // Matrice BUG-1 : « scroll suit le geste frame par frame … le thumb peint reste sous le
+        // pointeur » — relevés à CHAQUE mouvement : avant correctif l'auto-scroll par frame
+        // ramenait le scroll et le thumb quittait le pointeur en pleine gestuelle.
+        let mut scrolls: Vec<f32> = Vec::new();
+        let mut pointeurs: Vec<f32> = Vec::new();
+        for _ in 0..40 {
+            y += 18.0;
+            peindre_une_frame(&ctx, screen, carte, &mut etat, &mut nav, vec![egui::Event::PointerMoved(pos2(press.x, y))], &mut copies);
+            scrolls.push(etat.scroll);
+            pointeurs.push(y);
+        }
+        peindre_une_frame(&ctx, screen, carte, &mut etat, &mut nav, vec![bouton(pos2(press.x, y), false)], &mut copies);
+        assert!(
+            etat.scroll >= overflow - 1.0,
+            "un seul geste emmène le scroll en bas : {} / {overflow}",
+            etat.scroll
+        );
+        // Le scroll ne régresse jamais pendant le geste (l'auto-scroll par frame faisait sauter
+        // le scroll à chaque frame avant correctif).
+        for fenetre in scrolls.windows(2) {
+            assert!(fenetre[1] >= fenetre[0], "le scroll ne régresse pas en pleine gestuelle : {scrolls:?}");
+        }
+        // « Le thumb peint reste sous le pointeur » : hors borne, le centre du thumb suit le
+        // pointeur 1:1 (y_rel = scroll × travel/overflow ; le drag applique dy × overflow/travel)
+        // — marge 2 px ; borné, le thumb s'arrête au plancher pendant que le pointeur continue.
+        let bord = scrolls.iter().position(|&s| s >= overflow - 1.0).unwrap_or(scrolls.len());
+        assert!(bord < scrolls.len(), "le geste atteint la borne basse : {scrolls:?}");
+        for i in 0..bord {
+            let (y_rel, thumb_len) =
+                super::super::documents_view::geometrie_thumb(corps.height(), hauteur, scrolls[i], 1.0);
+            let centre_thumb = corps.top() + y_rel + thumb_len * 0.5;
+            assert!(
+                (centre_thumb - pointeurs[i]).abs() <= 2.0,
+                "thumb sous le pointeur en pleine gestuelle : frame {i} — thumb {centre_thumb:.1} vs pointeur {:.1}",
+                pointeurs[i]
+            );
+        }
+    }
+
+    /// BUG-2 (reproduction gelée) : un clic press+release sur une ligne produit la MÊME validation
+    /// que `Enter` (copie `/{slug}` + armement) — un clic qui ne fait que re-sélectionner ce que
+    /// le survol affiche déjà était invisible (« les résultats ne sont pas cliquables »).
+    #[test]
+    fn clic_ligne_valide_comme_enter() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let carte = Rect::from_center_size(screen.center(), egui::vec2(560.0, 480.0));
+        let mut nav = super::super::rail::NavState::default();
+        nav.ouvrir_palette();
+        let mut etat = etat_figé(); // Agents (Sofia, sélection 0) puis Skills (bmad-build).
+        let (_, corps) = geom_test(carte);
+        // Ligne 0 : y = corps.top() + GROUPE_H, hauteur LIGNE_H — centre visé.
+        let centre_ligne = pos2(corps.left() + 100.0, corps.top() + GROUPE_H + LIGNE_H * 0.5);
+        let bouton = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+
+        let mut copies: Vec<egui::OutputCommand> = Vec::new();
+        peindre_une_frame(&ctx, screen, carte, &mut etat, &mut nav, vec![], &mut copies);
+        peindre_une_frame(
+            &ctx,
+            screen,
+            carte,
+            &mut etat,
+            &mut nav,
+            vec![bouton(centre_ligne, true), bouton(centre_ligne, false)],
+            &mut copies,
+        );
+        assert!(
+            copies.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == "/bmad-agent-po")),
+            "le clic valide comme Enter (copie de la commande canonique) : {copies:?}"
+        );
+        assert!(etat.copie.is_some(), "le clic arme la machine copie→fermeture");
     }
 
     /// Machine bornée sur `actif` : une palette ENTERRÉE (couche du dessus = une autre couche)
