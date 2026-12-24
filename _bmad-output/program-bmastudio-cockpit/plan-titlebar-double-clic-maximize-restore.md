@@ -59,4 +59,24 @@ Les gestes injectés par le portal ne tiennent pas les timing nominaux d'egui (a
 - Fumage build nominal (après retrait des constantes TEMP) : lancement + drag 40 px → x 353 → 393 ✓ ; instances de revue terminées, aucune instance `bmad-ui` laissée en cours.
 
 **Constat latente corrigée (finding daté):** StartDrag au pressage → grab de déplacement Wayland → relâchements avalés → tous les clics invisibles à egui (donc double-clic impossible, et tout clic de la titlebar sujet à l'habituel « premier clic mort »). Corrigé par le déclenchement au mouvement ; verrouillé par `pressage_sans_mouvement_aucune_commande`.
+
+## Addendum — icône d'état du bouton maximize (demande utilisateur, même jour)
+
+Gilles a demandé la modification de l'icône du bouton pour le passage en fenêtré : quand la
+fenêtre est maximisée, le bouton affiche le glyphe « restore » (deux carrés arrondis
+chevauchés — arrière haut-gauche, avant bas-droite — dans l'idiome filaire 12×12 stroke 1.4
+du comp) ; à l'état fenêtré, le carré simple du comp figé. Sélection du kind par la MÊME
+variable `maximized` que la commande envoyée au clic — l'icône ne peut pas diverger de l'action.
+
+- `IconKind::Restore` + branche de peinture dans `draw_window_icon` ; choix du kind au site
+  du bouton dans `draw_titlebar` ; aucun changement de commande ni de géométrie de bouton.
+- Vérification visuelle (build TEMP durée de clic valide 5 s pour l'injection portal —
+  constante retirée avant commit, grep RAS) :
+  - `03-fenetre-icone-maximize-carre.png` — état fenêtré : carré simple (comp figé inchangé).
+  - `04-fenetre-maximisee-icone-restore.png` — état maximisé (clic du bouton) : deux carrés
+    chevauchés, lisibles au recadrage ×5.
+  - `05-fenetre-restauree-icone-maximize-carre.png` — clic du bouton à l'état maximisé :
+    retour fenêtré (bounds 1280×800 @ 353,216) et icône de nouveau au carré simple.
+- `cargo test -p bmad-ui` -- SUCCESS : 172 passés. `cargo build --workspace` -- SUCCESS.
+- Clause ajoutée à la ligne « Chrome fenêtre » d'EXPERIENCE.md.
 <EOF>

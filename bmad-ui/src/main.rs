@@ -2318,7 +2318,18 @@ fn draw_titlebar(ctx: &egui::Context) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     ui.add_space(2.0 * p); // comp : `.wctl{gap:2px}`
-                    if window_button(ui, egui::Id::new("wbtn_maximize"), IconKind::Maximize) {
+                    // Icône d'état (demande Gilles 2026-12-24) : carré maximize à l'état
+                    // fenêtré, glyphe restore (deux carrés) quand la fenêtre est maximisée —
+                    // même source `maximized` que la commande envoyée au clic.
+                    if window_button(
+                        ui,
+                        egui::Id::new("wbtn_maximize"),
+                        if maximized {
+                            IconKind::Restore
+                        } else {
+                            IconKind::Maximize
+                        },
+                    ) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                     }
                     ui.add_space(2.0 * p);
@@ -2366,6 +2377,7 @@ fn draw_logo_mark(ui: &mut egui::Ui) {
 enum IconKind {
     Minimize,
     Maximize,
+    Restore,
     Close,
 }
 
@@ -2432,6 +2444,26 @@ fn draw_window_icon(
             painter.rect_stroke(
                 egui::Rect::from_center_size(center, egui::vec2(7.0 * p, 7.0 * p)),
                 CornerRadius::same((1.5 * p).round() as u8),
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+        }
+        // Restore : deux carrés arrondis chevauchés (arrière haut-gauche, avant bas-droite) —
+        // glyphe WM « passer en fenêtré » affiché quand la fenêtre est maximisée (demande
+        // Gilles 2026-12-24) ; même idiome filaire 12×12 stroke 1.4 que le carré du comp.
+        IconKind::Restore => {
+            let side = 6.0 * p;
+            let rx = CornerRadius::same((1.25 * p).round() as u8);
+            let off = 1.5 * p;
+            painter.rect_stroke(
+                egui::Rect::from_center_size(center - egui::vec2(off, off), egui::vec2(side, side)),
+                rx,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            painter.rect_stroke(
+                egui::Rect::from_center_size(center + egui::vec2(off, off), egui::vec2(side, side)),
+                rx,
                 stroke,
                 egui::StrokeKind::Middle,
             );
