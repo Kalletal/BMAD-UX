@@ -443,8 +443,14 @@ pub fn peindre_panneau(
     // E11 S2 (V10) — échange de style SCOPED : scrollbar overlay 8 px pour la colonne gauche
     // défilante de cet onglet. Le chat est GELÉ (sa scrollbar native n'est pas touchée) : le
     // style est restauré avant le retour de la peinture du panneau.
-    let bar_avant = ui.ctx().style().spacing.scroll.bar_width;
-    ui.ctx().style_mut(|s| s.spacing.scroll.bar_width = 8.0);
+    let (bar_avant, flottante_avant) = {
+        let s = ui.ctx().style().spacing.scroll;
+        (s.bar_width, s.floating_width)
+    };
+    ui.ctx().style_mut(|s| {
+        s.spacing.scroll.bar_width = 8.0;
+        s.spacing.scroll.floating_width = 8.0;
+    });
 
     // Frame identique aux panneaux à contenu réel (idiome carte E03).
     let r = CornerRadius::same((14.0 * p).round() as u8);
@@ -531,7 +537,10 @@ pub fn peindre_panneau(
     } else {
         peindre_corps_serveur(ui, corps, etat, ping, carte, interactive, p, &mut gestes);
     }
-    ui.ctx().style_mut(|s| s.spacing.scroll.bar_width = bar_avant);
+    ui.ctx().style_mut(|s| {
+        s.spacing.scroll.bar_width = bar_avant;
+        s.spacing.scroll.floating_width = flottante_avant;
+    });
     gestes
 }
 
@@ -657,10 +666,24 @@ fn peindre_champs_serveur(
     let mut clic_evaluer = false;
     // Sous-UI bornée à la colonne gauche (idiome egui pour les widgets de saisie).
     let interne = zone.shrink2(egui::vec2(26.0 * p, 20.0 * p));
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(interne), |enfant| {
+    // Largeur utile du contenu : zone entière moins les deux coussins latéraux de 26 px.
+    // `Ui::vertical` prend TOUTE la largeur restante d'une rangée horizontale — sans contrainte
+    // explicite, les champs débordaient jusqu'au bord droit du `ScrollArea` et le coussin droit
+    // (add_space de fermeture) passait hors clip : invisible (captures 2026-12-24 post-build).
+    // `set_width` ci-dessous rend le coussin droit réel.
+    let largeur_contenu = (zone.width() - 52.0 * p).max(40.0);
+    // Correction post-build (report visuel Gilles 2026-12-24) : la zone de défilement s'étale
+    // jusqu'au filet séparateur (`zone` entière, pas `interne`) pour que la scrollbar overlay
+    // 8 px Colle au liseré ; l'inset du comp (26 px latéraux, 20 px haut/bas) est reappliqué
+    // AUTOUR du contenu — espace vertical avant le `ScrollArea`, coussin horizontal dans sa
+    // fermeture. Les champs gardent leur position comp ; la barre flottante d'egui (qui ne
+    // réserve RIEN de sa largeur par défaut : `floating_allocated_width` = 0) repose désormais
+    // sur la bande vide du coussin, plus sur les bords droits des champs.
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(zone), |enfant| {
         if !interactive {
             enfant.disable(); // couche dessous de pile : peinte mais inertes.
         }
+        enfant.add_space(20.0 * p);
 
         // E11 S2 (V10) — la colonne gauche devient une zone de défilement VERTICAL : la géométrie
         // de la fenêtre reste GELÉE (OQ1), c'est la colonne qui défile (la section compactage
@@ -671,7 +694,14 @@ fn peindre_champs_serveur(
             .id_salt("reglages_colonne_gauche")
             .max_height(interne.height())
             .auto_shrink([false, false])
-            .show(enfant, |enfant| {
+            // Visibilité native `VisibleWhenNeeded` : le contrat E11-REQ-04 veut « contenu court
+            // → pas de scrollbar » ; la fade d'egui (largeur × `show_factor`, repaint piloté par
+            // l'app) est le comportement natif accepté par les Design Notes (barre éphémère).
+            .show(enfant, |conteneur| {
+                conteneur.horizontal(|row| {
+                    row.add_space(26.0 * p);
+                    row.vertical(|enfant| {
+                        enfant.set_width(largeur_contenu); // coussin droit réel (voir ci-dessus)
 
         // Intro générique au poste du comp (décision OQ2) — copie démo LM Studio/Qwen4 absente.
         let g_intro = galley_wrap(enfant, INTRO_GENERIQUE, 12.0, super::MUTED, enfant.available_width());
@@ -775,8 +805,10 @@ fn peindre_champs_serveur(
         // E11 S2 (V10) — section « Compactage du contexte » EN BOUT de colonne, après la carte
         // gate (elle porte sur le choix vérifié de modèle au-dessus — même ordre de lecture).
         peindre_section_compactage(enfant, etat, interactive, p);
-            });
-    });
+                    }); // vertical : contenu inset du comp (coussin horizontal de chaque côté)
+                }); // horizontal : coussin 26 px — la barre overlay repose sur la bande vide
+            }); // ScrollArea::show — son bord droit Colle au filet séparateur
+    }); // allocate_new_ui
     gestes.clic_ping |= clic_ping;
     gestes.clic_evaluer |= clic_evaluer;
 }

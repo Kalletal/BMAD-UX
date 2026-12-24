@@ -1143,7 +1143,10 @@ impl eframe::App for BmaStudioApp {
             gestes = egui::Area::new(Id::new("couches_overlay"))
                 .fixed_pos(pos2(0.0, 0.0))
                 .movable(false)
-                .interactable(false)
+                // Interactable : sans ça, egui ne suit pas le pointeur sur cette couche —
+                // `rect_contains_pointer` (donc le gate molette de `ScrollArea`) est toujours
+                // faux dans la couche et les widgets y sont inertes au pointeur (constaté
+                // 2026-12-24 : colonne Réglages non défilante, hover=false au debug).
                 .show(ctx, |ui| {
                     // L'Area se dimensionne sur son contenu : la allocation plein viewport
                     // garantit un clip screen_rect (pas de blink au premier frame d'ouverture,

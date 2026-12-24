@@ -195,6 +195,34 @@ ligne FAINT au fil sur méthode `resume`, une note par tour) — jamais deviné,
   l'implémenteur ( voir Review Triage Log) : troncature `u32` de `relire_fil`, commentaires
   contredits par le slice livré, identité `cle_config` non pincée, relecture mi-tour non pincée.
   Aucun patch ne touche le rendu — les preuves visuelles `revues/e11s2/` restent valides.
+- 2026-12-24 — correction post-build (report visuel Gilles : scrollbar de Réglages →
+  « Serveur d'inférence » décalée du liseré séparateur et passant sur les bords droits des
+  champs/menu déroulant ; capture « avant » `revues/e11s2/postbuild-20261224-avant-report-gilles.png`).
+  Trois causes racines, corrigées et vérifiées en direct (computer-use-linux ; captures après
+  `revues/e11s2/postbuild-20261224-idle-seam.png` / `-scroll-seam.png` / `-compactage-bas.png`) :
+  1. le `ScrollArea` était borné à `interne` (26 px intérieur du filet) → thumb flottant au milieu
+     de la colonne ; il s'étale désormais sur `zone` entière (bord droit au filet), l'inset du comp
+     étant reappliqué AUTOUR du contenu (espace vertical avant le `ScrollArea`, coussin horizontal
+     26 px dans sa fermeture).
+  2. `Ui::vertical` dans une rangée horizontale prend TOUTE la largeur restante → le coussin droit
+     passait hors clip (champs débordant jusqu'au bord du `ScrollArea`) ; largeur du contenu
+     contrainte explicitement (`set_width(zone.width − 52 px)`).
+  3. l'Area plein écran `couches_overlay` portait `interactable(false)` → egui ne suivait pas le
+     pointeur sur cette couche : `rect_contains_pointer` (gate molette du `ScrollArea`, idem drag
+     du thumb) toujours faux dans la couche — colonne non défilante et widgets de la boîte de
+     dialogue inertes au pointeur. Flag retiré ; molette + hover revérifiés en direct et le test
+     `couche_ouverte_le_backdrop_bloque_le_dessous_l_area_garde_ses_widgets` reste vert (le backdrop
+     bloque toujours le dessous, contrat modal intact).
+  Mesures après correction (fenêtre 1280×800, liseré x=1086) : champs terminés à 1059 (contour),
+  coussin PANEL 1060–1085, thumb collé au liseré (bord droit 1085) sans chevauchement (26 px entre
+  bord des champs et thumb) ; scroll molette fonctionnel (offset confirmé, 47 % de contenu déplacé)
+  et bout de colonne atteignable (quatre knobs compactage — capture dédiée). Largeur du thumb =
+  `show_factor` × 8 px (fade natif d'egui, repaint piloté par l'app) : les 8 px du contrat V10 sont
+  posés en style scoped (`bar_width`/`floating_width`) et la barre éphémère est le comportement
+  natif accepté par les Design Notes ; `AlwaysVisible` écarté (contrat E11-REQ-04 « contenu court →
+  pas de scrollbar »). `cargo test -p bmad-ui` : 181 verts. Note d'environnement : le binaire qui
+  tournait était plus ancien que la source (fingerprint cargo périmé) — rebuild forcé ; vérification
+  faite sur une instance dédiée, tuée en fin de session, instance de Gilles intacte.
 
 ## Plan Change Log
 
