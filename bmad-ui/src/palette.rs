@@ -32,6 +32,10 @@ pub const W_RIEN_CORRESPOND: &str =
 pub const W_CATALOGUE_VIDE: &str = "Rien sur le disque — le catalogue vient du projet ouvert.";
 pub const W_PLACEHOLDER_CHAMP: &str = "Rechercher skills, agents…";
 pub const W_AIDE_PIED: &str = "Échap referme · clic hors panneau";
+/// Caption explicative au-dessus du champ de recherche (une phrase, FIGÉE mot pour mot — demande
+/// utilisateur 2026-12-24 : la palette ne sert QU'À copier la commande d'un agent ou d'un skill).
+pub const W_CAPTION_PALETTE: &str =
+    "Cherche un agent ou un skill, puis Entrée ou clic copie sa commande /nom à coller dans une conversation.";
 /// Pied de confirmation après copie (mot pour mot ; `/{slug}` interpolé).
 pub fn pied_copie(slug: &str) -> String {
     format!("Copié : /{slug} — colle-le dans une conversation")
@@ -460,8 +464,19 @@ pub fn peindre_palette(
     ui.painter().rect_stroke(rect, r, Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Middle);
 
     let pad = 20.0 * p;
-    let champ_rect = Rect::from_min_size(
+    // Caption explicative au-dessus du champ (une phrase, FIGÉE — demande utilisateur 2026-12-24).
+    // Micro-typo FAINT (idiome micro-labels), CLIPPÉE au padding : sur écran étroit la carte
+    // rétrécit et la phrase est tronquée comme la query du champ.
+    let g_caption = galley(ui, W_CAPTION_PALETTE, 9.5, teinte(super::FAINT, alpha));
+    let mut peintre_caption = ui.painter().clone();
+    peintre_caption.set_clip_rect(Rect::from_min_max(
         pos2(rect.left() + pad, rect.top() + pad),
+        pos2(rect.right() - pad, rect.top() + pad + 14.0 * p),
+    ));
+    peintre_caption.galley(pos2(rect.left() + pad, rect.top() + pad), g_caption, teinte(super::FAINT, alpha));
+    // Champ décalé sous la ligne de caption (18 = ligne 12 + gouttière 6) — `geom_test` mirror.
+    let champ_rect = Rect::from_min_size(
+        pos2(rect.left() + pad, rect.top() + pad + 18.0 * p),
         egui::vec2(rect.width() - 2.0 * pad, 38.0 * p),
     );
     ui.painter().rect_filled(champ_rect, CornerRadius::same((10.0 * p).round() as u8), teinte(super::BG_DARK, alpha));
@@ -836,6 +851,16 @@ mod tests {
         assert_eq!(slug_commande(&lignes[1]), "/bmad-build");
     }
 
+    /// Wording FIGÉ (demande utilisateur 2026-12-24) : la caption explicative au-dessus du champ,
+    /// mot pour mot — la palette ne sert qu'à copier la commande, le texte doit le dire.
+    #[test]
+    fn caption_explicative_word_for_word() {
+        assert_eq!(
+            W_CAPTION_PALETTE,
+            "Cherche un agent ou un skill, puis Entrée ou clic copie sa commande /nom à coller dans une conversation."
+        );
+    }
+
     /// Query sans match → liste vide (l'état nommé « Rien ne correspond » est choisi par la
     /// peinture — jamais une ligne inventée, INV-2).
     #[test]
@@ -1070,11 +1095,12 @@ mod tests_peinture {
     }
 
     /// Géométrie du champ et du corps de liste — même calcul que `peindre_palette` (p = 1 en
-    /// test headless) : sert à viser le thumb et les lignes sans dupliquer la peinture.
+    /// test headless) : sert à viser le thumb et les lignes sans dupliquer la peinture. La ligne
+    /// de caption explicative (18 = ligne 12 + gouttière 6) fait partie du décalage du champ.
     fn geom_test(carte: Rect) -> (Rect, Rect) {
         let pad = 20.0;
         let champ = Rect::from_min_size(
-            pos2(carte.left() + pad, carte.top() + pad),
+            pos2(carte.left() + pad, carte.top() + pad + 18.0),
             egui::vec2(carte.width() - 2.0 * pad, 38.0),
         );
         let liste_haut = champ.bottom() + 10.0;
