@@ -1,5 +1,5 @@
 ---
-id: 10
+id: 13
 type: bug
 title: "Relier un panneau pendant un tour en cours : le panneau tombe en Repos, Envoyer désactivé, plus de « ■ Arrêter »"
 parent: none

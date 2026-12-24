@@ -1,5 +1,5 @@
 ---
-id: 9
+id: 12
 type: bug
 title: "Lancement de bmad-ui sans argv[1] : racine projet vide — le confinement moteur refuse les outils chemin"
 parent: none
