@@ -218,6 +218,11 @@ pub struct RelectureLigne {
     pub texte: String,
     /// Note FAINT si la ligne est un partiel interrompu (sinon `None`).
     pub note: Option<NoteRelecture>,
+    /// E11 S2 (AD-21/V10, additif) — la DERNIÈRE ligne `message{assistant}` d'un tour dont le
+    /// ledger porte un `compactage{methode:"resume"}` : la réponse que l'utilisateur lit a été
+    /// produite depuis un contexte résumé (surface 3 — relue du ledger, jamais devinée).
+    /// UNE note par tour : les répétitions `resume` restent au ledger seulement.
+    pub resume_note: bool,
 }
 
 /// Résumé pur d'un fichier ledger relu : `ResumeSession` depuis les lignes `lire_lignes`.
@@ -282,10 +287,29 @@ pub fn resume_session(id: &str, lignes: &[serde_json::Value]) -> ResumeSession {
 /// Lignes corrompues déjà écartées par [`lire_lignes`] ; un message sans rôle/contenu textuel est
 /// écarté isolément (jamais de panic).
 pub fn relire_fil(lignes: &[serde_json::Value]) -> Vec<RelectureLigne> {
+    // E11 S2 (AD-21/V10) — tours dont le contexte envoyé a été RÉSUMÉ : le fait est nommé une
+    // fois par tour, sur la dernière ligne `message{assistant}` de ce tour. Ligne `compactage`
+    // corrompue (méthode ou tour absent/non numérique/hors u32) : ignorée (parser défensif,
+    // INV-2) — jamais de troncature silencieuse (collision avec un tour légitime).
+    let tours_resumes: std::collections::HashSet<u32> = lignes
+        .iter()
+        .filter(|l| kind(l) == Some("compactage") && l.get("methode").and_then(|m| m.as_str()) == Some("resume"))
+        .filter_map(|l| l.get("tour").and_then(|t| t.as_u64()).and_then(|t| u32::try_from(t).ok()))
+        .collect();
+    // Index de la DERNIÈRE ligne `message{assistant}` par tour — la réponse que l'utilisateur lit.
+    let derniere_assistant_par_tour: std::collections::HashMap<u32, usize> = lignes
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            kind(l) == Some("message") && l.get("role").and_then(|r| r.as_str()) == Some("assistant")
+        })
+        .filter_map(|(i, l)| l.get("tour").and_then(|t| t.as_u64()).and_then(|t| u32::try_from(t).ok().map(|t| (t, i))))
+        .collect();
     lignes
         .iter()
-        .filter(|l| kind(l) == Some("message"))
-        .filter_map(|l| {
+        .enumerate()
+        .filter(|(_, l)| kind(l) == Some("message"))
+        .filter_map(|(i, l)| {
             let role = texte(l, "role");
             if role.is_empty() {
                 return None;
@@ -301,7 +325,13 @@ pub fn relire_fil(lignes: &[serde_json::Value]) -> Vec<RelectureLigne> {
             } else {
                 None
             };
-            Some(RelectureLigne { role, texte, note })
+            let resume_note = role == "assistant"
+                && l.get("tour")
+                    .and_then(|t| t.as_u64())
+                    .and_then(|t| u32::try_from(t).ok())
+                    .map(|t| tours_resumes.contains(&t) && derniere_assistant_par_tour.get(&t) == Some(&i))
+                    .unwrap_or(false);
+            Some(RelectureLigne { role, texte, note, resume_note })
         })
         .collect()
 }
@@ -554,5 +584,65 @@ mod tests {
         assert_eq!(fil[4].texte, "début");
         assert_eq!(fil[5].note, None, "marqueur inconnu → pas de note, texte conservé (défensif E6)");
         assert!(relire_fil(&[]).is_empty());
+    }
+
+    /// E11 S2 (AD-21/V10) — `resume_note` : la DERNIÈRE ligne `message{assistant}` d'un tour avec
+    /// `compactage{methode:"resume"}` porte la note ; `delestage_seul` → aucune ; deux `resume`
+    /// d'un même tour → UNE seule note (le fait est nommé une fois par tour) ; lignes `compactage`
+    /// corrompues (tour/méthode absents) ignorées ; readers intacts.
+    #[test]
+    fn relire_fil_note_resume_par_tour() {
+        let lignes = vec![
+            v(r#"{"v":1,"ts":"t","kind":"session_start","agent":"a","modele":"m"}"#),
+            // Tour 1 — resume : la dernière ligne assistant du tour est marquée.
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"q1","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"compactage","tour":1,"appel":2,"methode":"resume","avant_est":100,"apres_est":40,"tokens_gagnes":60}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"partiel1","tour":1,"tentative":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reponse1","tour":1}"#),
+            // Tour 2 — delestage_seul : AUCUNE note (le délestage n'est pas un résumé).
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"q2","tour":2}"#),
+            v(r#"{"v":1,"ts":"t","kind":"compactage","tour":2,"appel":1,"methode":"delestage_seul","avant_est":100,"apres_est":40,"tokens_gagnes":60}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reponse2","tour":2}"#),
+            // Tour 3 — deux resumes (répétitions) : UNE note, sur la dernière ligne assistant.
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"q3","tour":3}"#),
+            v(r#"{"v":1,"ts":"t","kind":"compactage","tour":3,"appel":1,"methode":"resume","avant_est":100,"apres_est":40,"tokens_gagnes":60}"#),
+            v(r#"{"v":1,"ts":"t","kind":"compactage","tour":3,"appel":3,"methode":"resume","avant_est":100,"apres_est":50,"tokens_gagnes":50}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reponse3a","tour":3}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reponse3b","tour":3}"#),
+            // Tour 4 — ligne `compactage` corrompue (méthode absente) : ignorée, aucune note.
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"q4","tour":4}"#),
+            v(r#"{"v":1,"ts":"t","kind":"compactage","appel":1,"avant_est":100,"apres_est":40,"tokens_gagnes":60}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reponse4","tour":4}"#),
+        ];
+        let fil = relire_fil(&lignes);
+        assert_eq!(fil.len(), 10, "les lignes compactage ne deviennent jamais des bulles");
+        let assistant: Vec<&RelectureLigne> = fil.iter().filter(|l| l.role == "assistant").collect();
+        assert_eq!(assistant[0].resume_note, false, "partiel du tour 1 : pas la dernière ligne");
+        assert_eq!(assistant[1].resume_note, true, "dernière ligne assistant du tour resume → note");
+        assert_eq!(assistant[2].resume_note, false, "delestage_seul → aucune note");
+        assert_eq!(assistant[3].resume_note, false, "première ligne assistant d'un tour à deux resumes → pas la note");
+        assert_eq!(assistant[4].resume_note, true, "deux resumes → UNE note sur la dernière ligne");
+        assert_eq!(assistant[5].resume_note, false, "ligne compactage corrompue → ignorée");
+        assert!(fil.iter().all(|l| l.role == "user" || !l.resume_note || l.role == "assistant"), "seules les lignes assistant portent la note");
+    }
+
+    /// E11 S2 (revue) — `tour` hors u32 : un `compactage{methode:"resume", tour: 4294967297}` est
+    /// IGNORÉ (aucune troncature silencieuse → aucune collision avec un tour légitime) ; la ligne
+    /// assistant de ce tour ne porte aucune note, et le tour 1 sans compactage n'en porte pas plus.
+    #[test]
+    fn relire_fil_tour_hors_u32_ignore() {
+        let lignes = vec![
+            v(r#"{"v":1,"ts":"t","kind":"session_start","agent":"a","modele":"m"}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"q1","tour":1}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reponse1","tour":1}"#),
+            // Troncature `as u32` : 4294967297 → 1, collision avec le tour 1 légitime.
+            v(r#"{"v":1,"ts":"t","kind":"compactage","tour":4294967297,"appel":1,"methode":"resume","avant_est":100,"apres_est":40,"tokens_gagnes":60}"#),
+            v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"reponse2","tour":4294967297}"#),
+        ];
+        let fil = relire_fil(&lignes);
+        assert_eq!(fil.len(), 3, "les lignes compactage ne deviennent jamais des bulles");
+        let assistant: Vec<&RelectureLigne> = fil.iter().filter(|l| l.role == "assistant").collect();
+        assert_eq!(assistant[0].resume_note, false, "tour 1 sans compactage resume : aucune note");
+        assert_eq!(assistant[1].resume_note, false, "tour hors u32 : ligne ignorée, aucune note");
     }
 }

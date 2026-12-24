@@ -100,7 +100,7 @@ impl Collecteur {
 }
 
 fn configurer(moteur: &bmad_engine::Moteur, url: &str) {
-    envoyer(moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3 });
+    envoyer(moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
 }
 
@@ -697,7 +697,7 @@ fn course_ec1_deux_tours_signal_non_perdu() {
 fn boot_deux_sessions_zero_appel_zero_ledger() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
     let h = harnais(None);
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     ouvrir_session(&h.moteur, CLE);
     ouvrir_session(&h.moteur, CLE_B);
     envoyer(&h.moteur, EngineCommand::Souscrire);
@@ -1460,7 +1460,7 @@ fn coupe_milieu_de_flux() {
 fn ouverture_sans_geste_zero_requete() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
     let h = harnais(None);
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
@@ -1482,7 +1482,7 @@ fn vivacite_transitions_apres_session_creee() {
         )));
     });
     let h = harnais(None);
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
@@ -1552,8 +1552,8 @@ fn configurer_url_et_bearer_appliques_au_tour_suivant() {
     let (url_ancienne, requetes_anciennes) = stub(|_flux, _entetes, _corps| {});
 
     let h = harnais(None);
-    envoyer(&h.moteur, EngineCommand::Configurer { url: url_ancienne, cle: String::new(), timeout_s: 3 });
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: "cle-test".to_owned(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url: url_ancienne, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: "cle-test".to_owned(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
 
@@ -1601,7 +1601,7 @@ fn reprise_meme_fichier_historique_charge() {
     )
     .unwrap();
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession {
         session: CLE.to_owned(),
         agent: AGENT.to_owned(),
@@ -1895,7 +1895,7 @@ fn serveur_muet_en_tetes_connexion_bornee_timeout() {
     });
 
     let h = harnais(None);
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 1 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 1, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
 
     let t0 = std::time::Instant::now();
@@ -2140,7 +2140,7 @@ fn branche_budget_tour_echoue_type() {
 fn branche_modele_non_choisi_tour_echoue_type() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
     let h = harnais(None);
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: String::new(), reprise: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
 
@@ -3141,7 +3141,7 @@ fn budget_echanges_en_vol_entiers_paires_anciennes_tronquees() {
         }
     });
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
@@ -3505,7 +3505,7 @@ fn reprise_ledger_portant_lignes_outil_ignores() {
         ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("bonjour", None)));
     });
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
@@ -3693,7 +3693,7 @@ fn e11_tour_au_dela_du_seuil_acheve_via_compactage() {
         }
     });
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
@@ -3785,7 +3785,7 @@ fn e11_compactage_a_chaque_appel_interne_au_dela_du_seuil() {
         }
     });
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
@@ -3919,7 +3919,7 @@ fn e11_automatisme_desactive_pas_de_resume() {
         ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-D", Some(USAGE_FIXTURE))));
     });
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
@@ -3994,7 +3994,7 @@ fn e11_resume_echoue_durcissement_jamais_mort() {
         }
     });
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
@@ -4056,7 +4056,7 @@ fn e11_resume_surdimensionnel_rejete_durcissement() {
         }
     });
 
-    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3 });
+    envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
@@ -4075,5 +4075,202 @@ fn e11_resume_surdimensionnel_rejete_durcissement() {
     let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
     assert_eq!(compactages.len(), 1);
     assert_eq!(compactages[0]["methode"], "delestage_seul", "la réduction vient du durcissement, pas du résumé");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11 S2 (E11-REQ-04/05) — knobs portés par `Configurer` SANS redémarrage : automatisme Éteint
+/// via config → ZÉRO appel de résumé, le compactage reste le délestage seul ; puis automatisme
+/// Réactivé par un second `Configurer` (même moteur) → l'assemblage SUIVANT résume et l'événement
+/// typé [`EngineEvent::Compactage`] est émis avec payload VERBATIM (clé de session + tour +
+/// méthode), identique à la ligne ledger. Le budget voyage lui aussi par config (option A V10).
+#[test]
+fn e11_s2_knobs_configurer_effectifs_sans_redemarrage() {
+    let h = harnais(None); // aucune surcharge de test : les knobs viennent UNIQUEMENT de la config.
+    ecrire_skill_volumineux(&h.racine, &"S".repeat(3_000));
+    let fid = "20260101-000006-knobs";
+    let mut ancien: Vec<(&str, String)> = Vec::new();
+    for i in 0..3 {
+        ancien.push(("user", format!("HISTORIQUE-K-{i}-{}", "u".repeat(300))));
+        ancien.push(("assistant", format!("REP-K-{i}-{}", "r".repeat(300))));
+    }
+    ancien.push(("user", format!("GROS-U-K-{}", "g".repeat(3_000))));
+    ancien.push(("assistant", format!("GROS-R-K-{}", "g".repeat(3_000))));
+    ecrire_historique_reprise(&h.racine, fid, &ancien);
+
+    let corps_resume = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"RÉSUMÉ-K-SYNTHETISÉ\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":400,\"completion_tokens\":40,\"total_tokens\":440}}";
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        if corps.contains("\"stream\":false") {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{corps_resume}",
+                    corps_resume.len()
+                ),
+            );
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-K", Some(USAGE_FIXTURE))));
+        }
+    });
+
+    // Tour 1 — automatisme ÉTEINT via `Configurer` : délestage seul, zéro appel de résumé.
+    envoyer(
+        &h.moteur,
+        EngineCommand::Configurer {
+            url: url.clone(),
+            cle: String::new(),
+            timeout_s: 3,
+            budget_calibre: Some(8_000),
+            seuil_compactage_pct: None,
+            methode_compactage: Some(MethodeCompactage::Hybride),
+            automatisme_compactage: Some(false),
+        },
+    );
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 1, "automatisme Éteint : zéro POST résumé");
+    let ledger = lire_ledger(&h.racine, fid);
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 1, "le délestage seul a compacté");
+    assert_eq!(compactages[0]["methode"], "delestage_seul");
+
+    // Tour 2 — automatisme RÉACTIVÉ par un second `Configurer` (même moteur, sans redémarrage) :
+    // l'assemblage suivant résume ; l'événement typé porte le payload VERBATIM.
+    envoyer(
+        &h.moteur,
+        EngineCommand::Configurer {
+            url: url.clone(),
+            cle: String::new(),
+            timeout_s: 3,
+            budget_calibre: Some(8_000),
+            seuil_compactage_pct: None,
+            methode_compactage: Some(MethodeCompactage::Hybride),
+            automatisme_compactage: Some(true),
+        },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    let evenement = attendre(
+        &h.moteur,
+        |e| matches!(e, EngineEvent::Compactage { session, .. } if session == CLE),
+    );
+    match evenement {
+        EngineEvent::Compactage { session, tour, methode } => {
+            assert_eq!(session, CLE, "l'événement porte la clé de session émise");
+            assert_eq!(tour, 3, "le tour qui a reçu le compactage");
+            assert_eq!(methode, "resume", "payload VERBATIM de la ligne ledger (INV-2)");
+        }
+        _ => unreachable!(),
+    }
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 3, .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 3, "résumé + POST principal au tour 2 — aucun appel en plus");
+
+    let ledger = lire_ledger(&h.racine, fid);
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 2, "une ligne par compactage effective");
+    assert_eq!(compactages[1]["methode"], "resume", "l'automatisme réactivé vaut à l'assemblage suivant");
+    assert_eq!(compactages[1]["tour"], 3);
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E11 S2 (E11-REQ-04, revue) — les knobs sont RELUS À CHAQUE itération de la boucle interne de
+/// `tour()` : un `Configurer` qui atterrit ENTRE deux appels internes d'un MÊME tour vaut pour
+/// l'assemblage SUIVANT de ce tour (zéro POST de résumé avant le switch, résumé après). La
+/// résolution des knobs hors boucle ferait rougir ce test.
+#[test]
+fn e11_s2_knobs_relus_a_chaque_appel_interne_du_meme_tour() {
+    let h = harnais(None);
+    // Reprise : 10 paires anciennes de ~1 000 caractères (tour 2 par numérotation de reprise).
+    let fid = "20260101-000007-milotour";
+    let mut ancien: Vec<(&str, String)> = Vec::new();
+    for i in 0..10 {
+        ancien.push(("user", format!("HISTORIQUE-M-{i}-{}", "u".repeat(1_000))));
+        ancien.push(("assistant", format!("REP-M-{i}-{}", "r".repeat(1_000))));
+    }
+    ecrire_historique_reprise(&h.racine, fid, &ancien);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    // Résultat d'outil GROS : chaque pas ajoute assez de corps pour repasser au-delà du seuil.
+    std::fs::write(h.racine.join("_bmad-output/gros.md"), "g".repeat(9_000)).unwrap();
+
+    let corps_resume = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"RÉSUMÉ-M-SYNTHETISÉ\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":400,\"completion_tokens\":40,\"total_tokens\":440}}";
+    let url_partage: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    let up = Arc::clone(&url_partage);
+    let commandes = h.moteur.commandes.clone();
+    let pas = Arc::new(AtomicUsize::new(0));
+    let compteur = Arc::clone(&pas);
+    let (url, requetes) = stub(move |mut flux, _entetes, corps| {
+        let n = compteur.fetch_add(1, Ordering::Relaxed);
+        if n == 0 {
+            // ENTRE l'appel interne 1 et l'assemblage suivant : automatisme Réactivé. Le court
+            // sommeil laisse le canal commandes du moteur consommer le `Configurer` pendant que
+            // le POST est encore en vol (le moteur attend sa réponse) — fenêtre déterministe.
+            let u = up.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let _ = commandes.send(EngineCommand::Configurer {
+                url: u,
+                cle: String::new(),
+                timeout_s: 3,
+                budget_calibre: Some(9_000),
+                seuil_compactage_pct: None,
+                methode_compactage: Some(MethodeCompactage::Hybride),
+                automatisme_compactage: Some(true),
+            });
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        if corps.contains("\"stream\":false") {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{corps_resume}",
+                    corps_resume.len()
+                ),
+            );
+        } else if n == 0 || n == 2 {
+            ecrire(
+                &mut flux,
+                &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m", "read_file", json!({"chemin": "_bmad-output/gros.md"}))], None)),
+            );
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("FIN-M", Some(USAGE_FIXTURE))));
+        }
+    });
+    *url_partage.lock().unwrap_or_else(|e| e.into_inner()) = url.clone();
+
+    // Tour 2 — automatisme ÉTEINT au départ : le compactage du pas 1 reste le délestage seul.
+    envoyer(
+        &h.moteur,
+        EngineCommand::Configurer {
+            url: url.clone(),
+            cle: String::new(),
+            timeout_s: 3,
+            budget_calibre: Some(9_000),
+            seuil_compactage_pct: None,
+            methode_compactage: Some(MethodeCompactage::Hybride),
+            automatisme_compactage: Some(false),
+        },
+    );
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+
+    // 4 connexions : pas 1 principal, PAS 2 résumé (switch en cours de tour), pas 2 principal,
+    // pas 3 texte final. La résolution hors boucle ne verrait QUE 3 connexions.
+    assert_eq!(requetes.load(Ordering::Relaxed), 4, "résumé émis APRÈS le switch en plein tour");
+    let ledger = lire_ledger(&h.racine, fid);
+    let compactages: Vec<&serde_json::Value> = ledger.iter().filter(|l| bmad_core::kind(l) == Some("compactage")).collect();
+    assert_eq!(compactages.len(), 2, "compactage au pas 1 (délestage) et au pas 2 (résumé)");
+    let methodes: Vec<&str> = compactages.iter().map(|c| c["methode"].as_str().unwrap()).collect();
+    assert_eq!(methodes, vec!["delestage_seul", "resume"], "le switch en cours de tour vaut pour l'assemblage SUIVANT du MÊME tour");
+    // L'appel de résumé compte comme appel interne AVANT la ligne (`appel: appels_modele + 1`) :
+    // la ligne du pas 2 porte donc l'appel 3 — preuve que le résumé est bien parti ENTRE les deux
+    // appels internes du même tour (résolution hors boucle : aucune ligne « resume », 3 connexions).
+    let appels: Vec<u64> = compactages.iter().map(|c| c["appel"].as_u64().unwrap()).collect();
+    assert_eq!(appels, vec![1, 3], "chaque ligne porte SON appel interne du même tour (résumé compté)");
     let _ = std::fs::remove_dir_all(&h.racine);
 }

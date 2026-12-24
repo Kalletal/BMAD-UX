@@ -76,7 +76,7 @@ pub fn traduire_gestes_chat(
         // des effets ; l'entrelacement bulle→commande n'est pas observable depuis un port —
         // revue quick S2, finding 3). « Réessayer » n'entre JAMAIS ici : geste distinct
         // (`texte: None` côté moteur).
-        etat.bulles.push(chat::Bulle { moi: true, texte: texte.clone(), note: None });
+        etat.bulles.push(chat::Bulle { moi: true, texte: texte.clone(), note: None, note_resume: false });
         portee.emettre(EngineCommand::Envoyer {
             session: etat.session_cle.clone(),
             texte: Some(texte.clone()),
@@ -226,7 +226,7 @@ mod tests_pont {
     #[test]
     fn reessayer_aucune_bulle_puis_envoyer_none() {
         let mut chat = chat_ouvert();
-        chat.as_mut().unwrap().bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None });
+        chat.as_mut().unwrap().bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
         let mut portee = PorteeTest::default();
         traduire_gestes_chat(&gestes(None, false, true), &mut chat, &mut portee);
         assert_eq!(chat.as_ref().unwrap().bulles.len(), 1, "réessayer ne pousse aucune bulle");

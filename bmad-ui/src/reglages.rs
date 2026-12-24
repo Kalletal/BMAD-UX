@@ -20,11 +20,22 @@
 
 use std::path::{Path, PathBuf};
 
+use bmad_engine::MethodeCompactage;
 use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 
 /// Défauts FIGÉS du contrat — sally-brief + EXPERIENCE.md v2 (ne pas rouvrir).
 pub const URL_DEFAUT: &str = "http://localhost:1234/v1";
 pub const TIMEOUT_DEFAUT_S: u64 = 30;
+
+/// E11 S2 (AD-21/V10) — défaut du contrat du seuil de compactage : 93,75 % (virgule à l'écran,
+/// point au fichier — le parser accepte les deux).
+pub const SEUIL_COMPACTAGE_DEFAUT_PCT: f64 = 93.75;
+
+/// E11 S2 (V10) — intro de section FIGÉE (EXPERIENCE « Compactage du contexte », mot pour mot,
+/// MUTED 10.5 px).
+const INTRO_COMPACTAGE: &str = "Au-delà du seuil, le contexte envoyé se compacte : délestage d'abord, \
+résumé par le modèle du tour si nécessaire. Rien ne tourne hors d'un tour que tu as lancé — et \
+l'historique complet reste au ledger.";
 
 /// Intro générique au poste du comp (décision OQ2, 2026-12-21) — la copie de démo du comp
 /// (nomme LM Studio/Qwen4/Gilles) n'est PAS rendue : le serveur qui sert réellement le modèle
@@ -63,12 +74,19 @@ pub struct EtatReglages {
     /// E05-REQ-05 (décision 1.b) — modèle par défaut choisi par clic dans la liste vérifiée ;
     /// survit au redémarrage via le champ `modele =` du fichier plat. Vide = aucun choix.
     pub modele: String,
-    /// E06-REQ-04 / AD-6 — budget du tier CALIBRÉ par Winston (fin P3) : destination de la
-    /// calibration, OPTIONNELLE (défaut `None` = non chiffré). Tant qu'il est absent, le
-    /// « · X % du contexte » de la micro-caption reste MASQUÉ par construction — aucun code ne
-    /// calcule un pourcentage sur le 16 384 provisoire du moteur. Jamais modifié par l'app :
-    /// seul l'outil de calibration l'écrira (champ OPTIONNEL, valeurs existantes jamais touchées).
+    /// E06-REQ-04 / AD-6 — budget du contexte, OPTIONNEL (`None` → défaut du contrat via
+    /// [`budget_effectif`]). E11 S2 (option A V10) : le knob « Budget de contexte » de la section
+    /// compactage ÉCRIT cette clé (une seule clé = une seule source) et survit au redémarrage via
+    /// le fichier plat ; `chat_args` le passe TOUJOURS au moteur résolu (`Some(budget_effectif)` :
+    /// knob ou défaut du contrat), donc la micro-caption et la barre restent affichées (budget
+    /// toujours résolu). La calibration Winston (fin P3) écrirait la même clé le jour où elle existe.
     pub budget_calibre: Option<usize>,
+    /// E11 S2 (E11-REQ-04, AD-21) — knobs de compactage persistés : seuil EN POURCENTAGE
+    /// (50–100, défaut 93,75), méthode (défaut Hybride), automatisme (défaut Activé). Lus par le
+    /// moteur À CHAQUE assemblage via `Configurer` étendu (INV-1 : zéro commande modèle).
+    pub seuil_compactage: f64,
+    pub methode_compactage: MethodeCompactage,
+    pub compactage_automatique: bool,
     pub voir_mcp: bool,
     /// State UI transitoire (jamais sérialisé — même précédent que `voir_mcp`) : texte brut en
     /// cours d'édition dans la boîte timeout + indicateur d'édition (commit + clamp 1..=3600 à la
@@ -76,6 +94,13 @@ pub struct EtatReglages {
     /// bouton gris idle de DragValue ne correspondait pas au comp (signalé Gilles 2026-12-21).
     pub timeout_brut: String,
     pub timeout_en_edition: bool,
+    /// E11 S2 — états d'édition TRANSITOIRES des deux boîtes numériques de la section compactage
+    /// (jamais sérialisés — même précédent que `timeout_brut`) : texte brut en cours d'édition +
+    /// indicateur d'édition (commit + clamp silencieux à la perte du focus).
+    pub budget_brut: String,
+    pub budget_en_edition: bool,
+    pub seuil_brut: String,
+    pub seuil_en_edition: bool,
 }
 
 impl Default for EtatReglages {
@@ -87,9 +112,16 @@ impl Default for EtatReglages {
             searxng: false,
             modele: String::new(),
             budget_calibre: None,
+            seuil_compactage: SEUIL_COMPACTAGE_DEFAUT_PCT,
+            methode_compactage: MethodeCompactage::Hybride,
+            compactage_automatique: true,
             voir_mcp: false,
             timeout_brut: String::new(),
             timeout_en_edition: false,
+            budget_brut: String::new(),
+            budget_en_edition: false,
+            seuil_brut: String::new(),
+            seuil_en_edition: false,
         }
     }
 }
@@ -104,6 +136,59 @@ impl EtatReglages {
             && !self.searxng
             && self.modele.is_empty()
             && self.budget_calibre.is_none()
+            && self.seuil_compactage == SEUIL_COMPACTAGE_DEFAUT_PCT
+            && self.methode_compactage == MethodeCompactage::Hybride
+            && self.compactage_automatique
+    }
+}
+
+/// E11 S2 (option A V10) — budget EFFECTIF affiché et envoyé : valeur du knob ou défaut du
+/// contrat — source unique : la constante moteur [`bmad_engine::BUDGET_TOKENS`] (pas de dupliqué
+/// 16 384 côté UI).
+pub fn budget_effectif(etat: &EtatReglages) -> usize {
+    etat.budget_calibre.unwrap_or(bmad_engine::BUDGET_TOKENS)
+}
+
+/// E11 S2 — clamp PUR du knob budget : entier > 0 (contrat), séparateurs de milliers retirés
+/// (« 16 384 ») ; ≤ 0 clampé à 1, non parseable → valeur précédente (silencieux, jamais de
+/// boîte rouge ni de panique).
+pub fn valider_budget(brut: &str, courant: usize) -> usize {
+    let nette: String = brut
+        .chars()
+        .filter(|c| *c != ' ' && *c != '\u{a0}' && *c != '\'')
+        .collect();
+    nette.trim().parse::<usize>().map(|n| n.max(1)).unwrap_or(courant)
+}
+
+/// E11 S2 — clamp PUR du knob seuil : domaine 50–100, décimale virgule OU point (« 93,75 ») ;
+/// non parseable ou non fini → valeur précédente (silencieux).
+pub fn valider_seuil(brut: &str, courant: f64) -> f64 {
+    match brut.trim().replace(',', ".").parse::<f64>() {
+        Ok(v) if v.is_finite() => v.clamp(50.0, 100.0),
+        _ => courant,
+    }
+}
+
+/// E11 S2 — affichage du seuil : virgule décimale à l'écran (« 93,75 »), point au fichier.
+pub fn afficher_seuil(v: f64) -> String {
+    format!("{v}").replace('.', ",")
+}
+
+/// E11 S2 — libellés écran des deux méthodes du sélecteur (vocabulaire figé V10 — deux valeurs
+/// seulement, aucune saisie libre).
+pub fn methode_affichage(m: MethodeCompactage) -> &'static str {
+    match m {
+        MethodeCompactage::DelestageSeul => "Délestage seul",
+        MethodeCompactage::Hybride => "Hybride",
+    }
+}
+
+/// E11 S2 — vocabulaire FICHIER de la méthode (`methode_compactage =` du fichier plat — même
+/// vocabulaire que la ligne `compactage` du ledger).
+fn methode_cle(m: MethodeCompactage) -> &'static str {
+    match m {
+        MethodeCompactage::DelestageSeul => "delestage_seul",
+        MethodeCompactage::Hybride => "hybride",
     }
 }
 
@@ -121,14 +206,25 @@ pub fn serialiser(etat: &EtatReglages) -> String {
          cle_api = {}\n\
          timeout_s = {}\n\
          searxng = {}\n\
-         modele = {}\n{}",
+         modele = {}\n\
+         # E11 S2 (AD-21/V10) — knobs de compactage : point décimal au fichier (machine),\n\
+         # virgule à l'écran ; le parser accepte les deux.\n\
+         seuil_compactage = {}\n\
+         methode_compactage = {}\n\
+         compactage_automatique = {}\n{}",
         etat.url,
         etat.cle,
         etat.timeout_s,
         if etat.searxng { 1 } else { 0 },
         etat.modele,
+        // E11 S2 — knobs toujours explicites (réglés ou défauts du contrat) : le fichier porte la
+        // valeur EFFECTIVE lue par le moteur à chaque assemblage.
+        format!("{}", etat.seuil_compactage),
+        methode_cle(etat.methode_compactage),
+        if etat.compactage_automatique { 1 } else { 0 },
         // E06-REQ-04 / AD-6 — champ OPTIONNEL : non sérialisé quand `None` (défaut), le fichier
-        // plat ne porte jamais de `budget_calibre =` fantôme avant la calibration Winston.
+        // plat ne porte jamais de `budget_calibre =` fantôme avant la calibration Winston ou un
+        // réglage du knob budget (option A V10).
         etat.budget_calibre.map(|b| format!("budget_calibre = {b}\n")).unwrap_or_default(),
     )
 }
@@ -157,9 +253,32 @@ pub fn parser(brut: &str) -> EtatReglages {
             "searxng" => etat.searxng = matches!(valeur, "1" | "true"),
             "modele" => etat.modele = valeur.to_owned(),
             "budget_calibre" => {
+                // E11 S2 — contrat entier > 0 : ≤ 0 refusé (comme le timeout refuse 0) — repli
+                // défaut honnête, jamais de panique.
                 if let Ok(n) = valeur.parse::<usize>() {
-                    etat.budget_calibre = Some(n);
+                    if n > 0 {
+                        etat.budget_calibre = Some(n);
+                    }
                 }
+            }
+            "seuil_compactage" => {
+                // E11 S2 — point au fichier, virgule acceptée ; domaine 50–100 (bornes du knob) ;
+                // hors domaine ou non numérique → défaut du contrat (93,75).
+                if let Ok(v) = valeur.replace(',', ".").parse::<f64>() {
+                    if v.is_finite() && (50.0..=100.0).contains(&v) {
+                        etat.seuil_compactage = v;
+                    }
+                }
+            }
+            "methode_compactage" => match valeur {
+                "delestage_seul" => etat.methode_compactage = MethodeCompactage::DelestageSeul,
+                "hybride" => etat.methode_compactage = MethodeCompactage::Hybride,
+                _ => {} // valeur inconnue → défaut du contrat (Hybride).
+            },
+            "compactage_automatique" => {
+                // E11 S2 — défaut Activé : « 0 »/« false » éteignent ; toute autre valeur (y compris
+                // inconnue) retombe sur le défaut du contrat.
+                etat.compactage_automatique = !matches!(valeur, "0" | "false");
             }
             _ => {} // ligne inconnue : compatibilité forward — n'écrase jamais un champ connu.
         }
@@ -321,6 +440,12 @@ pub fn peindre_panneau(
     let p = ui.pixels_per_point();
     let mut gestes = Gestes::default();
 
+    // E11 S2 (V10) — échange de style SCOPED : scrollbar overlay 8 px pour la colonne gauche
+    // défilante de cet onglet. Le chat est GELÉ (sa scrollbar native n'est pas touchée) : le
+    // style est restauré avant le retour de la peinture du panneau.
+    let bar_avant = ui.ctx().style().spacing.scroll.bar_width;
+    ui.ctx().style_mut(|s| s.spacing.scroll.bar_width = 8.0);
+
     // Frame identique aux panneaux à contenu réel (idiome carte E03).
     let r = CornerRadius::same((14.0 * p).round() as u8);
     ui.painter().rect_filled(rect, r, super::PANEL);
@@ -406,6 +531,7 @@ pub fn peindre_panneau(
     } else {
         peindre_corps_serveur(ui, corps, etat, ping, carte, interactive, p, &mut gestes);
     }
+    ui.ctx().style_mut(|s| s.spacing.scroll.bar_width = bar_avant);
     gestes
 }
 
@@ -536,6 +662,17 @@ fn peindre_champs_serveur(
             enfant.disable(); // couche dessous de pile : peinte mais inertes.
         }
 
+        // E11 S2 (V10) — la colonne gauche devient une zone de défilement VERTICAL : la géométrie
+        // de la fenêtre reste GELÉE (OQ1), c'est la colonne qui défile (la section compactage
+        // ajoute ~250 px — la norme en 90 vh). Scrollbar overlay 8 px (échange de style scoped,
+        // voir `peindre_panneau`) ; padding bas identique au reste de la colonne (rien ne touche
+        // la bordure).
+        egui::ScrollArea::vertical()
+            .id_salt("reglages_colonne_gauche")
+            .max_height(interne.height())
+            .auto_shrink([false, false])
+            .show(enfant, |enfant| {
+
         // Intro générique au poste du comp (décision OQ2) — copie démo LM Studio/Qwen4 absente.
         let g_intro = galley_wrap(enfant, INTRO_GENERIQUE, 12.0, super::MUTED, enfant.available_width());
         let intro_rect = Rect::from_min_size(enfant.cursor().min, g_intro.size());
@@ -634,9 +771,165 @@ fn peindre_champs_serveur(
         if peindre_carte_gate(enfant, carte, &etat.modele, interactive, p) {
             clic_evaluer = true;
         }
+
+        // E11 S2 (V10) — section « Compactage du contexte » EN BOUT de colonne, après la carte
+        // gate (elle porte sur le choix vérifié de modèle au-dessus — même ordre de lecture).
+        peindre_section_compactage(enfant, etat, interactive, p);
+            });
     });
     gestes.clic_ping |= clic_ping;
     gestes.clic_evaluer |= clic_evaluer;
+}
+
+/// E11 S2 (E11-REQ-04, addendum V10) — section « Compactage du contexte » en bout de colonne :
+/// les quatre knobs du contrat AD-21, wordings figés, idiomes existants (boîte numérique comme le
+/// Timeout, sélecteur face+chevron comme la section Modèle, switch 54×29 comme la ligne web).
+/// Zéro champ texte libre : les nombres se clampent silencieusement à la perte du focus, les
+/// choix se cliquent. Le budget écrit `budget_calibre` (option A — une seule clé = une seule
+/// source) ; les défauts du contrat s'affichent quand la config est absente (16 384 / 93,75 /
+/// Hybride / Activé).
+fn peindre_section_compactage(ui: &mut egui::Ui, etat: &mut EtatReglages, interactive: bool, p: f32) {
+    // Séparateur + micro-label de section (idiome existant — même que la carte gate).
+    ui.add_space(14.0);
+    let y_sep = ui.cursor().min.y;
+    ui.painter().line_segment(
+        [pos2(ui.cursor().min.x, y_sep), pos2(ui.cursor().min.x + ui.available_width(), y_sep)],
+        Stroke::new(p, super::LINE),
+    );
+    ui.add_space(12.0);
+    let g_lab = galley(ui, "COMPACTAGE DU CONTEXTE", 10.0, super::FAINT);
+    let lab_rect = Rect::from_min_size(ui.cursor().min, g_lab.size());
+    ui.painter().galley(ui.cursor().min, g_lab, super::FAINT);
+    ui.advance_cursor_after_rect(lab_rect);
+    ui.add_space(8.0);
+
+    // Intro FIGÉE (EXPERIENCE V10, mot pour mot) — MUTED 10.5 enveloppée.
+    let g_intro = galley_wrap(ui, INTRO_COMPACTAGE, 10.5, super::MUTED, ui.available_width());
+    let intro_rect = Rect::from_min_size(ui.cursor().min, g_intro.size());
+    ui.painter().galley(ui.cursor().min, g_intro, super::MUTED);
+    ui.advance_cursor_after_rect(intro_rect);
+    ui.add_space(12.0);
+
+    // Rangée budget : micro-label à gauche + boîte numérique 110 px à droite (idiome Timeout).
+    let budget = budget_effectif(etat);
+    let to_w = 110.0 * p;
+    let largeur = ui.available_width();
+    let y_lab = ui.cursor().min.y;
+    let g_lk = galley(ui, "BUDGET DE CONTEXTE (TOKENS)", 10.0, super::FAINT);
+    let h_lk = g_lk.size().y;
+    ui.painter().galley(pos2(ui.cursor().min.x, y_lab), g_lk, super::FAINT);
+    ui.allocate_rect(
+        Rect::from_min_size(pos2(ui.cursor().min.x, y_lab), egui::vec2(largeur, h_lk + 6.0 * p)),
+        Sense::empty(),
+    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        ui.add_space((largeur - to_w).max(0.0));
+        if !etat.budget_en_edition {
+            etat.budget_brut = super::rail::miles(budget); // séparateur de milliers « 16 384 ».
+        }
+        let edit = egui::TextEdit::singleline(&mut etat.budget_brut)
+            .desired_width(f32::INFINITY)
+            .frame(false)
+            .margin(egui::vec2(14.0 * p, 0.0))
+            .vertical_align(egui::Align::Center);
+        let (r_b, _) = boite_champ(ui, to_w, H_CHAMP * p, edit, p);
+        if r_b.has_focus() {
+            etat.budget_en_edition = true;
+        } else if etat.budget_en_edition {
+            // Option A V10 : le knob écrit `budget_calibre` (une seule clé = une seule source).
+            etat.budget_calibre = Some(valider_budget(&etat.budget_brut, budget));
+            etat.budget_brut.clear();
+            etat.budget_en_edition = false;
+        }
+    });
+    ui.add_space(12.0);
+
+    // Rangée seuil : même idiome, décimale virgule (« 93,75 »), domaine 50–100.
+    let seuil = etat.seuil_compactage;
+    let y_lab = ui.cursor().min.y;
+    let g_ls = galley(ui, "SEUIL DE COMPACTAGE (% DU CONTEXTE)", 10.0, super::FAINT);
+    let h_ls = g_ls.size().y;
+    ui.painter().galley(pos2(ui.cursor().min.x, y_lab), g_ls, super::FAINT);
+    ui.allocate_rect(
+        Rect::from_min_size(pos2(ui.cursor().min.x, y_lab), egui::vec2(largeur, h_ls + 6.0 * p)),
+        Sense::empty(),
+    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        ui.add_space((largeur - to_w).max(0.0));
+        if !etat.seuil_en_edition {
+            etat.seuil_brut = afficher_seuil(seuil);
+        }
+        let edit = egui::TextEdit::singleline(&mut etat.seuil_brut)
+            .desired_width(f32::INFINITY)
+            .frame(false)
+            .margin(egui::vec2(14.0 * p, 0.0))
+            .vertical_align(egui::Align::Center);
+        let (r_s, _) = boite_champ(ui, to_w, H_CHAMP * p, edit, p);
+        if r_s.has_focus() {
+            etat.seuil_en_edition = true;
+        } else if etat.seuil_en_edition {
+            etat.seuil_compactage = valider_seuil(&etat.seuil_brut, seuil); // clamp silencieux.
+            etat.seuil_brut.clear();
+            etat.seuil_en_edition = false;
+        }
+    });
+    ui.add_space(12.0);
+
+    // Méthode : micro-label + sélecteur (face + chevron — idiome section Modèle ; deux valeurs
+    // seulement, ZÉRO saisie libre).
+    let g_lm = galley(ui, "MÉTHODE DE COMPACTAGE", 10.0, super::FAINT);
+    let lm_rect = Rect::from_min_size(ui.cursor().min, g_lm.size());
+    ui.painter().galley(ui.cursor().min, g_lm, super::FAINT);
+    ui.advance_cursor_after_rect(lm_rect);
+    ui.add_space(6.0);
+    let rect_face = peindre_face_select(ui, methode_affichage(etat.methode_compactage), p);
+    let popup_id = Id::new("reglages_compactage_methode_popup");
+    let face = ui.interact(rect_face, Id::new("reglages_compactage_methode_face"), Sense::click());
+    if interactive && face.clicked() {
+        ui.ctx().memory_mut(|m| m.open_popup(popup_id));
+    }
+    egui::popup_below_widget(ui, popup_id, &face, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        for (libelle, methode) in [
+            ("Délestage seul", MethodeCompactage::DelestageSeul),
+            ("Hybride", MethodeCompactage::Hybride),
+        ] {
+            if interactive && ui.selectable_label(methode == etat.methode_compactage, libelle).clicked() {
+                etat.methode_compactage = methode; // choix par clic UNIQUEMENT.
+                ui.ctx().memory_mut(|m| m.close_popup());
+            }
+        }
+    });
+    ui.add_space(12.0);
+
+    // Rangée automatisme : switch 54×29 (idiome ligne web) + wording d'état « Activé »/« Éteint ».
+    let h_rangee = 29.0 * p;
+    let y = ui.cursor().min.y;
+    let g_la = galley(ui, "COMPACTAGE AUTOMATIQUE", 10.0, super::FAINT);
+    let w_la = g_la.size().x; // lu AVANT le move de la galley peinte.
+    ui.painter().galley(pos2(ui.cursor().min.x, y + (h_rangee - g_la.size().y) * 0.5), g_la, super::FAINT);
+    let sw_w = 54.0 * p;
+    let sw_h = 29.0 * p;
+    let x_sw = ui.cursor().min.x + w_la + 15.0 * p;
+    let zone_sw = Rect::from_min_size(pos2(x_sw, y), egui::vec2(sw_w, sw_h));
+    if interactive && ui.interact(zone_sw, Id::new("reglages_compactage_automatisme"), Sense::click()).clicked() {
+        etat.compactage_automatique = !etat.compactage_automatique;
+    }
+    let r_pill = CornerRadius::same((sw_h * 0.5).round() as u8);
+    if etat.compactage_automatique {
+        ui.painter().rect_filled(zone_sw, r_pill, super::ACCENT);
+    } else {
+        ui.painter().rect_filled(zone_sw, r_pill, super::P2);
+        ui.painter().rect_stroke(zone_sw, r_pill, Stroke::new(1.5 * p, super::LINE), egui::StrokeKind::Middle);
+    }
+    let knob_r = sw_h * 0.5 - 4.5 * p;
+    let knob_x = if etat.compactage_automatique { zone_sw.right() - 4.5 * p - knob_r } else { zone_sw.left() + 4.5 * p + knob_r };
+    ui.painter().circle_filled(pos2(knob_x, y + sw_h * 0.5), knob_r, if etat.compactage_automatique { super::TEXT } else { super::FAINT });
+    let g_etat = galley(ui, if etat.compactage_automatique { "Activé" } else { "Éteint" }, 11.0, super::MUTED);
+    ui.painter().galley(pos2(zone_sw.right() + 15.0 * p, y + (sw_h - g_etat.size().y) * 0.5), g_etat, super::MUTED);
+    ui.allocate_rect(Rect::from_min_size(pos2(ui.cursor().min.x, y), egui::vec2(ui.available_width(), h_rangee)), Sense::empty());
+    ui.add_space(6.0);
 }
 
 /// Ligne d'action (E05-REQ-03/04) : bouton accent UNIQUE « Tester la connexion » — désactivé
@@ -1287,6 +1580,72 @@ mod tests {
         assert!(!relu.est_defaut());
         // Valeur invalide : repli honnête sur None (jamais de panic, champ OPTIONNEL).
         assert!(parser("budget_calibre = pas-un-nombre\n").budget_calibre.is_none());
+        // E11 S2 — contrat entier > 0 : ≤ 0 refusé (comme le timeout refuse 0).
+        assert!(parser("budget_calibre = 0\n").budget_calibre.is_none(), "0 refusé — défaut du contrat");
+    }
+
+    /// E11 S2 (E11-REQ-04) — knobs de compactage : défauts du contrat (16 384 / 93,75 / Hybride /
+    /// Activé) sur config absente, round-trip persistance, valeurs fichier inconnues/hors domaine
+    /// → défaut du contrat, point au fichier et virgule acceptée par le parser.
+    #[test]
+    fn knobs_compactage_persistance_et_defauts() {
+        // Défauts du contrat au défaut.
+        let defaut = EtatReglages::default();
+        assert_eq!(defaut.seuil_compactage, 93.75);
+        assert_eq!(defaut.methode_compactage, bmad_engine::MethodeCompactage::Hybride);
+        assert!(defaut.compactage_automatique);
+        assert_eq!(budget_effectif(&defaut), bmad_engine::BUDGET_TOKENS, "source unique du défaut moteur");
+        assert!(defaut.est_defaut());
+
+        // Round-trip : les knobs réglés survivent au redémarrage.
+        let mut regle = EtatReglages::default();
+        regle.budget_calibre = Some(24_000);
+        regle.seuil_compactage = 87.5;
+        regle.methode_compactage = bmad_engine::MethodeCompactage::DelestageSeul;
+        regle.compactage_automatique = false;
+        let relu = parser(&serialiser(&regle));
+        assert_eq!(relu.budget_calibre, Some(24_000));
+        assert_eq!(relu.seuil_compactage, 87.5, "point au fichier");
+        assert_eq!(relu.methode_compactage, bmad_engine::MethodeCompactage::DelestageSeul);
+        assert!(!relu.compactage_automatique);
+        assert!(!relu.est_defaut());
+
+        // Fichier absent / garbage / partiel : défauts du contrat PAR CHAMP.
+        for brut in ["", "pas du tout une config", "seuil_compactage = abc\nmethode_compactage = bizarre"] {
+            let e = parser(brut);
+            assert_eq!(e.seuil_compactage, 93.75, "défaut seuil pour {brut:?}");
+            assert_eq!(e.methode_compactage, bmad_engine::MethodeCompactage::Hybride);
+            assert!(e.compactage_automatique, "défaut Activé pour {brut:?}");
+        }
+        // Hors domaine 50–100 → défaut (le knob ne sort jamais de son domaine).
+        assert_eq!(parser("seuil_compactage = 49\n").seuil_compactage, 93.75);
+        assert_eq!(parser("seuil_compactage = 101\n").seuil_compactage, 93.75);
+        // Virgule décimale acceptée par le parser (compatibilité écran).
+        assert_eq!(parser("seuil_compactage = 93,75\n").seuil_compactage, 93.75);
+        // Valeur fichier inconnue → défaut du contrat.
+        assert_eq!(parser("compactage_automatique = peut-etre\n").compactage_automatique, true);
+        assert!(!parser("compactage_automatique = 0\n").compactage_automatique);
+    }
+
+    /// E11 S2 — clamps PURS et formats d'affichage : budget entier > 0 (séparateurs retirés,
+    /// repli valeur précédente), seuil 50–100 décimales virgule ou point, « 93,75 » à l'écran.
+    #[test]
+    fn clamps_et_formats_compactage() {
+        assert_eq!(valider_budget("24000", 16_384), 24_000);
+        assert_eq!(valider_budget("16 384", 1), 16_384, "séparateur de milliers retiré");
+        assert_eq!(valider_budget("0", 16_384), 1, "≤ 0 clampé à 1 (contrat entier > 0)");
+        assert_eq!(valider_budget("abc", 16_384), 16_384, "non parseable : valeur précédente");
+        assert_eq!(valider_budget("", 999), 999);
+
+        assert_eq!(valider_seuil("87,5", 93.75), 87.5, "virgule décimale");
+        assert_eq!(valider_seuil("87.5", 93.75), 87.5, "point décimal aussi");
+        assert_eq!(valider_seuil("49", 93.75), 50.0, "borne basse clamped");
+        assert_eq!(valider_seuil("101", 93.75), 100.0, "borne haute clamped");
+        assert_eq!(valider_seuil("abc", 93.75), 93.75, "non parseable : valeur précédente");
+
+        assert_eq!(afficher_seuil(93.75), "93,75", "virgule à l'écran");
+        assert_eq!(afficher_seuil(100.0), "100");
+        assert_eq!(budget_effectif(&EtatReglages { budget_calibre: Some(24_000), ..Default::default() }), 24_000);
     }
 
     /// E05-REQ-07 EDGE_CORRUPT_FILE — fichier absent, garbage ou partiel : aucune panique,

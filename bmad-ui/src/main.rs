@@ -634,6 +634,10 @@ impl BmaStudioApp {
             url: reglages.url.clone(),
             cle: reglages.cle.clone(),
             timeout_s: reglages.timeout_s,
+            budget_calibre: reglages.budget_calibre,
+            seuil_compactage_pct: Some(reglages.seuil_compactage),
+            methode_compactage: Some(reglages.methode_compactage),
+            automatisme_compactage: Some(reglages.compactage_automatique),
         });
         let _ = engine_tx.send(EngineCommand::Souscrire);
         Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
@@ -666,9 +670,51 @@ fn chat_li_a_son_ledger(
 }
 
 /// E06 — identité de la config d'inférence envoyée au moteur (`Configurer`) : url/clé/timeout_s
-/// uniquement. `modele` voyage par `OuvrirSession` ; les autres champs sont des états UI.
+/// + les quatre knobs de compactage E11 S2 (renvoi à CHAQUE édition — le moteur les relit à chaque
+/// assemblage). `modele` voyage par `OuvrirSession` ; les autres champs sont des états UI.
 fn cle_config(r: &reglages::EtatReglages) -> String {
-    format!("{}\u{1}\u{1}{}\u{1}\u{1}{}", r.url, r.cle, r.timeout_s)
+    format!(
+        "{}\u{1}\u{1}{}\u{1}\u{1}{}\u{1}\u{1}{:?}\u{1}\u{1}{}\u{1}\u{1}{:?}\u{1}\u{1}{}",
+        r.url,
+        r.cle,
+        r.timeout_s,
+        r.budget_calibre,
+        r.seuil_compactage,
+        r.methode_compactage,
+        r.compactage_automatique
+    )
+}
+
+/// E11-REQ-04 (revue) — identité de `Configurer` : les QUATRE knobs de compactage comptent dans
+/// [`cle_config`]. Retirer un knob du `format!` ferait sauter le renvoi `Configurer` à l'édition
+/// silencieusement (moteur au knob périmé, tous les tests verts) : un cas par knob pince l'identité.
+#[cfg(test)]
+mod tests_cle_config {
+    use super::*;
+
+    #[test]
+    fn cle_config_pince_chaque_knob_et_l_identite() {
+        let reference = reglages::EtatReglages::default();
+        // Deux états identiques → même chaîne (l'identité ne dépend que des champs listés).
+        assert_eq!(cle_config(&reference), cle_config(&reglages::EtatReglages::default()));
+
+        // Un cas par knob : changer SEULEMENT ce knob doit changer la clé (renvoi `Configurer`).
+        let mut budget = reglages::EtatReglages::default();
+        budget.budget_calibre = Some(24_000);
+        assert_ne!(cle_config(&budget), cle_config(&reference), "le knob budget pinse l'identité");
+
+        let mut seuil = reglages::EtatReglages::default();
+        seuil.seuil_compactage = 87.5;
+        assert_ne!(cle_config(&seuil), cle_config(&reference), "le knob seuil pinse l'identité");
+
+        let mut methode = reglages::EtatReglages::default();
+        methode.methode_compactage = bmad_engine::MethodeCompactage::DelestageSeul;
+        assert_ne!(cle_config(&methode), cle_config(&reference), "le knob méthode pinse l'identité");
+
+        let mut automatisme = reglages::EtatReglages::default();
+        automatisme.compactage_automatique = false;
+        assert_ne!(cle_config(&automatisme), cle_config(&reference), "le knob automatisme pinse l'identité");
+    }
 }
 
 /// Loopback 1 (EDIT_INVALIDATION) — cœur pur de la règle : un résultat de ping affiché ne prouve
@@ -913,6 +959,10 @@ impl eframe::App for BmaStudioApp {
                     url: self.reglages.url.clone(),
                     cle: self.reglages.cle.clone(),
                     timeout_s: self.reglages.timeout_s,
+                    budget_calibre: self.reglages.budget_calibre,
+                    seuil_compactage_pct: Some(self.reglages.seuil_compactage),
+                    methode_compactage: Some(self.reglages.methode_compactage),
+                    automatisme_compactage: Some(self.reglages.compactage_automatique),
                 });
                 self.config_envoyee = config;
             }
@@ -1086,7 +1136,10 @@ impl eframe::App for BmaStudioApp {
         if !nav.couches.is_empty() {
             // E06 — `modele`/`timeout_s` LIVE capturés AVANT l'appel (le bloc vide du chat est
             // re-évalué chaque frame depuis ces valeurs — pas d'impasse périmée).
-            let chat_args = chat.as_mut().map(|c| (c, reglages.modele.clone(), reglages.budget_calibre));
+            // E11 S2 (option A V10) — le budget est TOUJOURS résolu (knob ou défaut du contrat
+            // `BUDGET_TOKENS`) : caption + barre affichées en opération normale ; le gate 0-token
+            // existant est conservé (la barre reste masquée sans compteur).
+            let chat_args = chat.as_mut().map(|c| (c, reglages.modele.clone(), Some(reglages::budget_effectif(&reglages))));
             gestes = egui::Area::new(Id::new("couches_overlay"))
                 .fixed_pos(pos2(0.0, 0.0))
                 .movable(false)

@@ -35,6 +35,11 @@ pub const W_SESSION_EN_COURS: &str = "session en cours · suivie dans Sessions";
 pub const W_SESSION_TERMINEE: &str = "session terminée · relisible depuis Sessions";
 /// Ligne FAINT de K4 (contrat EXPERIENCE « États de la conversation », mot pour mot).
 pub const W_SESSION_TERMINEE_FIL: &str = "Session terminée — le transcript est relu depuis le ledger à chaque ouverture.";
+/// E11 S2 (V10 surface 3) — note FAINT par tour quand l'historique a été RÉSUMÉ (figée, mot pour
+/// mot) : le fait nommé → ce que voit le modèle → où vit la vérité entière. Pas de compte
+/// (anti-panique) : les tokens gagnés vivent au ledger.
+pub const W_RESUME_NOTE: &str =
+    "Historique résumé pour tenir dans le budget — le modèle voit un résumé ; tout reste au ledger.";
 pub const W_INTERROMPU: &str = "Réponse interrompue à ta demande.";
 pub const W_PREMIERE_TENTATIVE: &str = "première tentative interrompue";
 /// AE-2 (décision Gilles option B, 2026-12-22) : note FAINT dédiée à la fermeture de l'app en
@@ -187,6 +192,10 @@ pub struct Bulle {
     pub moi: bool,
     pub texte: String,
     pub note: Option<NoteBulle>,
+    /// E11 S2 (V10 surface 3) — ligne FAINT AU-DESSUS de la bulle ASSISTANTE : cette réponse a
+    /// été produite depuis un contexte résumé (événement typé `compactage{methode:"resume"}` ou
+    /// relecture du ledger — jamais deviné, INV-2). UNE note par tour.
+    pub note_resume: bool,
 }
 
 /// Ligne rouge typée d'échec — le wording est calculé À LA PEINTURE depuis la cause typée
@@ -233,6 +242,13 @@ pub struct EtatChat {
     pub composer: String,
     /// Micro-caption tokens en en-tête — masquée tant qu'aucun token n'est dépensé (E06-REQ-04).
     pub tokens_affiches: Option<usize>,
+    /// E11 S2 (V10 surface 2) — état « compacté » du tour courant : suffixe caption « · compacté »
+    /// posé par l'événement typé `compactage` (TOUTE méthode) et RETIRÉ au `TourDemarre` suivant
+    /// (le tour suivant repart d'un contexte non compacté — suffixe par tour, jamais résiduel).
+    pub compacte: bool,
+    /// E11 S2 — tour ayant déjà reçu SA note `resume` (une note par tour ; les répétitions
+    /// restent au ledger). Pendante tant que la réponse du tour n'a pas commencé (premier Delta).
+    pub note_resume_tour: Option<u32>,
     /// Ligne muted du collage non-texte — s'efface à la prochaine saisie réelle.
     pub ligne_mutee: Option<String>,
     /// E08 S4 (AD-13/V8) — attente d'approbation destructrice pendante (UN SEUL slot : un second
@@ -281,6 +297,8 @@ impl EtatChat {
             erreur: None,
             composer: String::new(),
             tokens_affiches: None,
+            compacte: false,
+            note_resume_tour: None,
             ligne_mutee: None,
             approbation: None,
             ligne_refus: None,
@@ -319,21 +337,21 @@ pub fn est_tokens(texte: &str) -> usize {
 }
 
 /// Micro-caption tokens de l'en-tête (E06-REQ-04) : « X tok », puis « · X % du contexte »
-/// SEULEMENT quand le budget du tier est chiffré (`budget_calibre` des Réglages — AD-6).
-/// `None` = masquée (0 token, ou compteur éteint) ; un pourcentage sur le 16 384 provisoire
-/// serait un quasi-faux : le gate le rend structurellement impossible tant que la calibration
-/// Winston n'a pas eu lieu.
-pub fn micro_caption(tok: usize, budget: Option<usize>) -> Option<String> {
+/// SEULEMENT quand un budget est passé (`Some` — knob `budget_calibre` des Réglages ou défaut du
+/// contrat via `reglages::budget_effectif` ; AD-6). `None` = masquée (0 token, ou compteur éteint,
+/// ou appelant sans budget résolu) ; depuis l'option A V10, `chat_args` passe toujours un budget
+/// résolu : le pourcentage s'affiche donc sur le knob ou sur le défaut du contrat.
+pub fn micro_caption(tok: usize, budget: Option<usize>, compacte: bool) -> Option<String> {
     if tok == 0 {
         return None;
     }
-    match budget {
-        Some(b) if b > 0 => Some(format!(
-            "{tok} tok · {} % du contexte",
-            ((tok as f64 / b as f64) * 100.0).round() as i64
-        )),
-        _ => Some(format!("{tok} tok")),
-    }
+    let base = match budget {
+        Some(b) if b > 0 => format!("{tok} tok · {} % du contexte", ((tok as f64 / b as f64) * 100.0).round() as i64),
+        _ => format!("{tok} tok"),
+    };
+    // E11 S2 (V10 surface 2) — l'état nommé est UN MOT greffé sur la caption existante (même
+    // FAINT 10.5 px, même galley) : pas de compte, pas de date, pas de méthode.
+    Some(if compacte { format!("{base} · compacté") } else { base })
 }
 
 /// E10-REQ-04 — facteur de remplissage de la barre de budget : `min(tok/budget, 1)` (contrat :
@@ -372,6 +390,9 @@ pub fn appliquer_relecture(
                 bmad_core::NoteRelecture::PremiereTentative => NoteBulle::PremiereTentative,
                 bmad_core::NoteRelecture::Fermeture => NoteBulle::Fermeture,
             }),
+            // E11 S2 — la note de tour relue du ledger (dernière ligne assistant d'un tour
+            // `resume`) : jamais devinée, la relecture porte le fait (INV-2).
+            note_resume: ligne.resume_note,
         })
         .collect();
     etat.relue = true;
@@ -400,6 +421,9 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
             // E08 S4 — un NOUVEAU tour ne peut pas hériter d'une attente d'approbation périmée
             // (défensif : la vie du bandeau est l'attente, jamais le tour suivant).
             etat.approbation = None;
+            // E11 S2 (V10) — le suffixe « · compacté » s'attache AU TOUR qui l'a reçu : un
+            // contexte frais non compacté ne prétend jamais l'être (jamais résiduel, INV-2).
+            etat.compacte = false;
             etat.phase = Phase::Attente;
             etat.tour_courant = *tour;
         }
@@ -412,7 +436,15 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
             }
             match etat.bulles.last_mut() {
                 Some(b) if !b.moi => b.texte.push_str(texte),
-                _ => etat.bulles.push(Bulle { moi: false, texte: texte.clone(), note: None }),
+                _ => etat.bulles.push(Bulle { moi: false, texte: texte.clone(), note: None, note_resume: false }),
+            }
+            // E11 S2 — la note `resume` PENDANTE du tour courant est consommée à la création de
+            // sa bulle assistant (premier Delta) ou au premier append après « Réessayer » (la
+            // bulle partielle de la tentative précédente EST la réponse que l'utilisateur lit).
+            if etat.note_resume_tour == Some(etat.tour_courant) {
+                if let Some(b) = etat.bulles.last_mut().filter(|b| !b.moi && !b.note_resume) {
+                    b.note_resume = true;
+                }
             }
             etat.rafraichir_tokens();
         }
@@ -442,6 +474,24 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
             // E08 S4 — fin d'attente : le bandeau se retire avec le tour.
             etat.approbation = None;
             etat.erreur = Some(ErreurAffichee { cause: cause.clone() });
+        }
+        EngineEvent::Compactage { session, tour, methode } if session == &etat.session_cle => {
+            // E11 S2 (E11-REQ-05 / INV-2) — l'état compacté s'attache AU TOUR qui l'a reçu :
+            // le suffixe caption est posé par TOUTE méthode ; la note de tour ne concerne que
+            // `resume`, UNE fois par tour (« Réessayer » : les répétitions restent au ledger).
+            etat.compacte = true;
+            if methode == "resume" && etat.note_resume_tour != Some(*tour) {
+                etat.note_resume_tour = Some(*tour);
+                // Directe si la réponse DE CE TOUR a déjà commencé (phase Streaming — la bulle
+                // assistant existante est celle du tour), sinon PENDANTE — consommée à la
+                // création de la bulle (premier Delta du tour). En Attente, la dernière bulle
+                // assistant est celle du tour PRÉCÉDENT : jamais marquée (INV-2).
+                if matches!(etat.phase, Phase::Streaming | Phase::ArretEnCours) {
+                    if let Some(bulle) = etat.bulles.last_mut().filter(|b| !b.moi) {
+                        bulle.note_resume = true;
+                    }
+                }
+            }
         }
         // E08 S4 (AD-13/V8) — CONSOMMATION de l'approbation destructrice : UN SEUL slot par
         // session, le payload rendu TEL QUE ÉMIS (INV-2 — jamais reformulé). Un second
@@ -971,9 +1021,10 @@ fn peindre_entete(
     }
 
     // Micro-caption tokens (E06-REQ-04) : « N tok », masquée tant qu'aucun token n'est dépensé ;
-    // le « · X % du contexte » n'apparaît QUE via `budget_calibre` chiffré (AD-6) — masqué par
-    // construction tant que la calibration Winston n'a pas eu lieu.
-    if let Some(caption) = micro_caption(etat.tokens_affiches.unwrap_or(0), budget) {
+    // le « · X % du contexte » suit le budget résolu que `chat_args` passe TOUJOURS (`Some`
+    // `budget_effectif` : knob ou défaut du contrat — option A V10), donc affiché dès qu'un budget
+    // est passé (AD-6) ; `None` ne subsiste que pour les appelants sans budget résolu.
+    if let Some(caption) = micro_caption(etat.tokens_affiches.unwrap_or(0), budget, etat.compacte) {
         let g_tok = galley(ui, &caption, 10.5, teinte(super::FAINT, alpha));
         ui.painter().galley(
             pos2(rect.right() - pad - xbtn - 10.0 * p - g_tok.size().x, rect.top() + 12.0 * p),
@@ -1080,6 +1131,16 @@ fn peindre_bulle(
     let pad_x = 12.0 * p;
     let pad_y = 9.0 * p;
     let r_bulle = CornerRadius::same((12.0 * p).round() as u8); // rounded.md ~11-13.
+
+    // E11 S2 (V10 surface 3) — ligne FAINT AU-DESSUS de la bulle ASSISTANTE : le fait nommé une
+    // fois par tour (idiome `ligne_refus` — ni bulle, ni modal, ni bandeau, ni pulsation).
+    if bulle.note_resume && !bulle.moi {
+        let g_note = galley_wrap(ui, W_RESUME_NOTE, 10.5, teinte(super::FAINT, alpha), largeur_dispo);
+        let rangee = Rect::from_min_size(ui.cursor().min, egui::vec2(largeur_dispo, g_note.size().y));
+        ui.allocate_rect(rangee, Sense::hover());
+        ui.painter().galley(rangee.min, g_note, teinte(super::FAINT, alpha));
+        ui.add_space(4.0 * p);
+    }
 
     let rect = if !bulle.moi {
         // --- Bulle ASSISTANTE : markdown rendu + queue brute -------------------------------
@@ -1570,16 +1631,18 @@ mod tests {
         appliquer_relecture(
             &mut relu,
             &[
-                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None },
+                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None, resume_note: false },
                 bmad_core::RelectureLigne {
                     role: "assistant".into(),
                     texte: "par".into(),
                     note: Some(bmad_core::NoteRelecture::Interrompu),
+                    resume_note: false,
                 },
                 bmad_core::RelectureLigne {
                     role: "assistant".into(),
                     texte: "début".into(),
                     note: Some(bmad_core::NoteRelecture::Fermeture),
+                    resume_note: false,
                 },
             ],
             "20261221-211848-10f7",
@@ -1600,15 +1663,20 @@ mod tests {
     /// chiffré ; « · X % du contexte » uniquement avec `budget_calibre` ; masqué à 0.
     #[test]
     fn micro_caption_gate_pourcentage() {
-        assert_eq!(micro_caption(0, None), None, "masqué tant qu'aucun token");
-        assert_eq!(micro_caption(0, Some(16_384)), None);
-        assert_eq!(micro_caption(1240, None).as_deref(), Some("1240 tok"), "budget non chiffré : pas de %");
+        assert_eq!(micro_caption(0, None, false), None, "masqué tant qu'aucun token");
+        assert_eq!(micro_caption(0, Some(16_384), false), None);
+        assert_eq!(micro_caption(1240, None, false).as_deref(), Some("1240 tok"), "budget non chiffré : pas de %");
         assert_eq!(
-            micro_caption(1240, Some(16_000)).as_deref(),
+            micro_caption(1240, Some(16_000), false).as_deref(),
             Some("1240 tok · 8 % du contexte"),
             "budget chiffré : pourcentage affiché"
         );
-        assert_eq!(micro_caption(6, Some(0)).as_deref(), Some("6 tok"), "budget 0 : jamais de division");
+        assert_eq!(micro_caption(6, Some(0), false).as_deref(), Some("6 tok"), "budget 0 : jamais de division");
+        // E11 S2 (V10 surface 2) — suffixe « · compacté » greffé sur la caption existante ;
+        // masquée à 0 token (gate conservé — aucun état résiduel sans compteur).
+        assert_eq!(micro_caption(1240, Some(16_000), true).as_deref(), Some("1240 tok · 8 % du contexte · compacté"));
+        assert_eq!(micro_caption(1240, None, true).as_deref(), Some("1240 tok · compacté"));
+        assert_eq!(micro_caption(0, Some(16_384), true), None, "0 token : caption masquée même compactée");
     }
 
     /// E10-REQ-04 — barre de budget : MÊME gate que la caption (compteur > 0 ET budget chiffré
@@ -1707,7 +1775,7 @@ mod tests {
     #[test]
     fn annulation_partiel_conserve() {
         let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
-        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None });
+        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
         appliquer(&mut etat, &delta("une réponse"));
         appliquer(&mut etat, &EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: "une réponse".into() });
         assert_eq!(etat.phase, Phase::Repos);
@@ -2242,11 +2310,12 @@ mod tests {
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
         let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
-        etat.bulles.push(Bulle { moi: true, texte: "**littéral** pour l'utilisateur".into(), note: None });
+        etat.bulles.push(Bulle { moi: true, texte: "**littéral** pour l'utilisateur".into(), note: None, note_resume: false });
         etat.bulles.push(Bulle {
             moi: false,
             texte: "# Titre\n\n**gras** et [doc](x.md)\n\n```rust\nlet x = ".into(),
             note: None,
+            note_resume: false,
         });
         etat.refus_lien = Some(crate::documents_view::W_HORS_PROJET.to_owned());
 
@@ -2285,6 +2354,7 @@ mod tests {
             moi: false,
             texte: "# Titre rendu\n\ndu **gras** et [doc](x.md)\n\n```rust\nlet x = ".into(),
             note: None,
+            note_resume: false,
         });
         etat.phase = Phase::Streaming;
 
@@ -2306,6 +2376,146 @@ mod tests {
         let (_, queue) = markdown::separer_rendable(&avant);
         assert!(!queue.is_empty(), "fence non fermée → queue brute (caret y pend)");
         assert!(queue.ends_with("let x = "), "queue verbatim telle que lue : {queue:?}");
+    }
+
+    // --- E11 S2 (E11-REQ-05 / INV-2) : état compacté et note de tour résumé --------------------------
+
+    fn event_compactage(tour: u32, methode: &str) -> EngineEvent {
+        EngineEvent::Compactage { session: SESSION_CLE.into(), tour, methode: methode.into() }
+    }
+
+    /// Suffixe par méthode : `delestage_seul` → `compacte` posé, AUCUNE note ; `resume` →
+    /// `compacte` + note pendante consommée à la création de la bulle assistant (une bulle, une
+    /// note). La note ne touche JAMAIS la bulle du tour précédent (en Attente).
+    #[test]
+    fn compactage_suffixe_par_methode_et_note_par_tour() {
+        // delestage_seul : suffixe seul, pas de ligne au fil.
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        appliquer(&mut etat, &event_compactage(1, "delestage_seul"));
+        assert!(etat.compacte, "suffixe posé par TOUTE méthode");
+        assert_eq!(etat.note_resume_tour, None, "delestage_seul : aucune note");
+        appliquer(&mut etat, &delta("réponse"));
+        assert!(!etat.bulles[0].note_resume, "pas de ligne au fil pour le délestage");
+
+        // resume : note pendante (événement avant le premier token) → consommée à la création.
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        appliquer(&mut etat, &event_compactage(1, "resume"));
+        assert!(etat.compacte && etat.note_resume_tour == Some(1));
+        appliquer(&mut etat, &delta("réponse depuis le résumé"));
+        assert_eq!(etat.bulles.len(), 1);
+        assert!(etat.bulles[0].note_resume, "note pendante consommée à la création de la bulle");
+
+        // resume ARRIVÉ APRÈS le début de la réponse (boucle outil longue) : attachée directe.
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        appliquer(&mut etat, &delta("début"));
+        appliquer(&mut etat, &event_compactage(1, "resume"));
+        assert!(etat.bulles[0].note_resume, "attachée directement à la bulle en cours");
+
+        // En Attente d'un NOUVEAU tour, la bulle assistant du tour PRÉCÉDENT n'est JAMAIS marquée.
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        appliquer(&mut etat, &delta("réponse 1"));
+        appliquer(&mut etat, &EngineEvent::TourFini { session: SESSION_CLE.into(), tour: 1, usage: None, tokens_est: 2, ttft_ms: 1, tok_s: None });
+        // Le pont pousse la bulle utilisateur AVANT l'envoi du tour suivant (présence d'écran).
+        etat.bulles.push(Bulle { moi: true, texte: "suite".into(), note: None, note_resume: false });
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 2 });
+        appliquer(&mut etat, &event_compactage(2, "resume"));
+        assert!(!etat.bulles[0].note_resume, "la bulle du tour précédent n'est jamais marquée (INV-2)");
+        appliquer(&mut etat, &delta("réponse 2"));
+        assert!(etat.bulles[2].note_resume, "la note s'attache à la bulle du tour qui l'a reçue");
+    }
+
+    /// Une note par tour : deux `resume` d'un MÊME tour (« Réessayer », compactages répétés) ne
+    /// produisent QU'UNE note — les répétitions restent au ledger seulement.
+    #[test]
+    fn une_note_par_tour_repetitions_au_ledger_seulement() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        appliquer(&mut etat, &event_compactage(1, "resume"));
+        appliquer(&mut etat, &event_compactage(1, "resume")); // répétition même tour.
+        appliquer(&mut etat, &delta("réponse"));
+        let notes = etat.bulles.iter().filter(|b| b.note_resume).count();
+        assert_eq!(notes, 1, "une seule note pour le tour");
+        // « Réessayer » (même tour) : la note reste unique — les répétitions au ledger seulement.
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        appliquer(&mut etat, &event_compactage(1, "resume"));
+        appliquer(&mut etat, &delta("nouvelle réponse"));
+        let notes = etat.bulles.iter().filter(|b| b.note_resume).count();
+        assert_eq!(notes, 1, "répétitions au ledger seulement — une note par tour");
+    }
+
+    /// Suffixe PAR TOUR, jamais résiduel : `TourDemarre` suivant retire `compacte` (un contexte
+    /// frais non compacté ne prétend pas l'être — table de recoupement V10).
+    #[test]
+    fn suffixe_retire_au_tour_suivant() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 1 });
+        appliquer(&mut etat, &event_compactage(1, "resume"));
+        assert!(etat.compacte);
+        appliquer(&mut etat, &delta("réponse"));
+        appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 2 });
+        assert!(!etat.compacte, "le tour suivant repart d'un contexte non compacté");
+    }
+
+    /// INV-2 — aucun événement → AUCUN suffixe ni note résiduelle : une baisse de compteur ne
+    /// produit jamais de note ; corrélation par clé de panneau.
+    #[test]
+    fn inv2_aucun_residuel_sans_evenement() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut etat, &delta(&"réponse longue".repeat(10)));
+        let tok_avant = etat.tokens_affiches;
+        appliquer(&mut etat, &delta("x")); // le compteur baisse après correction d'usage.
+        appliquer(
+            &mut etat,
+            &EngineEvent::TourFini { session: SESSION_CLE.into(), tour: 1, usage: Some(bmad_core::Usage { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }), tokens_est: 1, ttft_ms: 1, tok_s: None },
+        );
+        assert!(etat.tokens_affiches.unwrap() < tok_avant.unwrap(), "le compteur a baissé");
+        assert!(!etat.compacte, "aucun événement → aucun suffixe");
+        assert!(etat.bulles.iter().all(|b| !b.note_resume), "aucune note résiduelle");
+        // Corrélation : un `Compactage` d'UNE AUTRE clé ne touche pas le panneau.
+        let mut croise = event_compactage(1, "resume");
+        if let EngineEvent::Compactage { session, .. } = &mut croise {
+            *session = "autre".into();
+        }
+        appliquer(&mut etat, &croise);
+        assert!(!etat.compacte && etat.note_resume_tour.is_none(), "un compactage d'une autre session ne touche pas le panneau");
+    }
+
+    /// Relecture : `resume_note` du ledger → `note_resume` de la bulle (signature inchangée) —
+    /// la note appartient au fil du tour qui l'a reçue, elle est RELUE jamais devinée.
+    #[test]
+    fn relecture_porte_la_note_resume() {
+        let mut relu = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer_relecture(
+            &mut relu,
+            &[
+                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None, resume_note: false },
+                bmad_core::RelectureLigne {
+                    role: "assistant".into(),
+                    texte: "réponse depuis le résumé".into(),
+                    note: None,
+                    resume_note: true,
+                },
+            ],
+            "20261221-211848-10f7",
+        );
+        assert!(!relu.bulles[0].note_resume);
+        assert!(relu.bulles[1].note_resume, "la note est relue du ledger");
+        // En relecture la caption est masquée (0 token) : aucun état de suffixe à reconstruire.
+        assert_eq!(relu.tokens_affiches, None);
+        assert!(!relu.compacte);
+    }
+
+    /// Wording FIGÉ de la note de tour (mot pour mot, contrat V10).
+    #[test]
+    fn wording_note_resume_fige() {
+        assert_eq!(
+            W_RESUME_NOTE,
+            "Historique résumé pour tenir dans le budget — le modèle voit un résumé ; tout reste au ledger."
+        );
     }
 
 }

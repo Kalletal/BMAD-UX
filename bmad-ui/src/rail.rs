@@ -467,7 +467,9 @@ pub fn compte_session(nb_messages: usize, tokens: usize) -> String {
     format!("{nb_messages} messages · {} tok", miles(tokens))
 }
 
-fn miles(n: usize) -> String {
+/// Séparateur de milliers (« 16 384 ») — PROMU `pub(crate)` par E11 S2 (consolidation plutôt que
+/// duplication) : réutilisé par les knobs de compactage de [`crate::reglages`].
+pub(crate) fn miles(n: usize) -> String {
     let brut = n.to_string();
     let mut out = String::new();
     for (k, c) in brut.chars().rev().enumerate() {

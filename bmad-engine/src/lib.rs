@@ -101,9 +101,24 @@ pub enum MethodeCompactage {
 /// interne ; backpressure réelle par blocage du pont).
 #[derive(Debug, Clone)]
 pub enum EngineCommand {
-    /// Configuration d'inférence effectif (miroir des Réglages : url/clé/timeout_s). Le shell la
-    /// renvoie au boot et à chaque édition — le moteur ne lit JAMAIS la config app lui-même.
-    Configurer { url: String, cle: String, timeout_s: u64 },
+    /// Configuration d'inférence effectif (miroir des Réglages : url/clé/timeout_s + les quatre
+    /// knobs de compactage AD-21 — E11 S2). Le shell la renvoie au boot et à chaque édition — le
+    /// moteur ne lit JAMAIS la config app lui-même. Les knobs (`None` = non réglé → défaut du
+    /// contrat via [`knobs_assemblage`]) sont RELUS À CHAQUE assemblage (chaque appel interne de
+    /// `tour`) ; url/clé/timeout restent capturés au tour (idiome E06 inchangé).
+    Configurer {
+        url: String,
+        cle: String,
+        timeout_s: u64,
+        /// E11 S2 (option A V10) — budget de contexte (entier > 0 ; `None` = défaut [`BUDGET_TOKENS`]).
+        budget_calibre: Option<usize>,
+        /// E11 S2 — seuil de compactage EN POURCENTAGE (50–100 ; `None` = défaut [`SEUIL_COMPACTAGE_DEFAUT`]).
+        seuil_compactage_pct: Option<f64>,
+        /// E11 S2 — méthode de compactage (`None` = [`MethodeCompactage::Hybride`]).
+        methode_compactage: Option<MethodeCompactage>,
+        /// E11 S2 — automatisme du compactage (`None` = activé).
+        automatisme_compactage: Option<bool>,
+    },
     /// Prépare la session du panneau ; le handle et `session_start` ne naissent qu'AU PREMIER
     /// ENVOI (flux UX étape 5) — l'ouverture du panneau ne crée rien (INV-1).
     /// `reprise: Some(<id fichier>)` (S2, contrat « Reprendre ») : le premier envoi CONTINUE le
@@ -201,6 +216,11 @@ pub enum EngineEvent {
         cible: String,
         resume: String,
     },
+    /// E11 S2 (AD-21/V10, additif) — compactage EFFECTIF du contexte envoyé, émis AU MÊME point
+    /// que l'écriture de la ligne `compactage` au ledger : payload VERBATIM (INV-2 — l'affichage
+    /// repose uniquement sur cet événement typé, jamais sur une baisse de compteur). `methode` :
+    /// `delestage_seul` / `resume`. Les comptes vivent au ledger seulement.
+    Compactage { session: String, tour: u32, methode: String },
 }
 
 /// Borne d'appels d'outils par tour utilisateur (AD-10 — valeur PROPOSÉE, tous appels internes
@@ -297,12 +317,41 @@ struct Config {
     url: String,
     cle: String,
     timeout_s: u64,
+    /// E11 S2 — knobs de compactage portés par `Configurer` (`None` = non réglé → défauts AD-21).
+    budget_calibre: Option<usize>,
+    seuil_compactage_pct: Option<f64>,
+    methode_compactage: Option<MethodeCompactage>,
+    automatisme_compactage: Option<bool>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { url: String::new(), cle: String::new(), timeout_s: 30 }
+        Self {
+            url: String::new(),
+            cle: String::new(),
+            timeout_s: 30,
+            budget_calibre: None,
+            seuil_compactage_pct: None,
+            methode_compactage: None,
+            automatisme_compactage: None,
+        }
     }
+}
+
+/// E11 S2 (AD-21) — knobs EFFECTIFS d'un assemblage : précédence surcharges de TEST
+/// (`OptionsMoteur`) > config app (`Configurer`) > défauts du contrat AD-21. Seuil %/100 validé
+/// dans (0 ; 1] sinon défaut (jamais saturé à 0 ni au-dessus du budget) ; budget ≥ 1 sinon défaut.
+/// PUR et testé — `tour()` le relit À CHAQUE itération de sa boucle interne (chaque assemblage).
+pub(crate) fn knobs_assemblage(config: &Config, options: &OptionsMoteur) -> (usize, f64, MethodeCompactage, bool) {
+    let budget = options.budget_tokens.or(config.budget_calibre).filter(|b| *b >= 1).unwrap_or(BUDGET_TOKENS);
+    let seuil_brut = options.seuil_compactage.or(config.seuil_compactage_pct.map(|p| p / 100.0));
+    let seuil_pct = match seuil_brut {
+        Some(s) if s > 0.0 && s <= 1.0 => s,
+        _ => SEUIL_COMPACTAGE_DEFAUT,
+    };
+    let methode = options.methode_compactage.or(config.methode_compactage).unwrap_or_default();
+    let automatisme = options.automatisme_compactage.or(config.automatisme_compactage).unwrap_or(true);
+    (budget, seuil_pct, methode, automatisme)
 }
 
 /// Une session ouverte : le handle AD-5. Naît au premier envoi, meurt sur `Quitter`.
@@ -476,8 +525,16 @@ async fn boucle_commandes(
 ) {
     while let Some(commande) = cmd_rx.recv().await {
         match commande {
-            EngineCommand::Configurer { url, cle, timeout_s } => {
-                *registre.config.lock().unwrap_or_else(|e| e.into_inner()) = Config { url, cle, timeout_s };
+            EngineCommand::Configurer { url, cle, timeout_s, budget_calibre, seuil_compactage_pct, methode_compactage, automatisme_compactage } => {
+                *registre.config.lock().unwrap_or_else(|e| e.into_inner()) = Config {
+                    url,
+                    cle,
+                    timeout_s,
+                    budget_calibre,
+                    seuil_compactage_pct,
+                    methode_compactage,
+                    automatisme_compactage,
+                };
             }
             EngineCommand::Souscrire => {
                 publier(&evt_tx, EngineEvent::Vivacite { sessions: registre.vivacite() });
@@ -517,7 +574,7 @@ async fn boucle_commandes(
                 let generation = state.generation_annulation.fetch_add(1, Ordering::Relaxed) + 1;
                 let (annulation_tx, annulation_rx) = tokio::sync::watch::channel(false);
                 *state.annulation_tour.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, annulation_tx));
-                tokio::spawn(tour(state, session, config, registre.racine.clone(), evt_tx.clone(), options.clone(), annulation_rx, generation));
+                tokio::spawn(tour(state, session, config, registre.clone(), registre.racine.clone(), evt_tx.clone(), options.clone(), annulation_rx, generation));
             }
             EngineCommand::Annuler { session } => {
                 // AD-15/VF-8 — pose l'émetteur du tour courant : pas de tour = pas d'émetteur =
@@ -1089,6 +1146,7 @@ async fn tour(
     session: Arc<Session>,
     cle: String,
     config: Config,
+    registre: Arc<Registre>,
     racine: PathBuf,
     evt_tx: mpsc::Sender<EngineEvent>,
     options: OptionsMoteur,
@@ -1123,7 +1181,6 @@ async fn tour(
     let debut = Instant::now();
     let idle = options.idle_par_frame.unwrap_or(IDLE_PAR_FRAME);
     let borne = options.borne_appels_outils.unwrap_or(BORNE_APPELS_OUTILS_PAR_TOUR);
-    let budget = options.budget_tokens.unwrap_or(BUDGET_TOKENS);
     let timeout_script = options.timeout_script.unwrap_or(crate::outils::TIMEOUT_SCRIPT_DEFAUT);
     // E08 S4 (AD-13) — script FIXÉ de `update_state` médiatisé : le modèle ne choisit jamais ni
     // le script ni le chemin (surcharge de test via `OptionsMoteur::script_tickets_py`).
@@ -1134,17 +1191,15 @@ async fn tour(
         .clone()
         .unwrap_or_else(|| WHITELIST_SCRIPTS.iter().map(|s| (*s).to_string()).collect());
 
-    // AD-21 — knobs de compactage côté MOTEUR (défets AD-21 + surcharges `OptionsMoteur` de
-    // test ; les knobs Réglages + affichage = S2) : seuil (défaut 93,75 %), méthode (hybride),
-    // automatisme (chaque appel interne), facteur initial (×2.5, recalage borné [1 ; 4]).
+    // AD-21 — knobs de compactage : résolus par [`knobs_assemblage`] (surcharges de test > config
+    // app > défauts AD-21) et RELUS À CHAQUE itération de la boucle interne (E11 S2 — changer un
+    // knob vaut pour l'assemblage suivant, sans redémarrage). url/clé/timeout restent capturés au
+    // tour (idiome E06 inchangé : un tour ne change pas de serveur en plein vol).
     // AD-21 — validation du seuil : (0 ; 1] ; hors plage ou NaN → défaut (jamais saturé à 0 —
     // compactage à CHAQUE appel interne, historique pelé jusqu'au cœur — ni au-dessus du budget —
     // l'arrêt typé `budget`, qui vit dans la branche au-delà du seuil, ne se déclencherait plus).
-    let seuil_brut = options.seuil_compactage.unwrap_or(SEUIL_COMPACTAGE_DEFAUT);
-    let seuil_pct = if seuil_brut > 0.0 && seuil_brut <= 1.0 { seuil_brut } else { SEUIL_COMPACTAGE_DEFAUT };
-    let seuil = ((budget as f64) * seuil_pct) as usize;
-    let methode = options.methode_compactage.unwrap_or_default();
-    let automatisme = options.automatisme_compactage.unwrap_or(true);
+    // Les quatre knobs sont des LOCAUX de chaque itération (relus à CHAQUE assemblage ci-dessous) ;
+    // `turn_done.budget` relit le registre une dernière fois en fin de tour.
     let mut facteur =
         options.facteur_initial.unwrap_or(FACTEUR_SECURITE_INITIAL).clamp(FACTEUR_BORNE_MIN, FACTEUR_BORNE_MAX);
     // La mesure corrigée VOIT les specs outils — chaque POST de la boucle les porte (AD-9).
@@ -1183,6 +1238,21 @@ async fn tour(
     let mut appels_modele = 0u32;
 
     loop {
+        // E11 S2 — les quatre knobs sont RELUS du registre À CHAQUE assemblage (chaque appel
+        // interne) : lock bref, pas d'await tenu — un `Configurer` pendant qu'un tour outil vit
+        // vaut pour le prochain assemblage, sans redémarrage.
+        let budget;
+        let seuil;
+        let methode;
+        let automatisme;
+        {
+            let config_courant = registre.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let (b, s_pct, m, a) = knobs_assemblage(&config_courant, &options);
+            budget = b;
+            methode = m;
+            automatisme = a;
+            seuil = ((budget as f64) * s_pct) as usize;
+        }
         // AD-21 — premier appel interne : le contexte de travail naît (system + historique +
         // échanges en vol, TOUJOURS entiers — AD-20). Dès lors il EST le contexte envoyé,
         // éventuellement compacté : les appels suivants repartent du contexte compacté (état
@@ -1287,19 +1357,26 @@ async fn tour(
             let final_corrige = est_corrige(&travail, specs_est, facteur);
             let avant_courant = est_corrige(&avant_contexte, specs_est, facteur);
             if final_corrige < avant_courant {
+                let methode_fin = methode_employee.unwrap_or("delestage_seul").to_owned();
                 let (ts, _) = maintenant_local();
                 session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
                     ts,
                     Details::Compactage {
                         tour,
                         appel: appels_modele + 1,
-                        methode: methode_employee.unwrap_or("delestage_seul").to_owned(),
+                        methode: methode_fin.clone(),
                         avant_est: avant_courant,
                         apres_est: final_corrige,
                         usage_prompt: usage_resume,
                         tokens_gagnes: avant_courant - final_corrige,
                     },
                 );
+                // E11 S2 (E11-REQ-05 / INV-2) — l'événement typé voyage AU MÊME point que
+                // l'écriture ledger : payload VERBATIM (la méthode est celle tracée, jamais une
+                // valeur dérivée). Garde E5 : un handle relâché n'émet plus vers l'UI.
+                if !session.relache.load(Ordering::Relaxed) {
+                    publier(&evt_tx, EngineEvent::Compactage { session: cle.clone(), tour, methode: methode_fin });
+                }
             }
             // 5) Arrêt typé `budget` — réservé aux cœurs INCOMPACTABLES : même system + échanges
             // en vol + message courant au-dessus du budget (compte corrigé). Idiom E06 préservé.
@@ -1597,6 +1674,12 @@ async fn tour(
 
     // --- Fin de tour saine : UNE SEULE ligne `message{assistant}` avec TOUT le texte accumulé
     // à travers les appels internes (règle d'or) ; usage CUMULÉ + nombre d'appels (REQ-13).
+    // `turn_done.budget` : relecture FINALE du registre APRÈS la boucle interne (fin de tour) —
+    // pas le budget du dernier assemblage (les knobs ont pu changer en cours de tour).
+    let budget = {
+        let config_final = registre.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        knobs_assemblage(&config_final, &options).0
+    };
     let duree = debut.elapsed().as_secs_f64().max(0.001);
     let tokens_est = est_tokens(&texte_tour);
     // AD-20 : `tok_s` = completion CUMULÉE ÷ durée totale du tour ; le compteur UI garde la
@@ -1948,6 +2031,66 @@ mod tests {
         assert_eq!(partie.len(), 15, "YYYYMMDD-HHMMSS");
         assert_eq!(suffixe.len(), 4);
         assert!(partie.chars().all(|c| c.is_ascii_digit() || c == '-'));
+    }
+
+    /// E11 S2 (AD-21) — précédence du helper PUR : surcharges de TEST > config app > défauts du
+    /// contrat ; seuil %/100 validé (0 ; 1] sinon défaut ; budget ≥ 1 sinon défaut — clamp
+    /// silencieux, jamais de panique.
+    #[test]
+    fn knobs_assemblage_precedence_et_clamps() {
+        let vide = Config::default();
+        let options_vide = OptionsMoteur::default();
+        // Défets du contrat AD-21 : 16 384 / 93,75 % / Hybride / Activé.
+        let (budget, seuil, methode, automatisme) = knobs_assemblage(&vide, &options_vide);
+        assert_eq!(budget, BUDGET_TOKENS);
+        assert!((seuil - SEUIL_COMPACTAGE_DEFAUT).abs() < f64::EPSILON);
+        assert_eq!(methode, MethodeCompactage::Hybride);
+        assert!(automatisme);
+
+        // Config app (knobs `Configurer`) au-dessus des défauts.
+        let config = Config {
+            budget_calibre: Some(8_000),
+            seuil_compactage_pct: Some(60.0),
+            methode_compactage: Some(MethodeCompactage::DelestageSeul),
+            automatisme_compactage: Some(false),
+            ..Config::default()
+        };
+        let (budget, seuil, methode, automatisme) = knobs_assemblage(&config, &options_vide);
+        assert_eq!(budget, 8_000);
+        assert!((seuil - 0.60).abs() < f64::EPSILON, "pourcentage converti en fraction");
+        assert_eq!(methode, MethodeCompactage::DelestageSeul);
+        assert!(!automatisme);
+
+        // Surcharges de TEST au-dessus de la config.
+        let options = OptionsMoteur {
+            budget_tokens: Some(4_000),
+            seuil_compactage: Some(0.5),
+            methode_compactage: Some(MethodeCompactage::Hybride),
+            automatisme_compactage: Some(true),
+            ..Default::default()
+        };
+        let (budget, seuil, methode, automatisme) = knobs_assemblage(&config, &options);
+        assert_eq!(budget, 4_000);
+        assert!((seuil - 0.5).abs() < f64::EPSILON);
+        assert_eq!(methode, MethodeCompactage::Hybride);
+        assert!(automatisme);
+
+        // Invalides silencieux : budget ≤ 0 config → défaut ; seuil hors (0 ; 1] → défaut ;
+        // NaN → défaut (jamais de panique, jamais de saturation à 0).
+        let config_invalide = Config {
+            budget_calibre: Some(0),
+            seuil_compactage_pct: Some(0.0),
+            ..Config::default()
+        };
+        let (budget, seuil, _, _) = knobs_assemblage(&config_invalide, &options_vide);
+        assert_eq!(budget, BUDGET_TOKENS);
+        assert!((seuil - SEUIL_COMPACTAGE_DEFAUT).abs() < f64::EPSILON);
+        let config_nan = Config { seuil_compactage_pct: Some(f64::NAN), ..Config::default() };
+        let (_, seuil, _, _) = knobs_assemblage(&config_nan, &options_vide);
+        assert!((seuil - SEUIL_COMPACTAGE_DEFAUT).abs() < f64::EPSILON, "NaN → défaut");
+        let config_hors_plage = Config { seuil_compactage_pct: Some(101.0), ..Config::default() };
+        let (_, seuil, _, _) = knobs_assemblage(&config_hors_plage, &options_vide);
+        assert!((seuil - SEUIL_COMPACTAGE_DEFAUT).abs() < f64::EPSILON, "101 % → hors (0 ; 1] → défaut");
     }
 
     /// Horodatage local : ISO 8601 avec décalage ±HH:MM, parsable structurellement.
