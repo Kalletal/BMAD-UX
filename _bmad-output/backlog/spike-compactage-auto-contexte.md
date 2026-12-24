@@ -35,6 +35,13 @@ l'initiative. Les quatre directives cadreront le contrat : niveau graphique (Ré
 honnête, addendum Sally V10), paramétrable (knobs persistés en config app), méthode de compactage,
 et automatisme du compactage.
 
+**Contrat livré (2026-12-23)** : le run arch Winston d'E11 a recordé la décision en **AD-21**
+(`tickets/epic-compactage-contexte/decision-record-compactage-contexte/decision-record-compactage-contexte.md`,
+[ADOPTED] Gilles) — méthode hybride (délestage puis résumé par le modèle du tour, garantie de
+progression), seuil défaut 93,75 % du budget réglable, budget global réglable, automatisme à chaque
+appel interne, règle de mesure revue (facteur ×2,5 PROPOSÉ + auto-calibration sur `usage.prompt`),
+bug id 9 fermé avec S1. Spike clos par ce record ; le chiffrage par tier reste au spike id 2.
+
 ## Approach
 
 1. Cartographier l'existant : `assembler_tour` (délestage), `est_tokens`, gate AD-6/AD-20, spike id 2

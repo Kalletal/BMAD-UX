@@ -26,12 +26,26 @@ Timebox une session. Sortie : section V10 au run + captures/mockups ; verdict [A
 Hors périmètre : nouvelles vues/onglets ; redesign de la barre de budget d'E10 ; wordings figés
 existants (V8/V9) — V10 greffe, il ne réécrit pas.
 
-## Jeu de knobs provisoire (à réajuster avant [ADOPTED])
+## Jeu de knobs réel — contrat Winston livré [ADOPTED] le 2026-12-23 (AD-21)
 
-Seuil (budget calibré, par tier ?), méthode (résumer/délever/hybride si le contrat Winston en
-garde plus d'un), automatisme (on/off + déclenchement). **Le contrat Winston (brief au même dossier)
-tranche le jeu réel** : si les knobs changent, V10 se réajuste AVANT son verdict [ADOPTED] — jamais
-l'inverse ; sans contrat livré, V10 reste en proposition.
+Record : `_bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-compactage-contexte/decision-record-compactage-contexte/decision-record-compactage-contexte.md`
+(section « Liste ferme des knobs exposables »). Jeu final, validé Gilles :
+
+| Knob | Valeurs | Défaut |
+| --- | --- | --- |
+| Budget de contexte | tokens (entier > 0) | 16 384 (provisoire, AD-6) |
+| Seuil de compactage | % du budget (50–100) | 93,75 % |
+| Méthode | `delestage_seul` / `hybride` | `hybride` |
+| Automatisme | activé / désactivé | activé (chaque appel interne) |
+
+Non-knobs (constants internes, pas de surface) : modèle du résumé (= modèle du tour), plafond de
+longueur du résumé, bornes d'auto-calibration [1 ; 4].
+
+L'affichage V10 dépend de l'événement typé `compactage` au ledger (méthode, comptes avant/après,
+tokens gagnés, tour, appel interne) — source de vérité unique pour l'état compacté, jamais d'état
+inventé (INV-2). Les bornes du seuil et l'énumération méthode portaient deux ASSUMPTIONS au record ;
+le stamp [ADOPTED] de Gilles sur AD-21 les couvre — V10 peut se construire sur ce jeu sans réajustement
+sauf collision constatée avec les idiomes Réglages existants (V8/V9).
 
 ## Livrables
 
