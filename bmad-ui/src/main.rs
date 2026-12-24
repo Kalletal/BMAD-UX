@@ -58,6 +58,10 @@ mod chat;
 // par un test de `pont.rs` (la suite garde LE call site réel, pas une copie — VF-1/VF-2).
 mod pont;
 
+// E10-REQ-03 (epic surfaces P4) : palette Ctrl+K sur données réelles — fuzzy/dédup/ordre purs et
+// wordings figés dans le module ; la couche `Couche::Palette` délègue sa peinture à `palette`.
+mod palette;
+
 // E06 : contrats mpsc typés UI↔moteur (AD-2) — zéro sérialisation intra-process.
 use bmad_engine::{EngineCommand, EngineEvent};
 
@@ -70,6 +74,9 @@ const P2: Color32 = Color32::from_rgb(0x20, 0x24, 0x2e); // --p2 (hover boutons 
 const TEXT: Color32 = Color32::from_rgb(0xe8, 0xeb, 0xf0); // --text
 const FAINT: Color32 = Color32::from_rgb(0x5f, 0x68, 0x78); // --faint (icônes au repos)
 const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa2, 0xff); // --accent (halo du mark)
+// E10-REQ-04 — token DESIGN.md `--accent-deep` (début du dégradé réservé primary actions et
+// progress fills) : transposé pour la barre de budget du chat ; AUCUN nouveau token inventé.
+const ACCENT_DEEP: Color32 = Color32::from_rgb(0x3d, 0x7f, 0xe8); // --accent-deep (DESIGN.md)
 const PANEL: Color32 = Color32::from_rgb(0x1a, 0x1e, 0x26); // --panel (fond du panneau face-pop)
 // Slice E03-REQ-03 — tokens de la barre de statut basse, transplantés tels quels.
 const GREEN: Color32 = Color32::from_rgb(0x7e, 0xcf, 0x8e); // --green (comp `.sdot` sain : « available »)
@@ -567,6 +574,34 @@ struct BmaStudioApp {
     /// (relu du disque à chaque vN strictement supérieur — INV-3) ; le shell ne fait que le
     /// porter au dispatch de la couche et résoudre les clics de lien de bulle.
     etat_apercu: documents_view::ApercuCouche,
+    /// E10-REQ-03 — état de la palette Ctrl+K sur données réelles : requalifié à l'ouverture
+    /// et à chaque vN strictement supérieur tant qu'ouverte (roster rescan live du disque).
+    palette: palette::EtatPalette,
+    /// E10-REQ-03 — la palette était-elle ouverte au frame précédent ? L'ouverture déclenche
+    /// la requalification (même idiome que `sessions_ouverte_avant`).
+    palette_ouverte_avant: bool,
+}
+
+impl BmaStudioApp {
+    /// E10-REQ-03 — requalifie la palette depuis les sources DU DISQUE : skills = snapshot watch
+    /// courant (dernier vN appliqué, INV-3 — jamais de catalogue recopié), roster rescan live ;
+    /// RootErr racine → état nommé honnête « Catalogue indisponible — … » (idiome barre de
+    /// statut) plutôt que « Rien sur le disque » qui prétendrait un scan vide.
+    fn reconstruire_palette(&mut self) {
+        let version = self.catalog_version;
+        match &self.catalog {
+            Catalog::Entries(entries) => {
+                let skills: Vec<bmad_core::Skill> =
+                    entries.iter().filter_map(|e| e.result.as_ref().ok().cloned()).collect();
+                let roster =
+                    bmad_core::scanner_roster(&self.racine_projet.join(".agents").join("skills")).membres;
+                self.palette.reconstruire(&skills, &roster, version);
+            }
+            Catalog::RootErr(err) => {
+                self.palette.marquer_indisponible(err.to_string(), version);
+            }
+        }
+    }
 }
 
 impl BmaStudioApp {
@@ -601,7 +636,7 @@ impl BmaStudioApp {
             timeout_s: reglages.timeout_s,
         });
         let _ = engine_tx.send(EngineCommand::Souscrire);
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, etat_apercu: documents_view::ApercuCouche::default() }
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
     }
 }
 
@@ -754,6 +789,22 @@ impl eframe::App for BmaStudioApp {
             ctx.request_repaint();
         }
 
+        // E10-REQ-03 — requalification de la palette à l'OUVERTURE et à chaque vN du watcher
+        // STRICTEMENT SUPÉRIEUR au dernier build (un skill installé pendant que la palette est
+        // ouverte apparaît — contrat E10-REQ-03) ; roster rescan live à chaque build (INV-3).
+        // Le PRÉDICAT est pur et testé (`palette::palette_requalifiee` — audit matrice step-03) ;
+        // le call site reste le seul juge : il fournit SES versions (snapshot watch vs build).
+        let palette_ouverte = self.nav.couches.contains(&rail::Couche::Palette);
+        if palette::palette_requalifiee(
+            palette_ouverte,
+            self.palette_ouverte_avant,
+            self.catalog_version,
+            self.palette.version_built,
+        ) {
+            self.reconstruire_palette();
+        }
+        self.palette_ouverte_avant = palette_ouverte;
+
         // E06-REQ-03 (S2) — rescan du ledger à l'OUVERTURE du panneau Sessions et à chaque fin
         // de tour (INV-3 : lecture directe du disque, jamais de store) ; le roster résout les
         // noms d'affichage. Dossier absent = état vide contractuel, jamais de panic.
@@ -880,6 +931,14 @@ impl eframe::App for BmaStudioApp {
                 // empiler sous un backdrop.
                 if self.facepop.opened_at.is_none() {
                     self.nav.ouvrir_palette();
+                    // E10-REQ-03 — (ré)ouverture : effacer toute copie/fermeture résiduelle d'une
+                    // session précédente (sinon un Ctrl+K après copie→fermeture retomberait sur
+                    // le pop immédiat ou un vieux pied « Copié … »). Tous les chemins de
+                    // ré-ouverture passent par ici — y compris après un pop par `Esc`.
+                    self.palette.ouvrir();
+                    // E10-REQ-03 — requalification IMMÉDIATE : le premier frame paint déjà la
+                    // liste réelle (pas de liste périmée le temps d'un frame).
+                    self.reconstruire_palette();
                 }
             }
             if mod_nav && ctx.input(|i| i.key_pressed(egui::Key::B)) {
@@ -912,6 +971,16 @@ impl eframe::App for BmaStudioApp {
         let composeur_engage = ctx.memory(|m| m.has_focus(egui::Id::new("chat_composer")));
         if composeur_engage {
             self.nav.relacher_focus_decision();
+        }
+
+        // E10-REQ-03 — tant que la Palette est AU-DESSUS (sommet de pile, mot du plan), la
+        // capture texte lui appartient : tout widget egui focusé relâche le focus (précédent
+        // `tab_cycle_anneau` — F7). Une palette ENTERRÉE sous un panneau ne relâche RIEN : la
+        // frappe dans ce panneau lui appartient (sinon plus aucune saisie possible dessous).
+        if self.nav.couches.last() == Some(&rail::Couche::Palette) {
+            if let Some(id) = ctx.memory(|m| m.focused()) {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
         }
 
         // `Entrée` sur un bouton de décision focusé = LE MÊME geste que le clic (mêmes
@@ -973,7 +1042,7 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, etat_apercu, .. } = self;
+        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, etat_apercu, palette, .. } = self;
         // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
         // geste derrière le voile modifierait la liste hors champ de vision (même raison
         // que le blocage face-pop E01, finding F3 slice REQ-06).
@@ -1047,6 +1116,9 @@ impl eframe::App for BmaStudioApp {
                         // E10-REQ-01 — couche `Couche::Aperçu` : cache porté par l'app, peint par
                         // le dispatch rail (même corps rendu que le drill-down Documents).
                         Some(etat_apercu),
+                        // E10-REQ-03 — couche Palette : état porté par l'app (requalifié à
+                        // l'ouverture et à chaque vN supérieur), peint par `palette::peindre_palette`.
+                        Some(&mut *palette),
                     )
                 })
                 .inner;

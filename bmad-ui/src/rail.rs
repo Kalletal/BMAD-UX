@@ -860,6 +860,16 @@ fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect 
                 (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
             ),
         ),
+        // E10-REQ-03 — palette Ctrl+K sur données réelles : gabarit DÉDIÉ min(560,92vw) ×
+        // min(480,72vh) (plan) — ni le gabarit compact des placeholders D2, ni celui des
+        // panneaux partagés ; la peinture délègue à `palette::peindre_palette`.
+        Couche::Palette => Rect::from_center_size(
+            center,
+            egui::vec2(
+                (super::palette::PALETTE_W * p).min(screen.width() * 0.92),
+                (super::palette::PALETTE_H * p).min(screen.height() * 0.72),
+            ),
+        ),
         // E05-REQ-01/08 — fenêtre Réglages : géométrie du comp approuvé regfloat.png
         // (décision OQ1, 2026-12-21) : min(1560px,98vw) × min(840px,90vh) avec clamp écran d'après
         // le CSS ; les autres panneaux gardent PANNEAU_W/H (constantes partagées non touchées).
@@ -1327,6 +1337,10 @@ pub fn dessiner_couches(
     // E10-REQ-01 — cache d'affichage de la preview partagée (couche dédiée `Couche::Aperçu`) :
     // état porté par l'app, rechargé du disque à chaque vN strictement supérieur (INV-3).
     mut apercu: Option<&mut super::documents_view::ApercuCouche>,
+    // E10-REQ-03 — état de la palette Ctrl+K sur données réelles, porté par l'app (requalifié à
+    // l'ouverture et à chaque vN strictement supérieur) ; `nav` lui est passé pour le pop de la
+    // fermeture après copie (~1,1 s puis tween 150 ms).
+    mut palette: Option<&mut super::palette::EtatPalette>,
 ) -> GestesPile {
     if nav.couches.is_empty() {
         return GestesPile::default();
@@ -1347,7 +1361,11 @@ pub fn dessiner_couches(
     // et le backdrop bat en retour tout ce qui est dessous dans la pile. L'ancien code allouait le
     // backdrop EN DERNIER : il avalait tous les clics sur le contenu depuis 0.31 (finding Gilles
     // 2026-12-20 — lignes Sprint non cliquables), malgré ce commentaire qui supposait l'inverse.
-    for (d, couche) in nav.couches.iter().enumerate() {
+    // E10-REQ-03 — copie de la pile AVANT la boucle de peinture : la couche Palette délègue à
+    // `palette::peindre_palette` qui reçoit `nav` EN MUT (pop de la fermeture après copie) — un
+    // emprunt simultané de `nav.couches` pendant la boucle serait impossible autrement.
+    let couches: Vec<Couche> = nav.couches.clone();
+    for (d, couche) in couches.iter().enumerate() {
         let rect = geom_couche(screen, d, p, *couche);
         ui.interact(rect, Id::new(("couche_carte", d)), Sense::click());
     }
@@ -1363,7 +1381,7 @@ pub fn dessiner_couches(
             Color32::from_rgba_unmultiplied(8, 10, 14, (0.55 * 255.0) as u8),
         );
         // Une carte par couche en cascade — plus récente dessinée en dernier (dessus de pile).
-        for (d, couche) in nav.couches.iter().enumerate() {
+        for (d, couche) in couches.iter().enumerate() {
             match couche {
                 // Slice E04-REQ-02 : la couche Sprint est le premier panneau à CONTENU RÉEL —
                 // elle délègue sa peinture entière au module dédié (drill-down paginé au comp
@@ -1490,6 +1508,16 @@ pub fn dessiner_couches(
                     }
                     dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
                 }
+                // E10-REQ-03 — la couche Palette Ctrl+K délègue sa peinture entière au module
+                // dédié (fuzzy sur le snapshot watch, copie `/{slug}`, fermeture après copie).
+                // SEULE la couche du DESSUS est interactive — mêmes bornes que les autres.
+                Couche::Palette => {
+                    if let Some(etat) = palette.as_deref_mut() {
+                        super::palette::peindre_palette(ui, geom_couche(screen, d, p, *couche), etat, d + 1 == n, nav, d);
+                        continue;
+                    }
+                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                }
                 // E05-REQ-01 (slice S1 réglages) : la couche Réglages délègue sa peinture entière
                 // au module dédié (contrat figé + persistance). SEULE la couche du DESSUS est
                 // interactive — mêmes bornes que Sprint/Documents.
@@ -1524,7 +1552,7 @@ pub fn dessiner_couches(
     // backdrop ») — mécanisme du backdrop face-pop E01 réutilisé ; réponse capturée plus haut car
     // l'allocation du backdrop a remonté avant la peinture (voir commentaire d'ordre ci-dessus).
     if clic_backdrop {
-        let top_rect = geom_couche(screen, n - 1, p, nav.couches[n - 1]);
+        let top_rect = geom_couche(screen, n - 1, p, couches[n - 1]);
         let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
             Some(pt) => !top_rect.contains(pt),
             None => false,
@@ -1557,12 +1585,10 @@ fn dessiner_carte(
             Some(v) => (v.titre, v.corps),
             None => ("Vue", ""), // garde : index hors bornes impossible via le rail lui-même.
         },
-        // Palette : placeholder HONNÊTE de navigation — aucun résultat inventé (INV-2), la
-        // recherche sur données réelles est une phase ultérieure du produit.
-        Couche::Palette => (
-            "Palette de commandes",
-            "La recherche portera sur skills et agents réels — ici, placeholder de navigation.",
-        ),
+        // Palette : repli uniquement si l'état palette n'est pas câblé (impossible via le shell —
+        // E10-REQ-03 : la vraie peinture vit dans `palette::peindre_palette`, le placeholder D2
+        // a disparu).
+        Couche::Palette => ("Palette de commandes", "La palette réelle s'ouvre depuis Ctrl+K."),
         // E05-REQ-01 — repli uniquement si l'état Réglages n'est pas câblé (impossible via le
         // shell, qui le passe toujours) : la vraie peinture vit dans `reglages::peindre_panneau`.
         Couche::Reglages => ("Réglages", "Configuration du serveur d'inférence."),
@@ -1575,6 +1601,7 @@ fn dessiner_carte(
     };
 
     let pad = 26.0 * p;
+    let _ = focus; // le focus ring du champ palette vit dans `palette::peindre_palette` (E10-REQ-03).
     // Rangée 1 : pastille accent + titre (idiome carte face-pop E01).
     let rang1_cy = rect.top() + pad + 8.0 * p;
     painter.circle_filled(pos2(rect.left() + pad, rang1_cy), 6.0 * p, super::ACCENT);
@@ -1583,47 +1610,8 @@ fn dessiner_carte(
     });
     painter.galley(pos2(rect.left() + pad + 16.0 * p, rang1_cy - g_titre.size().y / 2.0), g_titre, super::TEXT);
 
-    // Champ de recherche dessiné (palette uniquement) — ancre du stop focus `ChampPalette`.
-    let champ = if matches!(couche, Couche::Palette) {
-        let champ_rect = Rect::from_min_size(
-            pos2(rect.left() + pad, rect.top() + pad + 40.0 * p),
-            egui::vec2(rect.width() - 2.0 * pad, 36.0 * p),
-        );
-        painter.rect_filled(champ_rect, CornerRadius::same((10.0 * p).round() as u8), super::BG_DARK);
-        painter.rect_stroke(
-            champ_rect,
-            CornerRadius::same((10.0 * p).round() as u8),
-            Stroke::new(p, super::LINE),
-            egui::StrokeKind::Middle,
-        );
-        let g_ph = ui.ctx().fonts(|f| {
-            f.layout_no_wrap(
-                "Rechercher skills, agents…".to_owned(),
-                egui::FontId::new(12.0, egui::FontFamily::Proportional),
-                super::FAINT,
-            )
-        });
-        painter.galley(
-            pos2(champ_rect.left() + 14.0 * p, champ_rect.center().y - g_ph.size().y / 2.0),
-            g_ph,
-            super::FAINT,
-        );
-        // Focus ring clavier sur le champ quand la navigation clavier l'y a amené (E03-REQ-06).
-        if focus == Some(Stop::ChampPalette) {
-            painter.rect_stroke(
-                champ_rect.expand(FOCUS_RING_W * p),
-                CornerRadius::same(((10.0 + FOCUS_RING_W) * p).round() as u8),
-                Stroke::new(FOCUS_RING_W * p, super::ACCENT),
-                egui::StrokeKind::Middle,
-            );
-        }
-        champ_rect
-    } else {
-        rect // pas de champ : le corps suit la rangée 1.
-    };
-
-    // Corps honnête sous le champ (palette) ou sous le titre (placeholder).
-    let y_corps = if matches!(couche, Couche::Palette) { champ.bottom() + 16.0 * p } else { rang1_cy + 26.0 * p };
+    // Corps honnête sous le titre.
+    let y_corps = rang1_cy + 26.0 * p;
     let g_corps = ui.ctx().fonts(|f| {
         f.layout_no_wrap(corps.to_owned(), egui::FontId::new(12.0, egui::FontFamily::Proportional), super::MUTED)
     });
@@ -2101,6 +2089,7 @@ mod tests_couches {
                         &mut sessions,
                         None,
                         None, // E10 — aperçu non câblé dans ce test de couche.
+                        None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                     );
                 });
             },
@@ -2134,6 +2123,7 @@ mod tests_couches {
                         &mut sessions,
                         None,
                         None, // E10 — aperçu non câblé dans ce test de couche.
+                        None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                     );
                 });
             },
@@ -2198,6 +2188,7 @@ mod tests_couches {
                             &mut sessions,
                             None,
                             None, // E10 — aperçu non câblé dans ce test de couche.
+                            None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         );
                     });
                 },
@@ -2289,6 +2280,7 @@ mod tests_couches {
                             &mut sessions,
                             None,
                             None, // E10 — aperçu non câblé dans ce test de couche.
+                            None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         );
                     });
                 },

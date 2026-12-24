@@ -336,6 +336,24 @@ pub fn micro_caption(tok: usize, budget: Option<usize>) -> Option<String> {
     }
 }
 
+/// E10-REQ-04 — facteur de remplissage de la barre de budget : `min(tok/budget, 1)` (contrat :
+/// au dépassement la barre reste PLEINE à 100 %, la conséquence est portée par la ligne typée
+/// du moteur, jamais par une deuxième couleur). Pure et testée ; `budget` > 0 exigé par
+/// [`barre_visible`].
+pub fn largeur_remplissage(tok: usize, budget: usize) -> f32 {
+    if budget == 0 {
+        return 0.0;
+    }
+    ((tok as f64) / (budget as f64)).clamp(0.0, 1.0) as f32
+}
+
+/// E10-REQ-04 — la barre est VISIBLE seulement avec compteur > 0 ET budget chiffré Some(>0)
+/// (même gate que la caption « · X % du contexte » — un seul nombre honnête ; jamais de jauge
+/// sur du vide, INV-2). Pure et testée.
+pub fn barre_visible(tok: Option<usize>, budget: Option<usize>) -> bool {
+    tok.unwrap_or(0) > 0 && budget.is_some_and(|b| b > 0)
+}
+
 /// S2 — construit l'état d'un chat RELU depuis le ledger (« Reprendre » / ouverture sur une
 /// session existante) : une bulle par ligne `message` (partials → note FAINT), 3e temps de
 /// l'arc, composer actif pour continuer (INV-1 : zéro appel avant `Envoyer`).
@@ -787,7 +805,39 @@ pub fn peindre_chat(
     // --- En-tête / fil / composer ----------------------------------------------------------------
     peindre_entete(ui, rect, etat, pad, entree_h, alpha, actif, budget, &mut gestes);
 
-    let corps_haut = rect.top() + entree_h;
+    // E10-REQ-04 — barre de budget 3 px entre en-tête et fil : MÊME compteur que la caption
+    // (`tokens_affiches`, corrigé par l'usage serveur à `TourFini` — AD-6) et MÊME gate ; masquée
+    // sans budget ou compteur 0 (jamais de jauge sur du vide, INV-2). Au dépassement : pleine à
+    // 100 %, AUCUNE couleur nouvelle (la conséquence vit dans la ligne typée du moteur).
+    let barre = barre_visible(etat.tokens_affiches, budget);
+    let barre_h = 3.0 * p;
+    if barre {
+        let budget_b = budget.unwrap_or(0);
+        let y_barre = rect.top() + entree_h;
+        let piste = Rect::from_min_max(pos2(rect.left(), y_barre), pos2(rect.right(), y_barre + barre_h));
+        // Piste line-dark — peinte SEULEMENT avec la barre (géométrie chat E06 gelée sinon).
+        ui.painter().rect_filled(piste, CornerRadius::ZERO, teinte(super::LINE, alpha));
+        let largeur = largeur_remplissage(etat.tokens_affiches.unwrap_or(0), budget_b) * rect.width();
+        if largeur > 0.0 {
+            // Remplissage dégradé `accent-deep → accent` (progress fill LÉGAL DESIGN.md ; mesh
+            // 4 sommets interpolé — le repo aplatti le reste des dégradés).
+            let deep = super::ACCENT_DEEP;
+            let accent = super::ACCENT;
+            let mesh = egui::epaint::Mesh {
+                vertices: vec![
+                    egui::epaint::Vertex { pos: piste.min, uv: pos2(0.0, 0.0), color: teinte(deep, alpha) },
+                    egui::epaint::Vertex { pos: pos2(piste.min.x, piste.max.y), uv: pos2(0.0, 0.0), color: teinte(deep, alpha) },
+                    egui::epaint::Vertex { pos: pos2(piste.min.x + largeur, piste.min.y), uv: pos2(0.0, 0.0), color: teinte(accent, alpha) },
+                    egui::epaint::Vertex { pos: pos2(piste.min.x + largeur, piste.max.y), uv: pos2(0.0, 0.0), color: teinte(accent, alpha) },
+                ],
+                indices: vec![0, 1, 2, 2, 1, 3],
+                ..Default::default()
+            };
+            ui.painter().add(egui::epaint::Shape::Mesh(std::sync::Arc::new(mesh)));
+        }
+    }
+
+    let corps_haut = rect.top() + entree_h + if barre { barre_h } else { 0.0 };
     let pied_h = 18.0 * p; // ligne d'aide « Échap referme · clic hors panneau ».
     // Le cadre suit les lignes « vues » (retours explicites + enveloppe visuelle de l'editeur),
     // pas seulement les `\n` : un bloc long sans saut s'enveloppe et doit pousser le cadre.
@@ -1559,6 +1609,25 @@ mod tests {
             "budget chiffré : pourcentage affiché"
         );
         assert_eq!(micro_caption(6, Some(0)).as_deref(), Some("6 tok"), "budget 0 : jamais de division");
+    }
+
+    /// E10-REQ-04 — barre de budget : MÊME gate que la caption (compteur > 0 ET budget chiffré
+    /// Some(>0)) et clamp à 1 au dépassement (pleine à 100 %, jamais de deuxième couleur).
+    #[test]
+    fn barre_budget_gate_et_clamp() {
+        // Gate : masquée sans compteur ou sans budget — jamais de jauge sur du vide (INV-2).
+        assert!(!barre_visible(None, Some(16_384)), "compteur absent : masquée");
+        assert!(!barre_visible(Some(0), Some(16_384)), "compteur 0 : masquée");
+        assert!(!barre_visible(Some(2548), None), "budget absent : masquée");
+        assert!(!barre_visible(Some(2548), Some(0)), "budget 0 : masquée");
+        // Visible : compteur > 0 ET budget Some(>0) — même gate que la caption.
+        assert!(barre_visible(Some(2548), Some(16_384)));
+        // Clamp : min(tok/budget, 1) — le dépassement reste PLEIN (caption honnête à part).
+        assert_eq!(largeur_remplissage(0, 16_384), 0.0);
+        assert_eq!(largeur_remplissage(8_192, 16_384), 0.5);
+        assert_eq!(largeur_remplissage(16_384, 16_384), 1.0);
+        assert_eq!(largeur_remplissage(17_024, 16_384), 1.0, "dépassement : pleine à 100 %");
+        assert_eq!(largeur_remplissage(5, 0), 0.0, "budget 0 : jamais de division");
     }
 
     /// K1 → K2 → K4 : TourDemarre pose l'attente, les Delta grossissent la bulle au vrai flux

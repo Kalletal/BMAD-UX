@@ -634,7 +634,7 @@ struct HitFil {
 /// Thumb de scrollbar contractuel (comp : pilule LINE) — indication de position honnête, jamais une
 /// barre système. Le painter est passé en paramètre pour rester hors borrow d'`etat` ; `largeur`
 /// arrive prête du corps (points écran × pixels-per-point conventionnels).
-fn peindre_thumb(peintre: &mut egui::Painter, centre: egui::Pos2, longueur: f32, largeur: f32) {
+pub(crate) fn peindre_thumb(peintre: &mut egui::Painter, centre: egui::Pos2, longueur: f32, largeur: f32) {
     let rect = Rect::from_center_size(centre, vec2(largeur, longueur));
     peintre.rect_filled(rect, CornerRadius::same((largeur / 2.0).round().max(1.0) as u8), super::LINE);
 }
@@ -643,7 +643,7 @@ fn peindre_thumb(peintre: &mut egui::Painter, centre: egui::Pos2, longueur: f32,
 /// Invariant tenu par construction : le thumb tient TOUJOURS dans le corps
 /// (`0 ≤ y_rel` et `y_rel + longueur ≤ hauteur_corps`) — la revue visuelle E06-S2 a trouvé
 /// le thumb peint à cheval hors du panneau (bord haut confondu avec centre au call site).
-fn geometrie_thumb(hauteur_corps: f32, hauteur_contenu: f32, scroll: f32, p: f32) -> (f32, f32) {
+pub(crate) fn geometrie_thumb(hauteur_corps: f32, hauteur_contenu: f32, scroll: f32, p: f32) -> (f32, f32) {
     let ratio = hauteur_corps / hauteur_contenu;
     let longueur = (hauteur_corps * ratio).max(24.0 * p).min(hauteur_corps);
     let overflow = (hauteur_contenu - hauteur_corps).max(f32::EPSILON);
