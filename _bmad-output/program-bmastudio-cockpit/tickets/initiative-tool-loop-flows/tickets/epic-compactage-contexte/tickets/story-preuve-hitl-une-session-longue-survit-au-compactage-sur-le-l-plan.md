@@ -3,7 +3,7 @@ title: 'Preuve hitl : une session longue survit au compactage sur le LM Studio r
 type: feature
 ticket: '3'
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: 'adedf1cf3f66534ea51830a07a2221ddfdc5e5e1' # capturé au step-03 avant tout changement (précédent E09 S3)
 route: full
 route_source: auto

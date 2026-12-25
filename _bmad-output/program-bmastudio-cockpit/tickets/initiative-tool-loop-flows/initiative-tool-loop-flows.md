@@ -12,6 +12,7 @@ sources:
   - _bmad-output/backlog/spike-chiffrage-budgets-contexte.md                             # chiffrage budgets AD-6 clos (16 384 conservé, `budget_calibre` en config app) — consommé par epic-surfaces-p4
 companions: []
 after: [initiative-engine-text-chat, initiative-native-views]
+status: done
 risk: high   # exécution réelle = seule surface à risque ; garde-fous durs non négociables
 ---
 
@@ -61,3 +62,4 @@ Un vrai skill produit ses artefacts dans `_bmad-output/` pendant que Gilles rega
 - Decision: 2026-12-23 — raffinage E11 approuvé par Gilles (« oui ») : les 3 Refined Stories validées (`refined: true`) — contrats AD-21 [ADOPTED] et V10 [ADOPTED] repliés mot pour mot ; E11 entre en build après adoption d'E09 (S1 moteur ∥ E10 ; S2 Réglages+affichage après E10 ; S3 preuve hitl après S1) ; check : status/trace clean.
 - Decision: 2026-12-24 — E09 `epic-gestionnaire-sessions-annulation` fermée : S1/S2 adoptées par Gilles (« oui ») mark done + S3 acceptée voie (a) la veille — 3/3 stories done, conteneur `status: done` ; démo concurrence live partielle actée (cross ledger t14, K3a écran couvert par tests + E06) ; gate E10 + E11 ouverts — fenêtre de build : E10 (S1 preview ∥ S2 palette+budget) et E11 S1 (compaction moteur) en parallèle, lanes distinctes.
 - Decision: 2026-12-24 — E10 `epic-surfaces-p4` fermée : S1/S2 adoptées par Gilles (« tu peux marquer les story qui sont actuellement en review, en done ») mark done + conteneur `status: done` — builds `ddf7809`/`6b60558` + correctifs adoptés tels quels, deux commits titlebar hors stories consignés tels quels ; E11 S1 adoptée dans la même foulée (`d4ab74a` compactage AD-21, bug backlog id 9 fermé) ; fenêtre de build P4 restante : E11 S2 (Réglages+affichage) et S3 (preuve hitl) ready — E08/E09/E10/E11-S1 clos, seul E11 reste ouvert.
+- Decision: 2026-12-25 — P4 complète : E11 `epic-compactage-contexte` fermée (S2+S3 adoptées par Gilles « oui, je valide » ; preuve hitl : une session longue survit au compactage sur le LM Studio réel — 2 événements `compactage` hybride `resume`, INV-1/2/3 capturés ; écart AC « zéro flux_budget » arbitré sous la branche « arrêt typé honnête » de la matrice E11-REQ-06) — conteneur passé `status: done`. Les 4 épopées de l'initiative (E08 boucle d'outils bornée, E09 gestionnaire-sessions-annulation, E10 surfaces P4, E11 compactage) sont done. Backlog ouvert au passage : bug id 14 (panneau singleton, finding F1 de la démo S3) ; recalage du facteur de calibration laissé au spike id 2.

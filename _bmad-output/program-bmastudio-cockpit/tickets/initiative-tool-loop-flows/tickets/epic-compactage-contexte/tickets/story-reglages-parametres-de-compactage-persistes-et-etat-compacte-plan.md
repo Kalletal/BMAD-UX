@@ -3,7 +3,7 @@ title: 'Réglages : knobs de compactage persistés + état compacté affiché ho
 type: feature
 ticket: 2
 created: '2026-12-24'
-status: built
+status: done
 baseline_revision: 'f91c2f66ae970cb7f2a9c157fa3f0d789de753aa'
 route: full
 route_source: auto
