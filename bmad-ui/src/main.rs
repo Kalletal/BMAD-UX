@@ -2320,8 +2320,9 @@ fn draw_titlebar(ctx: &egui::Context) {
             // par pressage.
             // `sent` démarre à VRAI : armé (faux) uniquement par un pressage primaire tombant sur
             // la zone (`down` = flag widget, déjà faux si un bouton fenêtre a pris la priorité
-            // pointeur) — un pressage + mouvement ailleurs dans l'app n'ouvre donc jamais une
-            // session de déplacement. Pas de front montant à surveiller : ré-armement à chaque
+            // pointeur). `sent` seul ne suffit pas — il peut rester faux après un simple clic
+            // titlebar — ; le garde réel est le test « pressage originaire dans la zone » porté par
+            // `moved_enough` ci-dessous. Pas de front montant à surveiller : ré-armement à chaque
             // pressage dans la zone, idempotent et survivant à l'état « relâchement avalé » où
             // egui croit encore le bouton enfoncé après une session de déplacement.
             let mut sent = ui
@@ -2338,7 +2339,17 @@ fn draw_titlebar(ctx: &egui::Context) {
             let moved_enough = ctx.input(|i| {
                 i.pointer.button_down(egui::PointerButton::Primary)
                     && match (i.pointer.latest_pos(), i.pointer.press_origin()) {
-                        (Some(now), Some(origin)) => origin.distance(now) > 3.0,
+                        // Bug 2 (2026-12-25) : exiger que le pressage COURANT qui porte le mouvement
+                        // ait ORIGINÉ dans la zone drag. `button_down` et `press_origin` valent pour
+                        // n'importe quel pressage ; or `press_origin` persiste tant que le bouton est
+                        // enfoncé (remis à `None` seulement au relâchement, jamais sur un mouvement —
+                        // contrairement à `potential_click_id`, effacé dès `max_click_dist`). Tester sa
+                        // position ici confine le déplacement à un pressage de la titlebar : un drag de
+                        // scrollbar (pressage hors zone) n'atteint plus le gate et ne déclenche donc
+                        // jamais StartDrag, qui dégagerait le maximisé (mutter restore la fenêtre).
+                        (Some(now), Some(origin)) => {
+                            origin.distance(now) > 3.0 && drag_zone.contains(origin)
+                        }
                         _ => false,
                     }
             });
@@ -2646,6 +2657,42 @@ mod tests_titlebar {
             &mut cmds,
         );
         assert!(cmds.is_empty(), "pressage sans mouvement : aucune commande : {cmds:?}");
+    }
+
+    /// Bug 2 (2026-12-25, report Gilles) : un clic simple sur la zone drag (pressage sans
+    /// mouvement ≥ 3 px) armé `sent=false` ne doit JAMAIS laisser un pressage+mouvement
+    /// ultérieur AILLEURS dans l'app — ex. le thumb d'une scrollbar de réglages — déclencher
+    /// StartDrag. Sans confinement, `moved_enough` lit `press_origin` (dernier pressage où
+    /// qu'il soit) et `button_down` (maintenu depuis n'importe quel pressage) : le gate passait
+    /// dès que `sent` était resté faux, ouvrant une session de déplacement sur un drag hors zone.
+    /// En fenêtre maximisée, mutter dégage alors le maximisé → « la scrollbar fait sortir du plein
+    /// écran ». Le correctif confine `moved_enough` au pressage originaire dans la zone
+    /// (`drag_zone.contains(press_origin)`).
+    #[test]
+    fn clic_zone_puis_drag_hors_zone_pas_de_start_drag() {
+        let ctx = egui::Context::default();
+        let zone = egui::pos2(600.0, TITLEBAR_HEIGHT * 0.5);
+        let hors_zone = egui::pos2(600.0, 400.0); // ex. scrollbar, loin sous le titlebar
+        let mut cmds = Vec::new();
+        sequence(
+            &ctx,
+            vec![
+                // Clic simple sur la zone drag : armement `sent=false`, aucun mouvement.
+                vec![egui::Event::PointerMoved(zone)],
+                vec![bouton(zone, true)],
+                vec![bouton(zone, false)],
+                // Pressage ailleurs + mouvement > 3 px : ne doit PAS déclencher StartDrag.
+                vec![egui::Event::PointerMoved(hors_zone)],
+                vec![bouton(hors_zone, true)],
+                vec![egui::Event::PointerMoved(egui::pos2(hors_zone.x, hors_zone.y + 40.0))],
+                vec![bouton(hors_zone, false)],
+            ],
+            &mut cmds,
+        );
+        assert!(
+            !cmds.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag)),
+            "un drag hors de la zone drag ne doit jamais ouvrir de session de déplacement : {cmds:?}"
+        );
     }
 }
 

@@ -223,6 +223,36 @@ ligne FAINT au fil sur méthode `resume`, une note par tour) — jamais deviné,
   pas de scrollbar »). `cargo test -p bmad-ui` : 181 verts. Note d'environnement : le binaire qui
   tournait était plus ancien que la source (fingerprint cargo périmé) — rebuild forcé ; vérification
   faite sur une instance dédiée, tuée en fin de session, instance de Gilles intacte.
+- 2026-12-25 — correction post-build n°2 (report Gilles : en fenêtre maximisée — son « plein écran » —
+  monter/descendre la scrollbar fait sortir l'app en mode fenêtre ; en mode fenêtré normal, aucun
+  souci). Cause racine dans `draw_titlebar` (main.rs) : le gate du `StartDrag`
+  (`moved_enough && !sent && !double_clic`) ne vérifiait pas que le pressage courant originait dans la
+  zone drag. `moved_enough` lit `press_origin`/`button_down` — valables pour n'importe quel pressage —
+  et `sent` (armé faux par tout pressage de la zone, remis à vrai seulement par l'envoi d'un StartDrag)
+  pouvait rester faux après un simple clic titlebar sans mouvement ≥ 3 px. Un pressage + déplacement
+  > 3 px AILLEURS (thumb d'une scrollbar, slider, corps du catalogue…) suffisait alors à envoyer
+  `StartDrag` ; mutter dégage une fenêtre maximisée déplacée interactivement → « la scrollbar fait
+  sortir du plein écran ». Mécanisme indépendant du widget visé (tout drag hors zone après armement) ;
+  le maximisé n'en est que la manifestation la plus visible. Correctif : `moved_enough` exige que le
+  pressage originaire soit dans la zone (`origin.distance(now) > 3.0 && drag_zone.contains(origin)`).
+  `press_origin` persiste tant que le bouton est enfoncé (remis à `None` au relâchement, jamais sur un
+  mouvement — contrairement à `potential_click_id`, effacé dès `max_click_dist`) : signal persistant
+  qui confine le déplacement à la titlebar sans casser le drag légitime. Approche écartée en route :
+  ajouter `down` (`is_pointer_button_down_on`) au gate — ce flag tombe à faux dès que `max_click_dist`
+  (6 px) efface `potential_click_id`, soit pendant tout vrai drag
+  (`mouvement_sous_pression_declenche_start_drag` rougi avec `[]`). Vérification : nouveau test
+  `clic_zone_puis_drag_hors_zone_pas_de_start_drag` (clic zone puis drag hors zone) — ROUGE pré-correctif (`[StartDrag]` émis),
+  VERT après ; 4 tests titlebar + `cargo test -p bmad-ui` (182 verts)
+  verts. Revue fonctionnelle computer-use-linux sur instances dédiées via bornes `list_windows` :
+  pré-correctif — clic titlebar + drag corps → dégagement (67,32,1853,1168 → 340,290,1280,800) ;
+  corrigé — même geste → reste maximisé (67,32,1853,1168) ; drag titlebar légitime du build corrigé →
+  StartDrag envoyé, fenêtre dégagée/déplacée (pas de régression). Instances de test tuées en fin de
+  session, instance de Gilles non touchée. Limite d'environnement (AGENTS.md, dite ici) : la route
+  capture d'image du MCP computer-use-linux est en échec cette session (« Invalid URL » sur
+  `screenshot`/`click`, même via `screenshot_file_path` ; `doctor` : capture « unverified ») — captures
+  d'écran impossibles ; vérification fonctionnelle donc sur les bornes de fenêtre (`list_windows`),
+  qui observent directement l'effet du bug, app lancée et pilotée en direct
+  (drag/press_key/activate_window).
 
 ## Plan Change Log
 
