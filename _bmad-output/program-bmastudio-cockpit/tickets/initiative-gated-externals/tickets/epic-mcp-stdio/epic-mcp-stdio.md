@@ -1,0 +1,135 @@
+---
+tracker_id: ""
+type: epic
+title: "Un serveur MCP stdio ajoute ses outils filtrés à la session, le défaut survit au redémarrage"
+parent: initiative-gated-externals
+covers: ["INIT-05"]
+okrs: []
+invariants: ["INV-1", "INV-2", "INV-3"]
+sources:
+  - _bmad-output/program-bmastudio-cockpit/program-bmastudio-cockpit.md   # INIT-05 (l.51) + AC programme l.68
+  - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P5 contrats v2 (table « externes gategardés »), flux serveurs MCP (l.162), Annexe A (l.225), règle whitelist (l.192), risque « explosion d'outils » (l.193)
+  - _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md   # contrat écran MCP — status final (validé Gilles 2026-12-16, wording corrigé 2026-12-21) — GELÉ, non rouvert sauf décision produit
+companions: []
+after: []
+refined: false
+risk: medium   # premiers processus tiers de l'app + contenu externe dans la boucle outils ; garde-fou dur contracté par le run arch
+---
+
+# Un serveur MCP stdio ajoute ses outils filtrés à la session, le défaut survit au redémarrage (P5 — E12)
+
+## Description
+
+P4 a borné la boucle d'outils sur la whitelist Annexe A cœur (E08) et prouvé un flux de bout en
+bout (E09) ; rien d'externe n'entrait dans la boucle. P5 ouvre cette porte, gategardée : un client
+MCP **stdio local uniquement** (crate `rmcp`) ajoute des serveurs tiers depuis Réglages — ajout
+explicite (nom + commande stdio → test immédiat → carte créée avec ses outils découverts cochés par
+défaut), listing et test au premier affichage dans le même langage que l'inférence (« Connecté » /
+« Injoignable — vérifie la commande »), chips cochables par serveur (coché = exposé à la session,
+jamais tout-en-um), sélection par session qui devient le défaut persistant (override ponctuel au
+lancement sans réécriture), retrait derrière confirmation explicite, chaque processus tiers affiché
+en carte. Contrat écran **gelé** : `mcp-settings-spec.md` (validé Gilles 2026-12-16).
+
+Le HOW technique (intégration rmcp, cycle de vie des processus, persistance, mécanisme du garde-fou
+dur, révision de l'Annexe A, méthode de mesure du seuil) vit dans le contrat du **run arch Winston
+intégré à ce epic** — brief prêt : `../../winston-brief-externals-p5.md`. Les stories ne se rafinent
+qu'après son record [ADOPTED]. Pas de run Sally : le spec est gelé et le switch web déjà décidé
+(2026-12-21) — addendum seulement si le run révèle une surface neuve.
+
+## Outcome
+
+Un serveur stdio ajouté apporte ses outils filtrés à la session et le défaut survit au redémarrage ;
+rien de sortant n'est activé sans geste explicite, et aucun résultat externe ne déclenche un
+enchaînement d'outils sans confirmation.
+
+## OKRs
+
+Pas d'OKR numérique en source (`okrs: []`) ; l'assumption « ~10 outils actifs visés » (solution-design
+l.193) est mesurée en S3 sur le LM Studio réel.
+
+| ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| — | Aucun (pas d'OKR en source) | — | Serveur ajouté → outils filtrés à la session | idem + défaut persisté au redémarrage | idem + seuil ~10 mesuré sur LM Studio réel | Démo build réel + relecture ledger + revue visuelle AGENTS.md | S1–S3 ; preuve : S3 |
+
+## Invariants
+
+- **INV-1 — Zéro appel sans geste :** IF aucun geste explicite, THEN aucun processus tiers ne naît
+  ni ne meurt, et zéro requête modèle — ajouter/lister/tester un serveur est local (stdio) ; le spawn
+  d'un serveur suivi d'un geste explicite (ajout, sélection devenue défaut) ; un override ponctuel
+  reste un geste.
+- **INV-2 — Jamais de faux état :** les tests de connexion disent la vérité dans le langage de
+  l'inférence (« Connecté » / « Injoignable — vérifie la commande ») ; les chips disent ce qui est
+  exposé à la session ; la pill Actif/Inactif lit l'état réel du processus — jamais de devinette.
+- **INV-3 — Le filesystem est la base de données :** serveurs configurés et défauts persistent en
+  config app (sur disque, jamais en état caché) ; le ledger JSONL garde la trace des appels outils —
+  les résultats externes y sont consignés marqués non fiables, rien n'est réécrit ni purgé.
+
+## Requirements
+
+<!-- Dérivées 2026-12-25 au slicing P5 : contrat écran mcp-settings-spec.md (GELÉ — validé Gilles
+2026-12-16, wording 2026-12-21), table P5 du solution design (« externes gategardés »), flux serveurs
+MCP (l.162), AC programme INIT-05 (l.68), outcome de l'initiative. Le HOW (rmcp, cycle de vie,
+persistance, mécanisme du garde-fou, révision Annexe A) vit dans le contrat du run arch — ces lignes
+disent le WHAT observable. -->
+
+- **E12-REQ-01 — Ajout explicite de serveur :** l'onglet MCP de Réglages shall offrir un formulaire
+  inline « + Ajouter un serveur MCP… » (nom + commande stdio) → test de connexion immédiat → carte
+  créée avec ses outils découverts cochés par défaut. Aucune installation de paquets depuis l'app.
+- **E12-REQ-02 — Détection honnête :** au premier affichage de l'onglet, l'app shall lister les
+  serveurs MCP configurés sur la machine et tester chaque connexion dans le même langage que
+  l'inférence (« Connecté » / « Injoignable — vérifie la commande »).
+- **E12-REQ-03 — Sélection d'outils par session :** des chips cochables par serveur shall exposer à
+  la session uniquement les outils cochés (décoché = barré) — jamais tout-en-um ; l'ensemble filtré
+  atteint la boucle bornée du moteur (E08) : mêmes garde-fous, même whitelist élargie par la révision
+  Annexe A du run arch.
+- **E12-REQ-04 — Défaut persistant :** la sélection cochée shall devenir le défaut des prochaines
+  sessions (persistée, survit au redémarrage) ; un override ponctuel au lancement de session shall ne
+  jamais réécrire le défaut.
+- **E12-REQ-05 — Processus tiers clairs :** chaque serveur stdio shall être affiché en carte (nom,
+  commande de lancement, dot d'état, pill Actif/Inactif) ; le retrait shall passer derrière une
+  confirmation explicite — jamais destructif au clic nu.
+- **E12-REQ-06 — Garde-fou dur :** les résultats d'outils MCP (contenu externe) shall être marqués
+  non fiables et jamais déclencher un enchaînement d'outils sans confirmation utilisateur — le
+  mécanisme exact (marquage à l'assemblage, surface de confirmation : approbation P4 ou neuve) est
+  tranché par le contrat du run arch.
+
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **S1** | Client MCP stdio moteur : cycle de vie rmcp, outils filtrés dans la boucle bornée, défaut persisté + override, garde-fou sur les résultats — lane `bmad-engine/src/lib.rs` (même lane qu'E08/E09/E11) | E12-REQ-03 à E12-REQ-06 | INV-1, INV-3 | — |
+| **S2** | Onglet Serveurs MCP : cartes, détection/test, chips, formulaire d'ajout inline, retrait derrière confirmation — lane `bmad-ui/` (spec gelé) après S1 (API moteur) | E12-REQ-01 à E12-REQ-03, E12-REQ-05 | INV-1, INV-2 | — |
+| **S3** | Preuve hitl : serveur stdio réel, défaut survit au redémarrage, override sans réécriture + mesure du seuil ~10 sur le LM Studio réel — captures AGENTS.md | E12-REQ-03, E12-REQ-04, E12-REQ-06 | INV-1, INV-2, INV-3 | — |
+
+## Done when
+
+- [ ] Un serveur stdio ajouté explicitement apporte ses outils découverts à la session, filtrés par chips ; le défaut coché survit au redémarrage ; un override ponctuel au lancement ne réécrit pas le défaut.
+- [ ] La détection teste chaque connexion dans le langage de l'inférence ; chaque processus tiers est affiché en carte ; le retrait passe derrière confirmation explicite.
+- [ ] Le garde-fou dur tient : résultats MCP marqués non fiables, jamais déclencheur d'un enchaînement d'outils sans confirmation utilisateur (test + preuve).
+- [ ] Révision de l'Annexe A recordée par le run arch : les outils externes entrent dans le contrat whitelist (révision doc, pas code seul — solution-design l.192).
+- [ ] Preuve hitl sur le LM Studio réel avec captures datées (AGENTS.md) + seuil ~10 outils actifs mesuré et consigné ; relecture ledger (résultats externes marqués, INV-3).
+- [ ] Zéro marketplace / zéro transport distant / zéro auth (spec gelé — hors périmètre défini pour être clos).
+
+## Boundaries
+
+- Non-goal : marketplace de serveurs, transport MCP distant avec auth OAuth/tokens, granularité
+  outil-par-agent (serveur × session seulement), journal d'appels outils (relève des Sessions /
+  analytics v1+) — hors périmètre DEFINI du spec gelé ; réouverture seulement sur demande explicite.
+- Non-goal : installer des paquets depuis BMAStudio — le formulaire ne fait que nom + commande stdio.
+- Touch point: boucle outil bornée (`bmad-engine/src/lib.rs` — mêmes lane qu'E08/E09/E11, série avec
+  E13) ; surface Réglages (`bmad-ui/src/reglages.rs`) ; nouvelle dépendance crate `rmcp` (tranchée
+  par le run arch).
+
+## References
+
+- [contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md (final GELÉ, validé Gilles 2026-12-16 — ne pas rouvrir sans décision produit)]
+- [contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, table P5 « externes gategardés » + flux serveurs MCP (l.162) + Annexe A (l.225) + règle whitelist (l.192) + risque « explosion d'outils MCP » (l.193)]
+- [parent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/initiative-gated-externals.md, Description + Outcome + Notes (open question instance SearXNG, assumption seuil ~10)]
+- [precedent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (boucle bornée E08, surface d'approbation, AD-6/AD-20)]
+- [brief — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/winston-brief-externals-p5.md (run arch intégré — contrat rmcp/cycle de vie/persistance/garde-fou/Annexe A/mesure seuil)]
+
+## Notes
+
+- Decision: 2026-12-25 — package P5 approuvé par Gilles (« oui ») : découpe en E12 `epic-mcp-stdio` (ce epic) + E13 `epic-recherche-web` après E12 (voie partagée — jamais en parallèle, même lane moteur + garde-fou construit ici) ; run arch Winston intégré à E12 ; pas de run Sally (spec gelé + switch web décidé 2026-12-21 — addendum seulement si surface neuve) ; numéros globaux E12/E13 (la P6 prendra E14+ au découpage).
+- Decision: 2026-12-25 — ordre de raffinage : les 3 stories restent `refined: false` jusqu'au record du run arch [ADOPTED] — les raffinages replient le contrat mot pour mot (précédent E11/AD-21) ; E13 rafiné après E12 (voie partagée + mécanisme garde-fou connu).
+- Note: 2026-12-25 — assumption solution-design l.193 : seuil d'outils actifs (~10 visé) mesuré en S3 sur le LM Studio réel ; interprétation = Gilles + run, le spec gelé ne se rouvre que par sa décision produit. Open question instance SearXNG (auto-hébergée vs publique) : tranchée par le run arch avec Gilles — elle ne bloque pas E12 (stdio local), elle porte E13.

@@ -1,0 +1,27 @@
+# Enfants de initiative-gated-externals (P5), en ordre de build. Découpe Sofia 2026-12-25, package approuvé Gilles (« oui »).
+# Deux capacités vérifiables chacune seule, tirées du contrat P5 (solution-design v2.0.0 : table « externes gategardés »,
+# flux serveurs MCP l.162, Annexe A l.225, règle whitelist l.192 ; contrat écran mcp-settings-spec.md GELÉ validé Gilles
+# 2026-12-16 + wording 2026-12-21 ; AC programme l.68).
+# Lanes : E12 moteur (bmad-engine/src/lib.rs — client rmcp, mêmes lane qu'E08/E09/E11) puis UI (bmad-ui — onglet MCP, reglages.rs) ;
+# E13 s'greffe sur la voie E12 (garde-fou dur + lane moteur partagée) — SÉRIEL après E12, jamais en parallèle (collision lib.rs).
+# Run arch Winston intégré à E12 (contrat rmcp/cycle de vie/persistance/garde-fou/révision Annexe A/mesure seuil) — brief prêt :
+# ../winston-brief-externals-p5.md ; raffinage des stories après son record [ADOPTED]. Pas de run Sally : spec gelé + switch
+# web déjà décidé (2026-12-21) — addendum seulement si le run révèle une surface neuve.
+# Numéros E globaux au programme : E12 / E13 (E08–E11 = P4 ; la P6 prendra E14+ au découpage).
+# Open questions portées par le package : instance SearXNG (auto-hébergée vs publique — run arch + Gilles, ne bloque pas E12) ;
+# seuil ~10 outils actifs (mesuré en E12 S3 sur le LM Studio réel — assumption solution-design l.193).
+
+[[epic]]
+id = 1
+slug = "epic-mcp-stdio" # ~2–3 sem. — gros du package : premier type d'outil externe + processus tiers + persistance
+title = "Un serveur MCP stdio ajoute ses outils filtrés à la session, le défaut survit au redémarrage"
+description = "Client MCP stdio via crate rmcp, local uniquement (contrat écran GELÉ mcp-settings-spec) : ajout explicite du serveur en Réglages (nom + commande stdio → test immédiat → carte avec outils découverts cochés par défaut), listing/test au premier affichage dans le langage de l'inférence (« Connecté » / « Injoignable — vérifie la commande »), chips cochables par serveur (coché = exposé à la session, jamais tout-en-um), sélection par session qui devient le défaut persistant (override ponctuel au lancement sans réécriture), retrait derrière confirmation explicite, chaque processus tiers en carte. Garde-fou dur : résultats MCP marqués non fiables, jamais déclencheur d'un enchaînement d'outils sans confirmation. Run arch Winston intégré (rmcp, cycle de vie, persistance, garde-fou, révision Annexe A) ; seuil ~10 outils actifs mesuré en preuve hitl."
+covers = ["INIT-05"]
+
+[[epic]]
+id = 2
+slug = "epic-recherche-web" # ~1 sem. — greffe sur la voie E12 (garde-fou + lane moteur)
+title = "Recherche web derrière un switch explicite : zéro émission quand il est éteint"
+description = "Recherche web : switch simple « Recherche web des agents » au bandeau commun de Réglages (décision Gilles 2026-12-21, comp approuvé regfloat.png), moteur SearXNG sans clé (instance configurée par l'utilisateur), éteint par défaut — zéro recherche émise, zéro appel sortant dans cet état. Activé : outils web_search + fetch_url dans la boucle bornée, résultats marqués non fiables, garde-fou dur E12 appliqué tel quel. Test hitl derrière activation explicite = AC programme INIT-05. S'éxecute après E12 (même lane bmad-engine/src/lib.rs + mécanisme garde-fou partagé) — jamais en parallèle."
+covers = ["INIT-05"]
+after = [{ epic = 1, needs = "la voie externe de E12 : client rmcp + garde-fou dur (contenu externe marqué non fiable, jamais déclencheur d'un enchaînement sans confirmation) + persistance config app — web_search/fetch_url s'y greffent, mêmes lane bmad-engine/src/lib.rs et idiomes Réglages" }]

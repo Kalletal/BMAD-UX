@@ -1,0 +1,124 @@
+---
+tracker_id: ""
+type: epic
+title: "Recherche web derrière un switch explicite : zéro émission quand il est éteint"
+parent: initiative-gated-externals
+covers: ["INIT-05"]
+okrs: []
+invariants: ["INV-1", "INV-2", "INV-3"]
+sources:
+  - _bmad-output/program-bmastudio-cockpit/program-bmastudio-cockpit.md   # AC programme l.68 (« recherche web testée derrière activation explicite du switch SearXNG »)
+  - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P5 contrats v2 (table « externes gategardés » : web_search + fetch_url), réseau l.168 (destination sortante SearXNG opt-in, zéro télémétrie)
+  - _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md   # section « Recherche web — décision associée » (switch simple, sans clé, éteint par défaut — décision Gilles 2026-12-21, comp regfloat.png)
+companions: []
+after: [epic-mcp-stdio]
+refined: false
+risk: medium   # première destination sortante de l'app (SearXNG) — mais opt-in strict : éteint par défaut, zéro émission prouvée
+---
+
+# Recherche web derrière un switch explicite : zéro émission quand il est éteint (P5 — E13)
+
+## Description
+
+P5 ouvre la première destination sortante de l'app au-delà du serveur d'inférence, sous la contrainte
+posée par Gilles : **aucun fournisseur à clé API** — les seuls moteurs réellement sans clé sont
+compatibles SearXNG (auto-hébergé ou instance publique). Un seul moteur réel ⇒ pas d'écran ni d'onglet
+dédié : un **switch simple « Recherche web des agents »** au bandeau commun de Réglages (visible quel
+que soit l'onglet actif — décision Gilles 2026-12-21, aligné sur le comp approuvé `regfloat.png`),
+**éteint par défaut — zéro recherche émise**, cohérent zéro-token. Tavily/Brave/Exa sont exclus par la
+contrainte sans-clé.
+
+Activé, le moteur expose `web_search` + `fetch_url` via l'instance SearXNG configurée (sans clé) ; les
+résultats sont du contenu externe : marqués non fiables, jamais déclencheurs d'un enchaînement d'outils
+sans confirmation utilisateur — le **garde-fou dur construit dans E12 s'applique tel quel**. Ce epic
+s'éxecute **après E12** (même lane `bmad-engine/src/lib.rs` + mécanisme garde-fou partagé) — jamais en
+parallèle. L'instance SearXNG retenue (auto-hébergée sur le PC fixe ou publique) est tranchée par le
+run arch avec Gilles — open question de l'initiative, le switch restant éteint par défaut dans les
+deux cas.
+
+## Outcome
+
+Rien de sortant n'est activé sans geste explicite : le switch éteint = zéro recherche émise (prouvé) ;
+activé, une recherche réelle derrière activation explicite rapporte des résultats marqués non fiables,
+jamais déclencheurs sans confirmation — et l'AC programme INIT-05 est testée.
+
+## OKRs
+
+Pas d'OKR numérique en source (`okrs: []`) ; le chiffrage réseau/latence SearXNG n'est pas contracté
+en P5 (pas de promesse de débit — même posture que P4).
+
+| ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| — | Aucun (pas d'OKR en source) | — | Switch éteint = zéro émission prouvé | idem + recherche réelle derrière activation | idem + garde-fou observé live | Test hitl + preuves datées + relecture ledger | S1–S3 ; preuve : S3 |
+
+## Invariants
+
+- **INV-1 — Zéro token, zéro émission sans geste :** IF le switch est éteint (défaut), THEN aucune
+  recherche n'est émise et aucun appel sortant vers SearXNG n'a lieu — la détection du switch ne
+  déclenche rien ; une recherche exige le geste explicite d'activation puis le geste de demande.
+- **INV-2 — Jamais de faux état :** le switch dit l'état réel (éteint = « zéro recherche émise »,
+  jamais un état intermédiaire deviné) ; les résultats web sont honnêtement marqués non fiables —
+  jamais présentés comme la vérité du projet.
+- **INV-3 — Le filesystem est la base de données :** les résultats web consignés au ledger JSONL le
+  restent marqués non fiables ; rien n'est réécrit ni purgé ; la config (instance SearXNG, état du
+  switch) vit sur disque en config app.
+
+## Requirements
+
+<!-- Dérivées 2026-12-25 au slicing P5 : section « Recherche web » du spec gelé mcp-settings-spec
+(décision Gilles 2026-12-16/2026-12-21), table P5 du solution design (web_search + fetch_url, SearXNG
+sans clé), réseau l.168 (destination sortante opt-in, zéro télémétrie), AC programme INIT-05 (l.68).
+Le HOW (client SearXNG, timeouts, plafonds, mécanisme garde-fou) vit dans le contrat du run arch E12
+— ces lignes dirent le WHAT observable. -->
+
+- **E13-REQ-01 — Switch éteint par défaut :** le switch « Recherche web des agents » (bandeau commun
+  de Réglages, visible tous onglets — wording figé 2026-12-21) shall être éteint par défaut ; dans cet
+  état, zéro recherche émise et zéro appel sortant — rien de sortant ne s'active sans geste explicite.
+- **E13-REQ-02 — Outils web activés :** switch activé, l'app shall exposer `web_search` + `fetch_url`
+  via l'instance SearXNG configurée par l'utilisateur (sans clé) ; les résultats shall être marqués
+  non fiables dans la boucle bornée E08 (mêmes garde-fous, whitelist élargie par la révision Annexe A).
+- **E13-REQ-03 — Garde-fou dur appliqué :** le contenu web shall jamais déclencher un enchaînement
+  d'outils sans confirmation utilisateur — le mécanisme E12 (marquage non fiable + confirmation)
+  s'applique tel quel aux résultats SearXNG, sans variante.
+- **E13-REQ-04 — Testé derrière activation explicite :** la recherche web shall être testée derrière
+  activation explicite du switch (AC programme INIT-05) — preuve datée (captures + ledger) ; l'état
+  éteint shall prouver zéro recherche émise.
+
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **S1** | Client SearXNG moteur : instance configurée sans clé, `web_search`/`fetch_url` dans la boucle bornée, zéro émission hors switch, résultats marqués + garde-fou E12 appliqué — lane `bmad-engine/src/lib.rs` (série E12) | E13-REQ-01 à E13-REQ-03 | INV-1, INV-3 | — |
+| **S2** | Switch « Recherche web des agents » au bandeau commun (wording figé 2026-12-21, comp regfloat.png), éteint par défaut, persisté — lane `bmad-ui/` après S1 (état moteur) | E13-REQ-01 | INV-1, INV-2 | — |
+| **S3** | Test hitl : recherche réelle derrière activation explicite sur l'instance tranchée au run arch + preuve « zéro émise quand éteint » — captures + ledger (AC programme) | E13-REQ-01, E13-REQ-02, E13-REQ-04 | INV-1, INV-2, INV-3 | — |
+
+## Done when
+
+- [ ] Switch éteint (défaut) : zéro recherche émise, zéro appel sortant — preuve (logs/listings), rien de sortant sans geste.
+- [ ] Activé : `web_search` + `fetch_url` apportent leurs résultats à la session via l'instance SearXNG configurée (sans clé), résultats marqués non fiables.
+- [ ] Garde-fou dur : contenu web jamais déclencheur d'un enchaînement sans confirmation — mécanisme E12 appliqué tel quel (test).
+- [ ] Recherche web testée derrière activation explicite du switch (AC programme INIT-05) — preuve datée, rien de fabriqué.
+- [ ] Revue visuelle AGENTS.md : switch au bandeau commun visible tous onglets (wording figé 2026-12-21), captures dans le plan.
+- [ ] Zéro télémétrie ; aucun autre appel sortant que le serveur d'inférence configuré et l'instance SearXNG opt-in (solution-design l.168).
+
+## Boundaries
+
+- Non-goal : fournisseurs à clé API (Tavily/Brave/Exa exclus par la contrainte sans-clé) ; écran ou
+  onglet dédié à la recherche (un seul switch au bandeau — décision 2026-12-21) ; télémétrie ;
+  promesse de débit/latence (même posture que P4, gate P6).
+- Non-goal : mécanisme garde-fou (construit dans E12 — consumed tel quel, pas de variante web).
+- Touch point: boucle outil bornée (`bmad-engine/src/lib.rs` — mêmes lane qu'E12, série) ; bandeau
+  commun de Réglages (`bmad-ui/src/reglages.rs`) ; instance SearXNG = destination sortante opt-in
+  (config app, URL sans clé).
+
+## References
+
+- [contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md, section « Recherche web — décision associée » (GELÉ : switch simple, sans clé, éteint par défaut — décision Gilles 2026-12-16, wording 2026-12-21)]
+- [contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, table P5 (web_search + fetch_url, SearXNG sans clé) + réseau l.168 (destination sortante opt-in, zéro télémétrie, token si URL publique au-delà du LAN)]
+- [parent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/initiative-gated-externals.md, Description + Notes (open question instance SearXNG)]
+- [precedent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/epic-mcp-stdio.md (E12 — garde-fou dur + révision Annexe A consommés par ce epic)]
+
+## Notes
+
+- Decision: 2026-12-25 — package P5 approuvé par Gilles (« oui ») : ce epic E13 `epic-recherche-web` après E12 (voie partagée — jamais en parallèle, même lane moteur + garde-fou construit dans E12) ; 3 stories (S1 moteur client SearXNG, S2 switch bandeau commun, S3 test hitl = AC programme) ; raffinage après le record du run arch E12 [ADOPTED] (client SearXNG + mécanisme garde-fou repliés mot pour mot).
+- Note: 2026-12-25 — open question de l'initiative portée par le run arch avec Gilles : instance SearXNG retenue (auto-hébergée sur le PC fixe ou publique) — le switch reste éteint par défaut dans les deux cas, donc E13 S1/S2 ne sont pas bloquées par cette question ; seule S3 (test réel) l'est. Si l'accès distant expose une URL publique au-delà du LAN : token d'authentification obligatoire côté serveur (solution-design l.168) — à trancher au run arch si Gilles choisit le public.

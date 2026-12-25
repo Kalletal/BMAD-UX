@@ -1,0 +1,64 @@
+# Enfants de epic-mcp-stdio (E12), en ordre de build. Slicing Sofia 2026-12-25, package approuvé Gilles (« oui »).
+# Raffinage APRÈS le record du run arch Winston (contrat rmcp/cycle de vie/persistance/garde-fou/Annexe A/mesure seuil) —
+# les trois replient le contrat mot pour mot (précédent E11/AD-21). Lanes : S1 moteur (bmad-engine/src/lib.rs, mêmes lane
+# qu'E08/E09/E11) ; S2 UI (bmad-ui — reglages.rs, spec gelé mcp-settings-spec) après S1 (API moteur) ; S3 preuve hitl
+# après S1+S2 (geste Gilles, précédent E08 S5 / E09 S3 / E11 S3). Pas de parallélisme dans ce epic : la voie externe est
+# neuve, S2 consomme l'API de S1.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Client MCP stdio : les outils du serveur arrivent filtrés à la session, le défaut se persiste"
+description = "Côté moteur : client MCP stdio via crate rmcp (local uniquement — pas de transport distant, pas d'auth), cycle de vie des processus tiers (spawn/test/kill selon le contrat du run arch, discipline SIGTERM — précédent bug backlog id 11), outils MCP exposés à la boucle bornée E08 filtrés par la sélection de session, défaut persisté en config app qui survit au redémarrage + override ponctuel au lancement sans réécriture, garde-fou dur sur les résultats MCP (marqués non fiables, jamais déclencheur d'un enchaînement sans confirmation — mécanisme du contrat arch). Lane bmad-engine/src/lib.rs."
+verify = "Tests glue purs sur un faux serveur stdio : spawn → listing outils → test → kill ; ensemble d'outils filtré (cochés exposés, décochés exclus) ; persistance config → lecture à chaque assemblage de session ; override ponctuel ne réécrit pas le défaut ; garde-fou : un appel outil déclenché par un résultat externe marqué = refusé sans confirmation. Zéro spawn silencieux (INV-1) ; cargo test --workspace vert, zéro warning. Aucun changement UI (S2 le prouve visuellement)."
+covers = ["E12-REQ-03", "E12-REQ-04", "E12-REQ-06"]
+invariants = ["INV-1", "INV-3"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+references = [
+  "contrat — run arch Winston de ce epic (brief ../winston-brief-externals-p5.md) : rmcp, cycle de vie, persistance, mécanisme du garde-fou, révision Annexe A — à [ADOPTED] avant raffinage",
+  "contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md (GELÉ : chips cochables, défaut persisté, override sans réécriture, stdio local seul)",
+  "precedent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist/arch-epic-boucle-outils-whitelist.md (boucle bornée E08 : whitelist, garde-fous durs, surface d'approbation)",
+  "precedent — _bmad-output/backlog/bug-sigterm-handles-idles-sans-session-end.md (id 11 — discipline SIGTERM sur processus gérés)"
+]
+context = ["bmad-engine/src/lib.rs", "bmad-engine/tests/integration.rs", "Cargo.toml", "bmad-core/src/ledger.rs"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Onglet Serveurs MCP : cartes, chips cochables, ajout inline et retrait derrière confirmation"
+description = "Côté UI, conformément au spec GELÉ mcp-settings-spec : un onglet « Serveurs MCP » dans la fenêtre flottante Réglages (jamais une page) — une carte par serveur (nom, commande stdio, dot d'état, pill Actif/Inactif), listing + test au premier affichage dans le langage de l'inférence (« Connecté » / « Injoignable — vérifie la commande »), chips cochables par serveur (coché = exposé à la session, décoché barré, jamais tout-en-um), formulaire inline « + Ajouter un serveur MCP… » (nom + commande stdio → test immédiat → carte créée avec outils découverts cochés par défaut), retrait derrière confirmation explicite (jamais destructif au clic nu). Lane bmad-ui après S1 (API moteur : listing/test/sélection)."
+verify = "Revue visuelle AGENTS.md avec captures : onglet MCP (cartes, dots, pills), formulaire d'ajout → test immédiat → carte aux outils cochés par défaut, chips (coché/décoché barré), confirmation de retrait. États honnêtes : « Connecté » / « Injoignable — vérifie la commande » sur test réel (INV-2) ; la pill lit l'état réel du processus. Non-régression des autres onglets Réglages (Serveur d'inférence, knobs compactage AD-21). Tests glue UI là où l'idiome le permet."
+covers = ["E12-REQ-01", "E12-REQ-02", "E12-REQ-03", "E12-REQ-05"]
+invariants = ["INV-1", "INV-2"]
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+references = [
+  "contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md (GELÉ — tableau « ce qui est DEFINI » repris mot pour mot : cartes, détection, chips, persistance, ajout, retrait)",
+  "contrat — run arch Winston de ce epic (brief ../winston-brief-externals-p5.md) : API moteur consommée (listing/test/sélection) + surface de confirmation du garde-fou si le contrat en fait une surface neuve",
+  "precedent — idiomes Réglages existants (onglet Serveur d'inférence, knobs compactage V10/AD-21 — aucun champ texte libre)"
+]
+context = ["bmad-ui/src/reglages.rs", "bmad-ui/src/main.rs", "bmad-ui/src/chat.rs"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Preuve hitl : serveur stdio réel, défaut survit au redémarrage, seuil ~10 mesuré"
+description = "Story de preuve (geste hitl) : Gilles mène la démo sur son LM Studio réel — un vrai serveur MCP stdio ajouté via l'app (commande réelle, ex. npx d'un serveur officiel), ses outils découverts cochés par défaut exposés à une session filtrés par chips ; redémarrage de l'app → le défaut coché survit ; override ponctuel au lancement → ne réécrit pas le défaut. Dans la même session : mesure du seuil d'outils actifs (~10 visé, assumption solution-design l.193) — données consignées pour Gilles + le run arch ; le spec gelé ne se rouvre que par sa décision produit. Captures avant/pendant/après au plan (AGENTS.md) + relecture ledger (résultats externes marqués non fiables, INV-3)."
+verify = "Preuve rien de fabriqué : chaque capture citée existe sur disque dans le dossier d'evidence daté ; ledger relu (cat + jq) : appels outils MCP tracés, résultats externes marqués, historique intégral intact. Mesure du seuil ~10 consignée au plan (méthode du contrat arch) avec les chiffres bruts. Redémarrage réel de l'app entre les deux phases (défaut relu du disque, pas d'état en mémoire). SIGTERM propre de l'instance dédiée (discipline E11/bug id 11)."
+covers = ["E12-REQ-03", "E12-REQ-04", "E12-REQ-06"]
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = [1, 2]
+hitl = true
+risk = "medium"
+refine = true
+references = [
+  "precedent — _bmad-output/evidence-e11-s3-survie-compactage/README.md (runbook démo hitl + evidence datée, idiom E09 S3)",
+  "precedent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-tool-loop-flows/tickets/epic-gestionnaire-sessions-annulation/tickets/story-demo-concurrence-gilles-lance-deux-sessions-de-front-annule-plan.md (runbook démo hitl E09 S3)",
+  "contrat — run arch Winston de ce epic (méthode de mesure du seuil ~10 — à [ADOPTED] avant raffinage)"
+]
+context = ["_bmad-output/evidence-e11-s3-survie-compactage/README.md", "bmad-engine/src/lib.rs"]
