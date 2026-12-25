@@ -7,7 +7,7 @@ covers: [E12-REQ-01, E12-REQ-02, E12-REQ-03, E12-REQ-05]
 invariants: [INV-1, INV-2]
 context: [bmad-ui/src/reglages.rs, bmad-ui/src/main.rs, bmad-ui/src/chat.rs]
 after: [1]
-refined: false
+refined: true
 hitl: false
 risk: low
 ---

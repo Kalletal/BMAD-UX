@@ -7,7 +7,7 @@ covers: [E13-REQ-01]
 invariants: [INV-1, INV-2]
 context: [bmad-ui/src/reglages.rs, bmad-ui/src/main.rs]
 after: [1]
-refined: false
+refined: true
 hitl: false
 risk: low
 ---

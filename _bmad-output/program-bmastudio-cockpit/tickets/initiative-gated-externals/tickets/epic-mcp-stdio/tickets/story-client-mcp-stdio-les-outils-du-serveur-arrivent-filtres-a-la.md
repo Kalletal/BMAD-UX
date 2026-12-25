@@ -7,7 +7,7 @@ covers: [E12-REQ-03, E12-REQ-04, E12-REQ-06]
 invariants: [INV-1, INV-3]
 context: [bmad-engine/src/lib.rs, bmad-engine/tests/integration.rs, Cargo.toml, bmad-core/src/ledger.rs]
 after: []
-refined: false
+refined: true
 hitl: false
 risk: medium
 ---

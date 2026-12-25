@@ -7,7 +7,7 @@ covers: [E12-REQ-03, E12-REQ-04, E12-REQ-06]
 invariants: [INV-1, INV-2, INV-3]
 context: [_bmad-output/evidence-e11-s3-survie-compactage/README.md, bmad-engine/src/lib.rs]
 after: [1, 2]
-refined: false
+refined: true
 hitl: true
 risk: medium
 ---
