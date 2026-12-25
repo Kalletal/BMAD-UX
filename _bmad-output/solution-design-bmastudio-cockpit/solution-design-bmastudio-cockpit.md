@@ -5,7 +5,7 @@ version: 2.0.0
 category: decisions
 status: final
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-25   # annotation additive Annexe A : révision AD-22 [ADOPTED] Gilles 2026-12-25 (record externals-p5) ; open question instance SearXNG clôturée
 revision_note: "v2.0.0 — passe d'architecture post-UX v2 (handoff-winston-v2). Décision 1 inversée : rendu Rust natif, aucune WebView shippée ; décision moteur = egui/eframe + wgpu actée et validée Gilles 2026-12-16 ; couche IPC Tauri supprimée ; navigation rail 64 px + panneaux flottants en overlays intra-fenêtre (évolutivité multi-viewport notée) ; recherche web = switch SearXNG sans clé ; MCP stdio local seul."
 companions:
   - sally-brief-connexion-inference.md         # brief one-page UX pour Sally — contrat connexion inférence, figé et inchangé en v2
@@ -216,7 +216,7 @@ Rollback : chaque phase est additive ; régresser = revenir au tag précédent, 
 | Évolution possible : passer Réglages et panneaux de vues en vraies fenêtres OS (multi-viewport eframe, détachables/déplaçables) — écarté pour l'instant au profit des overlays intra-fenêtre (Gilles 2026-12-16) ; à rouvrir seulement si un besoin réel de fenêtre détachable apparaît. | Gilles + Winston | non bloquant |
 | Sensation du face-pop et des tweens sur le premier comp vivant (gate sortie P1) — si échec, bascule slint avant d'engager les vues. Le choix retenu reste egui ; ce gate ne réouvre que cet unique point. | Gilles + Winston + Sally | fin P1 |
 | Thème light : conservé ou abandonné en v2 natif ? [ASSUMPTION: abandonné — dark-first renforcé par l'absence de chrome système à contrôler.] | Gilles | avant P2, non bloquant |
-| Instance SearXNG retenue : auto-hébergée sur le PC fixe ou instance publique ? (le switch reste éteint par défaut dans les deux cas) | Gilles + Winston | début P5 |
+| Instance SearXNG retenue : auto-hébergée sur le PC fixe ou instance publique ? — **RÉGLÉE 2026-12-25 : auto-hébergée sur le PC fixe** (décision Gilles ; recette de mise en place + piège `format=json`/403 au record AD-22 point 7). Le switch reste éteint par défaut dans les deux cas. | Gilles + Winston | ~~début P5~~ — closée 2026-12-25 |
 | Faire passer le gate capacité à Qwen4 (tool-calling conforme + contexte utile ≥ 32k tel que servi par LM Studio, params de serving inclus) et le surmonter si échec. Modèle choisi : ✅ Qwen4/LM Studio (2026-12-16). | Gilles + Winston | début P3 |
 | Budgets de contexte mesurés par tier après premières sessions réelles sur LM Studio. | Winston | fin P3 |
 | Clé API serveur d'inférence : trousseau OS vs fichier config selon la plateforme retenue en P1. | Winston | fin P1 |
@@ -241,6 +241,16 @@ Dérivé du scan des 31 skills installés et des scripts `_bmad/scripts/` (2026-
 |---|---|---|
 | `web_search` + `fetch_url` | **switch simple « Recherche web des agents »** en Réglages, moteur SearXNG sans clé (instance configurée par l'utilisateur) ; éteint par défaut — zéro recherche émise. Tavily/Brave/Exa exclus : clés requises. | contenu marqué non fiable, jamais déclencheur d'un enchaînement d'outils sans confirmation utilisateur |
 | outils MCP (serveurs **stdio local** via crate `rmcp`) | ajout explicite du serveur en Réglages (nom + commande stdio) ; pas de transport distant, pas d'auth, pas de marketplace | sélection serveurs/outils par session avec persistance du défaut (~10 outils actifs visé) ; chaque processus tiers affiché clairement en carte |
+
+**Révision AD-22 ([ADOPTED] Gilles 2026-12-25 — record externals-p5) : contrat de dispatch des outils externes.** Les externes gategardés entrent dans la boucle bornée E08 par le seam unique (AD-9/AD-11) — aucun contournement possible. Détail du contrat : [decision-record-externals-p5.md](../program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md) (AD-22).
+
+- **Nommage** : les outils MCP sont exposés au modèle sous `<serveur>__<outil>` ; les noms cœurs, `web_search` et `fetch_url` sont réservés ; une collision est un refus typé `collision_nommage` à l'assemblage — jamais d'ombre silencieuse.
+- **Filtrage** : seuls les outils de la sélection effective de la session sont publiés ET exécutables ; tout appel hors sélection est un refus typé `outil_non_selectionne`, tracé au ledger, jamais exécuté (« jamais tout-en-um » tenu au dispatch).
+- **Marquage non fiable** : tout résultat externe (MCP, SearXNG) part au fil préfixé `[CONTENU EXTERNE NON FIABLE — source: …]` et est consigné `externe: true` + `source` au ledger et aux événements (champs additifs AD-14).
+- **Taint du tour** : dès qu'un résultat externe entre dans un tour, tout appel d'outil ultérieur du même tour exige l'approbation explicite (`ApprobationRequise`, surface AD-13) — le contenu externe n'est jamais déclencheur d'un enchaînement sans confirmation utilisateur ; le taint se réinitialise à chaque tour utilisateur.
+- **Bornes** : arguments ≤ 256 KiB ; résultats texte ≤ 64 KiB avec marqueur de troncature ; sondes MCP 30 s, appels MCP 120 s, recherche SearXNG 15 s, arrêt SIGTERM borné 2 s — valeurs PROPOSÉES, recalibrage pilote (discipline AD-10).
+- **Cycle de vie** : spawn uniquement sur geste (sonde, premier appel d'un tour) ; arrêt SIGTERM borné + repli SIGKILL ; toute clôture tracée au JSONL `_bmad-output/mcp/serveurs.jsonl` (discipline bug id 11 appliquée aux processus tiers).
+- **Seuil ~10 outils actifs** : ASSUMPTION l.193 mesurée en E12 S3 sur le LM Studio réel (protocole AD-22 point 6) ; l'interprétation du résultat appartient à Gilles.
 
 **P6 — orchestration :** N sessions concurrentes du gestionnaire (mêmes outils, contextes séparés), annulation groupée. Débit borné par l'inférence locale sérialisée.
 
