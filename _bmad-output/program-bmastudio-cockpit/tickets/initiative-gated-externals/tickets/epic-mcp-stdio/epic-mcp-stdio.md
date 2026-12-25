@@ -10,9 +10,10 @@ sources:
   - _bmad-output/program-bmastudio-cockpit/program-bmastudio-cockpit.md   # INIT-05 (l.51) + AC programme l.68
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P5 contrats v2 (table « externes gategardés »), flux serveurs MCP (l.162), Annexe A (l.225), règle whitelist (l.192), risque « explosion d'outils » (l.193)
   - _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md   # contrat écran MCP — status final (validé Gilles 2026-12-16, wording corrigé 2026-12-21) — GELÉ, non rouvert sauf décision produit
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md   # AD-22 [ADOPTED] Gilles 2026-12-25 — contrat P5 externels : rmcp 3.17.0, cycle de vie SIGTERM tracé, persistance défaut + override, garde-fou marquage + taint du tour, client SearXNG, protocole seuil ~10, recette instance
 companions: []
 after: []
-refined: false
+refined: true
 risk: medium   # premiers processus tiers de l'app + contenu externe dans la boucle outils ; garde-fou dur contracté par le run arch
 ---
 
@@ -31,10 +32,12 @@ lancement sans réécriture), retrait derrière confirmation explicite, chaque p
 en carte. Contrat écran **gelé** : `mcp-settings-spec.md` (validé Gilles 2026-12-16).
 
 Le HOW technique (intégration rmcp, cycle de vie des processus, persistance, mécanisme du garde-fou
-dur, révision de l'Annexe A, méthode de mesure du seuil) vit dans le contrat du **run arch Winston
-intégré à ce epic** — brief prêt : `../../winston-brief-externals-p5.md`. Les stories ne se rafinent
-qu'après son record [ADOPTED]. Pas de run Sally : le spec est gelé et le switch web déjà décidé
-(2026-12-21) — addendum seulement si le run révèle une surface neuve.
+dur, révision de l'Annexe A, méthode de mesure du seuil) vit dans le contrat **AD-22 [ADOPTED]
+Gilles 2026-12-25** — `decision-record-externals-p5/decision-record-externals-p5.md` (brief :
+`../../winston-brief-externals-p5.md`). Les trois stories sont rafinées, contrat replié mot pour
+mot — en attente d'approbation Gilles (épopée `refined: true`, stories `refined: false`). Pas de run
+Sally : le spec est gelé, le switch web déjà décidé (2026-12-21), et AD-22 confirme qu'aucune surface
+neuve n'est requise — le garde-fou réutilise la surface d'approbation V8 existante.
 
 ## Outcome
 
@@ -122,6 +125,7 @@ disent le WHAT observable. -->
 
 ## References
 
+- contract — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md (AD-22, [ADOPTED] Gilles 2026-12-25 — contrat P5 : rmcp 3.17.0, cycle de vie SIGTERM tracé `serveurs.jsonl`, persistance défaut + override, garde-fou marquage + taint du tour, client SearXNG, protocole seuil ~10, recette instance)
 - [contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md (final GELÉ, validé Gilles 2026-12-16 — ne pas rouvrir sans décision produit)]
 - [contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, table P5 « externes gategardés » + flux serveurs MCP (l.162) + Annexe A (l.225) + règle whitelist (l.192) + risque « explosion d'outils MCP » (l.193)]
 - [parent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/initiative-gated-externals.md, Description + Outcome + Notes (open question instance SearXNG, assumption seuil ~10)]
@@ -134,3 +138,4 @@ disent le WHAT observable. -->
 - Decision: 2026-12-25 — ordre de raffinage : les 3 stories restent `refined: false` jusqu'au record du run arch [ADOPTED] — les raffinages replient le contrat mot pour mot (précédent E11/AD-21) ; E13 rafiné après E12 (voie partagée + mécanisme garde-fou connu).
 - Note: 2026-12-25 — assumption solution-design l.193 : seuil d'outils actifs (~10 visé) mesuré en S3 sur le LM Studio réel ; interprétation = Gilles + run, le spec gelé ne se rouvre que par sa décision produit. Open question instance SearXNG (auto-hébergée vs publique) : tranchée par le run arch avec Gilles — elle ne bloque pas E12 (stdio local), elle porte E13.
 - Decision: 2026-12-25 — record arch **AD-22 [ADOPTED]** par Gilles (« je valide ») dans son ensemble, sans modification : `decision-record-externals-p5/decision-record-externals-p5.md` (v1.1.0). Raffinage des 3 stories E12 débloqué — le contrat y est replié mot pour mot (précédent E11/AD-21) ; E13 consomme les points 4–5 (garde-fou dur, client SearXNG) tels quels après E12. Révision Annexe A stampée dans le solution-design (amendment additif « contrat de dispatch des outils externes ») ; open question instance SearXNG clôturée (recette de mise en place au point 7 du record — installation Docker = geste Gilles avant E13 S3).
+- Decision: 2026-12-25 — raffinage livré (Sofia) : contrat AD-22 [ADOPTED] replié mot pour mot dans les trois stories — S1 moteur (points 1–4 : rmcp 3.17.0, sonde bornée 30 s + serveur de session paresseux 120 s PROPOSÉES, SIGTERM borné 2 s + repli SIGKILL tracé `serveurs.jsonl`, namespace `S__t` + `collision_nommage`, filtrage `outil_non_selectionne` au dispatch, specs telles quelles + bornes 256/64 KiB, marquage non fiable aux deux endroits + taint du tour via `ApprobationRequise` AD-13, persistance config app + `ConfigurerMcp` + override `OuvrirSession.selection_mcp` jamais réécrit) ; S2 UI (spec gelé + `ServeurMcpEtat` push zéro polling + commandes Explorer/Tester/Ajouter/Retirer + retrait derrière confirmation + syntaxe config plate dans l'idiome `reglages.rs` laissée au build) ; S3 preuve hitl (protocole de mesure point 6 : N ∈ {0, 5, 10, 15, 20}, batterie ~12 prompts, données depuis registres réels, sortie `evidence-e12-s3-seuil-outils/`, interprétation laissée à Gilles). Epic `refined: true`, stories `refined: false` en attente d'approbation Gilles ; tickets.toml verify aligné sur les trois ; checks : status/trace clean.

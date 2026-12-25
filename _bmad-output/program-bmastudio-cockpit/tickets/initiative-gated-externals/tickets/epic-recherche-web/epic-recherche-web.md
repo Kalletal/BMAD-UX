@@ -10,9 +10,10 @@ sources:
   - _bmad-output/program-bmastudio-cockpit/program-bmastudio-cockpit.md   # AC programme l.68 (« recherche web testée derrière activation explicite du switch SearXNG »)
   - _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md   # P5 contrats v2 (table « externes gategardés » : web_search + fetch_url), réseau l.168 (destination sortante SearXNG opt-in, zéro télémétrie)
   - _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md   # section « Recherche web — décision associée » (switch simple, sans clé, éteint par défaut — décision Gilles 2026-12-21, comp regfloat.png)
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md   # AD-22 [ADOPTED] Gilles 2026-12-25 — points 4–5 (garde-fou + client SearXNG) + point 7 (recette instance) consommés par ce epic
 companions: []
 after: [epic-mcp-stdio]
-refined: false
+refined: true
 risk: medium   # première destination sortante de l'app (SearXNG) — mais opt-in strict : éteint par défaut, zéro émission prouvée
 ---
 
@@ -29,12 +30,14 @@ que soit l'onglet actif — décision Gilles 2026-12-21, aligné sur le comp app
 contrainte sans-clé.
 
 Activé, le moteur expose `web_search` + `fetch_url` via l'instance SearXNG configurée (sans clé) ; les
-résultats sont du contenu externe : marqués non fiables, jamais déclencheurs d'un enchaînement d'outils
-sans confirmation utilisateur — le **garde-fou dur construit dans E12 s'applique tel quel**. Ce epic
-s'éxecute **après E12** (même lane `bmad-engine/src/lib.rs` + mécanisme garde-fou partagé) — jamais en
-parallèle. L'instance SearXNG retenue (auto-hébergée sur le PC fixe ou publique) est tranchée par le
-run arch avec Gilles — open question de l'initiative, le switch restant éteint par défaut dans les
-deux cas.
+résultats sont du contenu externe : marqués non fiables (préfixe au fil + champs `externe`/`source` au
+ledger et aux événements), jamais déclencheurs d'un enchaînement d'outils sans confirmation utilisateur
+— le **mécanisme AD-22 point 4 (marquage aux deux endroits + taint du tour via la surface d'approbation
+V8 existante) s'applique tel quel, sans variante**. Ce epic s'éxecute **après E12** (même lane
+`bmad-engine/src/lib.rs` + mécanisme garde-fou partagé) — jamais en parallèle. L'instance SearXNG est
+**auto-hébergée sur le PC fixe** (décision Gilles 2026-12-25) ; recette de mise en place au point 7 du
+contrat AD-22 — installation = geste Gilles avant S3, S1/S2 non bloquées (switch éteint par défaut,
+tests sur stub).
 
 ## Outcome
 
@@ -113,6 +116,7 @@ Le HOW (client SearXNG, timeouts, plafonds, mécanisme garde-fou) vit dans le co
 
 ## References
 
+- contract — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md (AD-22, [ADOPTED] Gilles 2026-12-25 — point 4 garde-fou consommé tel quel, point 5 client SearXNG + zéro émission en trois niveaux + bornes PROPOSÉES, point 7 recette d'installation instance)
 - [contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md, section « Recherche web — décision associée » (GELÉ : switch simple, sans clé, éteint par défaut — décision Gilles 2026-12-16, wording 2026-12-21)]
 - [contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, table P5 (web_search + fetch_url, SearXNG sans clé) + réseau l.168 (destination sortante opt-in, zéro télémétrie, token si URL publique au-delà du LAN)]
 - [parent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/initiative-gated-externals.md, Description + Notes (open question instance SearXNG)]
@@ -122,3 +126,4 @@ Le HOW (client SearXNG, timeouts, plafonds, mécanisme garde-fou) vit dans le co
 
 - Decision: 2026-12-25 — package P5 approuvé par Gilles (« oui ») : ce epic E13 `epic-recherche-web` après E12 (voie partagée — jamais en parallèle, même lane moteur + garde-fou construit dans E12) ; 3 stories (S1 moteur client SearXNG, S2 switch bandeau commun, S3 test hitl = AC programme) ; raffinage après le record du run arch E12 [ADOPTED] (client SearXNG + mécanisme garde-fou repliés mot pour mot).
 - Note: 2026-12-25 — open question de l'initiative RÉGLÉE par Gilles : instance SearXNG = **auto-hébergée sur le PC fixe** (vs publique). Le switch reste éteint par défaut ; E13 S1/S2 n'étaient pas bloquées par cette question, S3 (test réel) l'était — réglée. Accès local/LAN uniquement → pas de token requis (solution-design l.168) ; installation Docker + URL en config app : détails au run arch (question 7 du brief resserrée sur la mise en place).
+- Decision: 2026-12-25 — raffinage livré (Sofia) : contrat AD-22 [ADOPTED] replié mot pour mot dans les trois stories — S1 moteur (point 5 : client reqwest 0.12 `GET <url>/search?format=json` sans clé/cookie/télémétrie, bornes PROPOSÉES 15 s / ≤ 10 résultats / bloc 32 KiB / `fetch_url` 256 KiB http(s) only + redirections ≤ 3 + types texte seuls, refus typés `scheme_refuse`/`type_refuse`/`recherche_desactivee`/`searxng_format_json_desactive`, zéro émission switch éteint prouvé en test trois niveaux ; point 4 consommé tel quel — taint du tour `source: searxng`) ; S2 UI (switch bandeau commun wording figé + persistance switch/`url_searxng` en config app miroitée `ConfigurerMcp` — placement du champ URL laissé à la discrétion de Gilles, minimal proposé champ inline au bandeau) ; S3 test hitl (AC programme INIT-05 ; recette installation point 7 : conteneur seul + `settings.yml` `search.formats: [html, json]` — piège 403 contracté, readiness curl 200 ; installation = geste Gilles avant S3). Epic `refined: true`, stories `refined: false` en attente d'approbation Gilles ; tickets.toml verify aligné sur les trois ; checks : status/trace clean.

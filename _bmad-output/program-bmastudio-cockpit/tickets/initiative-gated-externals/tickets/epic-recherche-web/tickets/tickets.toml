@@ -1,6 +1,7 @@
 # Enfants de epic-recherche-web (E13), en ordre de build. Slicing Sofia 2026-12-25, package approuvé Gilles (« oui »).
-# Raffinage APRÈS le record du run arch E12 [ADOPTED] (client SearXNG + mécanisme garde-fou repliés mot pour mot —
-# précédents E11/AD-21 et E12). Lanes : S1 moteur (bmad-engine/src/lib.rs — série E12, même lane) ; S2 UI
+# Raffinage livré 2026-12-25 : contrat AD-22 [ADOPTED] Gilles replié mot pour mot (points 4–5 + recette
+# point 7 — précédents E11/AD-21 et E12) — record : ../epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md.
+# Lanes : S1 moteur (bmad-engine/src/lib.rs — série E12, même lane) ; S2 UI
 # (bmad-ui — bandeau commun de Réglages, wording figé 2026-12-21 regfloat.png) après S1 (état moteur) ; S3 test
 # hitl après S1+S2 (geste Gilles — idiom E08 S5 / E09 S3 / E11 S3 / E12 S3). Ce epic est SERIEL après E12 au
 # niveau epic (after dans le tickets.toml de l'initiative) — non recopié aux entrées, comme en P4.
@@ -10,7 +11,7 @@ id = 1
 type = "story"
 title = "Client SearXNG sans clé : web_search et fetch_url, zéro émission hors switch"
 description = "Côté moteur : client SearXNG sans clé (instance configurée par l'utilisateur — URL en config app, aucun fournisseur à clé : Tavily/Brave/Exa exclus par la contrainte), outils web_search + fetch_url exposés à la boucle bornée E08 quand le switch est activé (mêmes garde-fous, whitelist élargie par la révision Annexe A du run arch E12). Switch éteint (défaut) : zéro recherche émise, zéro appel sortant — la détection du switch ne déclenche rien. Résultats web = contenu externe : marqués non fiables au ledger, jamais déclencheurs d'un enchaînement d'outils sans confirmation utilisateur — mécanisme garde-fou E12 appliqué tel quel, sans variante. Timeouts et plafonds de taille selon le contrat arch. Lane bmad-engine/src/lib.rs — série E12."
-verify = "Tests : switch éteint = zéro appel sortant (mock/capture réseau — aucun hit HTTP) ; activé = web_search/fetch_url via l'instance configurée, résultats plafonnés (taille/timeouts du contrat arch) et marqués non fiables ; garde-fou : un enchaînement déclenché par du contenu web = refusé sans confirmation (mécanisme E12, test) ; fetch_url borné (pas d'écriture hors racine, pas d'exécution). cargo test --workspace vert, zéro warning. Aucune surface UI (S2)."
+verify = "Tests : switch éteint = zéro appel sortant prouvé en TROIS niveaux (AD-22 point 5) : specs web_search/fetch_url non publiées hors activation ; refus typé recherche_desactivee au dispatch tracé + retourné au modèle ; intégration harnais existant : switch éteint + stub HTTP échouant sur QUELCONQUE requête → zéro connexion établie + refus tracé (assertion, pas promesse). Activé = GET <url>/search?q=…&format=json (+ categories/language/pageno optionnels uniquement) via l'instance configurée, résultats bornés : ≤ 10 retenus avec marqueur de troncature au-delà, titre/URL/snippet tronqué par résultat, bloc ≤ 32 KiB avec marqueur, timeout 15 s, HTML complet jamais au fil ; fetch_url http(s) only (file:// → scheme_refuse), redirections ≤ 3, types texte seuls (binaire → type_refuse), corps ≤ 256 KiB, jamais d'exécution ni d'écriture. Garde-fou point 4 consommé tel quel : résultat web entrant dans un tour → appel ultérieur du même tour = ApprobationRequise (source: searxng) ; marquage préfixe [CONTENU EXTERNE NON FIABLE — source: searxng/…] + champs externe/source additifs (AD-14). Échec honnête : instance sans format=json → 403 → cause typée searxng_format_json_desactive avec message actionnable. Zéro télémétrie (seules destinations : inférence configurée + SearXNG opt-in, l.168). cargo test --workspace vert, zéro warning. Aucune surface UI (S2)."
 covers = ["E13-REQ-01", "E13-REQ-02", "E13-REQ-03"]
 invariants = ["INV-1", "INV-3"]
 after = []
@@ -18,7 +19,7 @@ hitl = false
 risk = "medium"
 refine = true
 references = [
-  "contrat — run arch Winston E12 (brief ../../winston-brief-externals-p5.md) : client SearXNG, timeouts/plafonds, mécanisme garde-fou — à [ADOPTED] avant raffinage",
+  "contrat — AD-22 livrée [ADOPTED] Gilles 2026-12-25 : _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md (point 5 — client SearXNG reqwest 0.12 sans clé/cookie/télémétrie, bornes PROPOSÉES 15 s / ≤ 10 résultats / 32 KiB / fetch_url 256 KiB http(s) only + redirections ≤ 3 + types texte seuls, refus typés scheme_refuse/type_refuse/recherche_desactivee/searxng_format_json_desactive, zéro émission en trois niveaux ; point 4 — garde-fou consommé tel quel, taint du tour source: searxng)",
   "contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md, section « Recherche web — décision associée » (GELÉ : switch simple sans clé, éteint par défaut)",
   "contract — _bmad-output/solution-design-bmastudio-cockpit/solution-design-bmastudio-cockpit.md, table P5 + réseau l.168 (destination sortante opt-in, zéro télémétrie, token si URL publique au-delà du LAN)",
   "precedent — _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/tickets/story-client-mcp-stdio-les-outils-du-serveur-arrivent-filtres-a-la.md (E12 S1 — même lane, garde-fou consumed)"
@@ -30,7 +31,7 @@ id = 2
 type = "story"
 title = "Switch Recherche web des agents au bandeau commun, éteint par défaut"
 description = "Côté UI : le switch simple « Recherche web des agents » au bandeau commun de la fenêtre Réglages — visible quel que soit l'onglet actif (wording figé décision Gilles 2026-12-21, comp approuvé regfloat.png), éteint par défaut (« zéro recherche émise »), persisté en config app (idiome existant, aucun champ texte libre). L'état affiché dit l'état réel du moteur (jamais de divergence switch/moteur — INV-2). Lane bmad-ui après S1 (l'UI lit/l'écrit l'état du switch côté moteur)."
-verify = "Revue visuelle AGENTS.md avec captures : switch au bandeau commun visible sur chaque onglet (Serveur d'inférence, MCP, Compactage), éteint au premier lancement, persisté au redémarrage. Non-régression des onglets et du bandeau existant. Tests glue UI là où l'idiome le permet (état persisté, bascule)."
+verify = "Revue visuelle AGENTS.md avec captures : switch au bandeau commun visible sur chaque onglet (Serveur d'inférence, MCP, Compactage), éteint au premier lancement, persisté au redémarrage (relu du disque). Non-régression des onglets et du bandeau existant (aucun champ texte libre hors idiome). Tests glue UI là où l'idiome le permet : état persisté relu du disque, bascule = geste explicite miroité au moteur via ConfigurerMcp (état complet à chaque édition, AD-21) ; aucune divergence switch/moteur — l'état affiché dit l'état réel (INV-2) ; le moteur ne lit jamais la config lui-même."
 covers = ["E13-REQ-01"]
 invariants = ["INV-1", "INV-2"]
 after = [1]
@@ -39,6 +40,7 @@ risk = "low"
 refine = true
 references = [
   "contract — _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md, section « Recherche web » + note wording 2026-12-21 (GELÉ : un seul switch au bandeau, jamais d'écran dédié)",
+  "contrat — AD-22 livrée [ADOPTED] Gilles 2026-12-25 : _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md (point 3 — switch + url_searxng persistés dans la même config app, miroir ConfigurerMcp état complet à chaque édition ; notes non lieuses — placement du champ URL laissé à la discrétion de Gilles, minimal proposé champ inline au bandeau)",
   "precedent — idiomes Réglages existants (bandeau commun regfloat.png, knobs compactage V10/AD-21 — aucun champ texte libre)"
 ]
 context = ["bmad-ui/src/reglages.rs", "bmad-ui/src/main.rs"]
@@ -47,8 +49,8 @@ context = ["bmad-ui/src/reglages.rs", "bmad-ui/src/main.rs"]
 id = 3
 type = "story"
 title = "Test hitl : recherche web derrière activation explicite, zéro émise quand éteint"
-description = "Story de test hitl — idiom E08 S5 / E09 S3 / E11 S3 / E12 S3 : Gilles active explicitement le switch « Recherche web des agents », mène une recherche réelle sur l'instance SearXNG tranchée au run arch (auto-hébergée ou publique), et observe : web_search/fetch_url rapportent leurs résultats à la session marqués non fiables, aucun enchaînement d'outils déclenché par le contenu web sans confirmation. Dans la même session : preuve « zéro recherche émise » switch éteint (logs/listings — aucun appel sortant). Captures avant/pendant/après au plan (AGENTS.md) + relecture ledger (résultats web marqués, INV-3). C'est l'AC programme INIT-05 testée."
-verify = "Preuve rien de fabriqué : chaque capture citée existe sur disque dans un dossier d'evidence daté ; ledger relu (cat + jq) : résultats web marqués non fiables, historique intégral intact. Preuve zéro-émission : listing des appels sortants (ou logs moteur) vide hors activation explicite. SIGTERM propre de l'instance dédiée (discipline E11/bug id 11) ; instance de Gilles jamais pilotée."
+description = "Story de test hitl — idiom E08 S5 / E09 S3 / E11 S3 / E12 S3 : Gilles active explicitement le switch « Recherche web des agents », mène une recherche réelle sur l'instance SearXNG auto-hébergée sur son PC fixe (décision Gilles 2026-12-25 ; installation = geste Gilles avant cette story, recette AD-22 point 7), et observe : web_search/fetch_url rapportent leurs résultats à la session marqués non fiables (source: searxng), aucun enchaînement d'outils déclenché par le contenu web sans confirmation (taint du tour observé live — approbation V8). Dans la même session : preuve « zéro recherche émise » switch éteint (logs/listings — aucun appel sortant). Captures avant/pendant/après au plan (AGENTS.md) + relecture ledger (résultats web marqués, INV-3). C'est l'AC programme INIT-05 testée."
+verify = "Preuve rien de fabriqué : chaque capture citée existe sur disque dans un dossier d'evidence daté _bmad-output/evidence-e13-s3-recherche-web/ ; ledger relu (cat + jq) : résultats web marqués non fiables (externe/source), historique intégral intact (INV-3). Readiness avant démo : curl 'http://<ip-pc-fixe>:8888/search?q=test&format=json' → HTTP 200 avec tableau results — un 403 = ligne search.formats manquante (recette AD-22 point 7, cause typée searxng_format_json_desactive). Preuve zéro-émission : listing des appels sortants (ou logs moteur) vide hors activation explicite ; tout appel tenté hors activation = refus recherche_desactivee tracé. Garde-fou observé live : après contenu web, appel ultérieur du même tour = approbation V8 (« enchaînement après contenu externe non fiable : searxng/… ») — observation consignée + captures. SIGTERM propre de l'instance dédiée (discipline E11/bug id 11) ; instance de Gilles jamais pilotée ; config re-diffée identique."
 covers = ["E13-REQ-01", "E13-REQ-02", "E13-REQ-04"]
 invariants = ["INV-1", "INV-2", "INV-3"]
 after = [1, 2]
@@ -58,6 +60,8 @@ refine = true
 references = [
   "precedent — _bmad-output/evidence-e11-s3-survie-compactage/README.md (runbook démo hitl + evidence datée)",
   "precedent — _bmad-output/evidence-e12-s3-serveur-mcp-reel/ (à créer — idiom E12 S3, même discipline d'evidence)",
+  "contrat — AD-22 livrée [ADOPTED] Gilles 2026-12-25 : _bmad-output/program-bmastudio-cockpit/tickets/initiative-gated-externals/tickets/epic-mcp-stdio/decision-record-externals-p5/decision-record-externals-p5.md (point 7 — recette d'installation : conteneur seul, settings.yml décisif search.formats [html, json], piège 403, readiness curl, pas de token sur LAN ; point 5 — zéro émission + échec honnête searxng_format_json_desactive)",
+  "decision — instance SearXNG auto-hébergée sur le PC fixe : Gilles 2026-12-25 (Notes de l'initiative ; open question réglée)",
   "contract — AC programme _bmad-output/program-bmastudio-cockpit/program-bmastudio-cockpit.md l.68 (« recherche web testée derrière activation explicite du switch SearXNG »)"
 ]
 context = ["_bmad-output/evidence-e11-s3-survie-compactage/README.md", "bmad-engine/src/lib.rs"]
