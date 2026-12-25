@@ -1,0 +1,28 @@
+# Manifeste de clôture E11 S3 — 2026-12-25 02:16:37 +0100 — sha256 de chaque fichier d'évidence au moment de la clôture (post-patchs triage step-04)
+# reproductible : cd _bmad-output/evidence-e11-s3-survie-compactage && find . -type f ! -name manifest-evidence.txt | sort | xargs sha256sum
+6e88e6ac19ba8dc4f9547177c87f0c7cfac20712293d21b36767363e9426ddc8  ./00-boot.png
+e1d57859e4a6c6df8766729bf9c551c5bf55b7d69572c808fc9d000b8efcf5a3  ./01-sessions-inv1.png
+e701070a6ef5af92b2d3aba21c86eb20ba4f5ca0156b3b1156648fa344f763dc  ./02-documents-inv1.png
+916aab0ddeacb2f2bb21a95513967e17b65e25fb074d0781a0693bc8eed3bdd1  ./03-chat-sofia-ouvert.png
+0aeb2916fe08e353d4349342c2db768dbfa75b2a6b0f7eb92f932a29c5b07b3c  ./04-message1-saisi.png
+500d6c49595cfb42d59c675bd4fc2241de5e117b4929389a6f99dedae6e1bdf0  ./05-tour1-streaming.png
+eb8edfac9cc67e8ee2c605cd45333288a307a02e00bd40db06cf60f733eb4c1b  ./06-tour1-acheve.png
+15e5708116ef155b7854d8f60841d74ba3befe30304ef093cf523b2e79d49034  ./07-message2-saisi.png
+92afcbeb9ed906563092b14c7bf2168996e064c9ae7c6ac4b32bd4796268aca9  ./08-tour2-streaming.png
+1738b9e739748a870bf3209dee16e02071f40206fc466216abbfbd1d8dc2c9b8  ./09-tour2-acheve.png
+6d6941418944712f6c228f91a74733126b1a4cc9765e3aa37db0f78edc5d120d  ./10-message3-saisi.png
+dd1ccf2f7f2e452bcc8c46d662b849ae9c90117b153b6108baf647420bff3929  ./11-tour3-streaming.png
+024f60f665e626b0cd4e4a45ca55f2c8637aa0f7d12b06a24f4fdc83fed4e16b  ./12-tour3-erreur-flux-budget.png
+6b958a2d5a468d15e67ad26482b025c4daffa4a7aa8398276c40428be9319747  ./13-message4-saisi.png
+0bb077e7cd7f95ceae77543a25b884d6022721ae8685c7396fcd7ba6810d4620  ./14-tour4-erreur-flux-budget.png
+b5f46f5ff2a43630f930bebfd00159f7c10b0275c54a7cb605ebda74036d267c  ./chat-apres-nav.txt
+b5f46f5ff2a43630f930bebfd00159f7c10b0275c54a7cb605ebda74036d267c  ./chat-avant-demo.txt
+1f2f8653300519cbf8cff38e674c0093fcf4940d544d63354218d82303f6897e  ./config-apres.toml
+1f2f8653300519cbf8cff38e674c0093fcf4940d544d63354218d82303f6897e  ./config-avant.toml
+0a08151aa6910ff6156f1d24aa1563409ae145955670f7cb7850bf2f79b39484  ./endpoint-models.json
+e6b3f2640383bb0292ad0167d4bec2961c3b24ecadfada41e16ef283cf06be71  ./finding-r1-mary-singleton.png
+5c2cd4fe6c0eaecaec248782527320fa0a29c877d8c6672d53a388bbd70849b3  ./harnais-build.log
+330345ab24416af86dcee35cb68ec7a85fe50f1964591f5ff4efe49a8cd4d5b1  ./harnais-test.txt
+f2e8b845e0fa11ae6cc1af99d08ddd9a7551c93dc76fa925d5b739ec03ec4d3e  ./ledger-demo-20261225-020312-0f5a.jsonl
+95c07480edb83441c9f708bd3ac4ce65ef727ab21fec40f94666bd9bc54ee0b2  ./README.md
+6dc352621db390531516928faec0470b9b1f9189f6b8262c795ceb0a9d9e1b7d  ./relecture-ledger.txt

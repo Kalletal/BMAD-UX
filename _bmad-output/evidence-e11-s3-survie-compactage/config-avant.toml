@@ -1,0 +1,14 @@
+# Config app du cockpit BMAStudio — écrite par l'app elle-même.
+# Jamais sous `_bmad/` (solution design §Configuration). Clé API en clair ici tant que
+# le trousseau OS n'est pas branché (décision 2026-12-20 — reporté à S2/moteur).
+url = http://100.122.213.77:1234/v1
+cle_api = 
+timeout_s = 30
+searxng = 1
+modele = qwen4-35b-a3b
+# E11 S2 (AD-21/V10) — knobs de compactage : point décimal au fichier (machine),
+# virgule à l'écran ; le parser accepte les deux.
+seuil_compactage = 93.75
+methode_compactage = hybride
+compactage_automatique = 1
+budget_calibre = 16384

@@ -1,0 +1,66 @@
+== RELECTURE LEDGER DEMO E11 S3 — 2026-12-25T02:07:09+01:00 ==
+fichier: 20261225-020312-0f5a.jsonl
+lignes: 49
+-- v:1 partout ? --
+     49 1
+-- kinds --
+      2 compactage
+      8 message
+      1 session_start
+     17 tool_call
+     17 tool_result
+      2 turn_done
+      2 turn_error
+-- grep -c flux_budget --
+3
+-- grep -c compactage --
+2
+-- events compactage (complets) --
+{"v":1,"ts":"2026-12-25T02:05:40+01:00","kind":"compactage","tour":3,"appel":3,"methode":"resume","avant_est":16787,"apres_est":15443,"usage_prompt":735,"tokens_gagnes":1344}
+{"v":1,"ts":"2026-12-25T02:06:43+01:00","kind":"compactage","tour":4,"appel":3,"methode":"resume","avant_est":16948,"apres_est":15443,"usage_prompt":812,"tokens_gagnes":1505}
+-- turn_done (usage.prompt reels) --
+{"ts":"2026-12-25T02:03:16+01:00","usage":{"prompt":11785,"completion":654,"total":12439},"appels":2,"tokens_est":540,"budget":16384}
+{"ts":"2026-12-25T02:04:51+01:00","usage":{"prompt":12904,"completion":414,"total":13318},"appels":2,"tokens_est":403,"budget":16384}
+-- turn_error --
+{"ts":"2026-12-25T02:05:44+01:00","cause":"flux_budget"}
+{"ts":"2026-12-25T02:06:45+01:00","cause":"flux_budget"}
+-- resume absent du ledger (INV-3: pas de résumé stocké) --
+0
+-- ls chat (listing final) --
+12
+20261221-211848-10f7.jsonl
+20261221-211932-af94.jsonl
+20261221-212325-031a.jsonl
+20261221-212639-4af0.jsonl
+20261221-225930-3197.jsonl
+20261222-132852-e2e3.jsonl
+20261222-171220-cfab.jsonl
+20261223-143341-838a.jsonl
+20261223-172023-bb4f.jsonl
+20261223-172325-489d.jsonl
+20261223-231220-ad72.jsonl
+20261225-020312-0f5a.jsonl
+
+-- note triage step-04 (BH-3) : les blocs ci-dessus sont des PROJECTIONS jq (champs sélectionnés) ;
+   les élisions de champs non affichés ne sont pas marquées dans les sorties ci-dessus.
+   Le ledger brut complet est archivé verbatim : ledger-demo-20261225-020312-0f5a.jsonl (cmp identique).
+-- contrôle corrélation tool_call/tool_result par (tour,appel) — 2026-12-25 --
+17 tool_call / 17 tool_result ; chaque clé (tour,appel) porte exactement 1 call et 1 result, nom identique :
+(1,1) read_file   tentative=1 statut=ok octets=14450
+(1,2) read_file   tentative=1 statut=ok octets=15170
+(2,1) read_file   tentative=1 statut=ok octets=33854
+(3,1) read_file   tentative=1 statut=ok octets=27817
+(3,2) read_file   tentative=1 statut=ok octets=15847
+(3,3) read_file   tentative=1 statut=erreur octets=166
+(3,4) read_file   tentative=1 statut=erreur octets=159
+(3,5) read_file   tentative=1 statut=ok octets=14450
+(3,6) read_file   tentative=1 statut=erreur octets=89
+(3,7) read_file   tentative=1 statut=erreur octets=88
+(3,8) read_file   tentative=1 statut=erreur octets=104
+(4,1) read_file   tentative=1 statut=ok octets=27817
+(4,2) read_file   tentative=1 statut=ok octets=15847
+(4,3) glob        tentative=1 statut=ok octets=1687
+(4,4) run_script  tentative=1 statut=refus_garde_fou octets=180
+(4,5) run_script  tentative=1 statut=erreur octets=272
+(4,6) read_file   tentative=1 statut=ok octets=6321
+tous couples corrélés : True (17/17) ; statuts : ok=11, erreur=5, refus_garde_fou=1
