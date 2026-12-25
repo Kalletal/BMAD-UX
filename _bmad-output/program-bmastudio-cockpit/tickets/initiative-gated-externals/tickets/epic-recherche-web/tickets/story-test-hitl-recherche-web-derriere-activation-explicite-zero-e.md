@@ -19,8 +19,8 @@ risk: low
 Story de test hitl — idiom E08 S5 / E09 S3 / E11 S3 / E12 S3 : cette story **teste l'AC programme
 INIT-05** (« recherche web testée derrière activation explicite du switch SearXNG »). Gilles active
 explicitement le switch « Recherche web des agents », mène une recherche réelle sur l'instance
-SearXNG tranchée au run arch (auto-hébergée sur le PC fixe ou publique — open question de
-l'initiative) : `web_search`/`fetch_url` rapportent leurs résultats à la session **marqués non
+SearXNG auto-hébergée sur son PC fixe (décision Gilles 2026-12-25) : `web_search`/`fetch_url`
+rapportent leurs résultats à la session **marqués non
 fiables**, et aucun enchaînement d'outils n'est déclenché par le contenu web sans confirmation. Dans
 la même session : preuve **« zéro recherche émise » switch éteint** (logs/listings — aucun appel
 sortant). Captures avant/pendant/après au plan (AGENTS.md) + relecture ledger (résultats web marqués,

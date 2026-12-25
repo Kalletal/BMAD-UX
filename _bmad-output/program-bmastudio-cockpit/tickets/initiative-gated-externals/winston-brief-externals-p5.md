@@ -42,10 +42,11 @@ aucune ne se rafine avant ce record [ADOPTED] par Gilles (précédent E11/AD-21)
    la dégradation d'un modèle local quand le nombre d'outils exposés croît (N serveurs/outils,
    métrique observable, protocole rejouable) — quelles données brutes consigner, quel interpretation
    laisser à Gilles.
-7. **HITL avec Gilles — instance SearXNG** (open question de l'initiative) : auto-hébergée sur le PC
-   fixe ou instance publique ? Le switch reste éteint par défaut dans les deux cas ; si URL publique
-   au-delà du LAN : token d'authentification obligatoire côté serveur (solution-design l.168) — à
-   trancher avec Gilles dans le run.
+7. **Instance SearXNG — déjà tranchée par Gilles (2026-12-25) : auto-hébergée sur le PC fixe**
+   (vs instance publique) — l'open question est réglée, le run ne tranche plus : il contracte la
+   MISE EN PLACE (conteneur Docker, URL/idiome config app, port, redémarrage au boot) et la garantie
+   « zéro émission » switch éteint. Accès local/LAN uniquement → pas de token requis (solution-design
+   l.168) ; le token ne redevient sujet que si une exposition publique au-delà du LAN apparaît.
 
 ## Livrable
 
