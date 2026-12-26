@@ -22,3 +22,10 @@ title = "Réglages flottants au contrat inférence figé"
 description = "Fenêtre flottante Réglages au-dessus du cockpit avec l'onglet « Serveur d'inférence » intégralement au contrat Sally (ping réel GET /v1/models, liste vérifiée zéro saisie libre, trois états uniques) ; bandeau SearXNG posé mais inerte jusqu'en P5 ; zéro token respecté (INV-1)."
 covers = ["INIT-02"]
 after = [{ epic = 1, needs = "l'icône Réglages du rail, la fenêtre flottante et le vocabulaire des dots" }]
+[[epic]]
+id = 4
+slug = "epic-accueil-dashboard" # plainte Gilles 2026-12-27 surclasse le différé P6 (Decision 2026-12-17) ; face-pop = idiome d'ouverture de toutes les fenêtres (clarification 2026-12-28)
+title = "L'accueil redevient le dashboard au comp ; le face-pop ouvre chaque fenêtre"
+description = "La vue de base redevient le dashboard du comp dash.png (salutation, compteurs vivants, ribbon phases, hero prochaine action, sprint, table ronde à dots vivants, dock épics) ; catalogue skills conservé en panneau flottant depuis le rail ; chip de démo « Déclencher le face-pop » retiré ; signature face-pop (.58 s overshoot) câblée à l'ouverture de toutes les fenêtres."
+covers = ["INIT-02"]
+after = [{ epic = 3, needs = "les vues panneaux et la plomberie watch/snapshots vN pour peindre le dashboard sur données réelles" }]

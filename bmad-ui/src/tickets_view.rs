@@ -122,7 +122,11 @@ pub struct LigneStory {
     pub etat: TicketState,
 }
 
-fn est_finie(state: &TicketState) -> bool {
+/// L'entrée est-elle FINIE au vocabulaire board (Done) — règle de comptage « done » des lignes
+/// initiative/épic de la vue Sprint (`lignes_initiatives`, `lignes_epics`) ; rendue `pub` en E14
+/// pour que toute vue externe partage LA règle Done du board plutôt que de dupliquer un `matches!`.
+/// (Le dashboard compte ses « done » en direct — même vocabulaire, autre point d'entrée.)
+pub fn est_finie(state: &TicketState) -> bool {
     matches!(state, TicketState::Done)
 }
 
@@ -307,7 +311,9 @@ const HAUTEUR_LIGNE: f32 = 44.0; // comp `.ligne` ≈ 44 px (padding .84rem + po
 /// revue réutilise le token `RISK` transplanté (--yellow-risk = --amber du comp).
 const BLEU_ETAT: Color32 = Color32::from_rgb(0x6d, 0xb3, 0xf2); // --blue
 
-fn couleur_etat(state: TicketState) -> Color32 {
+/// Exposée pour le dashboard (E14) : la chip d'état du dock épics réutilise exactement cette
+/// palette de données (même table, jamais une seconde).
+pub fn couleur_etat(state: TicketState) -> Color32 {
     match state {
         TicketState::Done => super::GREEN,
         TicketState::InProgress => BLEU_ETAT,
@@ -716,9 +722,10 @@ mod tests {
                         id: 2,
                         slug: "epic-un".into(),
                         title: "Épic un".into(),
+                        description: String::new(),
                         entries: vec![
-                            TicketEntry { id: 1, kind: TicketKind::Story, title: "Fait".into(), covers: vec![], plan_status: Some("done".into()), state: TicketState::Done },
-                            TicketEntry { id: 2, kind: TicketKind::Story, title: "En cours".into(), covers: vec![], plan_status: Some("in-progress".into()), state: TicketState::InProgress },
+                            TicketEntry { id: 1, kind: TicketKind::Story, title: "Fait".into(), covers: vec![], plan_status: Some("done".into()), plan_chemin: None, state: TicketState::Done },
+                            TicketEntry { id: 2, kind: TicketKind::Story, title: "En cours".into(), covers: vec![], plan_status: Some("in-progress".into()), plan_chemin: None, state: TicketState::InProgress },
                         ],
                     }],
                 },

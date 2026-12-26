@@ -98,9 +98,20 @@ fn join_plans_donne_les_etats_deduits() {
     assert_eq!(built.plan_status.as_deref(), Some("built"));
     assert_eq!(built.state, TicketState::Review);
 
+    // E14 : le plan joint porte SON chemin absolu (geste « Voir la story » du dashboard).
+    let chemin_plan = chemin_fixture()
+        .join("initiative-alpha")
+        .join("tickets")
+        .join("epic-un")
+        .join("tickets")
+        .join("story-avec-accents-plan.md");
+    assert_eq!(built.plan_chemin.as_deref(), Some(chemin_plan.as_path()));
+
     let sans_plan = &alpha.epics[0].entries[1];
     assert_eq!(sans_plan.plan_status, None);
     assert_eq!(sans_plan.state, TicketState::Backlog);
+    // E14 : un plan orphelin (ticket 99) ne joint personne — son chemin n'apparaît nulle part.
+    assert_eq!(sans_plan.plan_chemin, None);
 
     let bug_sans_plan = &alpha.epics[0].entries[2];
     assert_eq!(bug_sans_plan.state, TicketState::Backlog, "l'orphelin `ticket: 99` (status done) ne doit pas contaminer");
@@ -111,6 +122,10 @@ fn join_plans_donne_les_etats_deduits() {
 
     let tous_etats: Vec<TicketState> = alpha.epics.iter().flat_map(|e| e.entries.iter()).map(|e| e.state).collect();
     assert!(!tous_etats.contains(&TicketState::Done), "aucun état Done inventé depuis le plan orphelin");
+
+    // E14 : `Epic.description` cite la clé `description` du toml disque ; sans clé ⇒ "".
+    assert_eq!(alpha.epics[0].description, "Description du disque pour les cartes du dock (E14)");
+    assert_eq!(alpha.epics[1].description, "", "épic sans clé `description` ⇒ chaîne vide honnête");
 }
 
 /// Ligne INV-3 — relecture directe : deux loads autour d'une édition sur disque rendent chacun

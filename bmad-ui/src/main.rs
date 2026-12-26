@@ -62,6 +62,12 @@ mod pont;
 // wordings figés dans le module ; la couche `Couche::Palette` délègue sa peinture à `palette`.
 mod palette;
 
+// E14-REQ-01/02 (epic accueil-dashboard, story S1) : le dashboard d'accueil au comp `dash.png`
+// redevient la vue de base — peinture sur données réelles (arbres vN, roster, sessions vivantes),
+// helpers purs testables, gestes repliés sur les surfaces réelles (palette, Sprint, sélecteur
+// Sessions, aperçu). Le catalogue skills réel quitte la vue de base pour la couche `SKILLS` du rail.
+mod dashboard;
+
 // E06 : contrats mpsc typés UI↔moteur (AD-2) — zéro sérialisation intra-process.
 use bmad_engine::{EngineCommand, EngineEvent};
 
@@ -126,15 +132,20 @@ const CHAT_TWEEN_S: f32 = 0.15;
 // cf. memlog de l'epic). Pas d'API d'animation egui : c'est volontairement un échantillonnage
 // manuel par frame — le tween EST la mécanique immediate-mode que le gate sensoriel valide.
 
-/// Durée de l'ouverture signature (DESIGN.md motion.face-pop-open : .58 s).
+/// Durée de l'ouverture signature (DESIGN.md motion.face-pop-open : .58 s) — GARDÉE par le plan
+/// (E14) : réutilisée par la story S2 (face-pop = idiome d'ouverture des fenêtres réelles).
+#[allow(dead_code)]
 const FACEPOP_OPEN_S: f32 = 0.58;
 /// Sortie « reverse » sans élasticité (DESIGN.md : close en 200 ms ease-out), en secondes.
+#[allow(dead_code)]
 const FACEPOP_CLOSE_S: f32 = 0.20;
 
 // Tracks dwPop du prototype v1 — [(fraction de la durée, valeur)]. Unités CSS :
 // translate en % de la boîte du panneau, rotateY en degrés.
+#[allow(dead_code)] // tracks dwPop gardées par le plan (E14) pour la story S2.
 const FP_KEYS_SCALE: [(f32, f32); 5] =
     [(0.0, 0.6), (0.52, 1.075), (0.72, 0.982), (0.88, 1.012), (1.0, 1.0)];
+#[allow(dead_code)]
 const FP_KEYS_ROT: [(f32, f32); 5] = [
     (0.0, -18.0),
     (0.52, 4.0),
@@ -142,6 +153,7 @@ const FP_KEYS_ROT: [(f32, f32); 5] = [
     (0.88, 0.5),
     (1.0, 0.0),
 ];
+#[allow(dead_code)]
 const FP_KEYS_TX: [(f32, f32); 5] = [
     (0.0, -40.0),
     (0.52, -51.2),
@@ -149,6 +161,7 @@ const FP_KEYS_TX: [(f32, f32); 5] = [
     (0.88, -50.3),
     (1.0, -50.0),
 ];
+#[allow(dead_code)]
 const FP_KEYS_TY: [(f32, f32); 5] = [
     (0.0, -45.0),
     (0.52, -50.6),
@@ -157,9 +170,11 @@ const FP_KEYS_TY: [(f32, f32); 5] = [
     (1.0, -50.0),
 ];
 /// Opacité : keys CSS dwPop (0 % invisible → 30 % opaque), puis tenue à 1.
+#[allow(dead_code)]
 const FP_KEYS_ALPHA: [(f32, f32); 2] = [(0.0, 0.0), (0.3, 1.0)];
 /// Pose cachée de la fermeture : base CSS `.agent-drawer` du comp v1 (scale .64,
 /// rotateY −18°…−14°, recentré, opacity 0).
+#[allow(dead_code)]
 const FP_HIDDEN: FacePopPose = FacePopPose {
     scale: 0.64,
     ry_deg: -14.0,
@@ -215,13 +230,12 @@ fn transplanted_visuals() -> egui::Visuals {
 /// E08 S4 (ligne clavier V8, finding revue) — routage de `Entrée` sur le focus clavier : décision
 /// à router (`true` = approuver, `false` = refuser) ou `None` = AUCUNE décision. Pure et testée
 /// (« la sémantique vit ici » — même discipline que `chat::appliquer`) :
-/// - face-pop ouvert → chrome bloqué (miroir de la garde Ctrl+K) → `None` ;
 /// - composer focusé → `Entrée` lui appartient (gel E06), JAMAIS routé vers une décision
 ///   destructrice pendant la saisie (INV-1 « la décision reste un geste délibéré ») → `None` ;
 /// - focus sur un bouton de décision → la décision du bouton focusé (le bouton focusé gagne) ;
 /// - tout autre focus (rail, palette, aucun) → `None`.
-fn decision_entree(focus: Option<rail::Stop>, focus_compositeur: bool, facepop_ouvert: bool) -> Option<bool> {
-    if facepop_ouvert || focus_compositeur {
+fn decision_entree(focus: Option<rail::Stop>, focus_compositeur: bool) -> Option<bool> {
+    if focus_compositeur {
         return None;
     }
     match focus {
@@ -446,7 +460,8 @@ fn main() -> eframe::Result {
 
 /// État du tooltip custom en cours (E01-REQ-05) : quel déclencheur est survolé et
 /// depuis quand — le popup ne s'affiche qu'après TOOLTIP_DELAY_S de survol continu.
-struct TipState {
+/// `pub(crate)` : le catalogue panneau flottant (E14) porte le même idiome de tooltip.
+pub(crate) struct TipState {
     hovered: Option<usize>,
     since: std::time::Instant,
 }
@@ -468,7 +483,10 @@ struct BmaStudioApp {
     /// Offset vertical de la liste du catalogue (points), clampé [0, contenu−vue] à chaque frame.
     scroll_offset: f32,
     tip: TipState,
-    facepop: FacePopState,
+    /// E14 — état du dashboard d'accueil (roster + lignes rescannés à chaque snapshot vN / boot /
+    /// fin de tour ; dock survolé ; dernière copie). Les données affichées restent celles des
+    /// snapshots vN et du disque — jamais un store interne (INV-3).
+    dash: dashboard::EtatDashboard,
     /// Scan réel du `.agents/skills/` au démarrage (E02-REQ-05) — lecture directe du disque ;
     /// remplacé depuis E03-REQ-01 par le dernier snapshot vN reçu du watcher.
     catalog: Catalog,
@@ -592,18 +610,28 @@ impl BmaStudioApp {
     /// RootErr racine → état nommé honnête « Catalogue indisponible — … » (idiome barre de
     /// statut) plutôt que « Rien sur le disque » qui prétendrait un scan vide.
     fn reconstruire_palette(&mut self) {
-        let version = self.catalog_version;
-        match &self.catalog {
-            Catalog::Entries(entries) => {
-                let skills: Vec<bmad_core::Skill> =
-                    entries.iter().filter_map(|e| e.result.as_ref().ok().cloned()).collect();
-                let roster =
-                    bmad_core::scanner_roster(&self.racine_projet.join(".agents").join("skills")).membres;
-                self.palette.reconstruire(&skills, &roster, version);
-            }
-            Catalog::RootErr(err) => {
-                self.palette.marquer_indisponible(err.to_string(), version);
-            }
+        requalifier_palette(&mut self.palette, &self.catalog, self.catalog_version, &self.racine_projet);
+    }
+}
+
+/// E14 — cœur pur de [`BmaStudioApp::reconstruire_palette`] : le shell (après déstructuration
+/// `let Self { … } = self`) ne peut plus appeler la méthode ; les deux chemins d'ouverture de la
+/// palette (Ctrl+K, clic recherche du dashboard) passent par cette fonction libre.
+fn requalifier_palette(
+    palette: &mut palette::EtatPalette,
+    catalog: &Catalog,
+    version: u64,
+    racine: &std::path::Path,
+) {
+    match catalog {
+        Catalog::Entries(entries) => {
+            let skills: Vec<bmad_core::Skill> =
+                entries.iter().filter_map(|e| e.result.as_ref().ok().cloned()).collect();
+            let roster = bmad_core::scanner_roster(&racine.join(".agents").join("skills")).membres;
+            palette.reconstruire(&skills, &roster, version);
+        }
+        Catalog::RootErr(err) => {
+            palette.marquer_indisponible(err.to_string(), version);
         }
     }
 }
@@ -653,7 +681,10 @@ impl BmaStudioApp {
             recherche_web: reglages.searxng,
             url_searxng: reglages.url_searxng.clone(),
         });
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, mcp_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
+        // E14 — premier rescan du dashboard au boot (INV-3 : lecture directe du disque).
+        let mut dash = dashboard::EtatDashboard::default();
+        dash.rescanner(&racine_projet);
+        Self { scroll_offset: 0.0, tip: TipState::default(), dash, catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, mcp_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
     }
 }
 
@@ -927,17 +958,11 @@ fn ping_a_invalider(
         && (url != s_url.as_str() || cle != s_cle.as_str() || timeout_s != *s_timeout)
 }
 
-/// État du panneau face-pop (E01-REQ-06) : None = retiré de l'écran ; sinon horodatage
-/// d'ouverture, et éventuellement début de fermeture + pose instantanée au déclenchement
-/// (continuité même si Échap arrive en pleine ouverture).
-#[derive(Default)]
-struct FacePopState {
-    opened_at: Option<std::time::Instant>,
-    closing_started: Option<(std::time::Instant, FacePopPose)>,
-}
-
-/// Pose du panneau à un instant t, dans les unités CSS de la track dwPop.
+/// Pose du panneau à un instant t, dans les unités CSS de la track dwPop — GARDÉE par le plan
+/// (E14) : la signature face-pop réapparaît à l'ouverture de toutes les fenêtres réelles
+/// (story S2 de l'épic) ; les tracks et poses ci-dessous sont réutilisées telles quelles.
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // réutilisée par la story S2 (signature face-pop des fenêtres réelles).
 struct FacePopPose {
     scale: f32,
     ry_deg: f32,
@@ -981,6 +1006,9 @@ impl eframe::App for BmaStudioApp {
             if snapshot.version > self.arbres_version {
                 self.arbres = snapshot.state;
                 self.arbres_version = snapshot.version;
+                // E14 — le dashboard se rescanne à CHAQUE snapshot vN (INV-3 : roster + ledger
+                // relus du disque, jamais un store) — les compteurs et dots suivent le réel.
+                self.dash.rescanner(&self.racine_projet);
             }
         }
 
@@ -1055,6 +1083,9 @@ impl eframe::App for BmaStudioApp {
                 let roster =
                     bmad_core::scanner_roster(&self.racine_projet.join(".agents").join("skills")).membres;
                 self.sessions.lignes = rail::rescanner_ledgers(&self.racine_projet, &roster);
+                // E14 — le dashboard suit la même preuve (dots « En cours » identiques aux dots
+                // Sessions — INV-2 : même source, jamais une seconde lecture divergente).
+                self.dash.rescanner(&self.racine_projet);
                 self.sessions_a_rescanner = false;
             }
             self.sessions_ouverte_avant = sessions_ouverte;
@@ -1194,20 +1225,15 @@ impl eframe::App for BmaStudioApp {
         {
             let mod_nav = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
             if mod_nav && ctx.input(|i| i.key_pressed(egui::Key::K)) {
-                // Chrome bloqué tant que la couche face-pop est ouverte (backdrop plein écran du
-                // comp `.ovl` capture le pointeur) — le clavier suit la même règle pour ne pas
-                // empiler sous un backdrop.
-                if self.facepop.opened_at.is_none() {
-                    self.nav.ouvrir_palette();
-                    // E10-REQ-03 — (ré)ouverture : effacer toute copie/fermeture résiduelle d'une
-                    // session précédente (sinon un Ctrl+K après copie→fermeture retomberait sur
-                    // le pop immédiat ou un vieux pied « Copié … »). Tous les chemins de
-                    // ré-ouverture passent par ici — y compris après un pop par `Esc`.
-                    self.palette.ouvrir();
-                    // E10-REQ-03 — requalification IMMÉDIATE : le premier frame paint déjà la
-                    // liste réelle (pas de liste périmée le temps d'un frame).
-                    self.reconstruire_palette();
-                }
+                self.nav.ouvrir_palette();
+                // E10-REQ-03 — (ré)ouverture : effacer toute copie/fermeture résiduelle d'une
+                // session précédente (sinon un Ctrl+K après copie→fermeture retomberait sur
+                // le pop immédiat ou un vieux pied « Copié … »). Tous les chemins de
+                // ré-ouverture passent par ici — y compris après un pop par `Esc`.
+                self.palette.ouvrir();
+                // E10-REQ-03 — requalification IMMÉDIATE : le premier frame paint déjà la
+                // liste réelle (pas de liste périmée le temps d'un frame).
+                self.reconstruire_palette();
             }
             if mod_nav && ctx.input(|i| i.key_pressed(egui::Key::B)) {
                 self.nav.basculer_rail(maintenant); // D1 — replie/déplie le rail (idiome comp).
@@ -1256,24 +1282,17 @@ impl eframe::App for BmaStudioApp {
         // La sémantique de routage vit dans [`decision_entree`] (pure, table de vérité testée).
         let mut entree_decision: Option<bool> = None;
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            // Garde face-pop en miroir de Ctrl+K ci-dessus : les couches peignent désormais
-            // AU-DESSUS du face-pop (Area Order::Middle > panneaux) — empiler une couche sur un
-            // face-pop ouvert masquerait ce dernier ; chrome bloqué tant que la couche est ouverte.
-            let facepop_ouvert = self.facepop.opened_at.is_some();
-            if !facepop_ouvert {
-                if let Some(rail::Stop::Rail(i)) = self.nav.focus {
-                    self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
-                }
+            if let Some(rail::Stop::Rail(i)) = self.nav.focus {
+                self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
             }
             // Le composeur engagé gagne : quand l'utilisateur édite le composeur, `Entrée` lui
             // appartient (gelé en attente d'approbation) — jamais routé vers un focus bandeau
             // périmé d'un Tab précédent. (F7 : après Tab, [`tab_cycle_anneau`] a relâché le
             // focus composeur — ce garde ne décrit plus qu'une saisie réelle, jamais un résidu.)
-            entree_decision = decision_entree(self.nav.focus, composeur_engage, facepop_ouvert);
+            entree_decision = decision_entree(self.nav.focus, composeur_engage);
         }
         // Pile Esc : Échap referme la couche du DESSUS ; pile vide → no-op silencieux, jamais
-        // d'effet sur le catalogue. Le face-pop E01 lit sa propre touche quand il est seul — les
-        // deux ne peuvent pas être ouverts à la fois (garde Ctrl+K ci-dessus + backdrop bloquant).
+        // d'effet sur la vue de base (dashboard depuis E14).
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.nav.couches.is_empty() {
             // E06 — cas spécial : Sessions avec le sélecteur inline affiché = « ← Sessions »
             // (revient au corps placeholder) AVANT de popper la couche — pas de dialog OS, la
@@ -1310,22 +1329,16 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, facepop, catalog, nav, arbres, sprint, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, etat_apercu, palette, .. } = self;
-        // Contractuel : toute couche ouverte neutralise le drag du thumb dessous — un
-        // geste derrière le voile modifierait la liste hors champ de vision (même raison
-        // que le blocage face-pop E01, finding F3 slice REQ-06).
-        let couches_ouvertes = !nav.couches.is_empty();
+        let Self { scroll_offset, tip, catalog, catalog_version, nav, arbres, sprint, dash, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, etat_apercu, palette, .. } = self;
+        // E14-REQ-01 — la vue de base est le dashboard au comp : peinture sur données réelles
+        // (arbres vN, roster + lignes rescannés, sessions vivantes). Le catalogue skills réel a
+        // quitté cette surface pour la couche `SKILLS` du rail (E14-REQ-03).
+        let mut gestes_dash = dashboard::GestesDashboard::default();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                draw_catalog_surface(ui, rect, scroll_offset, tip, facepop, catalog, couches_ouvertes);
-                // Le panneau face-pop couvre TOUT le viewport (backdrop rgba .55 par-dessus
-                // la zone titlebar comme dans le comp `.ovl{inset:0}`) : peint en dernier dans
-                // le panneau, painter rogné au screen_rect. Mutuellement exclusif avec les
-                // couches (chaque backdrop bloque le déclencheur de l'autre) — d'où sa place
-                // sous l'Area des couches sans conflit.
-                draw_facepop_overlay(ui, screen, facepop);
+                gestes_dash = dashboard::peindre(ui, rect, arbres, dash, &sessions.vivantes, racine_projet);
             });
         // Primitive overlay (E03-REQ-05 + placeholders D2 / palette Ctrl+K) : Area plein écran
         // AU-DESSUS de tous les panneaux (Order::Middle > Background) — la carte Réglages de la
@@ -1393,9 +1406,62 @@ impl eframe::App for BmaStudioApp {
                         // E10-REQ-03 — couche Palette : état porté par l'app (requalifié à
                         // l'ouverture et à chaque vN supérieur), peint par `palette::peindre_palette`.
                         Some(&mut *palette),
+                        // E14-REQ-03 — couche SKILLS : le catalogue RÉEL (scan + erreur typée
+                        // E02-REQ-05) peint en panneau flottant ; le scroll et le tooltip vivent
+                        // dans l'app (même idiome que la surface d'origine).
+                        Some(CataloguePanneau {
+                            catalog,
+                            offset: scroll_offset,
+                            tip,
+                        }),
                     )
                 })
                 .inner;
+        }
+        // --- E14-REQ-02 — gestes du dashboard : chaque geste se replie sur une surface RÉELLE
+        // existante (palette, couche Sprint, sélecteur Sessions, aperçu) ou copie la commande.
+        if gestes_dash.recherche {
+            nav.ouvrir_palette();
+            palette.ouvrir();
+            // Requalification IMMÉDIATE (même idiome que Ctrl+K ci-dessus) : le premier frame
+            // paint la liste réelle.
+            requalifier_palette(palette, catalog, *catalog_version, racine_projet);
+        }
+        if gestes_dash.kanban || gestes_dash.hero_continuer.is_some() || gestes_dash.dock_carte.is_some() {
+            // « Continuer » et clic carte épics ciblent LE niveau Stories du Sprint ; « Ouvrir
+            // le kanban » ouvre la couche à son niveau courant.
+            if let Some((init, epic)) = gestes_dash.hero_continuer.or(gestes_dash.dock_carte) {
+                vue_sprint
+                    .etat
+                    .aller(tickets_view::Niveau::Stories { init_id: init, epic_id: epic }, std::time::Instant::now());
+            }
+            if !nav.couches.contains(&rail::Couche::Attente(rail::SPRINT)) {
+                nav.couches.push(rail::Couche::Attente(rail::SPRINT));
+            }
+            ctx.request_repaint();
+        }
+        if gestes_dash.inviter {
+            // Pill « Inviter un agent » → sélecteur Sessions (scan live du roster, INV-3).
+            sessions.entrer_selecteur(racine_projet);
+            if !nav.couches.contains(&rail::Couche::Attente(rail::SESSIONS)) {
+                nav.couches.push(rail::Couche::Attente(rail::SESSIONS));
+            }
+            ctx.request_repaint();
+        }
+        if let Some(cmd) = gestes_dash.hero_copier.take() {
+            // « Copier la commande » : presse-papier `bmad-build-auto <ref>` + pied de
+            // confirmation temporaire sur le dashboard (~1,5 s, même idiome que la palette).
+            ctx.copy_text(cmd.clone());
+            dash.copie = Some((cmd, std::time::Instant::now()));
+            ctx.request_repaint();
+        }
+        if let Some((chemin, rel)) = gestes_dash.hero_voir.take() {
+            // « Voir la story » : preview partagée du plan réel du disque (même couche et même
+            // cache vN que Documents/bulles — INV-3).
+            etat_apercu.ouvrir_absolu(&chemin, &rel, *docs_version);
+            nav.couches.retain(|c| *c != rail::Couche::Apercu);
+            nav.couches.push(rail::Couche::Apercu);
+            ctx.request_repaint();
         }
         if gestes.clic_ping {
             // Loopback 1 (EDIT_INVALIDATION) — snapshot de la configuration au lancement :
@@ -1612,20 +1678,39 @@ impl Drop for BmaStudioApp {
     }
 }
 
-/// Surface du catalogue scrollable + scrollbar overlay dessinée par l'app (contrat UX :
+/// E14-REQ-03 — état porté par la couche SKILLS du rail : le catalogue réel + son scroll + son
+/// tooltip, tous trois vivants dans l'app (même idiome que la surface d'origine). Struct dédiée
+/// pour que `rail::dessiner_couches` re-emprunte les champs à travers `&mut` sans gymnastique.
+pub(crate) struct CataloguePanneau<'a> {
+    pub catalog: &'a Catalog,
+    pub offset: &'a mut f32,
+    pub tip: &'a mut TipState,
+}
+
+/// Corps du catalogue scrollable + scrollbar overlay dessinée par l'app (contrat UX :
 /// 8 px, rail transparent, thumb pilule `--line`, jamais de barre système — rendu
 /// wgpu/egui intégral). Contenu depuis E02-REQ-05 : le scan réel du `.agents/skills/`
 /// du projet ouvert — une ligne par entrée, nom résolu en TEXT au style de ligne P1.
-fn draw_catalog_surface(
+/// E14-REQ-03 : ce corps vit désormais dans le PANNEAU FLOTTANT `Couche::Attente(SKILLS)`
+/// (le dashboard a repris la vue de base) — `interactive` = la couche est AU-DESSUS de la
+/// pile (seule elle reçoit les gestes) ; `profondeur` discrimine les ids d'interaction.
+pub(crate) fn peindre_catalogue_panneau(
     ui: &mut egui::Ui,
     rect: Rect,
     offset: &mut f32,
     tip: &mut TipState,
-    facepop: &mut FacePopState,
     catalog: &Catalog,
-    couches_ouvertes: bool, // pile overlay E03-REQ-05 : neutralise le drag du thumb dessous.
+    interactive: bool,
+    profondeur: usize,
 ) {
     let p = ui.pixels_per_point();
+
+    // Chrome du panneau flottant (revue visuelle E14-S1, finding 05) : le panneau a son propre
+    // fond `--panel` et sa bordure `--line` — sinon les lignes du catalogue se peignent en
+    // transparence sur le dashboard (rect centré, idiome couches existantes).
+    let r_cadre = CornerRadius::same((14.0 * p).round() as u8);
+    ui.painter().rect_filled(rect, r_cadre, PANEL);
+    ui.painter().rect_stroke(rect, r_cadre, Stroke::new(p, LINE), egui::StrokeKind::Middle);
 
     // Hauteur de ligne réemployée telle quelle du style validé au gate P1.
     const ROW_H: f32 = 36.0;
@@ -1642,8 +1727,10 @@ fn draw_catalog_surface(
     // Ctrl/Cmd+molette est l'idiome zoom (egui comme navigateur) — ce geste ne doit pas
     // scroller la liste : `raw_scroll_delta` s'accumule avant ce filtrage chez egui,
     // donc on écarte nous-mêmes le cas zoom.
-    let surf_resp = ui.interact(rect, Id::new("demo_surface"), Sense::hover());
-    if surf_resp.hovered() {
+    let surf_resp = ui.interact(rect, Id::new(("cat_surface", profondeur)), Sense::hover());
+    // Gate `interactive` (comme le thumb drag) : une couche NOYÉE sous la pile ne doit pas
+    // capter la molette d'une surface qui n'est pas la surface active.
+    if surf_resp.hovered() && interactive {
         let zoom_mod = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
         if !zoom_mod {
             *offset -= ui.input(|i| i.raw_scroll_delta.y);
@@ -1740,7 +1827,7 @@ fn draw_catalog_surface(
                         )
                         .intersect(rect);
                         if trigger.is_positive() {
-                            let resp = ui.interact(trigger, Id::new(("skill_row", i)), Sense::hover());
+                            let resp = ui.interact(trigger, Id::new(("skill_row", profondeur, i)), Sense::hover());
                             if resp.hovered() {
                                 hovered_now = Some(i);
                             }
@@ -1751,66 +1838,9 @@ fn draw_catalog_surface(
         }
     }
 
-    // E01-REQ-06 : chip de déclenchement du face-pop — position fixe en haut à droite de la
-    // surface. Les lignes situées dessous perdent survol/tooltip au profit du clic dans sa
-    // zone (alloué APRÈS les lignes → priorité pointeur) ; acceptable sur une démo, dit ici.
-    let chip_galley = ui.ctx().fonts(|f| {
-        f.layout_no_wrap(
-            "Déclencher le face-pop".to_owned(),
-            egui::FontId::new(12.0, egui::FontFamily::Proportional),
-            TEXT,
-        )
-    });
-    let chip_size = egui::vec2(chip_galley.size().x + 26.0 * p, 30.0 * p);
-    let chip_rect = Rect::from_min_max(
-        pos2(rect.right() - SB_SLOT * p - 10.0 * p - chip_size.x, rect.top() + 10.0 * p),
-        pos2(rect.right() - SB_SLOT * p - 10.0 * p, rect.top() + 10.0 * p + chip_size.y),
-    );
-    let chip_resp = ui.interact(chip_rect, Id::new("facepop_chip"), Sense::click());
-    // E01-REQ-07 — état pressé (EXPERIENCE.md « États cliquables ») : la pilule se contracte
-    // à .98 du centre pendant le maintien. Au repos s vaut EXACTEMENT 1.0 → chemin, géométrie et
-    // galley strictement ceux d'avant ce slice (hash de repos garanti inchangé). Le rect de hit
-    // reste pleine taille : un `transform` CSS ne change pas la layout non plus.
-    let press_s =
-        pressed_scale(ui, Id::new("facepop_chip_press"), chip_resp.is_pointer_button_down_on());
-    if press_s >= 1.0 {
-        // Pill token DESIGN.md (badges/chips/tabs) : rayon = demi-hauteur.
-        ui.painter().rect_filled(
-            chip_rect,
-            CornerRadius::same((chip_size.y / 2.0).round() as u8),
-            if chip_resp.hovered() { P2 } else { PANEL },
-        );
-        ui.painter().rect_stroke(
-            chip_rect,
-            CornerRadius::same((chip_size.y / 2.0).round() as u8),
-            Stroke::new(p, LINE),
-            egui::StrokeKind::Middle,
-        );
-        let text_pos =
-            chip_rect.min + (chip_size - chip_galley.size()) * 0.5;
-        ui.painter().galley(text_pos, chip_galley, TEXT);
-    } else {
-        // Pose pressée/retour : pilule et texte contractés du centre par la même échelle ; le
-        // galley est pré-rastérisé puis transformé sommet par sommet (jamais re-layout — V2b).
-        let size = chip_size * press_s;
-        let shrunk = Rect::from_center_size(chip_rect.center(), size);
-        let r = CornerRadius::same((shrunk.height() / 2.0).round() as u8);
-        ui.painter().rect_filled(
-            shrunk,
-            r,
-            if chip_resp.hovered() { P2 } else { PANEL },
-        );
-        ui.painter().rect_stroke(shrunk, r, Stroke::new(p, LINE), egui::StrokeKind::Middle);
-        let anchor = chip_rect.min + (chip_size - chip_galley.size()) * 0.5;
-        let c = chip_rect.center();
-        add_galley_mapped(ui.ctx(), ui.painter(), &chip_galley, anchor, |q| {
-            pos2(c.x + press_s * (q.x - c.x), c.y + press_s * (q.y - c.y))
-        });
-    }
-    if chip_resp.clicked() && facepop.opened_at.is_none() {
-        facepop.opened_at = Some(std::time::Instant::now());
-        facepop.closing_started = None;
-    }
+    // E14-REQ-03 : le chip de déclenchement du face-pop de démo est RETIRÉ avec son overlay —
+    // le face-pop redevient l'idiome d'ouverture des fenêtres réelles (story S2 de l'épic).
+    // (Le test `chip_demo_absent_du_code` pinse l'absence des id et libellés de démo.)
 
     // Thumb overlay : rien n'est peint sous lui (rail transparent comme le comp).
     if overflow > 0.5 {
@@ -1824,12 +1854,10 @@ fn draw_catalog_surface(
         let travel = (track_len - thumb_len).max(1.0);
         let ty = track_top + (*offset / overflow) * (track_len - thumb_len);
 
-        // Couche face-pop ouverte : le drag du thumb est neutralisé — egui résout `hits.drag`
-        // sans égard aux widgets click-sense posés au-dessus (`hit_test.rs`), donc un backdrop
-        // seul ne suffit pas à bloquer le geste ; scroller derrière le voile modifierait la
-        // liste hors champ de vision. Le comp CSS (`.drawer-ov{pointer-events:auto}`) bloque
-        // tout pareillement — revue quick slice REQ-06, finding F3.
-        let overlay_open = facepop.opened_at.is_some() || couches_ouvertes;
+        // Contractuel (finding F3 slice REQ-06) : une couche ENTERREE sous le voile ne doit pas
+        // recevoir le drag du thumb — egui résout `hits.drag` sans égard aux widgets click-sense
+        // posés au-dessus (`hit_test.rs`), donc le gate `interactive` (couche au-dessus de la
+        // pile) neutralise le geste hors champ de vision.
 
         // Interaction ENREGISTRÉE avant la peinture : le drag du thumb porte son propre delta.
         let x_right = rect.right() - inset;
@@ -1837,8 +1865,8 @@ fn draw_catalog_surface(
             pos2(rect.right() - slot_w + inset, ty),
             pos2(x_right, (ty + thumb_len).min(track_top + track_len)),
         );
-        let resp = ui.interact(thumb_rect, Id::new("demo_scrollbar_thumb"), Sense::drag());
-        if resp.dragged() && !overlay_open {
+        let resp = ui.interact(thumb_rect, Id::new(("cat_scrollbar_thumb", profondeur)), Sense::drag());
+        if resp.dragged() && interactive {
             *offset += resp.drag_delta().y * (overflow / travel);
             *offset = offset.clamp(0.0, overflow);
         }
@@ -2025,40 +2053,6 @@ pub(crate) fn pressed_scale(ui: &egui::Ui, id: Id, is_down: bool) -> f32 {
     s
 }
 
-/// Dépose un galley PRÉ-RASTÉRISE dans le painter en passant chaque sommet par `map` — même
-/// technique que la carte face-pop (leçon V2b slice 6 : jamais de re-layout/re-rastérisation du
-/// texte en cours d'animation ; les UV des meshs de lignes sont des TEXELS non normalisés, à
-/// diviser par la taille d'atlas — c'est le tessellateur qui le fait pour Shape::Text).
-fn add_galley_mapped(
-    ctx: &egui::Context,
-    painter: &egui::Painter,
-    galley: &egui::Galley,
-    anchor: egui::Pos2,
-    map: impl Fn(egui::Pos2) -> egui::Pos2,
-) {
-    let tex_size = ctx.fonts(|f| f.font_image_size());
-    let uv_scale = egui::vec2(1.0 / tex_size[0] as f32, 1.0 / tex_size[1] as f32);
-    let mut mesh = egui::epaint::Mesh::default();
-    for row in &galley.rows {
-        if row.visuals.mesh.is_empty() {
-            continue;
-        }
-        let base = mesh.vertices.len();
-        for v in &row.visuals.mesh.vertices {
-            let q = map(egui::pos2(anchor.x + v.pos.x, anchor.y + v.pos.y));
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: q,
-                uv: egui::pos2(v.uv.x * uv_scale.x, v.uv.y * uv_scale.y),
-                color: v.color, // couleurs déjà portées par le galley (TEXT opaque).
-            });
-        }
-        mesh.indices
-            .extend(row.visuals.mesh.indices.iter().map(|i| i + base as u32));
-    }
-    if !mesh.vertices.is_empty() {
-        painter.add(egui::epaint::Shape::Mesh(std::sync::Arc::new(mesh)));
-    }
-}
 
 /// Échantillonne la fonction temporelle d'une courbe CSS `cubic-bezier(x1,y1,x2,y2)` :
 /// pour une avance normalisée u ∈ [0,1], résout X(t)=u par bissection (X strictement
@@ -2087,6 +2081,7 @@ fn css_bezier(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 /// par intervalle : un segment dont la courbe dépasse 1 en cours de route déborde donc
 /// légèrement au-delà de sa valeur cible, exactement comme dans un navigateur. Au-delà du
 /// dernier repère la dernière valeur est tenue.
+#[allow(dead_code)] // réutilisée par la story S2 (tracks dwPop).
 fn track_sample(keys: &[(f32, f32)], u: f32, ease: impl Fn(f32) -> f32) -> f32 {
     let last = keys.len() - 1;
     for w in 0..last {
@@ -2103,6 +2098,7 @@ fn track_sample(keys: &[(f32, f32)], u: f32, ease: impl Fn(f32) -> f32) -> f32 {
 /// Pose de l'ouverture à l'avancement u = elapsed / .58 : chaque canal est sa propre track
 /// dwPop easées segment par segment par la courbe signature — le dépassement du pic vient des
 /// deux sources à la fois (valeurs des keys ET dépassement de la courbe), fidèlement au CSS.
+#[allow(dead_code)] // réutilisée par la story S2 (signature face-pop des fenêtres réelles).
 fn fp_open_pose(u: f32) -> FacePopPose {
     let open = |x: f32| css_bezier(x, 0.22, 1.45, 0.36, 1.0);
     FacePopPose {
@@ -2111,219 +2107,6 @@ fn fp_open_pose(u: f32) -> FacePopPose {
         tx_pct: track_sample(&FP_KEYS_TX, u, open),
         ty_pct: track_sample(&FP_KEYS_TY, u, open),
         opacity: track_sample(&FP_KEYS_ALPHA, u, open).clamp(0.0, 1.0),
-    }
-}
-
-/// Panneau face-pop plein écran + backdrop (E01-REQ-06) : la couche « effet de face » dont la
-/// signature tween .58 s est précisément ce que le gate sensoriel valide. Peint APÈS toute
-/// l'UI avec un painter rogné au screen_rect — recouvre y compris la zone titlebar (comp
-/// `.ovl{inset:0}`) et capte le pointeur sur chrome ; Échap ou clic hors panneau referme.
-fn draw_facepop_overlay(ui: &mut egui::Ui, screen: Rect, state: &mut FacePopState) {
-    let Some(opened_at) = state.opened_at else { return };
-    let p = ui.pixels_per_point();
-
-    // Pose du frame courant : ouverture échantillonnée sur la track dwPop, ou fermeture
-    // reverse depuis l'instantané pris au geste de refermer.
-    let pose;
-    let animating;
-    if let Some((close_start, from)) = state.closing_started {
-        let uc = (close_start.elapsed().as_secs_f32() / FACEPOP_CLOSE_S).clamp(0.0, 1.0);
-        // Courbe « ease-out » CSS standard — arbitrage DESIGN.md (« closes in 200ms ease-out
-        // reverse — no elastic exit », source des tokens) sur le `transition:.2s ease` du mockup
-        // v1 supprimé ; aucune des deux n'est élastique, l'AC ne fixe pas la courbe exacte.
-        let e = css_bezier(uc, 0.0, 0.0, 0.58, 1.0);
-        pose = FacePopPose {
-            scale: from.scale + (FP_HIDDEN.scale - from.scale) * e,
-            ry_deg: from.ry_deg + (FP_HIDDEN.ry_deg - from.ry_deg) * e,
-            tx_pct: from.tx_pct + (FP_HIDDEN.tx_pct - from.tx_pct) * e,
-            ty_pct: from.ty_pct + (FP_HIDDEN.ty_pct - from.ty_pct) * e,
-            opacity: from.opacity + (FP_HIDDEN.opacity - from.opacity) * e,
-        };
-        animating = uc < 1.0;
-    } else {
-        let uo = opened_at.elapsed().as_secs_f32() / FACEPOP_OPEN_S;
-        pose = fp_open_pose(uo.clamp(0.0, 1.0));
-        animating = uo < 1.0;
-    }
-
-    // Teinte des tokens par l'opacité courante du panneau (fade CSS). Le backdrop-filter
-    // blur du comp n'est pas reproductible en egui — omission documentée comme pour le halo
-    // (slice REQ-02) et l'ombre du tooltip (slice REQ-05), à revalider au gate sensoriel.
-    let alpha = |c: Color32| {
-        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (pose.opacity * c.a() as f32) as u8)
-    };
-
-    // Échap referme — snapshot de la pose courante, continuité garantie même en pleine ouverture.
-    let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
-    if state.closing_started.is_none() && esc {
-        state.closing_started = Some((std::time::Instant::now(), pose));
-    }
-
-    // Géométrie CSS dwPop : translate en % de la boîte NON-scalée (l'ordre des transform
-    // fonctions place le translate avant le scale), scale autour du centre ; rotateY approché
-    // par compression horizontale cos(angle) — egui est 2D, sans perspective.
-    let base_w = 460.0f32.min(screen.width() / p * 0.92) * p; // comp v1 `width:min(460px,92vw)`
-    let base_h = 208.0 * p;
-    let sx = pose.scale * pose.ry_deg.to_radians().cos();
-    let sy = pose.scale;
-    let center = screen.center()
-        + egui::vec2(
-            (pose.tx_pct / 100.0 + 0.5) * base_w,
-            (pose.ty_pct / 100.0 + 0.5) * base_h,
-        );
-    let rect = Rect::from_center_size(center, egui::vec2(base_w * sx.max(0.0), base_h * sy));
-
-    if pose.opacity > 0.003 {
-        // Attention API egui 0.31 vérifiée sur sources (`painter.rs:71`) : `with_clip_rect`
-        // n'ÉCRASE pas le clip, il l'INTERSECTE avec celui du painter parent — or le painter
-        // de ce panneau central est déjà rogné sous la titlebar. Pour peindre par-dessus tout
-        // le viewport (comp `.ovl{inset:0}`), on clone et on remplace via `set_clip_rect`.
-        let mut painter = ui.painter().clone();
-        painter.set_clip_rect(screen);
-
-        // Backdrop comp `.ovl` : rgba(8,10,14,.55) plein viewport.
-        painter.rect_filled(
-            screen,
-            CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(8, 10, 14, (pose.opacity * 0.55 * 255.0).round() as u8),
-        );
-
-        // Panneau `.agent-drawer` : fond --panel, bordure 1 px --line, radius 20 = rounded.xl
-        // « chose qui vient vers toi ». Ombre box-shadow omise (pas de flou egui).
-        let r = CornerRadius::same((20.0 * p * pose.scale).clamp(0.0, 254.0) as u8);
-        painter.rect_filled(rect, r, alpha(PANEL));
-        painter.rect_stroke(rect, r, Stroke::new(p, alpha(LINE)), egui::StrokeKind::Middle);
-
-        // Contenu de la carte rogné AU PANNEAU : en fenêtre très étroite (`base_w` suit 92 % du
-        // viewport sous ~470 pt) le contenu pourrait dépasser de la bordure --line. Ici le clip
-        // intersecté est VOULU (finding F4 revue quick) — à l'opposé du backdrop plus haut.
-        let content = ui.painter().with_clip_rect(rect);
-
-        // Contenu rasterisé UNE SEULE FOIS par taille constante, puis transformé sommet par
-        // sommet chaque frame avec le panneau — exactement ce que fait le compositeur d'un
-        // navigateur sur la couche du texte. La version précédente re-layoutait les galleys à
-        // une taille de police multipliée par le scale animé ; le rasteriseur changeait alors de
-        // grille à chaque pas et les glyphes MORPHOSAIENT à l'écran — saccade constatée sur le
-        // build réel par Gilles le 2026-12-17. Coordonnées des meshes `row.visuals.mesh` : espace
-        // galley local (décalées de l'ancre au rendu, cf. `tessellator.rs`) ; couleurs en sRGBA.
-        let title = ui.ctx().fonts(|f| {
-            f.layout_no_wrap(
-                "Profil agent — face-pop".to_owned(),
-                egui::FontId::new(15.0, egui::FontFamily::Proportional),
-                TEXT,
-            )
-        });
-        let sub = ui.ctx().fonts(|f| {
-            f.layout_no_wrap(
-                ".58 s · overshoot scale 1.075 → settle .982 / 1.012 — tween immediate-mode"
-                    .to_owned(),
-                egui::FontId::new(11.5, egui::FontFamily::Proportional),
-                FAINT,
-            )
-        });
-        let hint = ui.ctx().fonts(|f| {
-            f.layout_no_wrap(
-                "Échap ou clic hors panneau — fermeture reverse 200 ms, sans élasticité".to_owned(),
-                egui::FontId::new(10.5, egui::FontFamily::Proportional),
-                FAINT,
-            )
-        });
-
-        // Géométrie au REPOS (panneau centré C0 sans offset ni scale) : le contenu y est posé,
-        // puis emporté par la même transformation que la boîte courante — un point q du repos se
-        // retranche de C0 et se reprojecte depuis le centre courant avec (sx, sy). Identité au
-        // repos (u=1) ; cohérent bord à bord pendant tout le tween.
-        let c0 = screen.center();
-        let map_pt = |q: egui::Pos2| {
-            egui::pos2(center.x + sx * (q.x - c0.x), center.y + sy * (q.y - c0.y))
-        };
-
-        // Dépose un galley à `anchor` (coin haut-gauche, espace repos) : translation d'ancre,
-        // projection de la transformation panneau, teinte alpha du fade courant sur chaque
-        // sommet (espace gamma comme le TextShape d'egui), et NORMALISATION des UV : les meshs
-        // de lignes portent des coordonnées en TEXELS non normalisés (« divide by the texture
-        // size », doc `RowVisuals` — c'est le tessellateur qui le fait pour Shape::Text) ; un
-        // Shape::Mesh direct avec ces UV échantillonne hors de l'atlas → texte invisible.
-        let tex_size = ui.ctx().fonts(|f| f.font_image_size());
-        let uv_scale = egui::vec2(1.0 / tex_size[0] as f32, 1.0 / tex_size[1] as f32);
-        let bake_block = |galley: &std::sync::Arc<egui::Galley>, anchor: egui::Pos2, tint: Color32| {
-            let mut mesh = egui::epaint::Mesh::default();
-            for row in &galley.rows {
-                if row.visuals.mesh.is_empty() {
-                    continue;
-                }
-                let base = mesh.vertices.len();
-                for v in &row.visuals.mesh.vertices {
-                    let q = map_pt(egui::pos2(anchor.x + v.pos.x, anchor.y + v.pos.y));
-                    mesh.vertices.push(egui::epaint::Vertex {
-                        pos: q,
-                        uv: egui::pos2(v.uv.x * uv_scale.x, v.uv.y * uv_scale.y),
-                        color: tint.gamma_multiply(v.color.a() as f32 / 255.0),
-                    });
-                }
-                mesh.indices
-                    .extend(row.visuals.mesh.indices.iter().map(|i| i + base as u32));
-            }
-            if !mesh.vertices.is_empty() {
-                content.add(egui::epaint::Shape::Mesh(std::sync::Arc::new(mesh)));
-            }
-        };
-
-        // Ligne 1 au repos : pastille accent r7 + titre (padding comp `28px 30px`).
-        let left_rest = c0.x - base_w / 2.0;
-        let top_rest = c0.y - base_h / 2.0;
-        let row1_cy_r = top_rest + (28.0 * p + 9.0 * p);
-        content.circle_filled(
-            map_pt(pos2(left_rest + 37.0 * p, row1_cy_r)),
-            7.0 * p * sy,
-            alpha(ACCENT),
-        );
-        bake_block(
-            &title,
-            pos2(left_rest + 54.0 * p, row1_cy_r - title.size().y * 0.5),
-            alpha(TEXT),
-        );
-
-        // Lignes 2 et 3 empilées sous la première.
-        bake_block(
-            &sub,
-            pos2(left_rest + 30.0 * p, top_rest + (28.0 * p + 26.0 * p)),
-            alpha(FAINT),
-        );
-        bake_block(
-            &hint,
-            pos2(
-                left_rest + 30.0 * p,
-                top_rest + base_h - (16.0 * p + hint.size().y),
-            ),
-            alpha(FAINT),
-        );
-    }
-
-    // Clic hors panneau referme aussi — backdrop alloué en tout dernier de la frame →
-    // priorité pointeur sur toute l'UI (chrome compris, comportement du comp).
-    let backdrop_resp = ui.interact(screen, Id::new("facepop_backdrop"), Sense::click());
-    if state.closing_started.is_none() && backdrop_resp.clicked() {
-        let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
-            Some(pt) => !rect.contains(pt),
-            None => false,
-        };
-        if outside {
-            state.closing_started = Some((std::time::Instant::now(), pose));
-        }
-    }
-
-    // Tween actif : redessiner à chaque frame jusqu'à son terme. Au repos ouvert, plus aucune
-    // repaint n'est armée — l'écran est statique.
-    if animating {
-        ui.ctx().request_repaint();
-    }
-    if let Some((close_start, _)) = state.closing_started {
-        if close_start.elapsed().as_secs_f32() >= FACEPOP_CLOSE_S {
-            // Fermeture achevée : overlay retiré de l'écran (dernière pose déjà invisible).
-            state.opened_at = None;
-            state.closing_started = None;
-        }
     }
 }
 
@@ -2930,8 +2713,8 @@ mod tests_titlebar {
 }
 
 /// E08 S4 (ligne clavier V8) — table de vérité de [`decision_entree`] : le routage `Entrée`
-/// n'active QUE le bouton de décision focusé, et cède au composer focusé comme au face-pop
-/// ouvert (INV-1 — jamais de décision destructrice pendant la saisie ni sous un backdrop).
+/// n'active QUE le bouton de décision focusé, et cède au composer focusé (INV-1 — jamais de
+/// décision destructrice pendant la saisie).
 #[cfg(test)]
 mod tests_decision_entree {
     use super::decision_entree;
@@ -2940,20 +2723,15 @@ mod tests_decision_entree {
     #[test]
     fn table_de_verite_decision_entree() {
         // Bouton de décision focusé → la décision du bouton focusé (comportement V8 figé).
-        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), false, false), Some(true));
-        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), false, false), Some(false));
+        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), false), Some(true));
+        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), false), Some(false));
         // Composer focusé gagne : `Entrée` lui appartient — JAMAIS de décision à l'aveugle (INV-1).
-        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), true, false), None);
-        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), true, false), None);
-        // Face-pop ouvert : chrome bloqué (miroir de la garde Ctrl+K).
-        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), false, true), None);
-        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), false, true), None);
-        // Le compositeur focusé ET le face-pop restent prioritaires sur tout.
-        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), true, true), None);
+        assert_eq!(decision_entree(Some(Stop::BoutonApprouver), true), None);
+        assert_eq!(decision_entree(Some(Stop::BoutonRefuser), true), None);
         // Tout autre focus : aucune décision.
-        assert_eq!(decision_entree(Some(Stop::Rail(0)), false, false), None);
-        assert_eq!(decision_entree(Some(Stop::ChampPalette), false, false), None);
-        assert_eq!(decision_entree(None, false, false), None);
+        assert_eq!(decision_entree(Some(Stop::Rail(0)), false), None);
+        assert_eq!(decision_entree(Some(Stop::ChampPalette), false), None);
+        assert_eq!(decision_entree(None, false), None);
     }
 
     /// E08 S4 (finding F7) — la réconciliation des deux systèmes de focus précède le routage,
@@ -2974,15 +2752,15 @@ mod tests_decision_entree {
         nav.focus = Some(Stop::BoutonRefuser);
         nav.relacher_focus_decision();
         assert_eq!(nav.focus, None, "la saisie réelle relâche l'anneau");
-        assert_eq!(decision_entree(nav.focus, true, false), None);
-        assert_eq!(decision_entree(nav.focus, true, false), None, "même seconde pression : rien");
+        assert_eq!(decision_entree(nav.focus, true), None);
+        assert_eq!(decision_entree(nav.focus, true), None, "même seconde pression : rien");
 
         // (2) Tab (composeur relâché) sur anneau-bouton : le PREMIER `Entrée` routé déclenche.
         let mut nav2 = NavState::default();
         nav2.focus = Some(Stop::BoutonApprouver);
-        assert_eq!(decision_entree(nav2.focus, false, false), Some(true), "PREMIER Entrée : approuver");
+        assert_eq!(decision_entree(nav2.focus, false), Some(true), "PREMIER Entrée : approuver");
         nav2.focus = Some(Stop::BoutonRefuser);
-        assert_eq!(decision_entree(nav2.focus, false, false), Some(false), "PREMIER Entrée : refuser");
+        assert_eq!(decision_entree(nav2.focus, false), Some(false), "PREMIER Entrée : refuser");
     }
 }
 
@@ -3058,7 +2836,7 @@ mod tests_f7_premier_entree {
                     nav.relacher_focus_decision(); // réconciliation F7 (miroir de Tab).
                 }
                 if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    decision.set(decision_entree(nav.focus, composeur_engage, false));
+                    decision.set(decision_entree(nav.focus, composeur_engage));
                 }
                 // --- Widgets dans l'ordre de update() : chrome d'abord, composeur en dernier. ---
                 egui::CentralPanel::default().show(ctx, |ui| {

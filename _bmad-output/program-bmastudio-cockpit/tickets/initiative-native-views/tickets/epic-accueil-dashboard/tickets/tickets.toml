@@ -1,0 +1,45 @@
+# Children of epic-accueil-dashboard, en ordre de build. Même lane de code (shell bmad-ui/src/main.rs
+# + rail.rs + nouveaux modules dashboard.rs) — ordonnées, pas parallèles.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le dashboard d'accueil reprend la main au comp ; catalogue en panneau flottant ; chip de démo retiré"
+description = "La vue de base devient le dashboard du comp dash.png : salutation (heure) + compteurs vivants (agents en cours, sprint %), recherche → palette Ctrl+K, ribbon des 6 phases avec phase active honnête, hero « Prochaine action » (prochaine story ready du store ; Continuer / Copier la commande / Voir la story), carte « Sprint courant » (progression + stats + Ouvrir le kanban → couche Sprint), table ronde (ellipse centrale + cartes agents du roster, dots = sessions vivantes, pill « Inviter un agent · N/12 » → sélecteur Sessions), dock épics vertical (onglet ÉPICS · N → cartes épics avec état honnête). Le catalogue skills réel (E02-REQ-05) passe en panneau flottant depuis le rail. Le chip « Déclencher le face-pop » et l'overlay de démo associé sont retirés."
+verify = "Build réel : l'accueil peint le dashboard sur données réelles (compteurs recomptés, dots vivants honnêtes INV-2, ribbon/hero/sprint/dock alimentés par les tickets.toml du repo) ; rail Skills ouvre le catalogue en panneau flottant ; plus aucun chip de démo ; cargo test --workspace vert 0 warning ; revue visuelle AGENTS.md captures avant/après consignées."
+covers = ["E14-REQ-01", "E14-REQ-02", "E14-REQ-03"]
+okrs = []
+invariants = ["INV-2", "INV-3"]
+hitl = false
+risk = "medium" # surface large mais chaque action se replie sur une surface existante (palette, couche Sprint, sélecteur Sessions) ; risque visuel couvert par la revue visuelle
+references = [
+  "design — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md (IA : Dashboard « App open » ; listes en panneaux flottants ; dock épics ; table ronde)",
+  "design — _bmad-output/prototypes/bmad-studio-native/mockups/dashboard-native.html + captures/dash.png (comp visuel gelé)",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens transplantés)",
+]
+context = [
+  "_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md",
+  "_bmad-output/prototypes/bmad-studio-native/mockups/dashboard-native.html",
+]
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "La signature face-pop ouvre toutes les fenêtres de l'application"
+description = "Clarification Gilles 2026-12-28 : le face-pop est l'idiome d'OUVERTURE de toutes les fenêtres — pas un gadget. La signature du gate E01-REQ-06 (.58 s, overshoot scale 1.075 @52 %, settle .982@72 % / 1.012@88 %, fade alpha, fermeture reverse 200 ms sans élasticité) est appliquée à l'ouverture de chaque fenêtre/panneau flottant : chat, Réglages, Documents, Sessions, Sprint, palette, aperçu, panneau projet. Les tweens hors signature (rail D1 .3 s, tooltips 150 ms, fermeture 120–180 ms) sont conservés tels quels."
+verify = "Build réel : chaque couche/fenêtre ouverte montre la pose dwPop complète à l'ouverture (capture mi-overshoot + capture settle) ; fermeture reverse 200 ms ; cargo test --workspace vert 0 warning ; revue visuelle AGENTS.md avec captures par fenêtre consignées."
+covers = ["E14-REQ-04"]
+okrs = []
+invariants = []
+after = [1] # même lane de code que S1 (shell main.rs + rail.rs) — ordre, pas dépendance produit stricte
+hitl = false
+risk = "medium" # mécanique de pose déjà éprouvée (overlay démo) ; l'application aux couches réelles touche le dispatch rail — revue visuelle obligatoire
+references = [
+  "design — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md (« Motion : face-pop conservé (.58s overshoot scale 1.075 + settle .982/.1.012) ré-implémenté en tween natif »)",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md (tokens motion.face-pop-open / face-pop-close)",
+]
+context = [
+  "_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md",
+]
+refine = true

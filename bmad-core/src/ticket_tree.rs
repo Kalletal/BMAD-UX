@@ -95,6 +95,10 @@ pub struct Epic {
     pub id: u32,
     pub slug: String,
     pub title: String,
+    /// Description de la table `[[epic]]` (clé `description`) — vide si absente. Portée pour les
+    /// cartes du dock épics du dashboard (E14) : la surface cite le texte du disque, jamais un
+    /// texte inventé (INV-3 / « roster + ledger seulement »).
+    pub description: String,
     /// Entrées dans l'ordre des tables `[[entry]]` ; vide quand l'epic n'a pas encore de tickets.
     pub entries: Vec<TicketEntry>,
 }
@@ -112,6 +116,10 @@ pub struct TicketEntry {
     pub covers: Vec<String>,
     /// Statut brut du plan joint (`status:` de son frontmatter), `None` sans plan ou sans statut.
     pub plan_status: Option<String>,
+    /// Chemin ABSOLU du plan `*-plan.md` qui a rejoint CETTE entrée (premier nom trié gagne —
+    /// même règle que [`lire_plans_du_dossier`]), `None` sans plan. Porté pour le geste
+    /// « Voir la story » du dashboard (E14) : la preview s'ouvre sur le fichier réel du disque.
+    pub plan_chemin: Option<std::path::PathBuf>,
     /// État dérivé (D2) : `etat_depuis_statut(plan_status)` ; Backlog sans plan ni statut.
     pub state: TicketState,
 }
@@ -192,6 +200,7 @@ pub fn load_ticket_tree(program_tickets_dir: impl AsRef<Path>) -> Result<TicketT
                 let epic_id = exiger_entier(groupe_epic, &chemin_epics, "id")?;
                 let epic_slug = exiger_chaine(groupe_epic, &chemin_epics, "slug")?;
                 let epic_title = chaine_optionnelle(groupe_epic, "title");
+                let epic_description = chaine_optionnelle(groupe_epic, "description");
 
                 // Niveau epic : <base>/<epic-slug>/tickets/tickets.toml ([[entry]]) + plans cotés.
                 let base_entrees = base_epics.join(&epic_slug).join("tickets");
@@ -203,7 +212,7 @@ pub fn load_ticket_tree(program_tickets_dir: impl AsRef<Path>) -> Result<TicketT
                         entries.push(construire_entree(groupe_entry, &chemin_entries, &plans)?);
                     }
                 }
-                epics.push(Epic { id: epic_id, slug: epic_slug, title: epic_title, entries });
+                epics.push(Epic { id: epic_id, slug: epic_slug, title: epic_title, description: epic_description, entries });
             }
         }
         initiatives.push(Initiative { id, slug, title, epics });
@@ -230,9 +239,13 @@ fn construire_entree(
     // Un statut hors vocabulaire tickets.py est refusé ici — jamais un état inventé en aval ;
     // un plan sans clé `status:` laisse le ticket sans statut → Backlog, défaut assumé.
     let mut plan_status: Option<String> = None;
+    let mut plan_chemin: Option<std::path::PathBuf> = None;
     for (ticket, status, chemin) in plans {
         if &id.to_string() != ticket {
             continue; // plans orphelins : aucun impact sur les entrées (lignée JOIN_PLAN_STATUTS).
+        }
+        if plan_chemin.is_none() {
+            plan_chemin = Some(chemin.clone()); // premier nom trié gagne (doc du champ), pas le dernier.
         }
         if let Some(statut_brut) = status {
             if etat_depuis_statut(statut_brut).is_none() {
@@ -250,6 +263,7 @@ fn construire_entree(
         title: chaine_optionnelle(groupe, "title"),
         covers: liste_chaines(groupe, fichier, "covers")?,
         plan_status,
+        plan_chemin,
         state,
     })
 }

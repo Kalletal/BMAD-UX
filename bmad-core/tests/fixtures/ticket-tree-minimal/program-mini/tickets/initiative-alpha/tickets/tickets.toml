@@ -4,6 +4,7 @@
 id = 1
 slug = "epic-un"
 title = "Epic un — premier lot"
+description = "Description du disque pour les cartes du dock (E14)"
 covers = ["MINI-01"]
 
 [[epic]]

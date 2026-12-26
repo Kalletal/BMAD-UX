@@ -67,10 +67,15 @@ fn items() -> &'static [RailItemDef] {
             attente: None, // Table ronde = la vue permanente ; jamais remplacée (matrice gelée).
         },
         RailItemDef {
-            astuce: "Skills & Workflows · Ctrl K pour la palette — écran à venir",
+            // E14-REQ-03 : la couche SKILLS ouvre le catalogue RÉEL en panneau flottant (corps
+            // extrait de la surface d'origine — lignes, scroll, erreur typée E02-REQ-05) ; le
+            // placeholder D2 n'est plus peint (le corps réel route dans `dessiner_couches`).
+            astuce: "Skills & Workflows · catalogue réel — panneau flottant au-dessus du dashboard",
             attente: Some(VueAttente {
                 titre: "Skills & Workflows",
-                corps: "Écran à venir — cette couche se posera au-dessus du cockpit permanent.",
+                // Corps mort depuis E14 : le shell route SKILLS vers `peindre_catalogue_panneau`
+                // et ce texte n'est jamais peint — il décrit donc l'archie actuelle, pas un « à venir ».
+                corps: "Catalogue réel du projet — peint en panneau flottant par le shell (E14-REQ-03).",
             }),
         },
         RailItemDef {
@@ -855,8 +860,9 @@ fn carte_geom(screen: Rect, profondeur: usize, p: f32) -> Rect {
 fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect {
     let center = screen.center() + egui::vec2(CASCADE_X * p, CASCADE_Y * p) * profondeur as f32;
     match couche {
-        // Gabarit commun des panneaux à contenu réel (Sprint S1 ; Documents/Sessions S2).
-        Couche::Attente(i) if i == SPRINT || i == DOCUMENTS || i == SESSIONS => Rect::from_center_size(
+        // Gabarit commun des panneaux à contenu réel (Sprint S1 ; Documents/Sessions S2 ;
+        // catalogue flottant E14).
+        Couche::Attente(i) if i == SPRINT || i == DOCUMENTS || i == SESSIONS || i == SKILLS => Rect::from_center_size(
             center,
             egui::vec2(
                 (super::tickets_view::PANNEAU_W * p).min(screen.width() * 0.94),
@@ -1354,6 +1360,10 @@ pub fn dessiner_couches(
     // l'ouverture et à chaque vN strictement supérieur) ; `nav` lui est passé pour le pop de la
     // fermeture après copie (~1,1 s puis tween 150 ms).
     mut palette: Option<&mut super::palette::EtatPalette>,
+    // E14-REQ-03 — couche SKILLS : le catalogue RÉEL (scan + erreur typée E02-REQ-05) peint en
+    // panneau flottant ; le scroll et le tooltip vivent dans l'app (même idiome que la surface
+    // d'origine) ; `None` = couche non câblée (impossible via le shell).
+    mut catalogue: Option<super::CataloguePanneau>,
 ) -> GestesPile {
     if nav.couches.is_empty() {
         return GestesPile::default();
@@ -1396,6 +1406,27 @@ pub fn dessiner_couches(
         // Une carte par couche en cascade — plus récente dessinée en dernier (dessus de pile).
         for (d, couche) in couches.iter().enumerate() {
             match couche {
+                // E14-REQ-03 : la couche SKILLS est le catalogue RÉEL en panneau flottant — le
+                // corps (lignes du scan, scroll, erreur typée E02-REQ-05, tooltip) vit dans le
+                // shell ; SEULE la couche du DESSUS est interactive (pas de navigation invisible).
+                Couche::Attente(SKILLS) => {
+                    // `as_mut` : le corps vit derrière l'`Option` (plusieurs couches SKILLS peuvent
+                    // être empilées — la boucle itère toute la pile) ; les champs se re-empruntent
+                    // seuls à travers `&mut` (idiome des autres états de cette pile).
+                    if let Some(cat) = catalogue.as_mut() {
+                        super::peindre_catalogue_panneau(
+                            ui,
+                            geom_couche(screen, d, p, *couche),
+                            cat.offset,
+                            cat.tip,
+                            cat.catalog,
+                            d + 1 == n,
+                            d,
+                        );
+                        continue;
+                    }
+                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                }
                 // Slice E04-REQ-02 : la couche Sprint est le premier panneau à CONTENU RÉEL —
                 // elle délègue sa peinture entière au module dédié (drill-down paginé au comp
                 // validé). SEULE la couche du DESSUS est interactive (pas de navigation invisible).
@@ -2115,6 +2146,7 @@ mod tests_couches {
                         None,
                         None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
+                        None, // E14 — catalogue non câblé dans ce test de couche.
                     );
                 });
             },
@@ -2149,6 +2181,7 @@ mod tests_couches {
                         None,
                         None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
+                        None, // E14 — catalogue non câblé dans ce test de couche.
                     );
                 });
             },
@@ -2214,6 +2247,7 @@ mod tests_couches {
                             None,
                             None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
+                            None, // E14 — catalogue non câblé dans ce test de couche.
                         );
                     });
                 },
@@ -2306,6 +2340,7 @@ mod tests_couches {
                             None,
                             None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
+                            None, // E14 — catalogue non câblé dans ce test de couche.
                         );
                     });
                 },
