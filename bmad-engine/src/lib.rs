@@ -44,7 +44,7 @@ use bmad_core::{
     Frame, Ligne, MessageToolCallWire, MessageWire, RequeteResume, RequeteTour, ToolCallDeltaWire,
     Usage,
 };
-use bmad_core::mcp::{SelectionMcp, ServeurMcpMiroir};
+use bmad_core::mcp::{OutilDecouvert, SelectionMcp, ServeurMcpMiroir};
 use bmad_core::outils::{cible_pour_ledger, specs_outils, WHITELIST_SCRIPTS};
 use futures_util::StreamExt;
 
@@ -237,6 +237,12 @@ pub enum EngineEvent {
     /// gelé) : dot = verdict de la dernière sonde ; pill = état réel du processus. `chat::appliquer`
     /// et consommateurs existants ignorent ce variant (garde `_ => {}`, AD-14).
     ServeurMcpEtat { serveur: String, etat: crate::mcp::EtatServeurMcp },
+    /// E12 S2 (décision Q1 — option A, ADDITIF AD-14) — canal d'INVENTAIRE : poussé APRÈS chaque
+    /// sonde réussie des gestes Ajouter/Tester/Explorer, payload = le cache rafraîchi
+    /// (`cocher_tout` déjà fait côté moteur pour le geste d'ajout). L'UI (seul writer de la config,
+    /// AD-18/C-2) écrit ce cache en config et coche tous les noms si l'ajout est en attente ;
+    /// consommateurs existants indifférents par construction (garde `_ => {}`).
+    ServeurMcpOutils { serveur: String, outils: Vec<OutilDecouvert> },
     /// E08 S4 (AD-13/AD-14) — sortie destructrice en attente d'approbation explicite : le tour
     /// est SUSPENDU (handle + `verrou_tour` tenus, annulable à tout instant, SANS minuteur).
     /// `approbation` = id à rejouer tel quel dans [`EngineCommand::RepondreApprobation`] ;
@@ -654,7 +660,11 @@ async fn boucle_commandes(
                         for nom in noms {
                             registre.mcp.verdict_en_cours(&nom);
                             pousser_etats_mcp(&registre, &evt_tx);
-                            let _ = registre.mcp.sonder(&nom, &bornes).await;
+                            // Q1 — inventaire poussé après la sonde réussie (cache rafraîchi),
+                            // AVANT l'état : l'UI reçoit le cache et le verdict dans le MÊME drain.
+                            if let Ok(decouverts) = registre.mcp.sonder(&nom, &bornes).await {
+                                publier(&evt_tx, EngineEvent::ServeurMcpOutils { serveur: nom.clone(), outils: decouverts });
+                            }
                             pousser_etats_mcp(&registre, &evt_tx);
                         }
                     });
@@ -669,7 +679,10 @@ async fn boucle_commandes(
                 let evt_tx = evt_tx.clone();
                 let bornes = mcp::McpBornes::depuis(&options);
                 tokio::spawn(async move {
-                    let _ = registre.mcp.sonder(&serveur, &bornes).await;
+                    // Q1 — inventaire poussé après la sonde réussie (même point que le push d'état).
+                    if let Ok(decouverts) = registre.mcp.sonder(&serveur, &bornes).await {
+                        publier(&evt_tx, EngineEvent::ServeurMcpOutils { serveur: serveur.clone(), outils: decouverts });
+                    }
                     pousser_etats_mcp(&registre, &evt_tx);
                 });
             }
@@ -686,6 +699,10 @@ async fn boucle_commandes(
                 tokio::spawn(async move {
                     if let Ok(decouverts) = registre.mcp.sonder(&nom, &bornes).await {
                         registre.mcp.cocher_tout(&nom, &decouverts);
+                        // Q1 — inventaire poussé APRÈS `cocher_tout` (même point que le push
+                        // `Connecte` déjà testé S1) : l'UI reçoit l'état ET l'inventaire dans le
+                        // même drain de frame, cache inclus avant le verdict terminal.
+                        publier(&evt_tx, EngineEvent::ServeurMcpOutils { serveur: nom.clone(), outils: decouverts });
                     }
                     pousser_etats_mcp(&registre, &evt_tx);
                 });

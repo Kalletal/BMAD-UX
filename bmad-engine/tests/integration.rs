@@ -4431,6 +4431,68 @@ fn sonde_geste_tracee_spawn_stop_et_cache() {
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 
+/// E12-REQ-01 (décision Q1 — option A, ADDITIF AD-14) — canal d'inventaire : CHAQUE sonde réussie
+/// des gestes Tester/Ajouter/Explorer pousse `ServeurMcpOutils { serveur, outils }` avec le cache
+/// rafraîchi (les 4 outils de la fixture, noms tels quels) ; l'état terminal suit dans le MÊME drain
+/// (l'UI reçoit inventaire + verdict ensemble). Zéro push sur sonde échouée.
+#[test]
+fn inventaire_pousse_apres_sondes_reussies() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &[])]);
+
+    // Geste « tester » : inventaire poussé avec le cache rafraîchi, puis verdict dans le même drain.
+    envoyer(&h.moteur, EngineCommand::TesterServeurMcp { serveur: "srv".to_owned() });
+    let evt = attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpOutils { serveur, .. } if serveur == "srv"));
+    match evt {
+        EngineEvent::ServeurMcpOutils { outils, .. } => {
+            let mut noms: Vec<&str> = outils.iter().map(|o| o.nom.as_str()).collect();
+            noms.sort();
+            assert_eq!(noms, vec!["echo", "erreur", "gros", "image"], "payload = cache rafraîchi, noms tels quels");
+        }
+        autre => panic!("inventaire attendu, reçu : {autre:?}"),
+    }
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Connecte { outils: 4 } } if serveur == "srv"));
+
+    // Geste « ajouter » : MÊME push après `cocher_tout` (point S1 déjà testé).
+    envoyer(&h.moteur, EngineCommand::AjouterServeurMcp { nom: "srv2".to_owned(), commande: commande.clone() });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpOutils { serveur, .. } if serveur == "srv2"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Connecte { .. } } if serveur == "srv2"));
+
+    // Geste « explorer » : re-sonde de srv → nouvel inventaire poussé (cache rafraîchi à CHAQUE sonde).
+    envoyer(&h.moteur, EngineCommand::ExplorerServeursMcp);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpOutils { serveur, .. } if serveur == "srv"));
+
+    // Sonde ÉCHOUÉE (commande introuvable) : AUCUN inventaire poussé (le canal ne porte que des
+    // sondes réussies — l'UI ne devine jamais, INV-2).
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp {
+        serveurs: vec![miroir_fixture("mort", "bmad-commande-absente-xyz", &[])],
+        recherche_web: false,
+        url_searxng: String::new(),
+    });
+    envoyer(&h.moteur, EngineCommand::TesterServeurMcp { serveur: "mort".to_owned() });
+    // La fenêtre est COLLECTÉE entre la commande et son verdict terminal — `attendre` jette les
+    // événements non-motifs, donc un `ServeurMcpOutils{mort}` poussé avant `Injoignable` serait
+    // avalé par le filtre et l'assertion passerait vaculement sur un canal vide (revue G3) : on
+    // draine TOUT dans un Vec jusqu'au verdict et on affirme l'absence sur cette fenêtre.
+    let mut fenetre: Vec<EngineEvent> = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let reste = deadline.saturating_duration_since(std::time::Instant::now());
+        let evenement = h.moteur.evenements.recv_timeout(reste).expect("verdict `mort` dans les 5 s");
+        let terminale = matches!(evenement, EngineEvent::ServeurMcpEtat { ref serveur, etat: EtatServeurMcp::Injoignable { .. } } if serveur == "mort");
+        fenetre.push(evenement);
+        if terminale {
+            break;
+        }
+    }
+    assert!(
+        !fenetre.iter().any(|evenement| matches!(evenement, EngineEvent::ServeurMcpOutils { serveur, .. } if serveur == "mort")),
+        "sonde échouée = aucun inventaire poussé (fenêtre command→verdict collectée en entier)"
+    );
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
 /// E12-REQ-03 — sonde MUETTE : timeout borné (surcharge de test) → `stop{timeout}` tracé +
 /// verdict `Injoignable` (wording gelé rendu par l'UI — INV-2 : la sonde EST la preuve).
 #[test]

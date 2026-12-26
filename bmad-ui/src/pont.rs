@@ -131,6 +131,10 @@ pub struct EtatPompage<'a> {
     /// Flag rescan du panneau Sessions (levé par `rail::predicat_rescan`, par le retrait d'une
     /// clé dans `maj_vivantes`, et par le bras Tuer).
     pub a_rescanner: &'a mut bool,
+    /// E12 S2 — état Réglages (onglet « Serveurs MCP ») : les événements MCP poussés
+    /// (`ServeurMcpEtat`/`ServeurMcpOutils`) y sont consommés par la fonction PURE
+    /// [`super::reglages::appliquer_evt_mcp`] (zéro polling, ordre de la file préservé).
+    pub mcp: Option<&'a mut super::reglages::EtatReglages>,
 }
 
 /// Pompage ORDONNÉ des événements moteur (E06 + AI-6 fondu, AD-19 — généralisé E09) : chaque
@@ -163,6 +167,12 @@ pub fn pomper_evenements(etat: &mut EtatPompage, evenements: &[EngineEvent]) {
         // sont relus au rescan).
         if rail::predicat_rescan(evenement) {
             *etat.a_rescanner = true;
+        }
+        // E12 S2 — bras MCP : événements poussés consommés par la sémantique PURE testée
+        // (`reglages::appliquer_evt_mcp`) — verdicts/états des cartes, cache d'inventaire, coches
+        // au geste d'ajout ; ordre de la file préservé (inventaire avant verdict terminal).
+        if let Some(etat_reglages) = etat.mcp.as_deref_mut() {
+            super::reglages::appliquer_evt_mcp(etat_reglages, evenement);
         }
     }
 }
@@ -393,7 +403,48 @@ mod tests_pont {
         vivantes: &'a mut Vec<rail::SessionVivante>,
         a_rescanner: &'a mut bool,
     ) -> EtatPompage<'a> {
-        EtatPompage { chat, vivantes, a_rescanner }
+        EtatPompage { chat, vivantes, a_rescanner, mcp: None }
+    }
+
+    /// E12 S2 au call site réel du pompage : les événements MCP alimentent l'état Réglages
+    /// (verdicts + cache + coches au geste d'ajout), dans l'ordre de la file — la règle d'or chat
+    /// et la vivacité restent intactes à côté (mêmes événements, bras indépendants).
+    #[test]
+    fn pompage_bras_mcp_verdicts_cache_et_garde_retrait() {
+        use bmad_core::mcp::{OutilDecouvert, ServeurMcpMiroir};
+        use bmad_engine::mcp::EtatServeurMcp;
+
+        let mut reglages = super::super::reglages::EtatReglages::default();
+        reglages.serveurs.push(ServeurMcpMiroir {
+            nom: "srv".to_owned(),
+            commande: "c".to_owned(),
+            outils_coches: Vec::new(),
+            outils_decouverts: Vec::new(),
+        });
+        reglages.mcp_ajouts_en_cours.push("srv".to_owned());
+        let mut chat = chat_ouvert();
+        let mut vivantes: Vec<rail::SessionVivante> = Vec::new();
+        let mut rescan = false;
+
+        // Drain réel : inventaire PUIS verdict terminal (ordre que le moteur pousse).
+        pomper_evenements(
+            &mut EtatPompage { chat: chat.as_mut(), vivantes: &mut vivantes, a_rescanner: &mut rescan, mcp: Some(&mut reglages) },
+            &[
+                EngineEvent::ServeurMcpOutils {
+                    serveur: "srv".to_owned(),
+                    outils: vec![OutilDecouvert { nom: "lire".to_owned(), description: String::new(), schema: serde_json::json!({}) }],
+                },
+                EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Connecte { outils: 1 } },
+                // Serveur absent de la config → ignoré (retrait gagne).
+                EngineEvent::ServeurMcpEtat { serveur: "inconnu".to_owned(), etat: EtatServeurMcp::SondeEnCours },
+            ],
+        );
+        assert_eq!(reglages.serveurs[0].outils_coches, vec!["lire"], "coche-tout au geste d'ajout");
+        assert_eq!(reglages.mcp_verdicts["srv"], bmad_engine::mcp::VerdictSonde::Connecte { outils: 1 });
+        assert!(!reglages.mcp_etats.contains_key("inconnu"), "garde retrait : poussée ignorée");
+        // La règle d'or chat n'est pas affectée par les événements MCP (bras indépendants).
+        assert!(chat.as_ref().unwrap().bulles.is_empty());
+        assert!(!rescan);
     }
 
     /// Règle d'or au CALL SITE réel du pompage : `Delta` append à la bulle assistant et ne fait

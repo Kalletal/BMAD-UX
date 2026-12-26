@@ -18,9 +18,12 @@
 //! états vivent dans `ping.rs` (seul appel réseau du P2) ; ce module ne fait que peindre ses états
 //! et porter le clic « Tester la connexion » / « Réessayer » (slice S2, E05-REQ-03/04/05).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bmad_engine::MethodeCompactage;
+use bmad_core::mcp::ServeurMcpMiroir;
+use bmad_engine::mcp::{EtatServeurMcp, VerdictSonde};
+use bmad_engine::{EngineEvent, MethodeCompactage};
 use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 
 /// Défauts FIGÉS du contrat — sally-brief + EXPERIENCE.md v2 (ne pas rouvrir).
@@ -42,6 +45,11 @@ l'historique complet reste au ledger.";
 /// est Radiance ; le champ URL reste la seule source de vérité du serveur.
 const INTRO_GENERIQUE: &str = "Le serveur d'inférence sert le modèle des agents — en local ou en \
 accès distant. Teste la connexion avant de lancer les agents.";
+
+/// E12 S2 — intro FIGÉE de la colonne gauche de l'onglet « Serveurs MCP » (comp `?demo=regmcp`,
+/// mot pour mot) : la sélection par session, jamais tout-en-un (spec gelé).
+const INTRO_MCP: &str = "Chaque serveur MCP connecté expose des outils aux sessions. Coche uniquement \
+ceux utile à la session — jamais tout-en-un.";
 
 /// Alpha (sur 255) de la teinte de la ligne web, sur les canaux du token ACCENT — constante
 /// calibrée par échantillonnage pixel d'une capture fraîche contre regfloat.png (revue 2026-12-21) :
@@ -101,6 +109,40 @@ pub struct EtatReglages {
     pub budget_en_edition: bool,
     pub seuil_brut: String,
     pub seuil_en_edition: bool,
+    /// E12 S2 (AD-18/C-2) — serveurs MCP POSSÉDÉS par l'UI : une entrée par serveur configuré
+    /// (nom, commande TELLE QUE SAISIE, défaut coché persisté, cache découvert à chaque sonde).
+    /// Sérialisés UNE ligne JSON par serveur (`mcp_serveur =`, Design Notes) ; le moteur ne la
+    /// lit JAMAIS lui-même — il la miroite via `ConfigurerMcp` à chaque édition.
+    pub serveurs: Vec<ServeurMcpMiroir>,
+    /// E13 — URL SearXNG persistée et portée par `ConfigurerMcp` ; AUCUN champ URL ici ni
+    /// déclenchement réseau (le client SearXNG appartient à `epic-recherche-web`).
+    pub url_searxng: String,
+    // --- État MCP TRANSITOIRE de l'onglet (jamais sérialisé — précédent `voir_mcp`) ---------------
+    /// Dernier état POUSSÉ par serveur (`ServeurMcpEtat`) : pill Actif/Inactif + collision.
+    pub mcp_etats: HashMap<String, EtatServeurMcp>,
+    /// Verdict de la DERNIÈRE sonde par serveur (le dot) — `Actif`/`Arrete`/`Collision` ne
+    /// l'écrasent JAMAIS (INV-2 : dot = verdict de sonde, pill = état réel du processus).
+    pub mcp_verdicts: HashMap<String, VerdictSonde>,
+    /// Serveurs en attente du verdict de leur sonde immédiate (geste d'ajout) : consommé au
+    /// premier verdict terminal — Connecte → tous cochés depuis le cache ; Injoignable → listé
+    /// sans coches. Un re-test ne consomme JAMAIS cet état (coche-tout = seul geste d'ajout).
+    pub mcp_ajouts_en_cours: Vec<String>,
+    /// Formulaire inline d'ajout : ouvert/fermé + saisies BRUTES (la commande part TELLE QUE
+    /// SAISIE — la tokenisation vit côté moteur, jamais un shell).
+    pub mcp_formulaire_ouvert: bool,
+    pub mcp_nom_saisi: String,
+    pub mcp_commande_saisie: String,
+    /// Serveur en attente de confirmation explicite de retrait (« Retirer « X » ? ») — jamais
+    /// destructif au clic nu (spec gelé).
+    pub mcp_confirmation_retrait: Option<String>,
+    /// Miroirs des rects PEINTS de l'onglet MCP pour les tests de clic synthétiques (precedent
+    /// `EtatCarteGate.rect_bouton`) — chips, bouton pointillé d'ajout, « Confirmer », pilule
+    /// « Serveurs MCP ». Jamais sérialisés (precedent `voir_mcp`). Remis à zero à chaque peinture
+    /// du corps MCP.
+    pub mcp_rect_chips: Vec<(String, String, Rect)>,
+    pub mcp_rect_ajouter: Option<Rect>,
+    pub mcp_rect_confirmer: Option<(String, Rect)>,
+    pub mcp_rect_pill_mcp: Option<Rect>,
 }
 
 impl Default for EtatReglages {
@@ -122,6 +164,19 @@ impl Default for EtatReglages {
             budget_en_edition: false,
             seuil_brut: String::new(),
             seuil_en_edition: false,
+            serveurs: Vec::new(),
+            url_searxng: String::new(),
+            mcp_etats: HashMap::new(),
+            mcp_verdicts: HashMap::new(),
+            mcp_ajouts_en_cours: Vec::new(),
+            mcp_formulaire_ouvert: false,
+            mcp_nom_saisi: String::new(),
+            mcp_commande_saisie: String::new(),
+            mcp_confirmation_retrait: None,
+            mcp_rect_chips: Vec::new(),
+            mcp_rect_ajouter: None,
+            mcp_rect_confirmer: None,
+            mcp_rect_pill_mcp: None,
         }
     }
 }
@@ -139,6 +194,8 @@ impl EtatReglages {
             && self.seuil_compactage == SEUIL_COMPACTAGE_DEFAUT_PCT
             && self.methode_compactage == MethodeCompactage::Hybride
             && self.compactage_automatique
+            && self.serveurs.is_empty()
+            && self.url_searxng.is_empty()
     }
 }
 
@@ -198,7 +255,7 @@ fn methode_cle(m: MethodeCompactage) -> &'static str {
 /// « filesystem = base de données ». L'en-tête documente le fichier — c'est LE fichier documenté
 /// du contrat (décision Gilles 2026-12-20).
 pub fn serialiser(etat: &EtatReglages) -> String {
-    format!(
+    let mut brut = format!(
         "# Config app du cockpit BMAStudio — écrite par l'app elle-même.\n\
          # Jamais sous `_bmad/` (solution design §Configuration). Clé API en clair ici tant que\n\
          # le trousseau OS n'est pas branché (décision 2026-12-20 — reporté à S2/moteur).\n\
@@ -226,7 +283,19 @@ pub fn serialiser(etat: &EtatReglages) -> String {
         // plat ne porte jamais de `budget_calibre =` fantôme avant la calibration Winston ou un
         // réglage du knob budget (option A V10).
         etat.budget_calibre.map(|b| format!("budget_calibre = {b}\n")).unwrap_or_default(),
-    )
+    );
+    // E12 S2 — MCP : `url_searxng` clé scalaire comme les autres ; UNE ligne `mcp_serveur =
+    // <JSON ServeurMcpMiroir>` PAR serveur, dans l'ordre (Design Notes : descriptions/schémas
+    // portent des caractères arbitraires — le JSON serde fait l'aller-retour TEL QUEL des types
+    // core déjà testés ; le parser split sur le PREMIER `=` — un JSON contenant des `=` reste
+    // sans ambiguïté).
+    brut.push_str(&format!("url_searxng = {}\n", etat.url_searxng));
+    for serveur in &etat.serveurs {
+        if let Ok(json) = serde_json::to_string(serveur) {
+            brut.push_str(&format!("mcp_serveur = {json}\n"));
+        }
+    }
+    brut
 }
 
 /// Parser défensif : ligne inconnue, champ absent ou valeur invalide → repli sur le défaut figé
@@ -280,6 +349,19 @@ pub fn parser(brut: &str) -> EtatReglages {
                 // inconnue) retombe sur le défaut du contrat.
                 etat.compactage_automatique = !matches!(valeur, "0" | "false");
             }
+            "url_searxng" => etat.url_searxng = valeur.to_owned(),
+            "mcp_serveur" => {
+                // E12 S2 — UNE ligne JSON par serveur (accumulateur : les lignes même-clé sont
+                // toutes prises, dans l'ordre). Ligne corrompue → sautée SANS écraser les autres
+                // entrées ni paniquer (INV-3 — esprit EDGE_CORRUPT_FILE). `nom` déjà présent →
+                // ligne sautée (un doublon ferait rendre deux cartes la PREMIÈRE entrée et
+                // casserait le toggle chips `position` / retirer `retain`).
+                if let Ok(serveur) = serde_json::from_str::<ServeurMcpMiroir>(valeur) {
+                    if !serveur.nom.is_empty() && !etat.serveurs.iter().any(|s| s.nom == serveur.nom) {
+                        etat.serveurs.push(serveur);
+                    }
+                }
+            }
             _ => {} // ligne inconnue : compatibilité forward — n'écrase jamais un champ connu.
         }
     }
@@ -316,6 +398,73 @@ pub fn enregistrer(contenu: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(chemin, contenu)
+}
+
+// --- Événements MCP poussés → état transitoire (E12 S2, fonction PURE — AD-19) ------------------------
+
+/// E12 S2 — consommation PURE des événements MCP poussés (la glu du pompage vit dans `pont`,
+/// la sémantique ici — même discipline que [`chat::appliquer`]). Appelée par
+/// [`super::pont::pomper_evenements`] à CHAQUE événement (ordre de la file préservé) :
+/// - [`EngineEvent::ServeurMcpEtat`] → map des états (pill/collision) + map des verdicts (dot) —
+///   `Actif`/`Arrete`/`Collision` n'écrasent JAMAIS le verdict (INV-2 : dot = verdict de la
+///   DERNIÈRE sonde, pill = état réel du processus) ; un verdict terminal consomme l'ajout en
+///   attente (Connecte → tous cochés depuis le cache ; Injoignable → listé sans coches) ;
+/// - [`EngineEvent::ServeurMcpOutils`] (décision Q1) → cache écrit en config + TOUS les noms
+///   cochés si l'ajout est en attente (un re-test ne rafraîchit que le cache, jamais les coches —
+///   idiome `cache_outils` vs `cocher_tout` de S1) ;
+/// - serveur ABSENT de la config → poussée IGNORÉE (le retrait gagne — un état poussé avant un
+///   retrait ne ranime jamais une carte disparue) ;
+/// - tout autre variant → ignoré (AD-14 — même garde `_ => {}` que `chat::appliquer`).
+pub fn appliquer_evt_mcp(etat: &mut EtatReglages, evenement: &EngineEvent) {
+    match evenement {
+        EngineEvent::ServeurMcpEtat { serveur, etat: etat_serveur } => {
+            // Garde : état poussé pour un serveur absent de la config → ignoré (retrait gagne).
+            if !etat.serveurs.iter().any(|s| &s.nom == serveur) {
+                return;
+            }
+            match etat_serveur {
+                EtatServeurMcp::SondeEnCours => {
+                    etat.mcp_verdicts.insert(serveur.clone(), VerdictSonde::EnCours);
+                }
+                EtatServeurMcp::Connecte { outils } => {
+                    etat.mcp_verdicts.insert(serveur.clone(), VerdictSonde::Connecte { outils: *outils });
+                }
+                EtatServeurMcp::Injoignable { cause } => {
+                    etat.mcp_verdicts.insert(serveur.clone(), VerdictSonde::Injoignable { cause: cause.clone() });
+                }
+                // `Actif`/`Arrete`/`Collision` : pill/collision seulement — le verdict intact (INV-2).
+                EtatServeurMcp::Actif { .. } | EtatServeurMcp::Arrete { .. } | EtatServeurMcp::Collision { .. } => {}
+            }
+            etat.mcp_etats.insert(serveur.clone(), etat_serveur.clone());
+            // Ajout en attente consommé au PREMIER verdict terminal (Design Notes : « coche-tout
+            // au seul geste d'ajout — l'UI suit le moteur »).
+            if matches!(etat_serveur, EtatServeurMcp::Connecte { .. } | EtatServeurMcp::Injoignable { .. })
+                && etat.mcp_ajouts_en_cours.iter().any(|n| n == serveur)
+            {
+                etat.mcp_ajouts_en_cours.retain(|n| n != serveur);
+                if let Some(serveur_cfg) = etat.serveurs.iter_mut().find(|s| &s.nom == serveur) {
+                    if matches!(etat_serveur, EtatServeurMcp::Connecte { .. }) {
+                        serveur_cfg.outils_coches = serveur_cfg.outils_decouverts.iter().map(|o| o.nom.clone()).collect();
+                    } else {
+                        serveur_cfg.outils_coches.clear(); // listé sans coches — honnête.
+                    }
+                }
+            }
+        }
+        EngineEvent::ServeurMcpOutils { serveur, outils } => {
+            // Garde : serveur absent de la config → poussée ignorée (retrait gagne).
+            let Some(serveur_cfg) = etat.serveurs.iter_mut().find(|s| &s.nom == serveur) else {
+                return;
+            };
+            serveur_cfg.outils_decouverts = outils.clone(); // cache rafraîchi à chaque sonde (INV-3).
+            if etat.mcp_ajouts_en_cours.iter().any(|n| n == serveur) {
+                etat.mcp_ajouts_en_cours.retain(|n| n != serveur);
+                serveur_cfg.outils_coches = outils.iter().map(|o| o.nom.clone()).collect(); // spec gelée.
+            }
+            // Re-test (Tester/Explorer) : cache rafraîchi, COCHES INTACTES.
+        }
+        _ => {} // AD-14 — variants inconnus ignorés (même garde que `chat::appliquer`, vérifié L511).
+    }
 }
 
 // --- Peinture du panneau flottant au comp regfloat.png (E05-REQ-08, slice S3) ----------------------
@@ -413,6 +562,19 @@ pub struct Gestes {
     /// E07-REQ-04 — clic sur « Évaluer le modèle » de la carte gate ; le shell construit un
     /// `ConfigGate` depuis l'`EtatReglages` EN MÉMOIRE et appelle `gate::lancer_evaluation`.
     pub clic_evaluer: bool,
+    /// E12 S2 — clic sur la pilule « Serveurs MCP » : listing local + sondes
+    /// (`ExplorerServeursMcp`) à CHAQUE ouverture (INV-1 — le seul point qui bascule `voir_mcp`).
+    pub explorer_mcp: bool,
+    /// E12 S2 — « Tester » par carte : re-sonde manuelle (`TesterServeurMcp`) — le dot redevient
+    /// le verdict de CETTE sonde (INV-2).
+    pub tester_mcp: Option<String>,
+    /// E12 S2 — « Connecter » du formulaire inline : (nom, commande TELLE QUE SAISIE) →
+    /// `AjouterServeurMcp` (jamais de commande vide — le bouton est désactivé peinture et le
+    /// garde-fou structurel vit au dispatch main.rs).
+    pub ajouter_mcp: Option<(String, String)>,
+    /// E12 S2 — « Confirmer » de la confirmation de retrait → `RetirerServeurMcp` (le seul clic
+    /// destructeur : « Annuler » ne monte AUCUN geste).
+    pub retirer_mcp: Option<String>,
 }
 
 /// Rect du bouton ✕ dans l'en-tête du comp (`.xbtn` : haut droite) — exposé pour le test
@@ -525,15 +687,20 @@ pub fn peindre_panneau(
         pos2(rect.left() + pad, ligne_web.bottom() + 14.0 * p),
         egui::vec2(rect.width() - 2.0 * pad, 30.0 * p),
     );
-    peindre_onglets(ui, ligne_onglets, etat, interactive);
+    peindre_onglets(ui, ligne_onglets, etat, interactive, &mut gestes);
 
-    // --- Corps en deux colonnes (grille du comp 1.35fr/1fr) ou état vide MCP honnête.
+    // --- Corps en deux colonnes (grille du comp 1.35fr/1fr) — onglet inférence ou onglet MCP.
     let corps = Rect::from_min_max(
         pos2(rect.left(), ligne_onglets.bottom() + 14.0 * p),
         pos2(rect.right(), rect.bottom()),
     );
     if etat.voir_mcp {
-        peindre_corps_mcp_vide(ui, corps);
+        // Miroirs des rects peints remis à zero à chaque frame (tests de clic synthétiques —
+        // precedent `EtatCarteGate.rect_bouton`).
+        etat.mcp_rect_chips.clear();
+        etat.mcp_rect_ajouter = None;
+        etat.mcp_rect_confirmer = None;
+        peindre_corps_mcp(ui, corps, etat, interactive, p, &mut gestes);
     } else {
         peindre_corps_serveur(ui, corps, etat, ping, carte, interactive, p, &mut gestes);
     }
@@ -546,7 +713,7 @@ pub fn peindre_panneau(
 
 /// Onglets pilule du comp : active = fond softacc translucide + liseré accent (`.regtab.on`),
 /// inactive = fond panel + liseré line. Clic → change d'onglet (`voir_mcp`, jamais persisté).
-fn peindre_onglets(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interactive: bool) {
+fn peindre_onglets(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interactive: bool, gestes: &mut Gestes) {
     let p = ui.pixels_per_point();
     let labels = ["Serveur d'inférence", "Serveurs MCP"];
     let actif = usize::from(etat.voir_mcp);
@@ -555,8 +722,16 @@ fn peindre_onglets(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interact
         let g = galley(ui, libelle, 12.0, if i == actif { super::TEXT } else { super::MUTED });
         let w = g.size().x + 32.0 * p;
         let zone = Rect::from_min_size(pos2(x, ligne.top()), egui::vec2(w, ligne.height()));
+        if i == 1 {
+            etat.mcp_rect_pill_mcp = Some(zone); // miroir test clic synthétique.
+        }
         if interactive && ui.interact(zone, Id::new(("reglages_onglet", i)), Sense::click()).clicked() {
             etat.voir_mcp = i == 1;
+            // E12 S2 (INV-1) — LE clic sur la pilule MCP pose l'exploration : listing local +
+            // sondes à CHAQUE affichage de l'onglet (seul point qui bascule `voir_mcp`).
+            if i == 1 {
+                gestes.explorer_mcp = true;
+            }
         }
         let r_pill = CornerRadius::same((ligne.height() * 0.5).round() as u8);
         if i == actif {
@@ -1525,25 +1700,629 @@ fn champ_texte(ui: &mut egui::Ui, etiquette: &str, texte: &mut String) -> Rect {
     outer
 }
 
-/// État vide honnête de l'onglet « Serveurs MCP » (borne epic : posé vide jusqu'à P5 — rien
-/// d'inventé, rien de configurable dans cette slice).
-fn peindre_corps_mcp_vide(ui: &egui::Ui, contenu: Rect) {
-    let p = ui.pixels_per_point();
-    let g_t = galley(ui, "Serveurs MCP — à venir", 13.0, super::TEXT);
-    let g_l1 = galley(
+// --- Onglet « Serveurs MCP » (E12 S2) — comp approuvé `dashboard-native.html?demo=regmcp` ----------
+// Cartes (`.mcard` P2 + LINE + rayon 11), chips cochables (`.toolchip` SOFTACC + liseré accent +
+// ✓ tracé à la main ; `.off` transparent + texte délavé + BARRÉ), bouton pointillé (`.maddbtn`),
+// formulaire inline (`.mform`), panneau droit explicatif. Tokens existants uniquement ; teintes
+// translucides DÉRIVÉES des tokens (idiome finding #6 — jamais de RGB en dur).
+
+/// Corps deux colonnes de l'onglet « Serveurs MCP » (grille 1.35fr/1fr comme l'onglet voisin) :
+/// colonne gauche DÉFILANTE (idiome V10), panneau droit statique.
+fn peindre_corps_mcp(
+    ui: &mut egui::Ui,
+    corps: Rect,
+    etat: &mut EtatReglages,
+    interactive: bool,
+    p: f32,
+    gestes: &mut Gestes,
+) {
+    let col_gauche = corps.width() * 1.35 / 2.35;
+    let x_div = corps.left() + col_gauche;
+    ui.painter().line_segment(
+        [pos2(x_div, corps.top()), pos2(x_div, corps.bottom())],
+        Stroke::new(p, super::LINE),
+    );
+    let zone_form = Rect::from_min_max(pos2(corps.left(), corps.top()), pos2(x_div, corps.bottom()));
+    let zone_droit = Rect::from_min_max(pos2(x_div, corps.top()), pos2(corps.right(), corps.bottom()));
+    peindre_colonne_mcp(ui, zone_form, etat, interactive, p, gestes);
+    peindre_panneau_droit_mcp(ui, zone_droit, p);
+}
+
+/// Colonne gauche de l'onglet MCP : intro FIGÉE + une carte par serveur configuré (ordre de la
+/// config = ordre du miroir) + bouton pointillé d'ajout + formulaire inline (quand ouvert).
+/// Défilement vertical (idiome ScrollArea V10 — scrollbar overlay 8 px déjà scopée par
+/// `peindre_panneau`).
+fn peindre_colonne_mcp(
+    ui: &mut egui::Ui,
+    zone: Rect,
+    etat: &mut EtatReglages,
+    interactive: bool,
+    p: f32,
+    gestes: &mut Gestes,
+) {
+    let interne = zone.shrink2(egui::vec2(26.0 * p, 20.0 * p));
+    let largeur_contenu = (zone.width() - 52.0 * p).max(40.0);
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(zone), |enfant| {
+        if !interactive {
+            enfant.disable(); // couche dessous de pile : peinte mais inerte.
+        }
+        enfant.add_space(20.0 * p);
+        egui::ScrollArea::vertical()
+            .id_salt("reglages_colonne_mcp")
+            .max_height(interne.height())
+            .auto_shrink([false, false])
+            .show(enfant, |conteneur| {
+                conteneur.horizontal(|row| {
+                    row.add_space(26.0 * p);
+                    row.vertical(|contenu| {
+                        contenu.set_width(largeur_contenu);
+
+                        // Intro du comp (colonne gauche, mot pour mot).
+                        let g_intro = galley_wrap(contenu, INTRO_MCP, 12.0, super::MUTED, contenu.available_width());
+                        contenu.painter().galley(contenu.cursor().min, g_intro.clone(), super::MUTED);
+                        contenu.advance_cursor_after_rect(Rect::from_min_size(contenu.cursor().min, g_intro.size()));
+                        contenu.add_space(6.0);
+
+                        // Une carte par serveur configuré (clonée : la peinture mute l'état).
+                        let noms: Vec<String> = etat.serveurs.iter().map(|s| s.nom.clone()).collect();
+                        for nom in noms {
+                            if let Some(serveur) = etat.serveurs.iter().find(|s| s.nom == nom).cloned() {
+                                peindre_carte_mcp(contenu, &serveur, etat, interactive, p, gestes);
+                            }
+                        }
+
+                        // Bouton pointillé « + Ajouter un serveur MCP… » (`.maddbtn`).
+                        peindre_bouton_ajout_mcp(contenu, etat, interactive, p);
+
+                        // Formulaire inline (`.mform`) — ouvert par le bouton pointillé.
+                        if etat.mcp_formulaire_ouvert {
+                            peindre_formulaire_mcp(contenu, etat, interactive, p, gestes);
+                        }
+                        contenu.add_space(10.0);
+                    });
+                });
+            });
+    });
+}
+
+/// Crochet ✓ tracé à la main (le glyphe U+2713 tombe en tofu dans la police embarquée —
+/// précédent tag « Vérifié ») : deux traits, centre donné.
+fn coche_tracee(painter: &egui::Painter, centre: egui::Pos2, p: f32, couleur: Color32) {
+    painter.line_segment(
+        [pos2(centre.x - 3.0 * p, centre.y), pos2(centre.x - 0.5 * p, centre.y + 2.5 * p)],
+        Stroke::new(1.5 * p, couleur),
+    );
+    painter.line_segment(
+        [pos2(centre.x - 0.5 * p, centre.y + 2.5 * p), pos2(centre.x + 3.5 * p, centre.y - 3.0 * p)],
+        Stroke::new(1.5 * p, couleur),
+    );
+}
+
+/// Bordure pointillée du comp (`.maddbtn` : 1.5 px dashed accent) — segments le long des quatre
+/// côtés (egui n'a pas de stroke pointillé natif).
+fn rect_pointille(painter: &egui::Painter, rect: Rect, p: f32, couleur: Color32) {
+    fn segment(painter: &egui::Painter, a: egui::Pos2, b: egui::Pos2, p: f32, couleur: Color32) {
+        let vec = b - a;
+        let len = vec.length();
+        if len <= 0.0 {
+            return;
+        }
+        let dir = vec / len;
+        let dash = 5.0 * p;
+        let gap = 4.0 * p;
+        let mut t = 0.0;
+        while t < len {
+            let fin = (t + dash).min(len);
+            painter.line_segment([a + dir * t, a + dir * fin], Stroke::new(1.5 * p, couleur));
+            t = fin + gap;
+        }
+    }
+    segment(painter, rect.left_top(), rect.right_top(), p, couleur);
+    segment(painter, rect.right_top(), rect.right_bottom(), p, couleur);
+    segment(painter, rect.right_bottom(), rect.left_bottom(), p, couleur);
+    segment(painter, rect.left_bottom(), rect.left_top(), p, couleur);
+}
+
+/// Bouton outline discret (idiome « Réessayer ») : contour LINE, texte `couleur`, rayon 7 px.
+/// Retourne (clic, largeur peinte).
+fn peindre_bouton_outline(
+    ui: &egui::Ui,
+    pos: egui::Pos2,
+    texte: &str,
+    id: egui::Id,
+    interactive: bool,
+    p: f32,
+    couleur: Color32,
+) -> (bool, f32) {
+    let g = galley(ui, texte, 11.0, couleur);
+    let w = g.size().x + 22.0 * p;
+    let rect = Rect::from_min_size(pos, egui::vec2(w, 26.0 * p));
+    let resp = ui.interact(rect, id, Sense::click());
+    if resp.hovered() {
+        // Hover = teinte DÉRIVÉE du token propre au bouton (idiome comp `.maddbtn` / finding
+        // #6 — jamais de RGB en dur), comme les autres boutons du panneau.
+        ui.painter().rect_filled(rect, CornerRadius::same((7.0 * p).round() as u8), couleur.gamma_multiply(0.10));
+    }
+    ui.painter().rect_stroke(rect, CornerRadius::same((7.0 * p).round() as u8), Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
+    ui.painter().galley(
+        pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5),
+        g,
+        couleur,
+    );
+    (interactive && resp.clicked(), w)
+}
+
+/// Carte serveur au comp (`.mcard`) : tête dot (verdict de la DERNIÈRE sonde) + nom gras +
+/// pill Actif/Inactif (état réel du processus — INV-2), ligne commande FAINT, ligne verdict
+/// (wording gelé), chips cochables (coché = exposé, décoché BARRÉ ; collision → toutes barrées +
+/// message moteur — jamais d'ombre silencieuse), boutons « Tester »/« Retirer », confirmation de
+/// retrait EN LIGNE (jamais destructif au clic nu — spec gelé).
+#[allow(clippy::too_many_lines)]
+fn peindre_carte_mcp(
+    ui: &mut egui::Ui,
+    serveur: &ServeurMcpMiroir,
+    etat: &mut EtatReglages,
+    interactive: bool,
+    p: f32,
+    gestes: &mut Gestes,
+) {
+    let hpad = 14.0 * p;
+    let vpad = 12.0 * p;
+    let x0 = ui.cursor().min.x;
+    let w = ui.available_width();
+    let w_int = (w - 2.0 * hpad).max(60.0);
+
+    let etat_pousse = etat.mcp_etats.get(&serveur.nom);
+    let en_collision = matches!(etat_pousse, Some(EtatServeurMcp::Collision { .. }));
+    let message_collision = match etat_pousse {
+        Some(EtatServeurMcp::Collision { message }) => Some(message.clone()),
+        _ => None,
+    };
+    let actif = matches!(etat_pousse, Some(EtatServeurMcp::Actif { .. }));
+
+    // Entrée config (coches) — lue AVANT toute mutation ; `idx` pour toggler au clic chip.
+    let idx = etat.serveurs.iter().position(|s| s.nom == serveur.nom);
+    let coches: Vec<String> = idx.map(|i| etat.serveurs[i].outils_coches.clone()).unwrap_or_default();
+
+    // --- Mesures préalables (la peinture est un flux — géométrie figée dans la carte). ---
+    let g_nom = galley(ui, &serveur.nom, 13.0, super::TEXT);
+    let n = serveur.outils_decouverts.len();
+    let g_cmd = galley(
         ui,
-        "Les outils externes gategardés (stdio local, sélection d'outils par session) s'installeront ici,",
-        11.0,
+        &format!("{} · stdio · {} outil{} découvert{}", serveur.commande, n, if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" }),
+        10.0,
+        super::FAINT,
+    );
+    let g_lbl = galley(ui, "OUTILS EXPOSÉS À LA SESSION EN COURS", 9.5, super::FAINT);
+    let (label_verdict, couleur_verdict, g_cause) = match etat.mcp_verdicts.get(&serveur.nom) {
+        Some(VerdictSonde::EnCours) => ("Sonde en cours…".to_owned(), super::MUTED, None),
+        Some(VerdictSonde::Connecte { .. }) => ("Connecté".to_owned(), super::TEXT, None),
+        Some(VerdictSonde::Injoignable { cause }) => (
+            "Injoignable — vérifie la commande".to_owned(),
+            super::RED,
+            Some(galley_wrap(ui, cause, 10.0, super::FAINT, w_int)),
+        ),
+        None => ("Jamais testé".to_owned(), super::FAINT, None), // FAINT honnête — jamais de faux vert.
+    };
+    let g_verdict = galley(ui, &label_verdict, 11.0, couleur_verdict);
+
+    // Chips : mesures + rangées (wrap à la largeur intérieure).
+    let h_chip = 22.0 * p;
+    let galeys_chips: Vec<(String, bool, std::sync::Arc<egui::Galley>)> = serveur
+        .outils_decouverts
+        .iter()
+        .map(|o| {
+            let coche = !en_collision && coches.iter().any(|c| c == &o.nom);
+            (o.nom.clone(), coche, galley(ui, &o.nom, 10.5, super::TEXT))
+        })
+        .collect();
+    let larg_chips: Vec<f32> = galeys_chips
+        .iter()
+        .map(|(_, coche, g)| g.size().x + 22.0 * p + if *coche { 12.0 * p } else { 0.0 })
+        .collect();
+    let mut lignes_chips: Vec<Vec<usize>> = Vec::new();
+    let mut courante: Vec<usize> = Vec::new();
+    let mut x_courant = 0.0;
+    for (i, lw) in larg_chips.iter().enumerate() {
+        if !courante.is_empty() && x_courant + 6.0 * p + lw > w_int {
+            lignes_chips.push(std::mem::take(&mut courante));
+            x_courant = 0.0;
+        }
+        if !courante.is_empty() {
+            x_courant += 6.0 * p;
+        }
+        courante.push(i);
+        x_courant += lw;
+    }
+    if !courante.is_empty() {
+        lignes_chips.push(courante);
+    }
+    let h_chips = if lignes_chips.is_empty() {
+        0.0
+    } else {
+        lignes_chips.len() as f32 * h_chip + (lignes_chips.len() as f32 - 1.0) * 6.0 * p
+    };
+
+    // Message de collision (moteur, cité — jamais d'ombre silencieuse) ou note honnête sans outils.
+    let g_collision = message_collision.as_ref().map(|m| galley_wrap(ui, m, 10.5, super::RED, w_int - 14.0 * p));
+    let g_note_vide = if n == 0 && !en_collision {
+        Some(galley_wrap(ui, "Aucun outil découvert pour l'instant — « Tester » sonde le serveur.", 10.5, super::FAINT, w_int))
+    } else {
+        None
+    };
+
+    let confirmation = etat.mcp_confirmation_retrait.as_deref() == Some(serveur.nom.as_str());
+    let h_tete = 22.0 * p;
+    let h_actions = 26.0 * p;
+    let h_confirmation = if confirmation { 8.0 * p + h_actions } else { 0.0 };
+    let h_outils = 10.0 * p
+        + g_lbl.size().y
+        + 6.0 * p
+        + h_chips
+        + g_collision.as_ref().map_or(0.0, |g| g.size().y + 6.0 * p)
+        + g_note_vide.as_ref().map_or(0.0, |g| g.size().y);
+    let total = vpad
+        + h_tete
+        + 4.0 * p
+        + g_cmd.size().y
+        + 6.0 * p
+        + g_verdict.size().y
+        + g_cause.as_ref().map_or(0.0, |g| g.size().y + 2.0 * p)
+        + h_outils
+        + 8.0 * p
+        + h_actions
+        + h_confirmation
+        + vpad;
+
+    let carte = Rect::from_min_size(pos2(x0, ui.cursor().min.y), egui::vec2(w, total));
+    ui.allocate_rect(carte, Sense::hover());
+    let r_carte = CornerRadius::same((11.0 * p).round() as u8);
+    ui.painter().rect_filled(carte, r_carte, super::P2);
+    ui.painter().rect_stroke(carte, r_carte, Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
+
+    // --- Tête : dot (verdict de sonde) + nom gras + pill Actif/Inactif (processus réel). ---
+    let mut y = carte.top() + vpad;
+    let cy_tete = y + h_tete * 0.5;
+    let cx_dot = carte.left() + hpad + 5.0 * p;
+    match etat.mcp_verdicts.get(&serveur.nom) {
+        Some(VerdictSonde::EnCours) => peindre_dot_busy(ui, pos2(cx_dot, cy_tete), p),
+        Some(VerdictSonde::Connecte { .. }) => {
+            ui.painter().circle_filled(pos2(cx_dot, cy_tete), 4.5 * p, super::GREEN);
+        }
+        Some(VerdictSonde::Injoignable { .. }) => {
+            ui.painter().circle_filled(pos2(cx_dot, cy_tete), 4.5 * p, super::RED);
+        }
+        None => {
+            ui.painter().circle_filled(pos2(cx_dot, cy_tete), 4.5 * p, super::FAINT);
+        }
+    }
+    let x_nom = cx_dot + 14.0 * p;
+    // Gras simulé (double tracé décalé d'un demi-pixel — idiome existant du comp).
+    ui.painter().galley(pos2(x_nom, cy_tete - g_nom.size().y * 0.5), g_nom.clone(), super::TEXT);
+    ui.painter().galley(pos2(x_nom + 0.5 * p, cy_tete - g_nom.size().y * 0.5), g_nom, super::TEXT);
+
+    // Pill — comp `.mpill` : Actif = teinte GREEN DÉRIVÉE du token (comp rgba(126,207,142,.14),
+    // idiome finding #6 — jamais de RGB en dur) ; Inactif = neutre honnête (liseré LINE).
+    let (g_pill, coul_pill) = if actif {
+        (galley(ui, "Actif", 9.0, super::GREEN), super::GREEN)
+    } else {
+        (galley(ui, "Inactif", 9.0, super::FAINT), super::FAINT)
+    };
+    let w_pill = g_pill.size().x + 20.0 * p;
+    let h_pill = 16.0 * p;
+    let pill = Rect::from_min_size(pos2(carte.right() - hpad - w_pill, cy_tete - h_pill * 0.5), egui::vec2(w_pill, h_pill));
+    let r_pill = CornerRadius::same((h_pill * 0.5).round() as u8);
+    if actif {
+        let [gr, gg, gb, _] = super::GREEN.to_srgba_unmultiplied();
+        ui.painter().rect_filled(pill, r_pill, Color32::from_rgba_unmultiplied(gr, gg, gb, 36));
+    } else {
+        ui.painter().rect_stroke(pill, r_pill, Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
+    }
+    ui.painter().galley(
+        pos2(pill.center().x - g_pill.size().x * 0.5, pill.center().y - g_pill.size().y * 0.5),
+        g_pill,
+        coul_pill,
+    );
+
+    // --- Ligne commande (`.mcmd` FAINT) + ligne verdict (wording gelé, INV-2). ---
+    y += h_tete + 4.0 * p;
+    ui.painter().galley(pos2(carte.left() + hpad, y), g_cmd.clone(), super::FAINT);
+    y += g_cmd.size().y + 6.0 * p;
+    ui.painter().galley(pos2(carte.left() + hpad, y), g_verdict.clone(), couleur_verdict);
+    y += g_verdict.size().y;
+    if let Some(g_c) = &g_cause {
+        y += 2.0 * p;
+        ui.painter().galley(pos2(carte.left() + hpad, y), g_c.clone(), super::FAINT);
+        y += g_c.size().y;
+    }
+
+    // --- Outils exposés : micro-label + chips cochables (ou note/message honnêtes). ---
+    y += 10.0 * p;
+    ui.painter().galley(pos2(carte.left() + hpad, y), g_lbl.clone(), super::FAINT);
+    y += g_lbl.size().y + 6.0 * p;
+    for indices in &lignes_chips {
+        let mut x = carte.left() + hpad;
+        for i in indices {
+            let (nom_tool, coche, g_t) = &galeys_chips[*i];
+            let lw = larg_chips[*i];
+            let chip = Rect::from_min_size(pos2(x, y), egui::vec2(lw, h_chip));
+            let r_chip = CornerRadius::same((h_chip * 0.5).round() as u8);
+            if *coche {
+                // Coché = exposé à la session : SOFTACC dérivé d'ACCENT + liseré accent + ✓.
+                let [ar, ag, ab, _] = super::ACCENT.to_srgba_unmultiplied();
+                ui.painter()
+                    .rect_filled(chip, r_chip, Color32::from_rgba_unmultiplied(ar, ag, ab, 33));
+                ui.painter().rect_stroke(
+                    chip,
+                    r_chip,
+                    Stroke::new(p, Color32::from_rgba_unmultiplied(ar, ag, ab, 102)),
+                    egui::StrokeKind::Inside,
+                );
+                coche_tracee(ui.painter(), pos2(x + 9.0 * p, chip.center().y), p, super::TEXT);
+            } else {
+                // Décoché = barré FAINT (comp `.toolchip.off`) — jamais d'ombre silencieuse.
+                ui.painter().rect_stroke(chip, r_chip, Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
+            }
+            let x_texte = x + if *coche { 17.0 * p } else { 11.0 * p };
+            let coul_texte = if *coche { super::TEXT } else { super::FAINT };
+            ui.painter().galley(pos2(x_texte, chip.center().y - g_t.size().y * 0.5), g_t.clone(), coul_texte);
+            if !*coche {
+                // Barré tracé à la main (line-through du comp).
+                ui.painter().line_segment(
+                    [pos2(x_texte, chip.center().y), pos2(x_texte + g_t.size().x, chip.center().y)],
+                    Stroke::new(1.0 * p, coul_texte),
+                );
+            }
+            // Clic → toggle `outils_coches` (la config EST possédée par l'UI — le miroir
+            // `ConfigurerMcp` part au frame suivant via la divergence de `cle_config_mcp`).
+            // Collision → chips DÉSACTIVÉES (jamais d'ombre silencieuse — message moteur affiché).
+            etat.mcp_rect_chips.push((serveur.nom.clone(), nom_tool.clone(), chip)); // miroir test.
+            if interactive && !en_collision {
+                if ui
+                    .interact(chip, Id::new(("reglages_mcp_chip", serveur.nom.clone(), nom_tool.clone())), Sense::click())
+                    .clicked()
+                {
+                    if let Some(i) = idx {
+                        let cfg = &mut etat.serveurs[i];
+                        match cfg.outils_coches.iter().position(|c| c == nom_tool) {
+                            Some(pos) => {
+                                cfg.outils_coches.remove(pos);
+                            }
+                            None => cfg.outils_coches.push(nom_tool.clone()),
+                        }
+                    }
+                }
+            }
+            x += lw + 6.0 * p;
+        }
+        y += h_chip + 6.0 * p;
+    }
+    // Bloc collision / note : peint au bas des chips (le gap de fin de dernière rangée est
+    // récupéré), PUIS `y` avance de la hauteur du bloc peint — la rangée d'actions commence
+    // SOUS ce qui a été peint, même wrapé sur plusieurs lignes (revue G8). Mutuellement
+    // exclusifs (note seulement sans collision et sans outils découverts).
+    if let Some(g_col) = &g_collision {
+        let y_bloc = y - 6.0 * p;
+        ui.painter().galley(pos2(carte.left() + hpad + 14.0 * p, y_bloc), g_col.clone(), super::RED);
+        ui.painter().circle_filled(pos2(carte.left() + hpad + 6.0 * p, y_bloc + g_col.size().y * 0.5), 4.0 * p, super::RED);
+        y = y_bloc + g_col.size().y + 6.0 * p;
+    } else if let Some(g_nv) = &g_note_vide {
+        let y_bloc = y - 6.0 * p;
+        ui.painter().galley(pos2(carte.left() + hpad, y_bloc), g_nv.clone(), super::FAINT);
+        y = y_bloc + g_nv.size().y;
+    }
+
+    // --- Rangée d'actions : « Tester » (re-sonde manuelle) + « Retirer » (confirmation d'abord). ---
+    y += 8.0 * p;
+    let (clic_tester, w_tester) = peindre_bouton_outline(
+        ui,
+        pos2(carte.left() + hpad, y),
+        "Tester",
+        Id::new(("reglages_mcp_tester", serveur.nom.clone())),
+        interactive,
+        p,
         super::MUTED,
     );
-    let g_l2 = galley(ui, "à l'étape outils externes. Rien n'est encore configurable dans cette étape.", 11.0, super::MUTED);
-    // Hauteurs d'abord, peinture ensuite (les galleys sont des Arc — peindre les move).
-    let (h_t, h_1, h_2, w_t, w_1, w_2) = (g_t.size().y, g_l1.size().y, g_l2.size().y, g_t.size().x, g_l1.size().x, g_l2.size().x);
-    let y = contenu.center().y - (h_t + h_1 + h_2) * 0.5 - 6.0 * p;
-    let cx = contenu.center().x;
-    ui.painter().galley(pos2(cx - w_t * 0.5, y), g_t, super::TEXT);
-    ui.painter().galley(pos2(cx - w_1 * 0.5, y + h_t + 14.0 * p), g_l1, super::MUTED);
-    ui.painter().galley(pos2(cx - w_2 * 0.5, y + h_t + h_1 + 20.0 * p), g_l2, super::MUTED);
+    if clic_tester {
+        gestes.tester_mcp = Some(serveur.nom.clone());
+    }
+    let (clic_retirer, _) = peindre_bouton_outline(
+        ui,
+        pos2(carte.left() + hpad + w_tester + 8.0 * p, y),
+        "Retirer",
+        Id::new(("reglages_mcp_retirer", serveur.nom.clone())),
+        interactive,
+        p,
+        super::MUTED,
+    );
+    if clic_retirer && !confirmation {
+        etat.mcp_confirmation_retrait = Some(serveur.nom.clone()); // JAMAIS destructif au clic nu.
+    }
+
+    // --- Confirmation EXPLICITE en ligne dans la carte (spec gelé E12-REQ-05). ---
+    if confirmation {
+        y += 8.0 * p;
+        let g_q = galley(ui, &format!("Retirer « {} » ?", serveur.nom), 11.0, super::MUTED);
+        ui.painter().galley(
+            pos2(carte.left() + hpad, y + (h_actions - g_q.size().y) * 0.5),
+            g_q.clone(),
+            super::MUTED,
+        );
+        let x_boutons = carte.left() + hpad + g_q.size().x + 12.0 * p;
+        // « Confirmer » au rouge destructif (convention DESIGN.md) ; « Annuler » = RIEN.
+        // Largeur mesurée UNE FOIS (miroir test + bouton) — jamais deux galleys dérivantes.
+        let w_confirmer = galley(ui, "Confirmer", 11.0, super::RED).size().x + 22.0 * p;
+        let rect_confirmer = Rect::from_min_size(pos2(x_boutons, y), egui::vec2(w_confirmer, 26.0 * p));
+        etat.mcp_rect_confirmer = Some((serveur.nom.clone(), rect_confirmer)); // miroir test.
+        let (clic_conf, w_conf) = peindre_bouton_outline(
+            ui,
+            pos2(x_boutons, y),
+            "Confirmer",
+            Id::new(("reglages_mcp_confirmer", serveur.nom.clone())),
+            interactive,
+            p,
+            super::RED,
+        );
+        if clic_conf {
+            gestes.retirer_mcp = Some(serveur.nom.clone());
+            etat.mcp_confirmation_retrait = None;
+        }
+        let (clic_ann, _) = peindre_bouton_outline(
+            ui,
+            pos2(x_boutons + w_conf + 8.0 * p, y),
+            "Annuler",
+            Id::new(("reglages_mcp_annuler", serveur.nom.clone())),
+            interactive,
+            p,
+            super::TEXT,
+        );
+        if clic_ann {
+            etat.mcp_confirmation_retrait = None;
+        }
+    }
+    ui.add_space(10.0);
+}
+
+/// Bouton pointillé « + Ajouter un serveur MCP… » du comp (`.maddbtn`) : remplit la largeur,
+/// liseré accent pointillé, ouvre/ferme le formulaire inline.
+fn peindre_bouton_ajout_mcp(ui: &mut egui::Ui, etat: &mut EtatReglages, interactive: bool, p: f32) {
+    let rect = Rect::from_min_size(pos2(ui.cursor().min.x, ui.cursor().min.y), egui::vec2(ui.available_width(), 38.0 * p));
+    etat.mcp_rect_ajouter = Some(rect); // miroir test clic synthétique.
+    let resp = ui.interact(rect, Id::new("reglages_mcp_ajouter"), Sense::click());
+    if interactive && resp.clicked() {
+        etat.mcp_formulaire_ouvert = !etat.mcp_formulaire_ouvert;
+    }
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same((11.0 * p).round() as u8), super::ACCENT.gamma_multiply(0.06));
+    }
+    rect_pointille(ui.painter(), rect, p, super::ACCENT.gamma_multiply(0.40));
+    let g = galley(ui, "+ Ajouter un serveur MCP…", 12.0, super::ACCENT);
+    let pos = pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5);
+    ui.painter().galley(pos, g.clone(), super::ACCENT);
+    ui.painter().galley(pos + egui::vec2(0.5 * p, 0.0), g, super::ACCENT); // gras simulé (idiome).
+    ui.advance_cursor_after_rect(rect);
+    ui.add_space(4.0);
+}
+
+/// Champ de saisie du formulaire MCP : label micro FAINT + boîte au comp (`boite_champ`) +
+/// placeholder italique FAINT quand vide (idiome champ clé API).
+fn champ_saisie_mcp(ui: &mut egui::Ui, etiquette: &str, hint: &str, texte: &mut String, p: f32) {
+    let g = galley(ui, etiquette, 10.0, super::FAINT);
+    ui.painter().galley(ui.cursor().min, g.clone(), super::FAINT);
+    ui.advance_cursor_after_rect(Rect::from_min_size(ui.cursor().min, g.size()));
+    ui.add_space(6.0);
+    let edit = egui::TextEdit::singleline(texte)
+        .desired_width(f32::INFINITY)
+        .frame(false)
+        .margin(egui::vec2(14.0 * p, 0.0))
+        .vertical_align(egui::Align::Center);
+    let (_resp, outer) = boite_champ(ui, ui.available_width(), H_CHAMP * p, edit, p);
+    if texte.is_empty() {
+        let g_ph = galley_italique(ui, hint, 12.0, super::FAINT);
+        ui.painter().galley(
+            pos2(outer.left() + 14.0 * p, outer.center().y - g_ph.size().y * 0.5),
+            g_ph,
+            super::FAINT,
+        );
+    }
+    ui.add_space(12.0);
+}
+
+/// Formulaire inline d'ajout au comp (`.mform`) : carte P2 + Nom du serveur + Commande de
+/// lancement (stdio) + bouton « Connecter ». E12-REQ-01 : champ vide → bouton DÉSACTIVÉ, ZÉRO
+/// commande émise ; la commande part TELLE QUE SAISIE (tokenisation moteur, jamais un shell).
+fn peindre_formulaire_mcp(
+    ui: &mut egui::Ui,
+    etat: &mut EtatReglages,
+    interactive: bool,
+    p: f32,
+    gestes: &mut Gestes,
+) {
+    let hpad = 14.0 * p;
+    let vpad = 13.0 * p;
+    // Hauteur mesurée : 2 × (label 15 + 6 + champ 41 + 12) + bouton 34 + padges.
+    let h_total = vpad + 2.0 * (15.0 * p + 6.0 * p + H_CHAMP * p + 12.0 * p) + 34.0 * p + vpad;
+    let carte = Rect::from_min_size(
+        pos2(ui.cursor().min.x, ui.cursor().min.y),
+        egui::vec2(ui.available_width(), h_total),
+    );
+    ui.allocate_rect(carte, Sense::hover());
+    let r = CornerRadius::same((11.0 * p).round() as u8);
+    ui.painter().rect_filled(carte, r, super::P2);
+    ui.painter().rect_stroke(carte, r, Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
+    let interior = Rect::from_min_max(
+        pos2(carte.left() + hpad, carte.top() + vpad),
+        pos2(carte.right() - hpad, carte.bottom() - vpad),
+    );
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(interior), |f| {
+        if !interactive {
+            f.disable();
+        }
+        champ_saisie_mcp(f, "NOM DU SERVEUR", "filesystem", &mut etat.mcp_nom_saisi, p);
+        champ_saisie_mcp(
+            f,
+            "COMMANDE DE LANCEMENT (STDIO)",
+            "npx -y @modelcontextprotocol/server-filesystem ~/Documents/ProjetsAI",
+            &mut etat.mcp_commande_saisie,
+            p,
+        );
+        // « Connecter » — désactivé tant qu'un champ est vide (ZÉRO commande émise, E12-REQ-01).
+        let pret = !etat.mcp_nom_saisi.trim().is_empty() && !etat.mcp_commande_saisie.trim().is_empty();
+        let g_btn = galley(f, "Connecter", 12.5, super::TEXT);
+        let bouton = Rect::from_min_size(f.cursor().min, egui::vec2(g_btn.size().x + 28.0 * p, 34.0 * p));
+        let clic = interactive && pret && f.interact(bouton, Id::new("reglages_mcp_connecter"), Sense::click()).clicked();
+        let (fond, texte) = if pret {
+            (super::ACCENT, super::TEXT)
+        } else {
+            (super::ACCENT.gamma_multiply(0.40), super::TEXT.gamma_multiply(0.55))
+        };
+        let r_bouton = CornerRadius::same((8.0 * p).round() as u8);
+        f.painter().rect_filled(bouton, r_bouton, fond);
+        f.painter().galley(
+            pos2(bouton.center().x - g_btn.size().x * 0.5, bouton.center().y - g_btn.size().y * 0.5),
+            g_btn,
+            texte,
+        );
+        if clic {
+            // Commande TELLE QUE SAISIE — la tokenisation (shell-words, `~` initial seul) vit
+            // côté moteur/core, jamais un shell. Le dispatch main.rs pousse l'entrée config +
+            // `AjouterServeurMcp` (sonde immédiate).
+            gestes.ajouter_mcp = Some((etat.mcp_nom_saisi.clone(), etat.mcp_commande_saisie.clone()));
+            // Brouillon frais : rouvrir le formulaire ne doit JAMAIS montrer le texte du
+            // serveur précédent (et alimente un ajout dupliqué).
+            etat.mcp_nom_saisi.clear();
+            etat.mcp_commande_saisie.clear();
+            etat.mcp_formulaire_ouvert = false;
+        }
+    });
+}
+
+/// Panneau droit explicatif de l'onglet MCP (comp `.regright`) — STATIQUE : « À quoi ça sert » +
+/// « La sélection est PAR SESSION » (textes du comp, rien n'y est interactif).
+fn peindre_panneau_droit_mcp(ui: &egui::Ui, zone: Rect, p: f32) {
+    let x0 = zone.left() + 24.0 * p;
+    let w_txt = zone.width() - 48.0 * p;
+    let mut y = zone.top() + 20.0 * p;
+    let sections: [(&str, &str); 2] = [
+        (
+            "À QUOI ÇA SERT",
+            "Un serveur MCP donne des mains aux agents : mémoire persistante, contrôle du bureau, \
+accès fichiers… Le cockpit liste ce qui est installé sur ta machine et teste chaque connexion.",
+        ),
+        (
+            "LA SÉLECTION EST PAR SESSION",
+            "Chaque session ne charge que les outils cochés — moins de bruit pour le modèle, \
+surface d'action réduite. Ta sélection par défaut se persiste.",
+        ),
+    ];
+    for (titre, texte) in sections {
+        let g_t = galley(ui, titre, 10.0, super::FAINT);
+        ui.painter().galley(pos2(x0, y), g_t.clone(), super::FAINT);
+        y += g_t.size().y + 8.0 * p;
+        let g_p = galley_wrap(ui, texte, 11.0, super::MUTED, w_txt);
+        ui.painter().galley(pos2(x0, y), g_p.clone(), super::MUTED);
+        y += g_p.size().y + 16.0 * p;
+    }
 }
 
 // --- Tests : sémantique pure de la slice ------------------------------------------------------------
@@ -1832,5 +2611,255 @@ mod tests {
             wording_echec_carte("transport [serveur_eteint] — le serveur ne répond pas"),
             "Évaluation échouée — transport [serveur_eteint] — le serveur ne répond pas. Aucun verdict écrit ; le verdict précédent fait foi."
         );
+    }
+
+    // --- E12 S2 — persistance des serveurs MCP + consommation pure des événements poussés ----------
+
+    use bmad_core::mcp::OutilDecouvert;
+    use bmad_engine::mcp::EtatServeurMcp;
+
+    fn outil(nom: &str) -> OutilDecouvert {
+        OutilDecouvert { nom: nom.to_owned(), description: String::new(), schema: serde_json::json!({"type": "object"}) }
+    }
+
+    /// E12-REQ-01/persistance (INV-3) — aller-retour : UNE ligne `mcp_serveur = <JSON>` par
+    /// serveur, dans l'ordre ; `url_searxng` clé scalaire ; caractères arbitraires (= ; " ✓)
+    /// survivent TELLS QUELS (le parser split sur le PREMIER `=` — JSON sans ambiguïté).
+    #[test]
+    fn serveurs_mcp_persistance_aller_retour() {
+        let mut e = EtatReglages::default();
+        e.url_searxng = "http://192.168.1.9:8080".to_owned();
+        e.serveurs = vec![
+            ServeurMcpMiroir {
+                nom: "basic-memory".to_owned(),
+                commande: "uvx basic-memory --db =x;\"y\" ✓".to_owned(),
+                outils_coches: vec!["search_notes".to_owned()],
+                outils_decouverts: vec![
+                    outil("search_notes"),
+                    OutilDecouvert { nom: "remember".to_owned(), description: "lit = « oui » ; ok, \"guillemets\"".to_owned(), schema: serde_json::json!({"type": "object"}) },
+                ],
+            },
+            ServeurMcpMiroir { nom: "filesystem".to_owned(), commande: "npx -y serveur ~/Docs".to_owned(), outils_coches: Vec::new(), outils_decouverts: vec![outil("lire")] },
+        ];
+        let brut = serialiser(&e);
+        assert_eq!(brut.lines().filter(|l| l.starts_with("mcp_serveur =")).count(), 2, "une ligne par serveur");
+        let relu = parser(&brut);
+        assert_eq!(relu.serveurs, e.serveurs, "ordre + contenu TELLS QUELS");
+        assert_eq!(relu.url_searxng, e.url_searxng);
+        // Les champs transitoires MCP ne sont JAMAIS sérialisés (precedent `voir_mcp`).
+        assert!(!brut.contains("mcp_etats") && !brut.contains("mcp_verdicts") && !brut.contains("mcp_formulaire"));
+    }
+
+    /// INV-3 — ligne `mcp_serveur` JSON corrompue : sautée SANS écraser les autres entrées ni
+    /// paniquer ; les autres clés du fichier restent prises. Doublon de `nom` (fichier édité à
+    /// la main) : ligne sautée, la PREMIÈRE entrée gagne — un doublon casserait le toggle chips
+    /// (`position`) et retirer (`retain`).
+    #[test]
+    fn serveur_mcp_corrompu_ligne_sautee() {
+        let bon = serde_json::to_string(&ServeurMcpMiroir { nom: "a".to_owned(), commande: "c".to_owned(), outils_coches: vec!["t".to_owned()], outils_decouverts: vec![outil("t")] }).unwrap();
+        let doublon = serde_json::to_string(&ServeurMcpMiroir { nom: "a".to_owned(), commande: "autre.py".to_owned(), outils_coches: Vec::new(), outils_decouverts: vec![] }).unwrap();
+        let brut = format!(
+            "url = http://serveur/local/v1\nmcp_serveur = {{pas du json\nmcp_serveur = {bon}\nmcp_serveur = \"juste une chaine\"\nmcp_serveur = {doublon}\n"
+        );
+        let e = parser(&brut);
+        assert_eq!(e.serveurs.len(), 1, "seule la ligne valide est prise, doublon sauté");
+        assert_eq!(e.serveurs[0].nom, "a");
+        assert_eq!(e.serveurs[0].commande, "c", "la PREMIÈRE entrée gagne");
+        assert_eq!(e.url, "http://serveur/local/v1", "les autres clés ne sont pas écrasées");
+    }
+
+    /// `appliquer_evt_mcp` — chaque variant + guards : verdicts vs états (INV-2), coche-tout au
+    /// SEUL geste d'ajout, re-test sans effet sur les coches, serveur absent de la config ignoré
+    /// (retrait gagne), variants inconnus ignorés (AD-14).
+    #[test]
+    fn appliquer_evt_mcp_variants_et_guards() {
+        // --- Inventaire + coche-tout au geste d'ajout (Q1). ---
+        let mut e = EtatReglages::default();
+        e.serveurs.push(ServeurMcpMiroir { nom: "srv".to_owned(), commande: "c".to_owned(), outils_coches: Vec::new(), outils_decouverts: Vec::new() });
+        e.mcp_ajouts_en_cours.push("srv".to_owned());
+        appliquer_evt_mcp(
+            &mut e,
+            &EngineEvent::ServeurMcpOutils { serveur: "srv".to_owned(), outils: vec![outil("lire"), outil("ecrire")] },
+        );
+        assert_eq!(e.serveurs[0].outils_decouverts.len(), 2, "cache écrit en config");
+        assert_eq!(e.serveurs[0].outils_coches, vec!["lire", "ecrire"], "coche-tout au seul geste d'ajout");
+        assert!(e.mcp_ajouts_en_cours.is_empty(), "ajout en attente consommé");
+
+        // --- Re-test : cache rafraîchi, COCHES INTACTES. ---
+        e.serveurs[0].outils_coches = vec!["lire".to_owned()];
+        appliquer_evt_mcp(
+            &mut e,
+            &EngineEvent::ServeurMcpOutils { serveur: "srv".to_owned(), outils: vec![outil("lire"), outil("ecrire"), outil("novel")] },
+        );
+        assert_eq!(e.serveurs[0].outils_decouverts.len(), 3, "cache rafraîchi à chaque sonde");
+        assert_eq!(e.serveurs[0].outils_coches, vec!["lire"], "un re-test ne touche JAMAIS les coches");
+
+        // --- Verdicts vs états (INV-2) : SondeEnCours → Connecte → Actif → Arrete. ---
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::SondeEnCours });
+        assert_eq!(e.mcp_verdicts["srv"], VerdictSonde::EnCours);
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Connecte { outils: 3 } });
+        assert_eq!(e.mcp_verdicts["srv"], VerdictSonde::Connecte { outils: 3 });
+        // `Actif`/`Arrete` : pill seulement — le verdict du dot est INTACT.
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Actif { pid: 42 } });
+        assert_eq!(e.mcp_etats["srv"], EtatServeurMcp::Actif { pid: 42 });
+        assert_eq!(e.mcp_verdicts["srv"], VerdictSonde::Connecte { outils: 3 }, "Actif n'écrase jamais le verdict");
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Arrete { raison: "sonde_ok".to_owned() } });
+        assert_eq!(e.mcp_verdicts["srv"], VerdictSonde::Connecte { outils: 3 }, "Arrete n'écrase jamais le verdict");
+        // `Collision` : message moteur porté en `mcp_etats` (peinture : chips barrées +
+        // désactivées — E12-REQ-03, jamais d'ombre silencieuse) — verdict INTACT (INV-2).
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Collision { message: "collision de nommage".to_owned() } });
+        assert_eq!(e.mcp_etats["srv"], EtatServeurMcp::Collision { message: "collision de nommage".to_owned() }, "message moteur porté pour la peinture");
+        assert_eq!(e.mcp_verdicts["srv"], VerdictSonde::Connecte { outils: 3 }, "Collision n'écrase jamais le verdict");
+        // Injoignable remplace le verdict (la sonde EST la preuve).
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Injoignable { cause: "x".to_owned() } });
+        assert_eq!(e.mcp_verdicts["srv"], VerdictSonde::Injoignable { cause: "x".to_owned() });
+
+        // --- Garde retrait : serveur absent de la config → poussée ignorée (retrait gagne). ---
+        e.serveurs.retain(|s| s.nom != "srv");
+        e.mcp_etats.clear();
+        e.mcp_verdicts.clear();
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Connecte { outils: 1 } });
+        appliquer_evt_mcp(&mut e, &EngineEvent::ServeurMcpOutils { serveur: "srv".to_owned(), outils: vec![outil("z")] });
+        assert!(e.mcp_etats.is_empty() && e.mcp_verdicts.is_empty() && e.serveurs.is_empty(), "retrait gagne");
+
+        // --- Verdict terminal consomme l'ajout en attente (Connecte → coches depuis le cache). ---
+        let mut e2 = EtatReglages::default();
+        e2.serveurs.push(ServeurMcpMiroir {
+            nom: "srv".to_owned(),
+            commande: "c".to_owned(),
+            outils_coches: Vec::new(),
+            outils_decouverts: vec![outil("a"), outil("b")], // cache déjà écrit par l'inventaire.
+        });
+        e2.mcp_ajouts_en_cours.push("srv".to_owned());
+        appliquer_evt_mcp(&mut e2, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Connecte { outils: 2 } });
+        assert_eq!(e2.serveurs[0].outils_coches, vec!["a", "b"], "Connecte → tous cochés depuis le cache");
+        assert!(e2.mcp_ajouts_en_cours.is_empty());
+
+        // --- Injoignable terminal : listé SANS coches (honnête). ---
+        let mut e3 = EtatReglages::default();
+        e3.serveurs.push(ServeurMcpMiroir { nom: "srv".to_owned(), commande: "c".to_owned(), outils_coches: vec!["a".to_owned()], outils_decouverts: vec![outil("a")] });
+        e3.mcp_ajouts_en_cours.push("srv".to_owned());
+        appliquer_evt_mcp(&mut e3, &EngineEvent::ServeurMcpEtat { serveur: "srv".to_owned(), etat: EtatServeurMcp::Injoignable { cause: "x".to_owned() } });
+        assert!(e3.serveurs[0].outils_coches.is_empty(), "Injoignable → listé sans coches");
+        assert!(e3.mcp_ajouts_en_cours.is_empty());
+
+        // --- AD-14 : variants inconnus ignorés (même garde que `chat::appliquer`). ---
+        let mut e4 = EtatReglages::default();
+        appliquer_evt_mcp(&mut e4, &EngineEvent::Vivacite { sessions: vec!["x".to_owned()] });
+        appliquer_evt_mcp(&mut e4, &EngineEvent::Delta { session: "x".to_owned(), texte: "bruit".to_owned() });
+        assert!(e4.est_defaut(), "aucun effet sur l'état pour les variants inconnus");
+    }
+
+    /// E12 S2 — l'onglet MCP piloté EN TÊTE (harnais synthétique — même idiome que les tests
+    /// rail : frame de chauffe + `Event::PointerButton`) : clic chip → toggle `outils_coches`
+    /// (exposé à la session) ; clic « Confirmer » → geste retrait + confirmation consommée ;
+    /// clic bouton pointillé → formulaire inline ; clic pilule MCP → geste explorer (INV-1).
+    #[test]
+    fn peinture_onglet_mcp_gestes_synthetiques() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let mut etat = EtatReglages::default();
+        etat.voir_mcp = true;
+        etat.serveurs.push(ServeurMcpMiroir {
+            nom: "srv".to_owned(),
+            commande: "python3 x.py".to_owned(),
+            outils_coches: vec!["lire".to_owned()],
+            outils_decouverts: vec![outil("lire"), outil("ecrire")],
+        });
+        etat.mcp_confirmation_retrait = Some("srv".to_owned());
+        let run = |etat: &mut EtatReglages, events: Vec<egui::Event>, gestes: &mut Gestes| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let rect = ui.available_rect_before_wrap();
+                        let mut ping = crate::ping::EtatPing::default();
+                        let mut carte = EtatCarteGate::default();
+                        *gestes = peindre_panneau(ui, rect, etat, &mut ping, &mut carte, true);
+                    });
+                },
+            );
+        };
+
+        // Frame de chauffe : les rects peints sont miroités (precedent `EtatCarteGate`).
+        let mut gestes = Gestes::default();
+        run(&mut etat, vec![], &mut gestes);
+        assert!(!etat.mcp_rect_chips.is_empty(), "chips miroitées");
+        assert!(etat.mcp_rect_ajouter.is_some(), "bouton pointillé miroité");
+        assert!(etat.mcp_rect_confirmer.is_some(), "« Confirmer » miroité");
+        assert!(etat.mcp_rect_pill_mcp.is_some(), "pilule MCP miroitée");
+
+        // Clic sur la chip « ecrire » (décochée) → cochée (exposée à la session).
+        let rect_ecrire = etat.mcp_rect_chips.iter().find(|(_, t, _)| t == "ecrire").expect("chip ecrire miroitée").2;
+        run(&mut etat, vec![clic(rect_ecrire.center(), true), clic(rect_ecrire.center(), false)], &mut gestes);
+        assert!(etat.serveurs[0].outils_coches.contains(&"ecrire".to_owned()), "clic chip → coché");
+
+        // Clic « Confirmer » → geste retrait + confirmation consommée (jamais destructif au clic nu).
+        let (_, rect_conf) = etat.mcp_rect_confirmer.clone().expect("confirmer miroité");
+        run(&mut etat, vec![clic(rect_conf.center(), true), clic(rect_conf.center(), false)], &mut gestes);
+        assert_eq!(gestes.retirer_mcp.as_deref(), Some("srv"), "« Confirmer » monte le geste retrait");
+        assert!(etat.mcp_confirmation_retrait.is_none(), "confirmation consommée");
+
+        // Clic bouton pointillé → formulaire inline ouvert.
+        let rect_aj = etat.mcp_rect_ajouter.expect("ajouter miroité");
+        run(&mut etat, vec![clic(rect_aj.center(), true), clic(rect_aj.center(), false)], &mut gestes);
+        assert!(etat.mcp_formulaire_ouvert, "bouton pointillé → formulaire");
+
+        // Clic pilule MCP → geste explorer (INV-1 : sondes à chaque affichage de l'onglet).
+        let rect_pill = etat.mcp_rect_pill_mcp.expect("pilule miroitée");
+        run(&mut etat, vec![clic(rect_pill.center(), true), clic(rect_pill.center(), false)], &mut gestes);
+        assert!(gestes.explorer_mcp, "clic pilule MCP → ExplorerServeursMcp");
+
+        // Collision (E12-REQ-03 — contrat figé) : chips barrées + désactivées + message moteur,
+        // JAMAIS d'ombre silencieuse — un clic chip ne doit RIEN exposer (coches intactes).
+        etat.mcp_etats.insert("srv".to_owned(), EtatServeurMcp::Collision { message: "collision de nommage".to_owned() });
+        run(&mut etat, vec![], &mut gestes); // frame collision : message peint, chips désactivées.
+        let rect_lire = etat.mcp_rect_chips.iter().find(|(_, t, _)| t == "lire").expect("chip lire miroitée").2;
+        run(&mut etat, vec![clic(rect_lire.center(), true), clic(rect_lire.center(), false)], &mut gestes);
+        assert_eq!(etat.serveurs[0].outils_coches, vec!["lire".to_owned(), "ecrire".to_owned()], "collision → clic chip sans effet (jamais d'ombre silencieuse)");
+    }
+
+    /// E12 S2 — l'état MCP transitoire (cartes, formulaire, confirmation) n'est JAMAIS persisté :
+    /// le serializer n'écrit que les clés connues (serveurs + url_searxng), le parser ne restaure
+    /// jamais un état transitoire (precedent `voir_mcp`/`timeout_brut`).
+    #[test]
+    fn etat_mcp_transitoire_non_serialise() {
+        let mut e = EtatReglages::default();
+        e.voir_mcp = true;
+        // UN serveur présent : la clé contractuelle `mcp_serveur =` EST écrite (elle contient
+        // « mcp_ » — l'assertion est scopée aux clés transitoires NOMMÉES, revue G9 : le test
+        // ne peut pas passer vaculement sur un fichier vide).
+        e.serveurs.push(ServeurMcpMiroir { nom: "srv".to_owned(), commande: "c".to_owned(), outils_coches: vec!["a".to_owned()], outils_decouverts: vec![outil("a")] });
+        e.mcp_formulaire_ouvert = true;
+        e.mcp_nom_saisi = "brouillon".to_owned();
+        e.mcp_commande_saisie = "brouillon.py".to_owned();
+        e.mcp_confirmation_retrait = Some("srv".to_owned());
+        e.mcp_ajouts_en_cours.push("srv".to_owned());
+        e.mcp_etats.insert("srv".to_owned(), EtatServeurMcp::SondeEnCours);
+        e.mcp_verdicts.insert("srv".to_owned(), VerdictSonde::EnCours);
+        let brut = serialiser(&e);
+        assert!(brut.contains("mcp_serveur ="), "la clé contractuelle est bien écrite (test non vaculement vrai)");
+        for cle in [
+            "mcp_etats",
+            "mcp_verdicts",
+            "mcp_ajouts_en_cours",
+            "mcp_formulaire",
+            "mcp_nom_saisi",
+            "mcp_commande_saisie",
+            "mcp_confirmation_retrait",
+            "mcp_rect",
+        ] {
+            assert!(!brut.contains(cle), "clé transitoire `{cle}` jamais au fichier plat");
+        }
+        let relu = parser(&brut);
+        assert!(!relu.mcp_formulaire_ouvert && relu.mcp_nom_saisi.is_empty());
+        assert!(relu.mcp_confirmation_retrait.is_none() && relu.mcp_ajouts_en_cours.is_empty());
+        assert!(relu.mcp_etats.is_empty() && relu.mcp_verdicts.is_empty());
     }
 }

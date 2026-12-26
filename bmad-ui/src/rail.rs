@@ -1004,6 +1004,16 @@ pub struct GestesPile {
     /// E10-REQ-02 — clic sur un lien markdown d'une bulle ASSISTANTE : cible BRUTE (le shell
     /// résout — preview empilée au-dessus du chat, refus FAINT au fil, ou rien).
     pub lien_bulle: Option<String>,
+    /// E12 S2 — clic sur la pilule « Serveurs MCP » (Réglages) : listing local + sondes
+    /// (`ExplorerServeursMcp`) à chaque affichage de l'onglet (INV-1).
+    pub explorer_mcp: bool,
+    /// E12 S2 — « Tester » d'une carte serveur MCP : re-sonde manuelle (`TesterServeurMcp`).
+    pub tester_mcp: Option<String>,
+    /// E12 S2 — « Connecter » du formulaire inline : (nom, commande TELLE QUE SAISIE) →
+    /// `AjouterServeurMcp`.
+    pub ajouter_mcp: Option<(String, String)>,
+    /// E12 S2 — « Confirmer » de la confirmation de retrait → `RetirerServeurMcp`.
+    pub retirer_mcp: Option<String>,
 }
 
 /// Wording FIGÉ du roster vide (EXPERIENCE § sélecteur, mot pour mot) — pas d'impasse rouge.
@@ -1541,6 +1551,18 @@ pub fn dessiner_couches(
                         gestes.clic_ping |= retours.clic_ping;
                         gestes.clic_evaluer |= retours.clic_evaluer;
                         gestes.fermer |= retours.fermer;
+                        // E12 S2 — merge des gestes de l'onglet « Serveurs MCP » (champs additifs
+                        // avec Default : les tests rail existants restent verts sans changement).
+                        gestes.explorer_mcp |= retours.explorer_mcp;
+                        if retours.tester_mcp.is_some() {
+                            gestes.tester_mcp = retours.tester_mcp;
+                        }
+                        if retours.ajouter_mcp.is_some() {
+                            gestes.ajouter_mcp = retours.ajouter_mcp;
+                        }
+                        if retours.retirer_mcp.is_some() {
+                            gestes.retirer_mcp = retours.retirer_mcp;
+                        }
                         continue;
                     }
                     dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);

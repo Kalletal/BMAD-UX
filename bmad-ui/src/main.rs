@@ -569,6 +569,10 @@ struct BmaStudioApp {
     /// E06 — dernière configuration envoyée au moteur (`Configurer`) : renvoyée à chaque édition
     /// des Réglages (le moteur ne lit JAMAIS la config app lui-même).
     config_envoyee: String,
+    /// E12 S2 — dernière config MCP envoyée au moteur (`ConfigurerMcp`) : renvoyée à CHAQUE
+    /// édition MCP (chips, ajout, retrait, switch web) — même discipline d'identité que
+    /// `config_envoyee`/`cle_config` (AD-21), trace distincte de l'écriture disque.
+    mcp_envoyee: String,
     /// E10-REQ-01 — cache d'affichage de la couche `Couche::Aperçu` (preview partagée empilée
     /// au-dessus du chat après un clic de lien de bulle). L'état vit dans le module Documents
     /// (relu du disque à chaque vN strictement supérieur — INV-3) ; le shell ne fait que le
@@ -640,7 +644,16 @@ impl BmaStudioApp {
             automatisme_compactage: Some(reglages.compactage_automatique),
         });
         let _ = engine_tx.send(EngineCommand::Souscrire);
-        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
+        // E12 S2 — miroir MCP AU BOOT (AD-18/C-2) : zéro spawn au lancement (INV-1 — le moteur
+        // ne fait que MIROITER la config ; le redémarrage ne fait que relire). Renvoyé à chaque
+        // édition via `cle_config_mcp` (bloc édition dans `update`).
+        let mcp_envoyee = cle_config_mcp(&reglages);
+        let _ = engine_tx.send(EngineCommand::ConfigurerMcp {
+            serveurs: reglages.serveurs.clone(),
+            recherche_web: reglages.searxng,
+            url_searxng: reglages.url_searxng.clone(),
+        });
+        Self { scroll_offset: 0.0, tip: TipState::default(), facepop: FacePopState::default(), catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, mcp_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
     }
 }
 
@@ -685,6 +698,76 @@ fn cle_config(r: &reglages::EtatReglages) -> String {
     )
 }
 
+/// E12 S2 — identité de la config MCP envoyée au moteur (`ConfigurerMcp`) : l'état COMPLET
+/// (serveurs avec caches + coches, switch web, url_searxng) — renvoyée à CHAQUE édition (chips,
+/// ajout, retrait, switch web), même discipline d'identité que [`cle_config`] (AD-21). Toute
+/// édition doit faire DIVERGER cette clé — un cas par édition pince l'identité (test dédié).
+fn cle_config_mcp(r: &reglages::EtatReglages) -> String {
+    format!(
+        "{}\u{1}\u{1}{}\u{1}\u{1}{}",
+        serde_json::to_string(&r.serveurs).unwrap_or_default(),
+        if r.searxng { 1 } else { 0 },
+        r.url_searxng,
+    )
+}
+
+/// E12 S2 (AD-19) — traduction PURE des gestes de l'onglet « Serveurs MCP » en commandes moteur
+/// + mutations de la config POSSÉDÉE par l'UI (AD-18/C-2 — le moteur ne l'écrit jamais). Le
+/// shell (`update`) ne passe que l'émetteur ; chaque geste est unitairement testé (explorer /
+/// tester / ajouter avec sa garde champ vide / retirer).
+fn traduire_gestes_mcp(
+    reglages: &mut reglages::EtatReglages,
+    gestes: &mut rail::GestesPile,
+    mut envoyer: impl FnMut(EngineCommand),
+) {
+    if gestes.explorer_mcp {
+        // INV-1 — listing local + sondes à CHAQUE affichage de l'onglet (déclencheurs : clic
+        // pilule, réouverture de Réglages avec `voir_mcp` vrai) ; zéro spawn au boot — le boot
+        // n'envoie que le miroir.
+        gestes.explorer_mcp = false;
+        envoyer(EngineCommand::ExplorerServeursMcp);
+    }
+    if let Some(serveur) = gestes.tester_mcp.take() {
+        envoyer(EngineCommand::TesterServeurMcp { serveur });
+    }
+    if let Some((nom, commande)) = gestes.ajouter_mcp.take() {
+        // Garde structurelle (E12-REQ-01) : champ vide → ZÉRO commande émise (le bouton est
+        // déjà désactivé peinture — doublée ici). Nom trimé AVANT stockage ; commande TELLE QUE
+        // SAISIE (tokenisation moteur, jamais un shell).
+        if !nom.trim().is_empty() && !commande.trim().is_empty() {
+            let nom = nom.trim().to_owned();
+            // Même nom présent → REMPLACE l'entrée existante (sémantique miroir `ajouter` de S1)
+            // — un doublon ferait rendre deux cartes la PREMIÈRE entrée et casserait le toggle
+            // chips (`position`) / retirer (`retain`).
+            let miroir = bmad_core::mcp::ServeurMcpMiroir {
+                nom: nom.clone(),
+                commande: commande.clone(),
+                outils_coches: Vec::new(),
+                outils_decouverts: Vec::new(),
+            };
+            match reglages.serveurs.iter().position(|s| s.nom == nom) {
+                Some(i) => reglages.serveurs[i] = miroir,
+                None => reglages.serveurs.push(miroir),
+            }
+            // Entrée config IMMÉDIATE (l'UI la POSSÈDE — persistance + `ConfigurerMcp` au
+            // frame suivant) + ajout en attente (coche-tout au premier verdict terminal).
+            reglages.mcp_ajouts_en_cours.push(nom.clone());
+            envoyer(EngineCommand::AjouterServeurMcp { nom, commande });
+        }
+    }
+    if let Some(serveur) = gestes.retirer_mcp.take() {
+        // Seul « Confirmer » monte ce geste (« Annuler » n'émet RIEN — la confirmation est
+        // posée peinture). La commande moteur part d'abord, la mutation config suit dans la
+        // même frame (Design Notes — le remplacement miroir de S1 est idempotent sur contenu
+        // identique ; le processus vivant est tué tracé `stop{raison:"retrait"}` côté moteur).
+        reglages.serveurs.retain(|s| s.nom != serveur);
+        reglages.mcp_etats.remove(&serveur);
+        reglages.mcp_verdicts.remove(&serveur);
+        reglages.mcp_ajouts_en_cours.retain(|n| *n != serveur);
+        envoyer(EngineCommand::RetirerServeurMcp { serveur });
+    }
+}
+
 /// E11-REQ-04 (revue) — identité de `Configurer` : les QUATRE knobs de compactage comptent dans
 /// [`cle_config`]. Retirer un knob du `format!` ferait sauter le renvoi `Configurer` à l'édition
 /// silencieusement (moteur au knob périmé, tous les tests verts) : un cas par knob pince l'identité.
@@ -714,6 +797,115 @@ mod tests_cle_config {
         let mut automatisme = reglages::EtatReglages::default();
         automatisme.compactage_automatique = false;
         assert_ne!(cle_config(&automatisme), cle_config(&reference), "le knob automatisme pinse l'identité");
+    }
+
+    /// E12 S2 — identité `ConfigurerMcp` : CHAQUE édition (chip, ajout, retrait, switch web,
+    /// `url_searxng`) fait diverger [`cle_config_mcp`] → le miroir COMPLET est renvoyé (AD-21).
+    #[test]
+    fn cle_config_mcp_pince_chaque_edition() {
+        use bmad_core::mcp::{OutilDecouvert, ServeurMcpMiroir};
+        let serveur = |nom: &str, coches: &[&str]| ServeurMcpMiroir {
+            nom: nom.to_owned(),
+            commande: "c".to_owned(),
+            outils_coches: coches.iter().map(|c| (*c).to_owned()).collect(),
+            outils_decouverts: vec![OutilDecouvert { nom: "lire".to_owned(), description: String::new(), schema: serde_json::json!({}) }],
+        };
+        let reference = reglages::EtatReglages::default();
+        assert_eq!(cle_config_mcp(&reference), cle_config_mcp(&reglages::EtatReglages::default()));
+
+        // Ajout → divergence ; puis chip (coche) → divergence à son tour.
+        let mut ajoute = reglages::EtatReglages::default();
+        ajoute.serveurs = vec![serveur("srv", &[])];
+        assert_ne!(cle_config_mcp(&ajoute), cle_config_mcp(&reference), "l'ajout pinse l'identité");
+        let mut chip = reglages::EtatReglages::default();
+        chip.serveurs = vec![serveur("srv", &["lire"])];
+        assert_ne!(cle_config_mcp(&chip), cle_config_mcp(&ajoute), "la chip pinse l'identité");
+
+        // Retrait → divergence.
+        let mut retire = reglages::EtatReglages::default();
+        retire.serveurs = vec![serveur("srv", &[]), serveur("autre", &[])];
+        let sans_autre = reglages::EtatReglages { serveurs: vec![serveur("srv", &[])], ..reglages::EtatReglages::default() };
+        assert_ne!(cle_config_mcp(&retire), cle_config_mcp(&sans_autre), "le retrait pinse l'identité");
+
+        // Switch web (miroité par `ConfigurerMcp`, PAS par `Configurer`) + `url_searxng`.
+        let mut web = reglages::EtatReglages::default();
+        web.searxng = true;
+        assert_ne!(cle_config_mcp(&web), cle_config_mcp(&reference), "le switch web pinse l'identité");
+        let mut url = reglages::EtatReglages::default();
+        url.url_searxng = "http://lan:8080".to_owned();
+        assert_ne!(cle_config_mcp(&url), cle_config_mcp(&reference), "l'url SearXNG pinse l'identité");
+    }
+
+    /// E12 S2 (revue G4) — [`traduire_gestes_mcp`] : chaque geste émet SA commande moteur ;
+    /// ajouter avec champ vide → ZÉRO commande et ZÉRO entrée ; nom trimé avant stockage /
+    /// émission (commande TELLE QUE SAISIE) ; même nom → REMPLACE (jamais de doublon) ;
+    /// retirer nettoie config + maps transitoires.
+    #[test]
+    fn traduire_gestes_mcp_chaque_geste() {
+        // Explorateur : clic pilule (ou réouverture avec `voir_mcp`) → `ExplorerServeursMcp`.
+        let mut reglages = reglages::EtatReglages::default();
+        let mut gestes = rail::GestesPile::default();
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        gestes.explorer_mcp = true;
+        traduire_gestes_mcp(&mut reglages, &mut gestes, |c| cmds.push(c));
+        assert!(matches!(cmds.as_slice(), [EngineCommand::ExplorerServeursMcp]), "explorer → une seule commande");
+        assert!(!gestes.explorer_mcp, "geste consommé");
+
+        // Tester → `TesterServeurMcp` (config inchangée).
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        gestes.tester_mcp = Some("srv".to_owned());
+        traduire_gestes_mcp(&mut reglages, &mut gestes, |c| cmds.push(c));
+        assert!(matches!(cmds.as_slice(), [EngineCommand::TesterServeurMcp { serveur }] if serveur == "srv"));
+
+        // Ajouter valide : entrée config immédiate + `AjouterServeurMcp` + ajout en attente.
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        gestes.ajouter_mcp = Some(("srv".to_owned(), "python3 x.py".to_owned()));
+        traduire_gestes_mcp(&mut reglages, &mut gestes, |c| cmds.push(c));
+        assert!(matches!(cmds.as_slice(), [EngineCommand::AjouterServeurMcp { nom, commande }] if nom == "srv" && commande == "python3 x.py"));
+        assert_eq!(reglages.serveurs.len(), 1, "entrée config immédiate");
+        assert_eq!(reglages.serveurs[0].commande, "python3 x.py");
+        assert_eq!(reglages.mcp_ajouts_en_cours, vec!["srv".to_owned()]);
+
+        // Garde champ vide : ZÉRO commande, ZÉRO entrée config (doublée peinture).
+        let mut reglages2 = reglages::EtatReglages::default();
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        gestes.ajouter_mcp = Some(("   ".to_owned(), "python3 x.py".to_owned()));
+        traduire_gestes_mcp(&mut reglages2, &mut gestes, |c| cmds.push(c));
+        gestes.ajouter_mcp = Some(("srv".to_owned(), "  ".to_owned()));
+        traduire_gestes_mcp(&mut reglages2, &mut gestes, |c| cmds.push(c));
+        assert!(cmds.is_empty(), "champ vide → aucune commande");
+        assert!(reglages2.serveurs.is_empty() && reglages2.mcp_ajouts_en_cours.is_empty());
+
+        // Nom trimé AVANT stockage/émission ; commande TELLE QUE SAISIE (spec).
+        let mut reglages3 = reglages::EtatReglages::default();
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        gestes.ajouter_mcp = Some(("  srv  ".to_owned(), " python3 x.py ".to_owned()));
+        traduire_gestes_mcp(&mut reglages3, &mut gestes, |c| cmds.push(c));
+        assert!(matches!(cmds.as_slice(), [EngineCommand::AjouterServeurMcp { nom, commande }] if nom == "srv" && commande == " python3 x.py "), "nom trimé, commande intacte");
+        assert_eq!(reglages3.serveurs[0].nom, "srv", "nom persisté trimé");
+
+        // Même nom présent → REMPLACE (sémantique S1) — jamais de doublon en config.
+        reglages3.serveurs[0].outils_coches = vec!["lire".to_owned()];
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        gestes.ajouter_mcp = Some(("srv".to_owned(), "nouvelle.py".to_owned()));
+        traduire_gestes_mcp(&mut reglages3, &mut gestes, |c| cmds.push(c));
+        assert_eq!(reglages3.serveurs.len(), 1, "remplacement, pas de doublon");
+        assert_eq!(reglages3.serveurs[0].commande, "nouvelle.py");
+        assert!(reglages3.serveurs[0].outils_coches.is_empty(), "entrée remplacée neuve");
+
+        // Retirer : config + maps transitoires nettoyées + `RetirerServeurMcp`.
+        reglages3.mcp_etats.insert("srv".to_owned(), bmad_engine::mcp::EtatServeurMcp::Arrete { raison: "x".to_owned() });
+        reglages3.mcp_verdicts.insert("srv".to_owned(), bmad_engine::mcp::VerdictSonde::Connecte { outils: 1 });
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        gestes.retirer_mcp = Some("srv".to_owned());
+        traduire_gestes_mcp(&mut reglages3, &mut gestes, |c| cmds.push(c));
+        assert!(matches!(cmds.as_slice(), [EngineCommand::RetirerServeurMcp { serveur }] if serveur == "srv"));
+        assert!(reglages3.serveurs.is_empty() && reglages3.mcp_etats.is_empty() && reglages3.mcp_verdicts.is_empty() && reglages3.mcp_ajouts_en_cours.is_empty());
+
+        // Aucun geste → ZÉRO commande (le boot n'émet que le miroir, INV-1).
+        let mut cmds: Vec<EngineCommand> = Vec::new();
+        traduire_gestes_mcp(&mut reglages3, &mut gestes, |c| cmds.push(c));
+        assert!(cmds.is_empty());
     }
 }
 
@@ -822,6 +1014,9 @@ impl eframe::App for BmaStudioApp {
                 chat: self.chat.as_mut(),
                 vivantes: &mut self.sessions.vivantes,
                 a_rescanner: &mut self.sessions_a_rescanner,
+                // E12 S2 — bras MCP : `ServeurMcpEtat`/`ServeurMcpOutils` consommés par la
+                // fonction PURE `reglages::appliquer_evt_mcp` (ordre de la file préservé).
+                mcp: Some(&mut self.reglages),
             },
             &recu_engine,
         );
@@ -898,6 +1093,13 @@ impl eframe::App for BmaStudioApp {
         if matches!(self.ping, ping::EtatPing::EnCours) {
             ctx.request_repaint();
         }
+        // E12 S2 — repaint continu tant qu'une sonde MCP vit (le dot pulsé est échantillonné au
+        // mur — même idiome que le ping) : l'onglet MCP doit rester pulsé sans event moteur.
+        if self.nav.couches.contains(&rail::Couche::Reglages)
+            && self.reglages.mcp_verdicts.values().any(|v| matches!(v, bmad_engine::mcp::VerdictSonde::EnCours))
+        {
+            ctx.request_repaint();
+        }
 
         // E07-REQ-04 — carte gate capacité : pompage du canal typé de l'évaluation en vol
         // (verdict appliqué / cause citable affichée — un échec est signalé, jamais masqué, INV-2),
@@ -965,6 +1167,22 @@ impl eframe::App for BmaStudioApp {
                     automatisme_compactage: Some(self.reglages.compactage_automatique),
                 });
                 self.config_envoyee = config;
+            }
+        }
+
+        // E12 S2 — édition de la config MCP (chips, ajout, retrait, switch web) : `ConfigurerMcp`
+        // COMPLET (serveurs + recherche_web + url_searxng) est RENVOYÉ à chaque divergence
+        // d'identité (AD-21 — même idiomme que `Configurer` ci-dessus). L'écriture disque est
+        // bloquée ? le miroir suit l'état EN MÉMOIRE (idiome E06 existant).
+        {
+            let config_mcp = cle_config_mcp(&self.reglages);
+            if config_mcp != self.mcp_envoyee {
+                let _ = self.engine_tx.send(EngineCommand::ConfigurerMcp {
+                    serveurs: self.reglages.serveurs.clone(),
+                    recherche_web: self.reglages.searxng,
+                    url_searxng: self.reglages.url_searxng.clone(),
+                });
+                self.mcp_envoyee = config_mcp;
             }
         }
 
@@ -1216,7 +1434,7 @@ impl eframe::App for BmaStudioApp {
             gestes.refuser = true;
         }
         pont::traduire_gestes_chat(&gestes, &mut *chat, &mut pont::PorteeMoteur(&mut *engine_tx));
-        if let Some(texte) = gestes.prefill {
+        if let Some(texte) = gestes.prefill.take() {
             // Clic carte-suggestion = PRÉ-REMPLIT + focus du composer, JAMAIS d'envoi auto (INV-1).
             if let Some(etat_chat) = chat.as_mut() {
                 etat_chat.composer = texte;
@@ -1246,9 +1464,23 @@ impl eframe::App for BmaStudioApp {
         if gestes.ouvrir_reglages {
             if !nav.couches.contains(&rail::Couche::Reglages) {
                 nav.couches.push(rail::Couche::Reglages);
+                // INV-1 (figé) — « CHAQUE affichage » de l'onglet MCP déclenche listing + sondes :
+                // rouvrir Réglages avec `voir_mcp` déjà vrai EST un affichage de l'onglet — même
+                // chemin que le clic pilule (levé ici, consommé par le dispatch MCP juste en dessous).
+                if reglages.voir_mcp {
+                    gestes.explorer_mcp = true;
+                }
             }
             ctx.request_repaint();
         }
+        // --- E12 S2 — gestes de l'onglet « Serveurs MCP » : traduits par la fonction PURE
+        // [`traduire_gestes_mcp`] (tests unitaires par geste) en commandes moteur + mutations de
+        // la config POSSÉDÉE par l'UI (AD-18/C-2 — le moteur ne l'écrit jamais).
+        // Les événements ont déjà été pompés AVANT ce dispatch dans la MÊME frame (ordre main.rs
+        // — Design Notes : la fenêtre de course cache/sonde converge par l'inventaire poussé).
+        traduire_gestes_mcp(reglages, &mut gestes, |commande| {
+            let _ = engine_tx.send(commande);
+        });
         if gestes.nouvelle_conversation {
             sessions.entrer_selecteur(racine_projet); // scan live du roster (INV-3) + corps en place.
             ctx.request_repaint();

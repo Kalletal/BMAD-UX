@@ -3,14 +3,14 @@ title: 'Onglet Serveurs MCP : cartes, chips cochables, ajout inline et retrait d
 type: feature
 ticket: '2'
 created: '2026-12-26'
-status: ready-for-dev
+status: built
 baseline_revision: 'ce8f83ee39f4da13c9cadbcb742f7fa93b05bb4b'
 route: full
 route_source: auto
 risk: medium
 review: thorough
 review_source: pinned
-lenses_ran: []
+lenses_ran: [blind-hunter, edge-case-hunter, verification-gap, intent-alignment]
 review_loop_iteration: 0
 context:
   - bmad-ui/src/reglages.rs
@@ -224,7 +224,64 @@ et C (fichier d'inventaire relu à la place — hors contrat de trace gelé, dé
 
 ## Plan Change Log
 
+- 2026-12-26 — correctif de revue G5 (INV-1 figé) : déclencheur « CHAQUE affichage de l'onglet »
+  étendu à la RÉOUVERTURE de Réglages — ouvrir la couche Réglages avec `voir_mcp` déjà vrai lève
+  `explorer_mcp` une fois (même chemin que le clic pilule, via [`traduire_gestes_mcp`]) ; les
+  verdicts périmés ne survivent plus à la fermeture/ouverture de la couche. Design Notes amendées
+  en conséquence.
+
 ## Review Triage Log
+
+Revue thorough 2026-12-26 — 4 lenses (blind-hunter, edge-case-hunter, verification-gap, intent-alignment), diff `ce8f83e..working tree`. Verdicts rendus avant regroupement ; sévérités des sous-agents ignorées.
+
+| Lens | Finding | Verdict | Evidence / route |
+| --- | --- | --- | --- |
+| blind-hunter / edge-case-hunter / verification-gap | Nom de serveur dupliqué admissible : le dispatch `ajouter_mcp` pousse sans contrôle d'unicité et le parser `mcp_serveur` accepte deux lignes même `nom` ; deux cartes rendent la PREMIÈRE entrée deux fois, le toggle chips (`position`) et `retirer` (`retain`) touchent la mauvaise/ligne double | medium | Vérifié : `main.rs` dispatch `reglages.serveurs.push` sans garde ; parser pousse toute ligne valide ; `peindre_colonne_mcp` itère via `find` (premier match). Geste utilisateur ordinaire (ajouter un nom existant) → config corrompue persistée. → patch (G1) |
+| blind-hunter | Brouillons du formulaire (`mcp_nom_saisi`/`mcp_commande_saisie`) conservés après « Connecter » : rouvrir le formulaire montre le texte du serveur précédent, alimente l'ajout dupliqué | low | Vérifié : `peindre_formulaire_mcp` ferme le formulaire sans vider les champs. → patch (G2) |
+| blind-hunter | Assertion « zéro inventaire sur sonde échouée » vacille : `attendre` jette les événements non-motifs, donc un `ServeurMcpOutils{mort}` poussé avant `Injoignable` serait avalé et le drain `try_recv` final passe sur canal vide | low | Vérifié : sémantique `attendre` (integration.rs) + drain final ; la garde ne peut pas échouer même si le bug existait. → patch (G3) |
+| blind-hunter / intent-alignment | Glu shell non testée : traduction gestes→commandes moteur, mutations config (push ajout / retain retrait), bloc miroir `ConfigurerMcp` à divergence, miroir de boot, merge rail, repaint sonde — aucun test n'exerce `BmaStudioApp::update` ; les tests prouvent que les gestes existent, pas ce que l'app ÉMET | medium | Vérifié : aucun test sur le dispatch MCP ; critères figés formulés au niveau « l'app shall émettre ». Racine commune = harnais de glu absent. → patch (G4) |
+| blind-hunter | Fallbacks silencieux (`unwrap_or_default` dans `cle_config_mcp`, `if let Ok` dans `serialiser`) | false | Réfuté : `ServeurMcpMiroir`/`OutilDecouvert` sont des données plates sérialisables (String/Vec/Value) — `to_string` ne peut pas échouer ; fallbacks = garde morte inatteignable, même idiomme que `cle_config` existant. |
+| blind-hunter / edge-case-hunter | « CHAQUE affichage de l'onglet » câblé au seul clic pilule : rouvrir Réglages avec `voir_mcp` déjà vrai affiche l'onglet sans `ExplorerServeursMcp` (verdicts périmés, zéro sonde) — INV-1 figé dit chaque affichage | medium | Vérifié : `explorer_mcp` posé uniquement dans `peindre_onglets` ; `voir_mcp` + verdicts survivent fermeture/ouverture de la couche. → patch (G5) |
+| blind-hunter | Boutons outline (Tester/Retirer/Confirmer/Annuler) sans état hover (idiome comp : `.maddbtn` a son hover) ; miroir `mcp_rect_pill_mcp` posé même non interactif | low | Vérifié : `peindre_bouton_outline` ne peint que stroke+galley. Hover → patch (G7) ; miroir rects = test-only, sans impact utilisateur → rejeté |
+| blind-hunter | Décalage hauteur/offset : message collision et note « aucun outil » peints à `y - 6p` SANS avancer `y` — la rangée d'actions peut peindre par-dessus un bloc wrapé (message collision 2 lignes, note 2 lignes en fenêtre étroite) | medium | Vérifié dans le code courant (reglages.rs:2093-2102) : `y` non avancé après le bloc ; `h_outils` réserve la place mais la peinture ne l'avance pas. → patch (G8) |
+| blind-hunter | Pas de convergence si le verdict terminal ne vient jamais (`mcp_ajouts_en_cours` bloqué, prochain inventaire recochant sans geste) | low | Rejeté (règle low) : exige une perte d'événement poussé (sondes bornées ⇒ verdict terminal toujours poussé ; moteur in-process) ; le correctif (mécanisme timeout/convergence) n'est pas une correction directe. |
+| blind-hunter | Régression de style « pas de newline en fin de fichier » + `#[allow(clippy::too_many_lines)]` contre le critère zéro warning | false | Réfuté : le newline manquant est PRÉEXISTANT (baseline `ce8f83e` se termine aussi sans `\n`) ; l'`allow` clippy ne touche pas le critère d'acceptation (`cargo test --workspace` vert, zéro warning — vérifié). |
+| blind-hunter | La checklist de revue visuelle du plan omet chip toggle / Collision / pulsation | false | Aucun défaut de code ; l'obligation visuelle est celle de la revue : exécutée autant que l'environnement le permet (capture boot + vérification INV-1 live), contrainte d'injection d'entrée consignée explicitement au log de revue. |
+| blind-hunter | Largeur « Confirmer » mesurée deux fois (galley inline + `peindre_bouton_outline`) | low | Vérifié : mêmes paramètres → même largeur aujourd'hui ; gâche négligeable + dérive latente. → patch nettoyage (G11) |
+| edge-case-hunter | Nom non trimé stocké (« x » passe le garde trim et persiste avec espaces) | low | Vérifié : dispatch garde sur `trim()` mais pousse/clone le nom brut. → patch (G10) |
+| verification-gap (pré-vérifié) | Contrat collision E12-REQ-03 (chips barrées + désactivées + message moteur) sans test aux deux couches ; retirer `!en_collision` du gate de clic (reglages.rs:2073) laisserait la suite verte en réactivant l'exposition silencieuse d'outils | medium | Evidence déposée acceptée sans re-vérification : aucun test ne construit `Collision` ; garde-fou figé non exercé. → patch (G6) |
+| verification-gap | `!brut.contains("mcp_")` de `etat_mcp_transitoire_non_serialise` fragile : la clé contractuelle `mcp_serveur =` contient « mcp_ » — l'assertion ne tient que parce que le fixture a zéro serveur | low | Vérifié : assertion à rescoper sur les clés transitoires nommées. → patch (G9) |
+| intent-alignment | Garde champ vide non testée aux deux niveaux | false | Réfuté par l'analyse du lens verification-gap : les deux gardes sont redondantes par design ; retirer l'une seule ne produit aucune régression visible consommateur ; aucun défaut à une ligne qu'un test pincerait. Critère robuste sans test. |
+| intent-alignment | Merge rail + repaint sonde non testés | medium | Regroupé avec G4 (même racine : glu shell sans harnais). |
+
+**Regroupements** : G1 = doublons de nom (3 membres, medium) · G4 = glu shell non testée (3 membres, medium) · G6 = collision non testée (2 membres, medium). G2, G3, G5, G7, G8, G9, G10, G11 = entrées singles. Aucune entrée `intent_gap` ni `bad_plan` → pas de boucle ; `review_loop_iteration` reste 0. Tous les survivants routés **patch** (correctifs diff-local, aucune surface publique neuve, états démontrés).
+
+## Journal de revue visuelle (règle AGENTS.md — 2026-12-26)
+
+- **Méthode** : app lancée depuis le workspace avec `XDG_CONFIG_HOME` isolé (scratchpad de la session)
+  — la config réelle de Gilles (`~/.config/bma-studio/config.toml`) n'a jamais été touchée (md5 inchangé).
+  Fenêtre « BMAStudio » 1280×800 ouverte pendant la vérification.
+- **Capture boot** : `~/.lmstudio/scratchpads/bf/e12-s2-visual/01-boot.png` — vue catalogue rendue
+  normalement, aucun chrome non voulu, titre de fenêtre correct.
+- **INV-1 vérifié en live au boot** : `ps` ne montre AUCUN processus tiers MCP (fixture / commande
+  fausse) et `_bmad-output/mcp/serveurs.jsonl` absent → zéro spawn au lancement ✓ (boot = miroir
+  `ConfigurerMcp` seul).
+- **Contrainte consignée explicitement (jamais omise en silence)** : l'injection d'entrée via
+  computer-use-linux est indisponible dans cette session — la route pointeur renvoie « Invalid URL »
+  (portal RemoteDesktop), la route clavier passe mais l'app n'a AUCUN chemin clavier vers Réglages
+  (engrenage + lien bloc vide chat = pointeur seul ; `Entrée` ne route que les décisions V8) ;
+  ydotool/xdotool/uinput absents (`doctor()`). L'onglet MCP n'a donc pas pu être piloté ni capturé
+  sur la fenêtre réelle (cartes, chips, ajout inline, confirmation de retrait).
+- **Preuve fonctionnelle compensatoire** : le harnais synthétique `peinture_onglet_mcp_gestes_synthetiques`
+  conduit de vrais `egui::Event::PointerButton` à travers le code de peinture réel et vérifie les effets
+  observables (toggle chip, « Confirmer » → geste retrait, bouton pointillé → formulaire, pilule → geste
+  explorer, collision → clic chip sans effet) ; tests purs verdict/cache/persistence ; test moteur du
+  canal inventaire.
+- **Écarts visuels constatés** : aucun capturé (onglet non pilotable) ; l'écart géométrique G8
+  (rangée d'actions par-dessus un bloc collision/note wrapé) a été corrigé préventivement en revue
+  (géométrie vérifiée au code) — confirmation visuelle à refaire quand l'injection d'entrée sera
+  restaurée.
+- App terminée en fin de revue ; aucun serveur ni watcher laissé vivant.
 
 ## Design Notes
 
@@ -242,9 +299,11 @@ et C (fichier d'inventaire relu à la place — hors contrat de trace gelé, dé
   point que la sémantique déjà testée S1 « Connecte poussé APRÈS cocher_tout ») — l'UI reçoit donc
   l'état ET l'inventaire dans le même drain de frame.
 - **« Premier affichage » = CHAQUE affichage de l'onglet** (INV-1 story : « le premier affichage de
-  l'onglet déclenche listing local + sondes ») : le clic sur la pilule pose `explorer_mcp` (le seul
-  point qui bascule `voir_mcp`) → `ExplorerServeursMcp` à chaque ouverture. Les sondes sont locales
-  (stdio) et tracées — geste autorisé par la lecture E12 de l'INV-1.
+  l'onglet déclenche listing local + sondes ») : le clic sur la pilule pose `explorer_mcp` →
+  `ExplorerServeursMcp` à chaque ouverture. AMENDE revue G5 (2026-12-26) : rouvrir la couche
+  Réglages avec `voir_mcp` déjà vrai EST un affichage de l'onglet — le dispatch lève `explorer_mcp`
+  une fois (même chemin que le clic pilule), sinon verdicts périmés affichés sans sonde. Les sondes
+  sont locales (stdio) et tracées — geste autorisé par la lecture E12 de l'INV-1.
 - **Bouton « Tester » par carte** : le contrat replie `TesterServeurMcp` (« re-sonde manuelle ») —
   sans appelant UI c'est de la surface morte ; bouton discret outline (idiome « Réessayer »), geste
   cohérent INV-2 (le dot redevient le verdict de CETTE sonde). Non illustré au comp — addition
