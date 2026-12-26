@@ -3,7 +3,7 @@ title: 'Client SearXNG sans clé : web_search et fetch_url, zéro émission hors
 type: feature
 ticket: '1'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: '03df0e37597b0edeb4be0a0a2e5b20f93ac001f1'
 route: full
 route_source: auto
@@ -187,3 +187,5 @@ Status: built
 **Vérification effectuée :** `cargo build --workspace` exit 0 zéro warning ; `cargo test --workspace` 449/0 (baseline 422 intacte, +27 nouveaux, aucun skipped) ; `cargo test -p bmad-engine --test integration e13` 12/12 ; audit matrice step-03 : chaque ligne couverte par un test runt et passed ; system prompt inchangé (diff lib.rs = 2 insertions seulement) ; aucune dépendance crate ajoutée (reqwest 0.12 existant).
 
 **Risques résiduels :** voir follow-up ci-dessus ; bornes AD-22 « PROPOSÉES » (recalibrage pilote S3 sur mesures réelles) ; vocabulaire typé étendu (`trop_de_redirections`, `timeout_searxng`, `corps_trop_volumineux`, `statut_inattendu`, `reponse_illisible`, `transport_searxng`) tracé au triage pour revue a posteriori Gilles.
+
+**Board — mark done sous mandat :** statut final du workflow = `built` (ligne Status ci-dessus, vérifié cohérent au commit `187a995`) ; marqué `done` sur le board sous le mandat global Gilles 2026-12-26 (« enchaîne toutes les story… jusqu'à la fin, ne me pose aucune question ») — revue thorough passée + vérification verte 449/0 ; validation a posteriori disponible pour Gilles (décision d'orchestration n°3 du handoff, tracée ici).
