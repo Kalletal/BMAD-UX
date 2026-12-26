@@ -5883,6 +5883,46 @@ fn e13_niveaux_2_et_3_refus_recherche_desactivee_zero_connexion() {
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 
+/// Miroir E13-REQ-01 — switch ACTIVÉ mais instance NON configurée (état atteignable :
+/// l'utilisateur active le switch avant de configurer son instance) : la publication a lieu (le
+/// gate niveau 1 ne teste que `actif`) mais le dispatch rend le refus typé `recherche_desactivee`
+/// à message ACTIONNABLE, et le compteur de connexions du stub reste À ZÉRO.
+#[test]
+fn e13_switch_actif_sans_instance_refus_actionnable_zero_connexion() {
+    let h = harnais(None);
+    let (url_searxng, connexions) = stub_searxng(|_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("200 OK", "application/json", b"{\"results\":[]}"));
+    });
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("w1", "web_search", json!({"requete": "x"}))], None)
+            )
+            .into_bytes());
+        }
+    });
+    // Switch activé, URL VIDE — l'instance n'est pas encore configurée.
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: String::new() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "refus_garde_fou");
+    assert_eq!(resultat["cause"], "recherche_desactivee");
+    assert!(resultat["extrait"].as_str().unwrap().contains("Recherche web des agents"), "message actionnable (switch nommé)");
+    assert!(resultat["extrait"].as_str().unwrap().contains("SearXNG"), "message actionnable (instance nommée)");
+    let _ = url_searxng; // le stub n'est JAMAIS contacté (voir compteur) ; la variable garde le sens.
+    assert_eq!(connexions.load(Ordering::Relaxed), 0, "ZÉRO connexion : l'état activé-sans-URL ne tente RIEN");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
 /// E13-REQ-02 chemin heureux — switch activé : `GET <url>/search?q=…&format=json` (+ optionnels
 /// seuls), ≤ 10 résultats + marqueur EXPLICITE, HTML retiré du snippet, résultat marqué
 /// `externe:true` + `source: searxng/web_search` au ledger, marqueur DUR au fil préfixé.
@@ -5997,6 +6037,10 @@ fn e13_fetch_url_refus_scheme_type_redirections() {
                 return;
             }
             let _ = flux.write_all(&reponse_http("200 OK", "text/plain", b"trop loin"));
+        } else if chemin.starts_with("/esc") {
+            // Redirection vers un schéma NON-http : le refus typé contractuel `scheme_refuse`
+            // doit remonter (pas une erreur Transport générique).
+            let _ = flux.write_all(b"HTTP/1.1 302 Found\r\nlocation: file:///etc/passwd\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
         } else {
             let _ = flux.write_all(&reponse_http("200 OK", "text/plain", b"inattendu"));
         }
@@ -6014,6 +6058,7 @@ fn e13_fetch_url_refus_scheme_type_redirections() {
                         ("f1", "fetch_url", json!({"url": "file:///etc/passwd"})),
                         ("f2", "fetch_url", json!({"url": format!("{}/bin", url_pour_stub)})),
                         ("f3", "fetch_url", json!({"url": format!("{}/r1", url_pour_stub)})),
+                        ("f4", "fetch_url", json!({"url": format!("{}/esc", url_pour_stub)})),
                     ],
                     None
                 )
@@ -6032,9 +6077,13 @@ fn e13_fetch_url_refus_scheme_type_redirections() {
         .iter()
         .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
         .collect();
-    assert_eq!(resultats.len(), 3);
+    assert_eq!(resultats.len(), 4);
     let causes: Vec<&str> = resultats.iter().map(|r| r["cause"].as_str().unwrap()).collect();
-    assert_eq!(causes, vec!["scheme_refuse", "type_refuse", "trop_de_redirections"], "refus typés dans l'ordre — plafond redirections HONNÊTE");
+    assert_eq!(
+        causes,
+        vec!["scheme_refuse", "type_refuse", "trop_de_redirections", "scheme_refuse"],
+        "refus typés dans l'ordre — 302 vers file:// = `scheme_refuse` contractuel, PAS `transport_searxng`"
+    );
     for resultat in &resultats {
         assert_eq!(resultat["statut"], "refus_garde_fou");
         assert_eq!(resultat["externe"], serde_json::Value::Null, "un refus ne porte AUCUN contenu externe");
@@ -6081,6 +6130,63 @@ fn e13_fetch_url_chemin_heureux_redirections_suivies() {
     assert_eq!(resultat["statut"], "ok");
     assert_eq!(resultat["externe"], true);
     assert_eq!(resultat["source"], "searxng/fetch_url");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-02 — le content-type `application/json` ACCEPTÉ au contrat (seconde branche de
+/// `texte_seul`, nommée contractuellement) est exercé bout en bout : 200 + corps texte JSON →
+/// succès borné, marqueur de troncature ABSENT sous le plafond.
+#[test]
+fn e13_fetch_url_content_type_json_accepte() {
+    let h = harnais(None);
+    let (url_searxng, _) = stub_searxng(|requete, mut flux| {
+        let chemin = requete.split_whitespace().nth(1).unwrap_or("");
+        if chemin.starts_with("/json") {
+            let _ = flux.write_all(&reponse_http("200 OK", "application/json", b"{\"texte\": \"valide\"}"));
+        } else {
+            let _ = flux.write_all(&reponse_http("200 OK", "text/plain", b"inattendu"));
+        }
+    });
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let url_pour_stub = url_searxng.clone();
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("f1", "fetch_url", json!({"url": format!("{}/json", url_pour_stub)}))], None)
+            )
+            .into_bytes());
+        }
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok", "`application/json` est accepté (contrat AD-22 pt 5)");
+    assert_eq!(resultat["externe"], true);
+    assert_eq!(resultat["source"], "searxng/fetch_url");
+    let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let re_post = corps.last().expect("re-POST");
+    // Le corps est au fil ÉCHAPPÉ (il voyage dans une chaîne JSON du POST) :
+    let valeur = serde_json::from_str::<serde_json::Value>(&re_post).expect("POST JSON");
+    let corps_brut = "{\"texte\": \"valide\"}";
+    let au_fil = valeur["messages"]
+        .as_array()
+        .expect("messages[]")
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .any(|m| m["content"].as_str().unwrap_or("").contains(&corps_brut.to_string()));
+    assert!(au_fil, "le corps texte JSON est au fil (relu du message role:tool du POST)");
+    assert!(!re_post.contains("[tronqué"), "marqueur ABSENT sous le plafond");
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 
@@ -6180,6 +6286,61 @@ fn e13_taint_du_tour_approbation_pour_chaine() {
         .map(|l| (l["appel"].as_u64().unwrap() as u32, l["statut"].as_str().unwrap().to_owned()))
         .collect();
     assert_eq!(statuts, vec![(1, "ok".to_owned()), (2, "ok".to_owned())], "web exécuté sans friction, cœur enchaîné APRÈS approbation explicite");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-03 — enchaînement WEB→WEB sous taint : un SECOND `web_search` du MÊME tour exige
+/// l'approbation explicite AVANT toute nouvelle connexion (compteur FIGÉ entre les deux appels —
+/// le bloc taint de `executer_appel_web` est pincé, pas seulement l'arm générique du
+/// classificateur destructeur côté cœur).
+#[test]
+fn e13_taint_chaine_web_web_approbation_avant_connexion() {
+    let h = harnais(None);
+    let corps_json = json_searxng(1, "snippet");
+    let (url_searxng, connexions) = stub_searxng(move |_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("200 OK", "application/json", corps_json.as_bytes()));
+    });
+    // Flux déterministe par rang : 0 = premier web_search ; 1 = SECOND web_search (même tour) ;
+    // ≥2 = texte (fin de tour).
+    let postes = Arc::new(AtomicUsize::new(0));
+    let cpt = Arc::clone(&postes);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        let n = cpt.fetch_add(1, Ordering::Relaxed);
+        let reponse = match n {
+            0 => reponse_tool_calls(&[("w1", "web_search", json!({"requete": "x"}))], None),
+            1 => reponse_tool_calls(&[("w2", "web_search", json!({"requete": "y"}))], None),
+            _ => reponse_texte("fait", None),
+        };
+        let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse).into_bytes());
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("double recherche".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+
+    // Le second appel web est SUSPENDU en approbation — et le compteur est FIGÉ à 1 : aucune
+    // nouvelle connexion avant la décision explicite.
+    let approbation = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    match approbation {
+        EngineEvent::ApprobationRequise { resume, nom, .. } => {
+            assert_eq!(resume, "enchaînement après contenu externe non fiable : searxng/web_search", "resume CONTRACTÉ (AD-22 pt 4)");
+            assert_eq!(nom, "web_search", "c'est l'appel WEB lui-même qui est suspendu");
+        }
+        _ => unreachable!(),
+    }
+    assert_eq!(connexions.load(Ordering::Relaxed), 1, "compteur FIGÉ : ZÉRO seconde connexion avant approbation");
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: true });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, appel, .. } if statut == "ok" && *appel == 2));
+    assert_eq!(connexions.load(Ordering::Relaxed), 2, "après approbation explicite, le second appel s'exécute");
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let sources: Vec<String> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| l["source"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(sources, vec!["searxng/web_search".to_owned(), "searxng/web_search".to_owned()]);
     let _ = std::fs::remove_dir_all(&h.racine);
 }
 

@@ -989,7 +989,7 @@ async fn executer_appel_web(
         }),
         Err(crate::searxng::ErreurSearxng::Timeout) => Some(SortieAppel {
             statut: StatutAppel::Timeout,
-            code: Some("timeout_recherche".to_owned()),
+            code: Some("timeout_searxng".to_owned()),
             texte_modele: crate::searxng::ErreurSearxng::Timeout.message(),
             octets: arguments.len() as u64,
             externe: false,

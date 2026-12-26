@@ -55,7 +55,10 @@ pub const MARQUEUR_TRONCATURE_SCRIPT_STDERR: &str = "\n[tronqué : 16 KiB attein
 pub const OUTILS: [&str; 5] = ["read_file", "glob", "write_artifact", "run_script", "update_state"];
 
 /// Les 2 outils WEB (Annexe A révisée, AD-22) — publiés SEULEMENT switch « Recherche web des
-/// agents » activé + instance SearXNG configurée (E13-REQ-01, niveau 1 du zéro émission) ;
+/// agents » ACTIVÉ (E13-REQ-01, niveau 1 du zéro émission : le gate de publication ne teste que
+/// `actif`, lecture verbatim de la story) ; l'état atteignable « activé sans instance configurée »
+/// est couvert au DISPATCH par le refus typé `recherche_desactivee` à message actionnable
+/// (voie `bmad-engine::outils::executer_appel_web`) ;
 /// noms RÉSERVÉS côté MCP ([`crate::mcp::NOMS_RESERVES_MCP`]) — un serveur MCP ne peut jamais
 /// les porter. Exécution : voie dédiée du seam unique ([bmad-engine src/outils.rs], AD-11) ;
 /// [`valider_appel`] continue de les REFUSER (défense en profondeur si la voie était sautée).

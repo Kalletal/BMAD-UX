@@ -39,6 +39,10 @@ pub const PLAFOND_RESULTATS_SEARXNG: usize = 10;
 pub const PLAFOND_BLOC_RESULTATS_OCTETS: usize = 32 * 1024;
 /// Corps `fetch_url` borné 256 KiB — MÊME plafond que `read_file` (AD-12/AD-22 pt 5).
 pub const PLAFOND_CORPS_FETCH_OCTETS: usize = bmad_core::outils::PLAFOND_LECTURE_OCTETS;
+/// Corps JSON de recherche borné 4 MiO — plafond GÉNÉREUX pour un JSON SearXNG légitime
+/// (≤ 10 résultats avec snippets) ; au-delà, refus typé — un corps énorme (instance mal
+/// configurée ou hostile) n'est JAMAIS bufferisé entièrement en mémoire.
+pub const PLAFOND_CORPS_RECHERCHE_OCTETS: usize = 4 * 1024 * 1024;
 /// Redirections `fetch_url` ≤ 3 — au-delà, refus typé honnête (Design Notes du plan).
 pub const PLAFOND_REDIRECTIONS_FETCH: usize = 3;
 
@@ -72,6 +76,9 @@ pub enum ErreurSearxng {
     StatutInattendu { statut: u16 },
     /// Corps JSON illisible ou sans tableau `results` (recherche).
     ReponseIllisible,
+    /// Corps de recherche au-delà de [`PLAFOND_CORPS_RECHERCHE_OCTETS`] — lecture bornée
+    /// chunk par chunk (même discipline que [`fetcher`]) ; le message cite les octets lus.
+    CorpsTropVolumineux { octets: usize },
     /// Erreur transport/reqwest — message citable, jamais un panic.
     Transport(String),
     /// Timeout (borne [`BORNE_RECHERCHE_SEARXNG`]).
@@ -88,8 +95,9 @@ impl ErreurSearxng {
             ErreurSearxng::TropDeRedirections => "trop_de_redirections",
             ErreurSearxng::StatutInattendu { .. } => "statut_inattendu",
             ErreurSearxng::ReponseIllisible => "reponse_illisible",
+            ErreurSearxng::CorpsTropVolumineux { .. } => "corps_trop_volumineux",
             ErreurSearxng::Transport(_) => "transport_searxng",
-            ErreurSearxng::Timeout => "timeout_recherche",
+            ErreurSearxng::Timeout => "timeout_searxng",
         }
     }
 
@@ -102,6 +110,7 @@ impl ErreurSearxng {
             ErreurSearxng::TropDeRedirections => "chaîne de redirections au-delà du plafond (≤ 3) — URL non récupérée".to_owned(),
             ErreurSearxng::StatutInattendu { statut } => format!("réponse HTTP inattendue : statut {statut}"),
             ErreurSearxng::ReponseIllisible => "réponse SearXNG illisible — JSON attendu avec un tableau `results`".to_owned(),
+            ErreurSearxng::CorpsTropVolumineux { octets } => format!("corps de recherche au-delà du plafond de {} octets ({} lus) — instance SearXNG trop babillarde ou mal configurée", PLAFOND_CORPS_RECHERCHE_OCTETS, octets),
             ErreurSearxng::Transport(m) => m.clone(),
             ErreurSearxng::Timeout => "timeout SearXNG (borne 15 s)".to_owned(),
         }
@@ -210,23 +219,30 @@ impl OptionsRecherche {
 /// L'URL de recherche : `GET {base}/search?q=<requête>&format=json` (+ optionnels uniquement).
 /// La base doit être une URL http(s) — sinon [`ErreurSearxng::SchemeRefuse`] (jamais de base
 /// vide ni `file://` : défense en profondeur, le switch miroité est déjà vérifié au seam).
+/// La base est NORMALISÉE via l'URL parsée : query/fragment d'une URL configurée par
+/// l'utilisateur ne contaminent JAMAIS l'URL de recherche (malformation silencieuse) ; seul
+/// le chemin (éventuel préfixe d'installation) est conservé.
 pub fn construire_url_recherche(url_base: &str, requete: &str, options: &OptionsRecherche) -> Result<String, ErreurSearxng> {
-    let base = url_base.trim().trim_end_matches('/');
-    let parsed = reqwest::Url::parse(base).map_err(|_| ErreurSearxng::SchemeRefuse { url: url_base.to_owned() })?;
+    let mut parsed = reqwest::Url::parse(url_base.trim()).map_err(|_| ErreurSearxng::SchemeRefuse { url: url_base.to_owned() })?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(ErreurSearxng::SchemeRefuse { url: url_base.to_owned() });
     }
-    let mut url = format!("{base}/search?q={}&format=json", encoder(requete));
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    let prefixe = parsed.path().trim_end_matches('/');
+    parsed.set_path(&format!("{prefixe}/search"));
+    let mut query = format!("q={}&format=json", encoder(requete));
     if let Some(categories) = &options.categories {
-        url.push_str(&format!("&categories={}", encoder(categories)));
+        query.push_str(&format!("&categories={}", encoder(categories)));
     }
     if let Some(language) = &options.language {
-        url.push_str(&format!("&language={}", encoder(language)));
+        query.push_str(&format!("&language={}", encoder(language)));
     }
     if let Some(pageno) = options.pageno {
-        url.push_str(&format!("&pageno={pageno}"));
+        query.push_str(&format!("&pageno={pageno}"));
     }
-    Ok(url)
+    parsed.set_query(Some(&query));
+    Ok(parsed.to_string())
 }
 
 /// Retire les balises (`<…>`) et plisse les espaces — « HTML complet jamais au fil » au sens
@@ -368,7 +384,17 @@ pub async fn rechercher(url_base: &str, requete: &str, options: &OptionsRecherch
         // Corps HTML là où le JSON est attendu : même cause actionnable que le 403 (AD-22 pt 5).
         return Err(ErreurSearxng::FormatJsonDesactive);
     }
-    let corps = reponse.text().await.map_err(erreur_transport)?;
+    // Lecture bornée CHUNK PAR CHUNK (même discipline que [`fetcher`]) : un corps JSON énorme
+    // n'est jamais bufferisé entièrement — au-delà du plafond, refus typé, JAMAIS muet.
+    let mut reponse = reponse;
+    let mut brut = Vec::new();
+    while let Some(chunk) = reponse.chunk().await.map_err(erreur_transport)? {
+        if brut.len() + chunk.len() > PLAFOND_CORPS_RECHERCHE_OCTETS {
+            return Err(ErreurSearxng::CorpsTropVolumineux { octets: brut.len() + chunk.len() });
+        }
+        brut.extend_from_slice(&chunk);
+    }
+    let corps = String::from_utf8_lossy(&brut).into_owned();
     let valeur: Value = serde_json::from_str(&corps).map_err(|_| ErreurSearxng::ReponseIllisible)?;
     let resultats = valeur.get("results").and_then(Value::as_array).ok_or(ErreurSearxng::ReponseIllisible)?;
     Ok(assembler_bloc(resultats))
@@ -404,6 +430,11 @@ pub async fn fetcher(url: &str) -> Result<TexteFil, ErreurSearxng> {
                 return Err(ErreurSearxng::StatutInattendu { statut: statut.as_u16() });
             };
             courant = courant.join(location).map_err(|_| ErreurSearxng::StatutInattendu { statut: statut.as_u16() })?;
+            // Schéma RE-VÉRIFIÉ après chaque join : une 302 vers `file:`/`data:` doit remonter
+            // en refus typé contractuel `scheme_refuse`, pas en erreur Transport générique.
+            if !matches!(courant.scheme(), "http" | "https") {
+                return Err(ErreurSearxng::SchemeRefuse { url: courant.to_string() });
+            }
             redirections += 1;
             continue;
         }
@@ -484,6 +515,12 @@ mod tests {
         let args = ArgsWebSearch { requete: "r".to_owned(), categories: Some("  ".to_owned()), language: None, pageno: None };
         let url = construire_url_recherche("http://x:8888", "r", &OptionsRecherche::depuis(&args)).unwrap();
         assert!(!url.contains("categories"), "{url}");
+        // Base avec query/fragment : NORMALISÉE — ils ne contaminent pas l'URL de recherche.
+        let url = construire_url_recherche("http://h:8888/?s=1#frag", "x", &OptionsRecherche::default()).unwrap();
+        assert_eq!(url, "http://h:8888/search?q=x&format=json", "{url}");
+        // Préfixe de chemin d'installation conservé.
+        let url = construire_url_recherche("http://h:8888/searxng/", "x", &OptionsRecherche::default()).unwrap();
+        assert_eq!(url, "http://h:8888/searxng/search?q=x&format=json", "{url}");
         // Bases refusées.
         assert_eq!(construire_url_recherche("", "x", &options).unwrap_err().code(), "scheme_refuse");
         assert_eq!(construire_url_recherche("file:///srv", "x", &options).unwrap_err().code(), "scheme_refuse");
@@ -584,6 +621,17 @@ mod tests {
         }
     }
 
+    /// Bornes CONTRACTUELLES (AD-22 pt 5) épinglées à leur valeur : changer une constante ou
+    /// retirer le timeout laisserait la suite verte au lieu de derivr silencieusement.
+    #[test]
+    fn bornes_contractuelles_epinglees() {
+        assert_eq!(BORNE_RECHERCHE_SEARXNG, Duration::from_secs(15), "timeout recherche 15 s (AD-22 pt 5)");
+        assert_eq!(PLAFOND_RESULTATS_SEARXNG, 10, "≤ 10 résultats + marqueur");
+        assert_eq!(PLAFOND_BLOC_RESULTATS_OCTETS, 32 * 1024, "bloc ≤ 32 KiB + marqueur");
+        assert_eq!(PLAFOND_CORPS_FETCH_OCTETS, 256 * 1024, "corps fetch_url ≤ 256 KiB (même plafond que read_file)");
+        assert_eq!(PLAFOND_REDIRECTIONS_FETCH, 3, "redirections ≤ 3");
+    }
+
     /// Les codes d'erreur sont citables et le 403 porte la recette actionnable (AD-22 pt 7).
     #[test]
     fn codes_et_message_actionnable() {
@@ -592,5 +640,8 @@ mod tests {
         assert_eq!(ErreurSearxng::SchemeRefuse { url: "file:///x".to_owned() }.code(), "scheme_refuse");
         assert_eq!(ErreurSearxng::TypeRefuse { content_type: "image/png".to_owned() }.code(), "type_refuse");
         assert_eq!(ErreurSearxng::TropDeRedirections.code(), "trop_de_redirections");
+        assert_eq!(ErreurSearxng::Timeout.code(), "timeout_searxng", "code neutre quant à l'outil (recherche ET fetch_url)");
+        assert_eq!(ErreurSearxng::CorpsTropVolumineux { octets: 5 }.code(), "corps_trop_volumineux");
+        assert!(ErreurSearxng::CorpsTropVolumineux { octets: 5 }.message().contains("5"), "message honnête citant les octets lus");
     }
 }
