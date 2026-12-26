@@ -76,8 +76,10 @@ pub struct EtatReglages {
     pub url: String,
     pub cle: String,
     pub timeout_s: u64,
-    /// E05-REQ-06 — ligne web « Recherche web des agents » : éteinte par défaut, AUCUN consommateur
-    /// avant P5. Le basculer ne peut rien casser : l'inertie est structurelle (rien ne lit ce flag).
+    /// E05-REQ-06 — ligne web « Recherche web des agents » : éteinte par défaut (décision Gilles
+    /// 2026-12-16), visible tous onglets au bandeau commun. CONSOMMÉE depuis E13 S1 : le flag est
+    /// persisté (`searxng =`) et miroité au moteur par `ConfigurerMcp` (`recherche_web`) — activé,
+    /// le moteur publie `web_search`/`fetch_url` ; éteint, zéro émission (E13-REQ-01, INV-1).
     pub searxng: bool,
     /// E05-REQ-05 (décision 1.b) — modèle par défaut choisi par clic dans la liste vérifiée ;
     /// survit au redémarrage via le champ `modele =` du fichier plat. Vide = aucun choix.
@@ -114,8 +116,11 @@ pub struct EtatReglages {
     /// Sérialisés UNE ligne JSON par serveur (`mcp_serveur =`, Design Notes) ; le moteur ne la
     /// lit JAMAIS lui-même — il la miroite via `ConfigurerMcp` à chaque édition.
     pub serveurs: Vec<ServeurMcpMiroir>,
-    /// E13 — URL SearXNG persistée et portée par `ConfigurerMcp` ; AUCUN champ URL ici ni
-    /// déclenchement réseau (le client SearXNG appartient à `epic-recherche-web`).
+    /// E13 — URL SearXNG SANS clé (contrainte gelée) persistée (`url_searxng =` scalaire BRUT,
+    /// aller-retour identité pincé en test) et portée par `ConfigurerMcp`. AUCUN champ URL en
+    /// Réglages — surface différée à décision Gilles (story S2 : « la surface URL ne suit que sur
+    /// décision » ; interim sanctuarisé : l'URL vit en config app documentée). Client moteur :
+    /// E13 S1 (`bmad-engine/src/searxng.rs`).
     pub url_searxng: String,
     // --- État MCP TRANSITOIRE de l'onglet (jamais sérialisé — précédent `voir_mcp`) ---------------
     /// Dernier état POUSSÉ par serveur (`ServeurMcpEtat`) : pill Actif/Inactif + collision.
@@ -752,7 +757,8 @@ fn peindre_onglets(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interact
 
 /// Ligne web en tête du comp (.regweb) : label micro gras + switch agrandi + wording d'état
 /// (toggleWeb) + mention droite « margin-left:auto ». Le clic ne fait que basculer le flag —
-/// inerte par construction jusqu'à P5 (aucun code ne lit `searxng`).
+/// CONSOMMÉ depuis E13 S1 : le flag est persisté et miroité au moteur par `ConfigurerMcp`
+/// (état COMPLET à chaque édition) ; éteint (défaut), zéro émission (E13-REQ-01).
 fn peindre_ligne_web(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, interactive: bool, p: f32) {
     let cy = ligne.center().y;
     let x0 = ligne.left() + 26.0 * p;
@@ -2374,6 +2380,28 @@ mod tests {
         assert_eq!(relu.searxng, e.searxng);
         assert_eq!(relu.modele, e.modele, "E05-REQ-05 DEFAULT_PERSIST : le champ `modele =` survit");
         assert!(!relu.est_defaut());
+    }
+
+    /// E13 S2 — `url_searxng` aller-retour : écrit BRUT par le serializer, lu littéral par le
+    /// parser — identité, y compris préfixe de chemin (recette AD-22 pt 7) et `=` dans la query
+    /// (le parser split sur le PREMIER `=` — sans ambiguïté). Interaction vérifiée avec le bug
+    /// backlog `bug-parser-config-guillemets-url-invalide` : CETTE clé n'est pas concernée par
+    /// l'asymétrie guillemets (brut→brut = identité ; le bug vise les configs écrites quotées
+    /// à la main — correctif séparé).
+    #[test]
+    fn url_searxng_aller_retour() {
+        let mut e = EtatReglages::default();
+        e.url_searxng = "http://pc-fixe:8888".to_owned();
+        assert_eq!(parser(&serialiser(&e)).url_searxng, "http://pc-fixe:8888");
+
+        let mut e2 = EtatReglages::default();
+        e2.url_searxng = "http://192.168.1.50:8888/searxng/?lang=fr".to_owned();
+        assert_eq!(parser(&serialiser(&e2)).url_searxng, e2.url_searxng, "identité avec `=` et préfixe");
+
+        // Défaut éteint + URL vide : la ligne documentée existe sans valeur fantôme cassante.
+        let defaut = EtatReglages::default();
+        assert!(defaut.url_searxng.is_empty());
+        assert_eq!(parser(&serialiser(&defaut)).url_searxng, "", "empty round-trip");
     }
 
     /// E06-REQ-04 / AD-6 — `budget_calibre` OPTIONNEL : absent du fichier par défaut (le
