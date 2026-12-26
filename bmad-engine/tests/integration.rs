@@ -5530,3 +5530,707 @@ fn arguments_non_objet_refus_sans_coercion() {
     assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "le refus précède tout spawn");
     let _ = std::fs::remove_dir_all(&h.racine);
 }
+
+// --- Gardes de régression VG-1..VG-5 (rétro E12, AI-1 priorité haute) ---------------------------------------
+//
+// Cinq gardes ECRISES CONTRE LE COMPORTEMENT ACTUEL, AVANT tout feat (E13 S1 modifie exactement
+// le `specs.extend` pincé par VG-1) : sans elles, une régression du câblage E12 passerait verte.
+
+/// VG-1 (rétro E12 AI-1 — « le gap le plus cher de l'épopée ») — publication des specs MCP au
+/// `tools[]` du CORPS DU POST ASSERTÉE : retirer le `specs.extend(specs_assemblees)` de `tour()`
+/// ferait disparaître tous les outils MCP du modèle avec la suite verte (le stub émet ses
+/// tool_calls quel que soit `tools[]`). Le corps capturé porte les outils CŒUR + l'outil MCP
+/// coché, et JAMAIS un outil décoché (« jamais tout-en-um »).
+#[test]
+fn vg1_publication_specs_mcp_au_corps_du_post() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps);
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("bonjour", None)));
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let premier = corps.first().expect("au moins un POST");
+    assert!(premier.contains("\"tools\""), "chaque POST porte tools[] (AD-9)");
+    assert!(premier.contains("read_file"), "les outils CŒUR sont publiés");
+    assert!(premier.contains("srv__echo"), "l'outil MCP coché est PUBLIÉ au corps du POST — pince le specs.extend de tour()");
+    assert!(!premier.contains("srv__gros"), "un outil NON coché n'est jamais publié");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VG-2 (rétro E12 AI-1) — relecture de la sélection À CHAQUE appel interne en PLEIN TOUR : un
+/// `ConfigurerMcp` décochant `echo` PENDANT l'exécution de m1 (marge : le fixture « lent » dort
+/// 5 s) vaut pour l'assemblage suivant — le corps du POST 1 ne porte PLUS `srv__echo`. Hoir les
+/// specs par tour exposerait un outil désélecté en plein tour sans que rien ne casse.
+#[test]
+fn vg2_relecture_selection_en_plein_tour() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "lent");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    // m1 est EN COURT d'exécution (fixture « lent » : 5 s de sommeil) — re-miroir SANS la coche.
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { appel, .. } if *appel == 1));
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![miroir_fixture("srv", &commande, &[])], recherche_web: false, url_searxng: String::new() });
+    // Le fixture « lent » dort 5 s : la borne 5 s de `attendre` est TROP JUSTE pour le TourFini
+    // — poll dédié à borne large (idiom `attendre_stop` : l'événement fait foi).
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match h.moteur.evenements.recv_timeout(Duration::from_millis(100)) {
+            Ok(EngineEvent::TourFini { .. }) => break,
+            Ok(_) => {}
+            Err(_) => assert!(std::time::Instant::now() < deadline, "TourFini dans les 20 s"),
+        }
+    }
+
+    let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(corps.len(), 2, "POST 0 (tool call) + POST 1 (re-POST avec le résultat)");
+    // Assertion sur le TABLEAU `tools[]` PUBLIÉ — pas sur le corps entier : l'historique du
+    // re-POST porte légitimement le tool_call `srv__echo` (échanges en vol, AD-20).
+    let noms_publies = |corps: &str| -> Vec<String> {
+        serde_json::from_str::<serde_json::Value>(corps).unwrap()["tools"]
+            .as_array()
+            .expect("tools[] présent")
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    assert!(noms_publies(&corps[0]).iter().any(|n| n == "srv__echo"), "POST 0 : l'outil coché est publié");
+    assert!(!noms_publies(&corps[1]).iter().any(|n| n == "srv__echo"), "POST 1 : la sélection DÉCOCHÉE en plein tour est RELUE à l'assemblage — l'outil disparaît de tools[]");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VG-3 (rétro E12 AI-1) — chemin `disparus` de `ConfigurerMcp` avec processus VIVANT : un tour
+/// spawn le client de session ; rétrécir le miroir (relecture config sans le serveur) →
+/// `stop{raison:"retrait"}` tracé AU PID DU SPAWN. Retirer le bloc disparus laisserait un
+/// processus tiers vivant après relecture rétrécie, suite verte (le chemin `RetirerServeurMcp`
+/// existe séparément — celui-ci pince `configurer`).
+#[test]
+fn vg3_disparus_miroir_processus_vivant_stop_tracé() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    let spawn = lignes.iter().find(|l| l["kind"] == "spawn").expect("le tour a spawné le client de session");
+    assert!(!lignes.iter().any(|l| l["kind"] == "stop"), "le client est VIVANT entre deux tours");
+
+    // Relecture config RÉTRÉCIE : le serveur disparaît du miroir avec son processus vivant.
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: false, url_searxng: String::new() });
+    let stop = attendre_stop(&h.racine);
+    assert_eq!(stop["raison"], "retrait", "raison typée — le processus meurt AVEC sa ligne");
+    assert_eq!(stop["pid"], spawn["pid"], "la clôture porte le pid DU SPAWN");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VG-4 (rétro E12 AI-1) — nom namespaceé dont le serveur est INCONNU (`ghost__outil`, miroir
+/// vide) : repli sur la validation cœur → refus `schema_invalide` tracé, ZÉRO spawn. Un
+/// relâchement du garde `.is_some()` routerait vers la voie MCP (`serveur_inconnu`, cause
+/// distincte au ledger) sans qu'aucun test ne pince.
+#[test]
+fn vg4_ghost_outil_repli_coeur_zero_spawn() {
+    let h = harnais(None);
+    // PAS de `ConfigurerMcp` : miroir vide par construction.
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("g1", "ghost__outil", json!({}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["nom"], "ghost__outil");
+    assert_eq!(resultat["statut"], "refus_garde_fou");
+    assert_eq!(resultat["cause"], "schema_invalide", "serveur inconnu = repli validation CŒUR, pas la cause MCP `serveur_inconnu`");
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "ZÉRO spawn : le repli ne touche aucun processus");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// VG-5 (rétro E12 AI-1) — coche PÉRIMÉE après re-sonde : l'outil coché est ABSENT de
+/// l'inventaire rafraîchi → refus `schema_invalide` « jamais exécuté » (étape 3 du seam MCP),
+/// ZÉRO spawn. Retirer l'étape 3 remonterait une erreur Transport `-32602` à la place, verte.
+#[test]
+fn vg5_coche_perimee_inventaire_refus_sans_spawn() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    // Miroir avec coche `echo` mais inventaire DECORRELÉ (`echo` absent — re-sonde l'a retiré,
+    // les coches sont préservées : état atteignable par construction, AD-22 point 3).
+    let perime = ServeurMcpMiroir {
+        nom: "srv".to_owned(),
+        commande: commande.clone(),
+        outils_coches: vec!["echo".to_owned()],
+        outils_decouverts: vec![OutilDecouvert { nom: "gros".to_owned(), description: "outil gros".to_owned(), schema: json!({"type": "object"}) }],
+    };
+    configurer_mcp(&h.moteur, vec![perime]);
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["nom"], "srv__echo");
+    assert_eq!(resultat["statut"], "refus_garde_fou");
+    assert_eq!(resultat["cause"], "schema_invalide", "coche périmée = refus typé « jamais exécuté », pas une erreur Transport remonée");
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "ZÉRO spawn : l'inventaire est vérifié AVANT tout processus");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+// --- E13 S1 : client SearXNG sans clé — zéro émission ASSERTÉ à trois niveaux, matrice fetch_url,
+// taint du tour sur résultats web, ledger `externe`/`source` (E13-REQ-01..03, INV-1/INV-3, AD-22
+// points 4/5). Harnais : un 2e listener TCP joue l'instance SearXNG (compteur de CONNEXIONS — le
+// « zéro émission hors switch » devient une assertion, pas une promesse) + canned JSON / 403 HTML
+// / binaire / redirections / corps volumineux. -------------------------------------------------------------------------
+
+/// Stub HTTP brut (instance SearXNG) : compteur de connexions + réponse déléguée à `f` (la ligne
+/// de requête — chemin compris — lui est passée). Un thread par connexion (idiom `stub`).
+fn stub_searxng(f: impl Fn(String, TcpStream) + Send + Sync + 'static) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connexions = Arc::new(AtomicUsize::new(0));
+    let comptage = Arc::clone(&connexions);
+    let f = Arc::new(f);
+    std::thread::spawn(move || {
+        for connexion in listener.incoming() {
+            let Ok(mut flux) = connexion else { continue };
+            let _ = flux.set_read_timeout(Some(Duration::from_secs(5)));
+            comptage.fetch_add(1, Ordering::Relaxed);
+            // Lecture de la requête : en-têtes jusqu'à \r\n\r\n (le corps n'existe pas en GET).
+            let mut brut = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !brut.windows(4).any(|w| w == b"\r\n\r\n") {
+                match flux.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => brut.extend_from_slice(&buf[..n]),
+                }
+            }
+            let requete = String::from_utf8_lossy(&brut).lines().next().unwrap_or("").to_owned();
+            let f2 = Arc::clone(&f);
+            std::thread::spawn(move || f2(requete, flux));
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), connexions)
+}
+
+/// Réponse HTTP minimale (content-length + connection close — reqwest ne poolise jamais).
+fn reponse_http(statut: &str, content_type: &str, corps: &[u8]) -> Vec<u8> {
+    let mut octets = format!(
+        "HTTP/1.1 {statut}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        corps.len()
+    )
+    .into_bytes();
+    octets.extend_from_slice(corps);
+    octets
+}
+
+/// Corps JSON SearXNG canned : `nb` résultats, titre/snippet PORTEURS DE HTML (le nettoyage est
+/// asserted au fil — « HTML complet jamais au fil »).
+fn json_searxng(nb: usize, content: &str) -> String {
+    let resultats: Vec<serde_json::Value> = (0..nb)
+        .map(|i| json!({ "title": format!("titre <b>{}</b>", i), "url": format!("http://exemple.fr/{i}"), "content": content }))
+        .collect();
+    json!({ "query": "x", "results": resultats }).to_string()
+}
+
+/// Les noms publiés dans le tableau `tools[]` d'un corps de POST capturé.
+fn noms_tools(corps: &str) -> Vec<String> {
+    serde_json::from_str::<serde_json::Value>(corps).expect("corps JSON")["tools"]
+        .as_array()
+        .expect("tools[] présent")
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// E13-REQ-01 NIVEAU 1 — switch éteint (défaut) : le corps du POST porte cœur + MCP seulement ;
+/// `web_search`/`fetch_url` ABSENTS de `tools[]`. Et avec le switch ACTIVÉ, la publication est
+/// POSITIVE (les deux specs présentes) — la détection du switch ne déclenche RIEN côté réseau
+/// (compteur SearXNG à zéro sur un tour texte seul) ; fichier config posé sur disque INTACT
+/// octet pour octet (INV-3 — le moteur ne réécrit ni ne purge la config, AD-18/C-2).
+#[test]
+fn e13_niveau_1_specs_web_publiees_seulement_switch_actif() {
+    let h = harnais(None);
+    let (url_searxng, connexions) = stub_searxng(|_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("200 OK", "application/json", b"{\"results\":[]}"));
+    });
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps);
+        let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("bonjour", None)).into_bytes());
+    });
+    let chemin = h.racine.join("config-miroite.toml");
+    std::fs::write(&chemin, "# sentinel\nrecherche_web = false\n").unwrap();
+    let avant = std::fs::read(&chemin).unwrap();
+
+    // (1) Switch ÉTEINT (défaut) : aucune spec web publiée.
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: false, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // (2) Switch ACTIVÉ : publication POSITIVE au prochain tour (relecture à chaque assemblage).
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut encore".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(corps.len(), 2);
+    let tools_etint = noms_tools(&corps[0]);
+    assert!(tools_etint.contains(&"read_file".to_owned()), "le cœur est toujours publié");
+    assert!(!tools_etint.iter().any(|n| n == "web_search" || n == "fetch_url"), "switch éteint = specs web ABSENTES du corps (niveau 1)");
+    let tools_actif = noms_tools(&corps[1]);
+    assert!(tools_actif.contains(&"web_search".to_owned()) && tools_actif.contains(&"fetch_url".to_owned()), "switch activé = specs web PUBLIÉES");
+    assert_eq!(connexions.load(Ordering::Relaxed), 0, "la détection du switch ne déclenche AUCUN appel sortant (INV-1)");
+    assert_eq!(std::fs::read(&chemin).unwrap(), avant, "config disque JAMAIS réécrite par le moteur (INV-3)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-01 NIVEAUX 2+3 — switch éteint, le modèle scripte `web_search` + `fetch_url` :
+/// refus typé `recherche_desactivee` TRACÉ au ledger ET rendu au modèle (re-POST le porte),
+/// compteur du stub SearXNG À ZÉRO — « zéro émission » devient une assertion, pas une promesse.
+#[test]
+fn e13_niveaux_2_et_3_refus_recherche_desactivee_zero_connexion() {
+    let h = harnais(None);
+    let (url_searxng, connexions) = stub_searxng(|_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("200 OK", "application/json", b"{\"results\":[]}"));
+    });
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(
+                    &[
+                        ("w1", "web_search", json!({"requete": "x"})),
+                        ("f1", "fetch_url", json!({"url": "http://exemple.fr/"})),
+                    ],
+                    None
+                )
+            )
+            .into_bytes());
+        }
+    });
+    // Switch ÉTEINT mais instance URL configurée — le refus tient sur l'état du switch seul.
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: false, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let refus: Vec<&serde_json::Value> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .collect();
+    assert_eq!(refus.len(), 2, "les DEUX appels web sont tracés");
+    for resultat in &refus {
+        assert_eq!(resultat["statut"], "refus_garde_fou");
+        assert_eq!(resultat["cause"], "recherche_desactivee", "refus typé citable — jamais muet");
+    }
+    assert_eq!(connexions.load(Ordering::Relaxed), 0, "NIVEAU 3 : AUCUNE connexion établie vers l'instance SearXNG");
+    let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let re_post = corps.last().expect("re-POST");
+    assert!(re_post.contains("recherche_desactivee"), "le refus est RENDU AU MODÈLE comme résultat d'outil (E08-REQ-09)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-02 chemin heureux — switch activé : `GET <url>/search?q=…&format=json` (+ optionnels
+/// seuls), ≤ 10 résultats + marqueur EXPLICITE, HTML retiré du snippet, résultat marqué
+/// `externe:true` + `source: searxng/web_search` au ledger, marqueur DUR au fil préfixé.
+#[test]
+fn e13_chemin_heureux_recherche_params_bornes_marqueurs() {
+    let h = harnais(None);
+    let requetes_vues: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&requetes_vues);
+    let corps_json = json_searxng(12, "<p>gras</p>  du   snippet");
+    let (url_searxng, connexions) = stub_searxng(move |requete, mut flux| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(requete);
+        let _ = flux.write_all(&reponse_http("200 OK", "application/json", corps_json.as_bytes()));
+    });
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture_fil = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture_fil.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("w1", "web_search", json!({"requete": "chat bots", "language": "fr"}))], None)
+            )
+            .into_bytes());
+        }
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Paramètres : `q` encodé + `format=json` TOUJOURS ; `language` optionnel seul porté.
+    let requetes = requetes_vues.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(connexions.load(Ordering::Relaxed), 1, "UNE seule connexion — la recherche EST le geste");
+    let ligne = requetes.first().expect("requête SearXNG");
+    assert!(ligne.starts_with("GET /search?"), "{ligne}");
+    assert!(ligne.contains("q=chat%20bots"), "{ligne}");
+    assert!(ligne.contains("format=json"), "{ligne}");
+    assert!(ligne.contains("language=fr"), "{ligne}");
+    assert!(!ligne.contains("categories") && !ligne.contains("pageno"), "optionnels absents = non publiés");
+
+    // Ledger : ok + externe + source citable.
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok");
+    assert_eq!(resultat["externe"], true);
+    assert_eq!(resultat["source"], "searxng/web_search");
+
+    // Fil : marqueur DUR préfixé + ≤ 10 résultats avec marqueur EXPLICITE + HTML retiré.
+    let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let re_post = corps.last().expect("re-POST");
+    assert!(re_post.contains("[CONTENU EXTERNE NON FIABLE — source: searxng/web_search]"), "marqueur dur au fil (AD-22 pt 4)");
+    assert!(re_post.contains("[tronqué : 10 résultats atteints]"), "marqueur EXPLICITE de troncature des résultats");
+    assert!(re_post.contains("gras du snippet"), "HTML retiré du snippet + espaces plissés");
+    assert!(!re_post.contains("<p>gras</p>"), "le HTML complet n'entre JAMAIS au fil");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Échec honnête (INV-2) — instance sans `format=json` : 403 corps HTML → cause typée
+/// `searxng_format_json_desactive` avec message ACTIONNABLE (recette AD-22 pt 7, ligne
+/// `search.formats`) — jamais d'échec muet ni de faux « Connecté ».
+#[test]
+fn e13_recherche_403_format_json_desactive_honnete() {
+    let h = harnais(None);
+    let (url_searxng, _) = stub_searxng(|_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("403 Forbidden", "text/html", b"<html>format disabled</html>"));
+    });
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("w1", "web_search", json!({"requete": "x"}))], None)
+            )
+            .into_bytes());
+        }
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "erreur", "échec typé, JAMAIS un faux vert");
+    assert_eq!(resultat["cause"], "searxng_format_json_desactive");
+    assert!(resultat["extrait"].as_str().unwrap().contains("search.formats"), "message actionnable (recette AD-22 pt 7)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-02 `fetch_url` — matrice des refus typés : schéma `file://` → `scheme_refuse` (jamais
+/// d'accès fichier), binaire → `type_refuse`, chaîne > 3 redirections → `trop_de_redirections`.
+/// Les trois sont tracés AU LEDGER et rendus au modèle — jamais muets.
+#[test]
+fn e13_fetch_url_refus_scheme_type_redirections() {
+    let h = harnais(None);
+    let (url_searxng, _) = stub_searxng(|requete, mut flux| {
+        let chemin = requete.split_whitespace().nth(1).unwrap_or("");
+        if chemin.starts_with("/bin") {
+            let _ = flux.write_all(&reponse_http("200 OK", "application/octet-stream", &[0u8, 1, 2, 3]));
+        } else if let Some(step) = chemin.strip_prefix("/r") {
+            // Chaîne /r1 → /r2 → /r3 → /r4 : 4 redirections > plafond ≤ 3.
+            let n: u32 = step.split('?').next().unwrap_or("0").parse().unwrap_or(0);
+            if n <= 4 {
+                let _ = flux.write_all(format!("HTTP/1.1 302 Found\r\nlocation: /r{}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", n + 1).as_bytes());
+                return;
+            }
+            let _ = flux.write_all(&reponse_http("200 OK", "text/plain", b"trop loin"));
+        } else {
+            let _ = flux.write_all(&reponse_http("200 OK", "text/plain", b"inattendu"));
+        }
+    });
+    let url_pour_stub = url_searxng.clone();
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(
+                    &[
+                        ("f1", "fetch_url", json!({"url": "file:///etc/passwd"})),
+                        ("f2", "fetch_url", json!({"url": format!("{}/bin", url_pour_stub)})),
+                        ("f3", "fetch_url", json!({"url": format!("{}/r1", url_pour_stub)})),
+                    ],
+                    None
+                )
+            )
+            .into_bytes());
+        }
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultats: Vec<&serde_json::Value> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .collect();
+    assert_eq!(resultats.len(), 3);
+    let causes: Vec<&str> = resultats.iter().map(|r| r["cause"].as_str().unwrap()).collect();
+    assert_eq!(causes, vec!["scheme_refuse", "type_refuse", "trop_de_redirections"], "refus typés dans l'ordre — plafond redirections HONNÊTE");
+    for resultat in &resultats {
+        assert_eq!(resultat["statut"], "refus_garde_fou");
+        assert_eq!(resultat["externe"], serde_json::Value::Null, "un refus ne porte AUCUN contenu externe");
+    }
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-02 `fetch_url` chemin heureux — redirections ≤ 3 SUIVIES (2 ici), TEXTE SEUL au fil,
+/// `externe:true` + `source: searxng/fetch_url` au ledger.
+#[test]
+fn e13_fetch_url_chemin_heureux_redirections_suivies() {
+    let h = harnais(None);
+    let (url_searxng, _) = stub_searxng(|requete, mut flux| {
+        let chemin = requete.split_whitespace().nth(1).unwrap_or("");
+        if chemin.starts_with("/ok1") {
+            let _ = flux.write_all(b"HTTP/1.1 302 Found\r\nlocation: /ok2\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        } else if chemin.starts_with("/ok2") {
+            let _ = flux.write_all(b"HTTP/1.1 302 Found\r\nlocation: /ok3\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        } else {
+            let _ = flux.write_all(&reponse_http("200 OK", "text/plain; charset=utf-8", b"arrivee-final"));
+        }
+    });
+    let url_pour_stub = url_searxng.clone();
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("f1", "fetch_url", json!({"url": format!("{}/ok1", url_pour_stub)}))], None)
+            )
+            .into_bytes());
+        }
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok");
+    assert_eq!(resultat["externe"], true);
+    assert_eq!(resultat["source"], "searxng/fetch_url");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-02 `fetch_url` corps volumineux — 300 KiB > plafond 256 KiB : corps BORNÉ + marqueur
+/// de troncature EXPLICITE au fil (jamais d'exécution/écriture — le résultat est du texte).
+#[test]
+fn e13_fetch_url_corps_volumineux_borne_et_marqueur() {
+    let h = harnais(None);
+    let gros = vec![b'y'; 300 * 1024];
+    let (url_searxng, _) = stub_searxng(move |_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("200 OK", "text/plain", &gros));
+    });
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let url_pour_stub = url_searxng.clone();
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse_texte("fait", None)).into_bytes());
+        } else {
+            let _ = flux.write_all(&format!(
+                "{}{}",
+                reponse_200(),
+                reponse_tool_calls(&[("f1", "fetch_url", json!({"url": format!("{}/gros", url_pour_stub)}))], None)
+            )
+            .into_bytes());
+        }
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    // Budget EXPLICITE au-dessus du résultat borné : le fil porte légitimement 256 KiB + marqueur
+    // (idiom `configurer_budget` — sinon l'arrêt typé `budget` d'E11 masquerait la borne testée).
+    configurer_budget(&h.moteur, &url, 512 * 1024);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok", "troncature = marqueur, PAS une erreur");
+    let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let re_post = corps.last().expect("re-POST");
+    assert!(re_post.contains("[tronqué : 256 KiB atteints]"), "marqueur EXPLICITE de troncature du corps");
+    // Le fil ne porte JAMAIS les 300 KiB : le re-POST reste sous le plafond + marqueur.
+    assert!(re_post.len() < 280 * 1024, "{} octets au fil", re_post.len());
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-03 — TAINT du tour sur résultat web : après un `web_search` réussi, un appel
+/// ultérieur DU MÊME tour (outil cœur) exige l'approbation V8 — `ApprobationRequise` avec le
+/// resume CONTRACTÉ « enchaînement après contenu externe non fiable : searxng/web_search » ;
+/// approuvé, l'appel s'exécute ; refusé, le refus typé est rendu au modèle.
+#[test]
+fn e13_taint_du_tour_approbation_pour_chaine() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/a.md"), "CONTENU").unwrap();
+    let corps_json = json_searxng(1, "snippet");
+    let (url_searxng, _) = stub_searxng(move |_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("200 OK", "application/json", corps_json.as_bytes()));
+    });
+    // Flux déterministe par rang de POST : 0 = web_search ; 1 = enchaînement CŒUR (suspendu en
+    // approbation par le taint) ; ≥2 = texte (fin de tour). Le marqueur au fil ne discrimine PAS
+    // (l'historique du re-POST le porte aussi — échanges en vol intacts, AD-20).
+    let postes = Arc::new(AtomicUsize::new(0));
+    let cpt = Arc::clone(&postes);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        let n = cpt.fetch_add(1, Ordering::Relaxed);
+        let reponse = match n {
+            0 => reponse_tool_calls(&[("w1", "web_search", json!({"requete": "x"}))], None),
+            1 => reponse_tool_calls(&[("r1", "read_file", json!({"chemin": "_bmad-output/a.md"}))], None),
+            _ => reponse_texte("fait", None),
+        };
+        let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse).into_bytes());
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche puis lis".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+
+    // L'enchaînement après contenu externe suspend : approbation V8 avec le resume CONTRACTÉ.
+    let approbation = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    match approbation {
+        EngineEvent::ApprobationRequise { resume, nom, .. } => {
+            assert_eq!(resume, "enchaînement après contenu externe non fiable : searxng/web_search", "resume CONTRACTÉ (AD-22 pt 4)");
+            assert_eq!(nom, "read_file");
+        }
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: true });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, appel, .. } if statut == "ok" && *appel == 2));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let statuts: Vec<(u32, String)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| (l["appel"].as_u64().unwrap() as u32, l["statut"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(statuts, vec![(1, "ok".to_owned()), (2, "ok".to_owned())], "web exécuté sans friction, cœur enchaîné APRÈS approbation explicite");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E13-REQ-03 — le taint se réinitialise À CHAQUE tour utilisateur : un tour web réussi, puis un
+/// NOUVEAU tour appelant un outil cœur → exécution SANS approbation (nouveau geste = nouvelle
+/// autorisation).
+#[test]
+fn e13_taint_reinitialise_a_chaque_tour_utilisateur() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/a.md"), "CONTENU").unwrap();
+    let corps_json = json_searxng(1, "snippet");
+    let (url_searxng, _) = stub_searxng(move |_requete, mut flux| {
+        let _ = flux.write_all(&reponse_http("200 OK", "application/json", corps_json.as_bytes()));
+    });
+    let postes = Arc::new(AtomicUsize::new(0));
+    let cpt = Arc::clone(&postes);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        let n = cpt.fetch_add(1, Ordering::Relaxed);
+        let reponse = match n {
+            0 => reponse_tool_calls(&[("w1", "web_search", json!({"requete": "x"}))], None),
+            1 => reponse_texte("cherche fini", None),
+            2 => reponse_tool_calls(&[("r1", "read_file", json!({"chemin": "_bmad-output/a.md"}))], None),
+            _ => reponse_texte("lu", None),
+        };
+        let _ = flux.write_all(&format!("{}{}", reponse_200(), reponse).into_bytes());
+    });
+    envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
+    configurer(&h.moteur, &url);
+
+    // Tour 1 : web_search (taint posé) puis texte.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Tour 2 (NOUVEAU geste) : read_file direct — AUCUNE approbation ne doit naître.
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis la note".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    col.vidanger(&h.moteur);
+    assert!(
+        !col.vus.iter().any(|e| matches!(e, EngineEvent::ApprobationRequise { resume, .. } if resume.contains("enchaînement"))),
+        "taint réinitialisé : aucun enchaînement suspendu au tour suivant"
+    );
+
+    let ledger = premier_ledger(&h.racine);
+    let statuts: Vec<(String, String)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| (l["nom"].as_str().unwrap().to_owned(), l["statut"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(statuts, vec![("web_search".to_owned(), "ok".to_owned()), ("read_file".to_owned(), "ok".to_owned())]);
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
