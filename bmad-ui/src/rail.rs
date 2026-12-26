@@ -127,8 +127,9 @@ pub enum Couche {
     Attente(usize),
     /// Palette Ctrl+K : placeholder honnête de navigation (recherche réelle = phase ultérieure).
     Palette,
-    /// E05-REQ-01 — fenêtre flottante Réglages (config inférence figée + bandeau SearXNG inerte) :
-    /// se pose AU-DESSUS du cockpit, jamais à sa place ; Esc la referme comme toute la pile.
+    /// E05-REQ-01 — fenêtre flottante Réglages (config inférence figée + bandeau SearXNG —
+    /// switch CONSOMMÉ depuis E13 S1 via le miroir `ConfigurerMcp`) : se pose AU-DESSUS du
+    /// cockpit, jamais à sa place ; Esc la referme comme toute la pile.
     Reglages,
     /// E06-REQ-01 — panneau chat natif (epic chat streaming fenêtre) : se pousse AU-DESSUS de
     /// Sessions (cascade native +30,+26 par profondeur) ; Esc referme le chat d'abord et rend
