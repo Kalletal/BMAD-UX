@@ -97,12 +97,12 @@ Le HOW (client SearXNG, timeouts, plafonds, mécanisme garde-fou) vit dans le co
 
 ## Done when
 
-- [ ] Switch éteint (défaut) : zéro recherche émise, zéro appel sortant — preuve (logs/listings), rien de sortant sans geste.
-- [ ] Activé : `web_search` + `fetch_url` apportent leurs résultats à la session via l'instance SearXNG configurée (sans clé), résultats marqués non fiables.
-- [ ] Garde-fou dur : contenu web jamais déclencheur d'un enchaînement sans confirmation — mécanisme E12 appliqué tel quel (test).
-- [ ] Recherche web testée derrière activation explicite du switch (AC programme INIT-05) — preuve datée, rien de fabriqué.
-- [ ] Revue visuelle AGENTS.md : switch au bandeau commun visible tous onglets (wording figé 2026-12-21), captures dans le plan.
-- [ ] Zéro télémétrie ; aucun autre appel sortant que le serveur d'inférence configuré et l'instance SearXNG opt-in (solution-design l.168).
+- [x] Switch éteint (défaut) : zéro recherche émise, zéro appel sortant — preuve (logs/listings), rien de sortant sans geste. — S1 : specs web NON publiées éteint (gate niveau 1, tests moteur) + refus typé niveau 2 pincé ; S3 : phases OFF zéro `tool_call` au ledger + refus honnête modèle (`evidence-e13-s3-recherche-web/README.md`, formulation exacte post-triage EC1).
+- [x] Activé : `web_search` + `fetch_url` apportent leurs résultats à la session via l'instance SearXNG configurée (sans clé), résultats marqués non fiables. — S3 live : ledger `externe: true` + `source: searxng/web_search|fetch_url`, web_search réel « 10 résultats retenus sur 28 », fetch_url chemin heureux boucle locale (17811 octets) ; S1 : tests stub ; S2 : miroir `ConfigurerMcp`.
+- [x] Garde-fou dur : contenu web jamais déclencheur d'un enchaînement sans confirmation — mécanisme E12 appliqué tel quel (test). — S3 live : dialogue V8 « enchaînement après contenu externe non fiable : searxng/web_search » capturé, DEUX issues documentées (refus `refus_utilisateur` au ledger puis approbation exécutée) ; mécanisme E12 consommé tel quel, aucun test skipped.
+- [x] Recherche web testée derrière activation explicite du switch (AC programme INIT-05) — preuve datée, rien de fabriqué. — S3 : run 2026-12-26 23:46→23:56, captures 01→21 + ledger relu + sha256, geste switch réel capturé ; RIEN de fabriqué (probes octet-identiques documentées honnêtement).
+- [x] Revue visuelle AGENTS.md : switch au bandeau commun visible tous onglets (wording figé 2026-12-21), captures dans le plan. — S2 : `evidence-e13-s2-switch-web/` (00→04 + zooms), wording pincé au pixel, plan S2 Implementation Notes.
+- [x] Zéro télémétrie ; aucun autre appel sortant que le serveur d'inférence configuré et l'instance SearXNG opt-in (solution-design l.168). — S1 : « Aucun en-tête traçable (zéro télémétrie) » au fetcher/client ; S3 : sortants observés = inférence (100.122.213.77:1234) + SearXNG dédié 127.0.0.1:8888 uniquement ; finding F2 d'environnement tracé (sortant externe bloqué côté process app — pas un appel supplémentaire).
 
 ## Boundaries
 
@@ -113,6 +113,14 @@ Le HOW (client SearXNG, timeouts, plafonds, mécanisme garde-fou) vit dans le co
 - Touch point: boucle outil bornée (`bmad-engine/src/lib.rs` — mêmes lane qu'E12, série) ; bandeau
   commun de Réglages (`bmad-ui/src/reglages.rs`) ; instance SearXNG = destination sortante opt-in
   (config app, URL sans clé).
+
+## Clôture
+
+- 2026-12-26 — Epic CLOS sous mandat global Gilles 2026-12-26 : S1 (`ae0307e`/`187a995`), S2
+  (`43fdb5e`/`c639921`), S3 (`dd10f81`) tous `done` sur le board (revue thorough 4 lentes chacun +
+  revue visuelle S2 au terme + preuve hitl S3 au terme) ; Done when 6/6 cochées avec références de
+  preuve ci-dessus. Réro E13 : voir `epic-recherche-web-retrospective.md`. Validation a posteriori
+  disponible pour Gilles (décisions d'orchestration tracées aux plans S1-S3).
 
 ## References
 
