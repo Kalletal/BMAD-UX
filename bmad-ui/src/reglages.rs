@@ -2383,11 +2383,14 @@ mod tests {
     }
 
     /// E13 S2 — `url_searxng` aller-retour : écrit BRUT par le serializer, lu littéral par le
-    /// parser — identité, y compris préfixe de chemin (recette AD-22 pt 7) et `=` dans la query
-    /// (le parser split sur le PREMIER `=` — sans ambiguïté). Interaction vérifiée avec le bug
-    /// backlog `bug-parser-config-guillemets-url-invalide` : CETTE clé n'est pas concernée par
-    /// l'asymétrie guillemets (brut→brut = identité ; le bug vise les configs écrites quotées
-    /// à la main — correctif séparé).
+    /// parser — identité, y compris préfixe de chemin (recette AD-22 pt 7), `=` dans la query
+    /// (le parser split sur le PREMIER `=` — sans ambiguïté, même un SECOND `=`) et espaces en
+    /// tête/queue (normalisés par le trim du parser — pincés TELS QUELS, pas comme identité).
+    /// Interaction vérifiée avec le bug backlog `bug-parser-config-guillemets-url-invalide` :
+    /// CETTE clé n'est pas concernée par l'asymétrie guillemets (brut→brut = identité ; le bug
+    /// vise les configs écrites quotées à la main — correctif séparé). Les caractères crus
+    /// `#`/guillemets/sauts de ligne restent la famille BUG-01 (scalaire brut lu par un vrai
+    /// lecteur TOML) — hors périmètre app, délibérément PAS pincés ici comme « identité ».
     #[test]
     fn url_searxng_aller_retour() {
         let mut e = EtatReglages::default();
@@ -2397,6 +2400,17 @@ mod tests {
         let mut e2 = EtatReglages::default();
         e2.url_searxng = "http://192.168.1.50:8888/searxng/?lang=fr".to_owned();
         assert_eq!(parser(&serialiser(&e2)).url_searxng, e2.url_searxng, "identité avec `=` et préfixe");
+
+        // SECOND `=` dans la query : split_once sur le PREMIER — le reste part TEL QUEL.
+        let mut e3 = EtatReglages::default();
+        e3.url_searxng = "http://pc-fixe:8888/search?q=a+b&lang=fr".to_owned();
+        assert_eq!(parser(&serialiser(&e3)).url_searxng, e3.url_searxng, "deux `=` dans la query");
+
+        // Espaces en tête/queue : le parser TRIME la valeur — normalisation pincée TELLE QUELLE
+        // (comportement réel du round-trip app), jamais prétendue identité brute.
+        let mut e4 = EtatReglages::default();
+        e4.url_searxng = "  http://pc-fixe:8888  ".to_owned();
+        assert_eq!(parser(&serialiser(&e4)).url_searxng, "http://pc-fixe:8888", "trim normalisé");
 
         // Défaut éteint + URL vide : la ligne documentée existe sans valeur fantôme cassante.
         let defaut = EtatReglages::default();
