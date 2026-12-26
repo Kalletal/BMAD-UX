@@ -463,6 +463,12 @@ pub struct SortieAppel {
     pub texte_modele: String,
     /// Octets retenus (sortie bornée, ou taille des arguments pour un refus).
     pub octets: u64,
+    /// E12 S1 (AD-22 point 4, ADDITIF) — le résultat vient d'une source EXTERNE (serveur MCP) :
+    /// marqué `externe:true` + `source` au ledger/événements ; le fil est préfixé du marqueur
+    /// `[CONTENU EXTERNE NON FIABLE — source: …]` et le TAINT du tour est posé par l'appelant.
+    pub externe: bool,
+    /// E12 S1 — la source citable (`<serveur>/<outil>`) ; `None` pour un résultat cœur.
+    pub source: Option<String>,
 }
 
 impl SortieAppel {
@@ -490,6 +496,16 @@ pub(crate) struct ContexteApprobation<'a> {
     /// dans `ApprobationRequise.cible` (INV-2).
     pub cible: &'a str,
     pub script_tickets_py: &'a str,
+    /// E12 S1 (AD-22 point 2) — le registre MCP : la voie MCP vit DANS ce seam unique (AD-11),
+    /// aucun autre chemin n'atteint un serveur MCP.
+    pub mcp: &'a crate::mcp::RegistreMcp,
+    /// E12 S1 — bornes MCP effectives (sonde/appel/arrêt ; surcharges de test via `OptionsMoteur`).
+    pub bornes_mcp: &'a crate::mcp::McpBornes,
+    /// E12 S1 (AD-22 point 4) — le TAINT du tour : `Some(source)` dès qu'un résultat externe est
+    /// entré au fil CE tour. Tant qu'il est posé, TOUT appel ultérieur du même tour est classé
+    /// destructeur (approbation explicite, surface AD-13) — « enchaînement après contenu externe
+    /// non fiable : <source> ». Réinitialisé à chaque tour utilisateur (locale au tour).
+    pub taint: Option<&'a str>,
 }
 
 /// LE point d'application des garde-fous (AD-11) : validation pure (`bmad-core::outils`),
@@ -507,6 +523,16 @@ pub(crate) async fn executer_appel(
     annulation: &mut tokio::sync::watch::Receiver<bool>,
     contexte: &ContexteApprobation<'_>,
 ) -> Option<SortieAppel> {
+    // 0. E12 S1 (AD-22 point 2) — voie MCP DANS le seam unique : un nom namespaceé
+    // `<serveur>__<outil>` dont le serveur est CONFIGURÉ emprunte la voie MCP (validation
+    // sélection + bornes AVANT exécution, exécution via `RegistreMcp` tracée). Un nom
+    // namespaceé inconnu retombe sur la validation cœur → refus `schema_invalide` tracé.
+    if let Some((serveur, outil)) = bmad_core::mcp::decomposer_namespace(nom) {
+        if contexte.mcp.serveur(serveur).is_some() {
+            return executer_appel_mcp(contexte, serveur, outil, arguments, annulation).await;
+        }
+    }
+
     // 1. Validation pure (E08-REQ-06, AD-11/12) — JAMAIS exécuté hors whitelist. Le refus est
     // tracé (`tool_result`) et rendu au modèle ; la borne AD-10 coupe l'entêtement.
     let whitelist_refs: Vec<&str> = whitelist_scripts.iter().map(String::as_str).collect();
@@ -514,6 +540,8 @@ pub(crate) async fn executer_appel(
         Ok(valide) => valide,
         Err(refus) => {
             return Some(SortieAppel {
+                externe: false,
+                source: None,
                 statut: StatutAppel::RefusGardeFou,
                 code: Some(refus.code().to_owned()),
                 texte_modele: refus.message(),
@@ -539,6 +567,8 @@ pub(crate) async fn executer_appel(
     Some(match valide {
         ArgumentsValidees::LectureChemin { chemin } => match lire_fichier(racine, &chemin) {
             Ok(lecture) => SortieAppel {
+                externe: false,
+                source: None,
                 statut: StatutAppel::Ok,
                 code: None,
                 texte_modele: lecture.texte,
@@ -555,6 +585,8 @@ pub(crate) async fn executer_appel(
                 }
                 let texte = liste.join("\n");
                 SortieAppel {
+                externe: false,
+                source: None,
                     statut: StatutAppel::Ok,
                     code: None,
                     octets: texte.len() as u64,
@@ -565,6 +597,8 @@ pub(crate) async fn executer_appel(
         },
         ArgumentsValidees::EcrireArtefact { chemin, contenu, .. } => match ecrire_artefact(racine, &chemin, &contenu) {
             Ok(octets) => SortieAppel {
+                externe: false,
+                source: None,
                 // Le CONTENU n'est ni renvoyé brut ni loggé : cible + octets seulement
                 // (E08-REQ-19 — l'artefact sur disque est la preuve).
                 statut: StatutAppel::Ok,
@@ -586,12 +620,16 @@ pub(crate) async fn executer_appel(
                     }
                     match sortie.code {
                         Some(0) | None => SortieAppel {
+                externe: false,
+                source: None,
                             statut: StatutAppel::Ok,
                             code: None,
                             texte_modele: texte,
                             octets: sortie.octets,
                         },
                         Some(code) => SortieAppel {
+                externe: false,
+                source: None,
                             statut: StatutAppel::Erreur,
                             code: Some(format!("exit_{code}")),
                             texte_modele: format!("le script a quitté avec le code {code}"),
@@ -602,6 +640,8 @@ pub(crate) async fn executer_appel(
                 // Annulation en plein script (AD-15) : processus tué — l'appelant acquitte.
                 Err(ErreurExecution::Annule) => return None,
                 Err(ErreurExecution::TimeoutScript) => SortieAppel {
+                externe: false,
+                source: None,
                     statut: StatutAppel::Timeout,
                     code: Some("timeout_script".to_owned()),
                     texte_modele: ErreurExecution::TimeoutScript.message(),
@@ -630,6 +670,8 @@ pub(crate) async fn executer_appel(
                 || dossier_hors_racine
             {
                 SortieAppel {
+                externe: false,
+                source: None,
                     statut: StatutAppel::Erreur,
                     code: Some("argument_invalide".to_owned()),
                     texte_modele: "mise à jour refusée — « dossier », « ticket » et « etat » doivent être non vides, ne pas commencer par « - », et « dossier » doit rester dans la racine du projet".to_owned(),
@@ -656,12 +698,16 @@ pub(crate) async fn executer_appel(
                     }
                     match sortie.code {
                         Some(0) | None => SortieAppel {
+                externe: false,
+                source: None,
                             statut: StatutAppel::Ok,
                             code: None,
                             texte_modele: if texte.is_empty() { format!("mise à jour appliquée : {libelle}") } else { texte },
                             octets: sortie.octets,
                         },
                         Some(code) => SortieAppel {
+                externe: false,
+                source: None,
                             statut: StatutAppel::Erreur,
                             code: Some(format!("exit_{code}")),
                             texte_modele: format!("la mise à jour a échoué — `tickets.py mark` a quitté avec le code {code}"),
@@ -672,6 +718,8 @@ pub(crate) async fn executer_appel(
                 // Annulation en plein `tickets.py mark` (AD-15) : processus tué — l'appelant acquitte.
                 Err(ErreurExecution::Annule) => return None,
                 Err(ErreurExecution::TimeoutScript) => SortieAppel {
+                externe: false,
+                source: None,
                     statut: StatutAppel::Timeout,
                     code: Some("timeout_script".to_owned()),
                     texte_modele: ErreurExecution::TimeoutScript.message(),
@@ -682,6 +730,158 @@ pub(crate) async fn executer_appel(
             }
         }
     })
+}
+
+/// E12 S1 (AD-22 points 2/4) — la voie MCP DANS le seam unique (AD-11) : validation
+/// sélection + bornes AVANT exécution (« jamais tout-en-um » tenu AU DISPATCH — un outil hors
+/// sélection est un refus typé tracé, JAMAIS exécuté), puis exécution bornée via `RegistreMcp`
+/// (spawn paresseux tracé `spawn{origine:"session"}`, appel 120 s, `Annuler` → kill tracé
+/// `stop{annule}`). Tout résultat exécuté porte `externe:true` + `source` `<serveur>/<outil>` —
+/// l'appelant prefixe le fil du marqueur `[CONTENU EXTERNE NON FIABLE — …]` et pose le taint du
+/// tour. Pas de crate validateur JSON Schema : le serveur valide ses propres arguments (bornes +
+/// sélection + timeout + tracé garantis par le moteur, AD-22 point 2). `None` = annulation du
+/// tour (AD-15) : le processus est tué et tracé par [`crate::mcp::RegistreMcp::appeler`].
+async fn executer_appel_mcp(
+    contexte: &ContexteApprobation<'_>,
+    serveur: &str,
+    outil: &str,
+    arguments: &str,
+    annulation: &mut tokio::sync::watch::Receiver<bool>,
+) -> Option<SortieAppel> {
+    let source = format!("{serveur}/{outil}");
+    let refus = |code: &str, texte: String| SortieAppel {
+        statut: StatutAppel::RefusGardeFou,
+        code: Some(code.to_owned()),
+        texte_modele: texte,
+        octets: arguments.len() as u64,
+        externe: false,
+        source: None,
+    };
+
+    // 1. Collision de nommage À L'ASSEMBLAGE : serveur fautif → refus typé, JAMAIS exécuté
+    //    (pas d'ombre silencieuse ; chips barrées tant que la collision tient — état exposé).
+    if contexte.mcp.en_collision(serveur) {
+        return Some(refus(
+            "collision_nommage",
+            format!("serveur « {serveur} » en collision de nommage — outils non publiés tant que la collision tient"),
+        ));
+    }
+
+    // 2. Sélection EFFECTIVE relue À CHAQUE dispatch (override > défaut miroité > vide) : un
+    //    outil désélecté en cours de tour devient un refus typé, pas un silence.
+    let selection = contexte.mcp.selection_effective(contexte.session.selection_mcp.as_ref());
+    if !selection.get(serveur).is_some_and(|coches| coches.iter().any(|c| c == outil)) {
+        return Some(refus(
+            "outil_non_selectionne",
+            format!("outil « {outil} » du serveur « {serveur} » hors de la sélection effective — jamais exécuté"),
+        ));
+    }
+
+    // 3. Inventaire découvert : un outil inconnu du cache est un refus typé (le serveur est la
+    //    source de son propre schéma — aucune publication sans sonde réussie).
+    let Some(miroir) = contexte.mcp.serveur(serveur) else {
+        return Some(SortieAppel {
+            statut: StatutAppel::Erreur,
+            code: Some(crate::mcp::ErreurMcp::ServeurInconnu.code().to_owned()),
+            texte_modele: crate::mcp::ErreurMcp::ServeurInconnu.message(),
+            octets: arguments.len() as u64,
+            externe: false,
+            source: None,
+        });
+    };
+    if !miroir.outils_decouverts.iter().any(|o| o.nom == outil) {
+        return Some(refus(
+            "schema_invalide",
+            format!("outil « {outil} » inconnu du serveur « {serveur} » — jamais exécuté"),
+        ));
+    }
+
+    // 4. Bornes : arguments ≤ 256 KiB (valeur cœur `PLAFOND_ARGUMENTS_OCTETS` — le fil re-POSTé
+    //    reste maniable, AD-20) et arguments JSON object (le serveur valide le RESTE lui-même).
+    if arguments.len() > bmad_core::outils::PLAFOND_ARGUMENTS_OCTETS {
+        return Some(refus(
+            "trop_gros",
+            format!("arguments au-delà de {} octets", bmad_core::outils::PLAFOND_ARGUMENTS_OCTETS),
+        ));
+    }
+    let Ok(valeur) = serde_json::from_str::<serde_json::Value>(arguments) else {
+        return Some(refus("schema_invalide", "arguments MCP invalides : JSON illisible".to_owned()));
+    };
+    // La spec MCP exige des arguments OBJET — un tableau/scalaire est un refus typé, JAMAIS
+    // réduit à `{}` en silence (les arguments du modèle ne sont pas mutés avant le serveur).
+    if !valeur.is_object() {
+        return Some(refus("schema_invalide", "arguments MCP invalides : un objet JSON est attendu".to_owned()));
+    }
+
+    // 5. TAINT DU TOUR (AD-22 point 4) : dès qu'un résultat externe est entré CE tour, tout appel
+    //    ultérieur — MCP compris — exige l'approbation explicite (surface AD-13 existante, aucun
+    //    minuteur). L'appel k qui produit le résultat n'est pas concerné (taint posé après lui).
+    if let Some(source_taint) = contexte.taint {
+        let nom_expose = bmad_core::mcp::nom_namespace(serveur, outil);
+        match suspendre(
+            contexte,
+            &nom_expose,
+            arguments.len() as u64,
+            annulation,
+            format!("enchaînement après contenu externe non fiable : {source_taint}"),
+        )
+        .await
+        {
+            IssueSuspension::NonDestructeur | IssueSuspension::Approuve => {} // l'exécution bornée suit.
+            IssueSuspension::Refus(sortie) => return Some(sortie),
+            IssueSuspension::Annule => return None,
+        }
+    }
+
+    // 6. Exécution bornée : référence de session (le processus vit tant qu'une session vivante le
+    //    référence) + serveur de session PARESSEUX (naît au PREMIER appel, tracé) + appel 120 s.
+    contexte.mcp.referencer(contexte.cle, serveur);
+    if let Err(e) = contexte.mcp.assurer_client(serveur, contexte.bornes_mcp).await {
+        return Some(SortieAppel {
+            statut: StatutAppel::Erreur,
+            code: Some(e.code().to_owned()),
+            texte_modele: e.message(),
+            octets: arguments.len() as u64,
+            externe: false,
+            source: None,
+        });
+    }
+    match contexte.mcp.appeler(serveur, outil, valeur, contexte.bornes_mcp, annulation).await {
+        Ok(sortie) => {
+            // Extraction texte seule ≤ 64 KiB + marqueur ; blocs non-texte ignorés avec note
+            // typée ; `is_error` du serveur → `tool_result statut:erreur` TYPÉ, jamais un crash.
+            let texte = if sortie.texte.is_empty() { "(résultat vide du serveur MCP)".to_owned() } else { sortie.texte };
+            if sortie.est_erreur {
+                Some(SortieAppel {
+                    statut: StatutAppel::Erreur,
+                    code: Some("erreur_serveur".to_owned()),
+                    texte_modele: format!("le serveur MCP a renvoyé une erreur : {texte}"),
+                    octets: sortie.octets,
+                    externe: true,
+                    source: Some(source),
+                })
+            } else {
+                Some(SortieAppel {
+                    statut: StatutAppel::Ok,
+                    code: None,
+                    texte_modele: texte,
+                    octets: sortie.octets,
+                    externe: true,
+                    source: Some(source),
+                })
+            }
+        }
+        // Annulation en plein appel (AD-15) : processus tué + tracé — l'appelant acquitte.
+        Err(crate::mcp::ErreurMcp::Annule) => None,
+        Err(e) => Some(SortieAppel {
+            statut: if matches!(e, crate::mcp::ErreurMcp::AppelTimeout) { StatutAppel::Timeout } else { StatutAppel::Erreur },
+            code: Some(e.code().to_owned()),
+            texte_modele: e.message(),
+            octets: arguments.len() as u64,
+            externe: false,
+            source: None,
+        }),
+    }
 }
 
 /// E08 S4 (AD-13) — LE seam de suspension. Vrai destructeur = `write_artifact` sur cible
@@ -729,9 +929,33 @@ async fn suspendre_si_destructeur(
                 format!("{ticket} passerait à « {etat} » — la mutation passe par tickets.py, médiatisée par le moteur.")
             })
         }
-        _ => return IssueSuspension::NonDestructeur,
+        // E12 S1 (AD-22 point 4) — TAINT DU TOUR : dès qu'un résultat externe est entré au fil
+        // CE tour, TOUT appel ultérieur (quel que soit son kind) est classé destructeur →
+        // approbation explicite avec le resume CONTRACTÉ. L'appel k qui produit le résultat
+        // n'est pas concerné (le taint est posé APRÈS son résultat) ; les appels antérieurs non
+        // plus. Réinitialisation structurelle : le taint est une locale au tour.
+        _ => {
+            let Some(source) = contexte.taint else {
+                return IssueSuspension::NonDestructeur;
+            };
+            return suspendre(contexte, nom, octets_arguments, annulation, format!("enchaînement après contenu externe non fiable : {source}")).await;
+        }
     };
 
+    suspendre(contexte, nom, octets_arguments, annulation, resume).await
+}
+
+/// Le mécanisme de suspension (AD-13) : émission `ApprobationRequise` (payload verbatim), slot
+/// unique sur la session, attente BIASED annulation/décision — AUCUN minuteur. Extrait de
+/// [`suspendre_si_destructeur`] pour que la voie E12 (taint du tour) réutilise EXACTEMENT la
+/// même surface d'approbation (AD-22 point 4 : « réutiliser AD-13 = zéro mécanisme neuf »).
+async fn suspendre(
+    contexte: &ContexteApprobation<'_>,
+    nom: &str,
+    octets_arguments: u64,
+    annulation: &mut tokio::sync::watch::Receiver<bool>,
+    resume: String,
+) -> IssueSuspension {
     // Attente : id `appr_<tour>_<appel>`, slot unique sur la session (borne AD-10 : la boucle
     // suspend un appel à la fois). L'id est celui que l'UI rejoue dans `RepondreApprobation`.
     let id = format!("appr_{}_{}", contexte.tour, contexte.appel);
@@ -788,6 +1012,8 @@ async fn suspendre_si_destructeur(
                     cause: Some(StatutAppel::Annule.as_str().to_owned()),
                     octets: octets_arguments,
                     extrait: None,
+                    externe: None,
+                    source: None,
                 },
             );
             IssueSuspension::Annule
@@ -795,6 +1021,8 @@ async fn suspendre_si_destructeur(
         // Refus (E08-REQ-15) : résultat typé « refusé par l'utilisateur » rendu au modèle — la
         // boucle reprend sous les mêmes bornes et l'annulation, « Réessayer » absent.
         Some(false) => IssueSuspension::Refus(SortieAppel {
+                externe: false,
+                source: None,
             statut: StatutAppel::RefusUtilisateur,
             code: Some(StatutAppel::RefusUtilisateur.as_str().to_owned()),
             texte_modele: "refusé par l'utilisateur — l'appel n'a pas été exécuté".to_owned(),
@@ -808,6 +1036,8 @@ async fn suspendre_si_destructeur(
 /// Erreur d'exécution → statut `erreur` citable (cause typée, jamais un panic).
 fn erreur_sortie(e: &ErreurExecution, arguments: &str) -> SortieAppel {
     SortieAppel {
+                externe: false,
+                source: None,
         statut: StatutAppel::Erreur,
         code: Some(e.code().to_owned()),
         texte_modele: e.message(),

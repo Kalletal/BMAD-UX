@@ -2420,6 +2420,7 @@ pub fn decision_clic_ligne(
             agent,
             modele,
             reprise: Some(id.to_owned()),
+            selection_mcp: None, // E12 S1 : pas de surface override UI (S2).
         },
     }
 }
@@ -2639,7 +2640,7 @@ mod tests_glue_pures {
             DecisionClicLigne::Reprendre { cle, commande } => {
                 assert_eq!(cle, "20261222-090000-b0b0", "la clé de la ligne = l'id de son ledger");
                 match commande {
-                    bmad_engine::EngineCommand::OuvrirSession { session, agent, modele, reprise } => {
+                    bmad_engine::EngineCommand::OuvrirSession { session, agent, modele, reprise, .. } => {
                         assert_eq!(session, "20261222-090000-b0b0", "SA clé, jamais celle de A");
                         assert_eq!(reprise, Some("20261222-090000-b0b0".to_owned()), "reprise: même ledger");
                         assert_eq!(agent, "winston");

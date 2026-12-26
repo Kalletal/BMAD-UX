@@ -1276,6 +1276,7 @@ impl eframe::App for BmaStudioApp {
                         agent: code.to_string(),
                         modele,
                         reprise: None, // nouvelle conversation (le fichier naît au premier envoi).
+                        selection_mcp: None, // E12 S1 : pas de surface override UI (S2) — défaut miroité seul.
                     });
                 }
                 if !nav.couches.contains(&rail::Couche::Chat) {

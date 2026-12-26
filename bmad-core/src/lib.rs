@@ -29,6 +29,7 @@
 //! écriture » tient intacte (voir Cargo.toml du crate).
 
 pub mod ledger;
+pub mod mcp;
 pub mod outils;
 pub mod roster;
 pub mod skill;

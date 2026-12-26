@@ -107,6 +107,16 @@ pub enum Details {
         octets: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         extrait: Option<String>,
+        /// E12 S1 (AD-22 point 4, ADDITIF AD-14) — `true` si le résultat vient d'une source
+        /// EXTERNE (serveur MCP, puis SearXNG en E13) : consigné au ledger et aux événements
+        /// pour que l'humain lise la provenance sans relire le fil. Le CONTENU externe ne va
+        /// pas plus loin au ledger que l'extrait borné existant (règle AD-14).
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        externe: Option<bool>,
+        /// E12 S1 (AD-22 point 4, ADDITIF AD-14) — la source citable du résultat externe
+        /// (`<serveur>/<outil>` ; `searxng/web_search` en E13). Absent pour un résultat cœur.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        source: Option<String>,
     },
     /// E11 S1 (AD-21, additif) — compactage EFFECTIF du contexte envoyé : méthode employée
     /// (`delestage_seul` / `resume`), comptes estimés CORRIGÉS avant/après, tokens gagnés,
@@ -380,8 +390,8 @@ mod tests {
             Details::TurnDone { usage: None, tokens_est: 9, ttft_ms: 0, tok_s: None, budget: 16384, appels: None }, // estimation-seule : JAMAIS de faux usage.
             Details::TurnDone { usage: Some(Usage { prompt: 90, completion: 12, total: 102 }), tokens_est: 4, ttft_ms: 30, tok_s: None, budget: 16384, appels: Some(3) }, // E08 S3 : usage cumulé + appels.
             Details::ToolCall { tour: 1, appel: 1, tentative: Some(1), id: Some("call_1".to_owned()), nom: "read_file".to_owned(), cible: "_bmad-output/a.md".to_owned(), octets: Some(28) },
-            Details::ToolResult { tour: 1, appel: 1, tentative: Some(1), nom: "read_file".to_owned(), statut: "ok".to_owned(), cause: None, octets: 120, extrait: Some("première ligne".to_owned()) },
-            Details::ToolResult { tour: 1, appel: 2, tentative: None, nom: "run_script".to_owned(), statut: "refus_garde_fou".to_owned(), cause: Some("mutation_interdite".to_owned()), octets: 0, extrait: None },
+            Details::ToolResult { tour: 1, appel: 1, tentative: Some(1), nom: "read_file".to_owned(), statut: "ok".to_owned(), cause: None, octets: 120, extrait: Some("première ligne".to_owned()), externe: None, source: None },
+            Details::ToolResult { tour: 1, appel: 2, tentative: None, nom: "run_script".to_owned(), statut: "refus_garde_fou".to_owned(), cause: Some("mutation_interdite".to_owned()), octets: 0, extrait: None, externe: None, source: None },
             Details::TurnAbort { texte_recu: 42 },
             Details::TurnError { cause: "http_503".to_owned(), texte_recu: 0 },
             Details::SessionEnd { raison: "app_exit".to_owned() },
@@ -416,6 +426,32 @@ mod tests {
         let simple = ecrire_ligne(&Ligne::nouvelle("ts", lignes[0].clone()));
         assert!(!simple.contains("tentative"));
         assert!(!simple.contains("partiel"));
+    }
+
+    /// E12 S1 (AD-22 point 4 / AD-14) — champs ADDITIFS `externe`/`source` sur `tool_result` :
+    /// absents (jamais de clé fantôme `null`) sur une ligne cœur ; présents sur une ligne externe ;
+    /// et surtout — les LIGNES ANCIENNES (sans les champs) se RELISENT intactes : les readers
+    /// existants ne cassent pas (serde `default` + `skip_serializing_if`).
+    #[test]
+    fn tool_result_champs_externes_additifs() {
+        // Ligne cœur : aucune clé fantôme.
+        let coeur = Details::ToolResult { tour: 1, appel: 1, tentative: None, nom: "glob".to_owned(), statut: "ok".to_owned(), cause: None, octets: 12, extrait: None, externe: None, source: None };
+        let json = ecrire_ligne(&Ligne::nouvelle("ts", coeur));
+        assert!(!json.contains("externe") && !json.contains("source"), "jamais de clé fantôme sur une ligne cœur");
+        // Ligne externe : les deux champs présents.
+        let externes = Details::ToolResult { tour: 2, appel: 1, tentative: None, nom: "srv__lire".to_owned(), statut: "ok".to_owned(), cause: None, octets: 30, extrait: Some("première ligne".to_owned()), externe: Some(true), source: Some("srv/lire".to_owned()) };
+        let json = ecrire_ligne(&Ligne::nouvelle("ts", externes));
+        let relu: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(relu["externe"], true);
+        assert_eq!(relu["source"], "srv/lire");
+        // Lignes ANCIENNES (sans les champs additifs) relues intactes — readers non cassés.
+        let ancien = r#"{"v":1,"ts":"t","kind":"tool_result","tour":1,"appel":1,"nom":"read_file","statut":"ok","octets":120}"#;
+        let relue = lire_lignes(ancien);
+        assert_eq!(relue.len(), 1);
+        assert_eq!(relue[0]["statut"], "ok");
+        assert!(relue[0].get("externe").is_none() && relue[0].get("source").is_none());
+        let resume = resume_session("id", &[v(r#"{"v":1,"ts":"t","kind":"tool_result","tour":1,"appel":1,"nom":"x","statut":"ok","octets":0,"externe":true,"source":"s/t"}"#)]);
+        assert_eq!(resume.nb_messages, 0, "les champs externes ne perturbent AUCUN reader");
     }
 
     /// E08 S3 (REQ-20, readers intacts) : `resume_session` et `relire_fil` IGNORENT les kinds

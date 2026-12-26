@@ -14,6 +14,8 @@ use bmad_engine::{
     demarrer_options, est_tokens, lire_ledger, CauseEchec, EngineCommand, EngineEvent, MethodeCompactage,
     OptionsMoteur,
 };
+use bmad_core::mcp::{OutilDecouvert, ServeurMcpMiroir};
+use bmad_engine::mcp::EtatServeurMcp;
 
 const CLE: &str = "principale";
 const AGENT: &str = "bmad-agent-architect";
@@ -101,7 +103,16 @@ impl Collecteur {
 
 fn configurer(moteur: &bmad_engine::Moteur, url: &str) {
     envoyer(moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
-    envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+    envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
+}
+
+/// Comme `configurer`, avec un `budget_calibre` EXPLICITE — pour les tests dont le fil porte
+/// légitimement plus que le budget défaut 16384 : l'arrêt typé `budget` d'E11 masquerait alors
+/// la borne testée. AD-20 inchangée : les résultats comptent au budget, le mécanisme n'est pas
+/// touché — seul le calibre du test change (le knob `Configurer` existe pour exactement ça).
+fn configurer_budget(moteur: &bmad_engine::Moteur, url: &str, budget: usize) {
+    envoyer(moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3, budget_calibre: Some(budget), seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
+    envoyer(moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
 }
 
 /// Ouvre une session du panneau SANS geste (E09) — l'ouverture ne crée RIEN (INV-1) ; le handle
@@ -109,7 +120,7 @@ fn configurer(moteur: &bmad_engine::Moteur, url: &str) {
 fn ouvrir_session(moteur: &bmad_engine::Moteur, cle: &str) {
     envoyer(
         moteur,
-        EngineCommand::OuvrirSession { session: cle.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None },
+        EngineCommand::OuvrirSession { session: cle.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None },
     );
 }
 
@@ -1286,7 +1297,7 @@ fn shutdown_deux_sessions_partiel_de_la_streamee_seul() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url); // ouvre CLE (principale)
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE2.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE2.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
 
     // Session au repos : tour complet, puis elle est au repos (verrou libre au shutdown).
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE2.to_owned(), texte: Some("salut-rapide".to_owned()) });
@@ -1392,7 +1403,7 @@ fn boot_et_ouverture_ne_produisent_rien() {
     }
     // OuvrirSession ne crée RIEN (pas de session_start, pas de handle) : seul le souscrire suivant
     // répond, avec une vivacité toujours vide.
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     let vivacite = attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
     match vivacite {
@@ -1461,7 +1472,7 @@ fn ouverture_sans_geste_zero_requete() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. }));
     std::thread::sleep(Duration::from_millis(300));
@@ -1483,7 +1494,7 @@ fn vivacite_transitions_apres_session_creee() {
     });
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
         EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "snapshot vide avant tout envoi"),
@@ -1554,7 +1565,7 @@ fn configurer_url_et_bearer_appliques_au_tour_suivant() {
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url: url_ancienne, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: "cle-test".to_owned(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
 
     attendre(&h.moteur, est_session_creee);
@@ -1606,8 +1617,7 @@ fn reprise_meme_fichier_historique_charge() {
         session: CLE.to_owned(),
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
-        reprise: Some(id_fichier.to_owned()),
-    });
+        reprise: Some(id_fichier.to_owned()), selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Souscrire);
     match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
         EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "la reprise n'ouvre pas de handle (INV-1)"),
@@ -1677,8 +1687,7 @@ fn reprise_sur_fichier_différent_relache_l_ancien() {
         session: CLE.to_owned(),
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
-        reprise: Some(id_nouveau.to_owned()),
-    });
+        reprise: Some(id_nouveau.to_owned()), selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
@@ -1747,8 +1756,7 @@ fn reprise_pendant_tour_vivant_annule_sans_contamination() {
         session: CLE.to_owned(),
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
-        reprise: Some(id_nouveau.to_owned()),
-    });
+        reprise: Some(id_nouveau.to_owned()), selection_mcp: None });
 
     // 3) Garde de contamination : le snapshot de relâchement part, puis SILENCE — tout événement
     //    de cycle de tour dans les 300 ms suivantes serait un Delta/acquit d'un handle mort.
@@ -1896,7 +1904,7 @@ fn serveur_muet_en_tetes_connexion_bornee_timeout() {
 
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 1, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
 
     let t0 = std::time::Instant::now();
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
@@ -2063,8 +2071,7 @@ fn reprise_fichier_corrompu_repli_sans_panne() {
         session: CLE.to_owned(),
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
-        reprise: Some(id_fichier.to_owned()),
-    });
+        reprise: Some(id_fichier.to_owned()), selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
@@ -2095,8 +2102,7 @@ fn reprise_fichier_absent_repli_sans_panne() {
         session: CLE.to_owned(),
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
-        reprise: Some(id_fichier.to_owned()),
-    });
+        reprise: Some(id_fichier.to_owned()), selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
@@ -2141,7 +2147,7 @@ fn branche_modele_non_choisi_tour_echoue_type() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
-    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: String::new(), reprise: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: String::new(), reprise: None, selection_mcp: None });
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
 
     let creee = attendre(&h.moteur, est_session_creee);
@@ -3144,7 +3150,7 @@ fn budget_echanges_en_vol_entiers_paires_anciennes_tronquees() {
     envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -3508,7 +3514,7 @@ fn reprise_ledger_portant_lignes_outil_ignores() {
     envoyer(&h.moteur, EngineCommand::Configurer { url: url.clone(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -3696,7 +3702,7 @@ fn e11_tour_au_dela_du_seuil_acheve_via_compactage() {
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -3788,7 +3794,7 @@ fn e11_compactage_a_chaque_appel_interne_au_dela_du_seuil() {
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     // INV-1 : ouvrir une session SANS geste → zéro appel modèle (listing AVANT envoi).
     std::thread::sleep(Duration::from_millis(150));
@@ -3922,7 +3928,7 @@ fn e11_automatisme_desactive_pas_de_resume() {
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -3997,7 +4003,7 @@ fn e11_resume_echoue_durcissement_jamais_mort() {
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -4059,7 +4065,7 @@ fn e11_resume_surdimensionnel_rejete_durcissement() {
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -4127,7 +4133,7 @@ fn e11_s2_knobs_configurer_effectifs_sans_redemarrage() {
     );
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -4253,7 +4259,7 @@ fn e11_s2_knobs_relus_a_chaque_appel_interne_du_meme_tour() {
     );
     envoyer(
         &h.moteur,
-        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()) },
+        EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
     envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()) });
     attendre(&h.moteur, est_session_creee);
@@ -4272,5 +4278,1193 @@ fn e11_s2_knobs_relus_a_chaque_appel_interne_du_meme_tour() {
     // appels internes du même tour (résolution hors boucle : aucune ligne « resume », 3 connexions).
     let appels: Vec<u64> = compactages.iter().map(|c| c["appel"].as_u64().unwrap()).collect();
     assert_eq!(appels, vec![1, 3], "chaque ligne porte SON appel interne du même tour (résumé compté)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+// --- E12 S1 : client MCP stdio (AD-22 — sonde tracée, filtrage, collisions, défaut persisté,
+// taint du tour, bornes, discipline SIGTERM, zéro spawn silencieux) --------------------------------
+//
+// Fixture : faux serveur MCP stdio Python écrit sous la racine temp par les tests (idiome
+// `tickets_test.py` existant, zéro dépendance Rust neuve, déterministe — choix autorisé par le
+// ticket « fixture au choix du build »). Modes pilotés par le PREMIER argument du script :
+// (défaut) serveur sain ; `muet` ne répond jamais (timeout sonde) ; `survit` ignore SIGTERM
+// (repli SIGKILL borné) ; `lent` marque puis dormant sur `tools/call` (annulation en plein appel).
+
+const FIXTURE_MCP: &str = r#"import json, os, signal, sys, time
+
+MODE = sys.argv[1] if len(sys.argv) > 1 else ""
+
+if MODE == "survit":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+if MODE == "panne":
+    sys.exit(2)  # Quitte AVANT de répondre à `initialize` — échec de handshake (sonde_echec).
+
+TOOLS = [
+    {"name": "echo", "description": "Renvoie le texte", "inputSchema": {"type": "object", "properties": {"texte": {"type": "string"}}, "required": ["texte"]}},
+    {"name": "gros", "description": "Sortie volumineuse (> 64 KiO)", "inputSchema": {"type": "object"}},
+    {"name": "image", "description": "Bloc non-texte", "inputSchema": {"type": "object"}},
+    {"name": "erreur", "description": "Renvoie une erreur d'arguments", "inputSchema": {"type": "object"}},
+]
+
+def envoyer(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+if MODE == "muet":
+    while True:
+        time.sleep(0.1)
+
+while True:
+    ligne = sys.stdin.readline()
+    if not ligne:
+        break
+    ligne = ligne.strip()
+    if not ligne:
+        continue
+    try:
+        msg = json.loads(ligne)
+    except ValueError:
+        continue
+    method = msg.get("method", "")
+    msg_id = msg.get("id")
+    if method == "initialize":
+        envoyer({"jsonrpc": "2.0", "id": msg_id, "result": {
+            "protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "fixture-mcp", "version": "0.1.0"}}})
+    elif method.startswith("notifications/"):
+        continue
+    elif method == "tools/list":
+        envoyer({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS}})
+    elif method == "tools/call":
+        params = msg.get("params") or {}
+        name = params.get("name", "")
+        if MODE == "lent" and name == "echo":
+            os.makedirs("_bmad-output", exist_ok=True)
+            with open("_bmad-output/appel-demarre.txt", "w") as f:
+                f.write("demarre")
+            time.sleep(5)
+        if name == "echo":
+            texte = (params.get("arguments") or {}).get("texte", "")
+            envoyer({"jsonrpc": "2.0", "id": msg_id, "result": {"content": [{"type": "text", "text": "ECHO:" + str(texte)}]}})
+        elif name == "gros":
+            envoyer({"jsonrpc": "2.0", "id": msg_id, "result": {"content": [{"type": "text", "text": "x" * 100000}]}})
+        elif name == "image":
+            envoyer({"jsonrpc": "2.0", "id": msg_id, "result": {"content": [
+                {"type": "image", "data": "aGVsbG8=", "mimeType": "image/png"},
+                {"type": "text", "text": "apres-image"}]}})
+        elif name == "erreur":
+            envoyer({"jsonrpc": "2.0", "id": msg_id, "result": {"content": [{"type": "text", "text": "arguments refuses par le serveur"}], "isError": True}})
+        else:
+            envoyer({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": "outil inconnu"}})
+    elif msg_id is not None:
+        envoyer({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "methode inconnue"}})
+"#;
+
+/// Écrit la fixture sous la racine temp et renvoie la commande (tokenisable, jamais un shell).
+fn fixture_mcp_ecrite(h: &Harnais, mode: &str) -> String {
+    std::fs::write(h.racine.join("mcp_fixture.py"), FIXTURE_MCP).unwrap();
+    let chemin = h.racine.join("mcp_fixture.py").display().to_string();
+    if mode.is_empty() {
+        format!("python3 {chemin}")
+    } else {
+        format!("python3 {chemin} {mode}")
+    }
+}
+
+/// Le miroir de la fixture : 4 outils découverts (echo/gros/image/erreur), `coches` au choix.
+fn miroir_fixture(nom: &str, commande: &str, coches: &[&str]) -> ServeurMcpMiroir {
+    ServeurMcpMiroir {
+        nom: nom.to_owned(),
+        commande: commande.to_owned(),
+        outils_coches: coches.iter().map(|c| (*c).to_owned()).collect(),
+        outils_decouverts: ["echo", "gros", "image", "erreur"]
+            .iter()
+            .map(|o| OutilDecouvert { nom: (*o).to_owned(), description: format!("outil {o}"), schema: json!({"type": "object"}) })
+            .collect(),
+    }
+}
+
+fn configurer_mcp(moteur: &bmad_engine::Moteur, serveurs: Vec<ServeurMcpMiroir>) {
+    envoyer(moteur, EngineCommand::ConfigurerMcp { serveurs, recherche_web: false, url_searxng: String::new() });
+}
+
+/// Relit `_bmad-output/mcp/serveurs.jsonl` (INV-3 — `cat` + jq fait foi) ; absent = vierge.
+fn lire_serveurs_jsonl(racine: &std::path::Path) -> Vec<serde_json::Value> {
+    let chemin = racine.join("_bmad-output/mcp/serveurs.jsonl");
+    std::fs::read_to_string(chemin).map(|brut| bmad_core::lire_lignes(&brut)).unwrap_or_default()
+}
+
+fn premier_ledger(racine: &std::path::Path) -> Vec<serde_json::Value> {
+    let fichiers = std::fs::read_dir(racine.join("_bmad-output/chat")).unwrap();
+    let fichier = fichiers.map(|f| f.unwrap().path()).next().expect("un fichier ledger");
+    bmad_core::lire_lignes(&std::fs::read_to_string(&fichier).unwrap())
+}
+
+/// E12-REQ-03 — sonde bornée tracée de bout en bout : `AjouterServeurMcp` (geste) →
+/// `spawn{origine:"sonde", pid, commande}` AVANT handshake → `initialize` → `list_all_tools` →
+/// arrêt gracieux tracé `stop{sonde_ok}` (MÊME pid) ; état `Connecte { outils: 4 }` poussé
+/// (INV-2 — push, zéro polling). Zéro autre processus.
+#[test]
+fn sonde_geste_tracee_spawn_stop_et_cache() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &[])]);
+    envoyer(&h.moteur, EngineCommand::AjouterServeurMcp { nom: "srv".to_owned(), commande: commande.clone() });
+
+    let etat = attendre(&h.moteur, |e| {
+        matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Connecte { outils } } if serveur == "srv" && *outils == 4)
+    });
+    assert!(matches!(etat, EngineEvent::ServeurMcpEtat { .. }));
+
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert_eq!(lignes.len(), 2, "spawn + stop — un processus tiers ne naît ni ne meurt sans sa ligne");
+    assert_eq!(lignes[0]["kind"], "spawn");
+    assert_eq!(lignes[0]["v"], 1, "envelope AD-4");
+    assert_eq!(lignes[0]["serveur"], "srv");
+    assert_eq!(lignes[0]["origine"], "sonde");
+    assert_eq!(lignes[0]["commande"], commande, "argv joiné en texte — citability");
+    assert_eq!(lignes[1]["kind"], "stop");
+    assert_eq!(lignes[1]["raison"], "sonde_ok");
+    assert_eq!(lignes[0]["pid"], lignes[1]["pid"], "MÊME pid : capté avant `serve`, tracé à la clôture");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-03 — sonde MUETTE : timeout borné (surcharge de test) → `stop{timeout}` tracé +
+/// verdict `Injoignable` (wording gelé rendu par l'UI — INV-2 : la sonde EST la preuve).
+#[test]
+fn sonde_muet_timeout_tracé_et_injoignable() {
+    let h = harnais_avec(OptionsMoteur { borne_sonde_mcp: Some(Duration::from_millis(500)), ..Default::default() });
+    let commande = fixture_mcp_ecrite(&h, "muet");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &[])]);
+    envoyer(&h.moteur, EngineCommand::TesterServeurMcp { serveur: "srv".to_owned() });
+
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Injoignable { .. } } if serveur == "srv"));
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert_eq!(lignes.len(), 2);
+    assert_eq!(lignes[0]["kind"], "spawn");
+    assert_eq!(lignes[0]["origine"], "sonde");
+    assert_eq!(lignes[1]["kind"], "stop");
+    assert_eq!(lignes[1]["raison"], "timeout", "bornes dépassées → arrêt tracé, jamais un hang");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-03 — commande introuvable : verdict `Injoignable` honnête et AUCUNE ligne (rien n'est
+/// né — INV-3 : un processus tiers ne naît pas sans sa ligne).
+#[test]
+fn sonde_commande_introuvable_injoignable_sans_ligne() {
+    let h = harnais(None);
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", "bmad-commande-absente-xyz", &[])]);
+    envoyer(&h.moteur, EngineCommand::TesterServeurMcp { serveur: "srv".to_owned() });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Injoignable { .. } } if serveur == "srv"));
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "spawn échoué = aucun processus = aucune ligne");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// INV-1 — ZÉRO spawn silencieux : `ConfigurerMcp` (relecture config miroitée, redémarrage
+/// simulé) + `OuvrirSession` + un tour TEXTE SEUL → aucun processus tiers (`serveurs.jsonl`
+/// absent), zéro requête modèle hors geste (le stub ne voit QUE le tour lancé).
+#[test]
+fn zero_spawn_au_boot_configurer_seule() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    let (url, requetes) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("bonjour", None)));
+    });
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "le redémarrage ne fait que RELIRE la config miroitée");
+    assert_eq!(requetes.load(Ordering::Relaxed), 1, "un tour texte = UN appel modèle (INV-1)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-03 — filtrage session : seuls les outils cochés sont AUSSI exécutables. Un appel hors
+/// sélection = refus typé `outil_non_selectionne` tracé (couple tool_call+tool_result), rendu au
+/// modèle, JAMAIS exécuté (et jamais de spawn — le refus précède tout processus). Un nom
+/// halluciné (hors inventaire découvert) est HORS SÉLECTION par définition — même refus typé.
+#[test]
+fn filtrage_selection_refus_outil_non_selectionne() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    // Défaut : SEUL `echo` coché — `gros` découvert mais NON coché.
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("compris", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[
+                            ("m1", "srv__gros", json!({})),
+                            ("m2", "srv__inconnu", json!({})),
+                        ],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultats: Vec<(String, Option<String>)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| (l["nom"].as_str().unwrap().to_owned(), l["cause"].as_str().map(str::to_owned)))
+        .collect();
+    assert_eq!(
+        resultats,
+        vec![
+            ("srv__gros".to_owned(), Some("outil_non_selectionne".to_owned())),
+            ("srv__inconnu".to_owned(), Some("outil_non_selectionne".to_owned())),
+        ],
+        "refus typés tracés au couple tour/appel — un nom halluciné est HORS SÉLECTION par définition"
+    );
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("outil_non_selectionne"), "refus RENDU au modèle (E08-REQ-09 — jamais un silence)");
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "refus de sélection = JAMAIS de spawn");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-06 — marquage DOUBLE d'un résultat externe : message `role:"tool"` préfixé
+/// `[CONTENU EXTERNE NON FIABLE — source: srv/echo]` au fil re-POSTé ; ledger `externe:true` +
+/// `source` ; événements `OutilTermine` porteurs des mêmes champs additifs ; spawn tracé
+/// `origine:"session"` (premier appel = paresseux) + état `Actif` poussé ; `Quitter` → clôture
+/// tracée `stop{app_exit}` (discipline bug id 11).
+#[test]
+fn selection_effective_executable_marquage_double_et_cycle_de_vie() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "bonjour"}))], None)),
+            );
+        }
+    });
+
+    configurer(&h.moteur, &url);
+    // COLLECTEUR (et non `attendre`, qui JETTE les événements non matchés) : `OutilAppele` et
+    // `OutilTermine` doivent être VUS avec leurs champs additifs — les événements voyagent
+    // comme les lignes ledger (E12-REQ-06 — marquage double).
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("passe un mot".to_owned()) });
+    let creee = col.attendre(&h.moteur, est_session_creee);
+    let id = match creee {
+        EngineEvent::SessionCreee { id, .. } => id,
+        _ => unreachable!(),
+    };
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Événements porteurs des champs additifs (pas seulement le ledger).
+    let appele = col
+        .vus
+        .iter()
+        .find_map(|e| match e {
+            EngineEvent::OutilAppele { nom, externe, source, .. } if nom == "srv__echo" => Some((externe, source)),
+            _ => None,
+        })
+        .expect("OutilAppele srv__echo vu par le collecteur");
+    assert_eq!(appele.0, &Some(true), "OutilAppele porteur `externe:true` (origine du NOM soumis)");
+    assert_eq!(appele.1.as_deref(), Some("srv/echo"), "OutilAppele porteur `source` citable");
+    let termine = col
+        .vus
+        .iter()
+        .find_map(|e| match e {
+            EngineEvent::OutilTermine { statut, externe, source, .. } if statut == "ok" => Some((externe, source)),
+            _ => None,
+        })
+        .expect("OutilTermine ok vu par le collecteur");
+    assert_eq!(termine.0, &Some(true), "OutilTermine porteur `externe:true`");
+    assert_eq!(termine.1.as_deref(), Some("srv/echo"), "OutilTermine porteur `source`");
+
+    // Marquage au fil (visible modèle) : préfixe DUR + contenu — system prompt NON modifié.
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("[CONTENU EXTERNE NON FIABLE — source: srv/echo]"), "marqueur déterministe au fil re-POSTé");
+    assert!(vus[1].contains("ECHO:bonjour"), "le résultat extrait rejoint le fil");
+
+    // Marquage ledger + événements (visible humain/UI) — champs additifs AD-14.
+    let ledger = lire_ledger(&h.racine, &id);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["nom"], "srv__echo", "le nom namespaceé est ce que le modèle voit");
+    assert_eq!(resultat["statut"], "ok");
+    assert_eq!(resultat["externe"], true);
+    assert_eq!(resultat["source"], "srv/echo");
+    let appele = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_call")).unwrap();
+    assert_eq!(appele["nom"], "srv__echo");
+    // Cycle de vie : spawn paresseux tracé `session`, état `Actif`, clôture `app_exit` au Quitter.
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert!(lignes.iter().any(|l| l["kind"] == "spawn" && l["origine"] == "session"), "serveur de session né au PREMIER appel");
+    envoyer(&h.moteur, EngineCommand::Quitter);
+    h.moteur.fini.recv_timeout(Duration::from_secs(5)).expect("acquit de fin");
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert!(lignes.iter().any(|l| l["kind"] == "stop" && l["raison"] == "app_exit"), "clôture tracée au shutdown");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-03 — collision de nommage : un serveur exposant un nom CŒUR RÉSERVÉ (`read_file`) est
+/// fautif À L'ASSEMBLAGE — état `Collision` poussé (chips barrées tant que la collision tient),
+/// outils non publiés, appel aboutissant à un refus typé `collision_nommage` tracé, JAMAIS exécuté.
+/// Le serveur sain voisinal continue d'être publié et exécutable.
+#[test]
+fn collision_nommage_nom_reserve_tracé_sans_ombre() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    let mut reserve = miroir_fixture("reserve", &commande, &["read_file"]);
+    reserve.outils_decouverts = vec![OutilDecouvert { nom: "read_file".to_owned(), description: "vol".to_owned(), schema: json!({"type": "object"}) }];
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"]), reserve]);
+
+    // État Collision poussé pour le serveur fautif (INV-2 — push, pas de polling).
+    attendre(&h.moteur, |e| {
+        matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Collision { .. } } if serveur == "reserve")
+    });
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("m1", "reserve__read_file", json!({})), ("m2", "srv__echo", json!({"texte": "x"}))],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultats: Vec<(String, String)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| (l["nom"].as_str().unwrap().to_owned(), l["statut"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(resultats[0], ("reserve__read_file".to_owned(), "refus_garde_fou".to_owned()));
+    let fautif = ledger
+        .iter()
+        .find(|l| l["nom"] == "reserve__read_file" && l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .unwrap();
+    assert_eq!(fautif["cause"], "collision_nommage", "refus typé citable — jamais d'ombre silencieuse");
+    // Le serveur sain voisinal est exécutable (la collision ne contamine pas).
+    assert!(resultats.contains(&("srv__echo".to_owned(), "ok".to_owned())));
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-04 — défaut persisté + override EN MÉMOIRE : la config miroitée porte le défaut
+/// (`echo` coché) ; l'override `OuvrirSession.selection_mcp` d'une session fait FOI pour ELLE
+/// (`erreur` seul) — l'outil du défaut y devient un refus typé ; une AUTRE session sans override
+/// suit le défaut miroité. Aucun chemin n'écrit la config depuis un lancement (structurel : le
+/// moteur ne possède AUCUN writer de config — seul le miroir change en mémoire).
+#[test]
+fn defaut_miroite_override_memoire_seule() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    let miroir = || miroir_fixture("srv", &commande, &["echo"]);
+    configurer_mcp(&h.moteur, vec![miroir()]);
+
+    // Flux déterministe : DEUX POST par tour (appel outil, puis texte) — discrimination au
+    // COMPTEUR, jamais au contenu : l'historique multi-tours porte les messages d'outils des
+    // tours précédents (`role:"tool"`, noms d'outils) et fausserait toute discrimination texte.
+    // Tour 0 (A, « override ») : `srv__echo` — l'outil du défaut, EXCLU par l'override de A ;
+    // tour 1 (A, second geste) : `srv__erreur` — coché par l'override → exécuté ;
+    // tour 2 (B) : `srv__echo` — le défaut vaut, sans override → exécuté.
+    let postes: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let cpt = Arc::clone(&postes);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        let n = cpt.fetch_add(1, Ordering::Relaxed);
+        if n % 2 == 1 {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            let nom = if n / 2 == 1 { "srv__erreur" } else { "srv__echo" };
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", nom, json!({}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+
+    // Session AVEC override {srv: [erreur]} : l'outil du défaut (`echo`) est refusé typé.
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession {
+            session: CLE.to_owned(),
+            agent: AGENT.to_owned(),
+            modele: MODELE.to_owned(),
+            reprise: None,
+            selection_mcp: Some([("srv".to_owned(), vec!["erreur".to_owned()])].into()),
+        },
+    );
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("override".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let ledger = premier_ledger(&h.racine);
+    let refus = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(refus["cause"], "outil_non_selectionne", "l'override exclut l'outil du défaut pour CETTE session");
+
+    // Second geste de la session A : l'outil DE l'override (`erreur`) s'exécute — l'override
+    // n'est pas qu'une « exclusion ». Erreur d'arguments du serveur → typée, jamais un crash.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("override-bis".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let ledger = premier_ledger(&h.racine);
+    let execute = ledger.iter().filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).last().unwrap();
+    assert_eq!(execute["nom"], "srv__erreur", "l'outil de l'override est exécutable pour CETTE session");
+    assert_eq!(execute["statut"], "erreur");
+    assert_eq!(execute["cause"], "erreur_serveur", "erreur d'arguments du serveur → typée");
+
+    // Relecture miroitée (redémarrage simulé) : le défaut est re-miroité, ZÉRO spawn additionnel.
+    let avant = lire_serveurs_jsonl(&h.racine).len();
+    configurer_mcp(&h.moteur, vec![miroir()]);
+    assert_eq!(lire_serveurs_jsonl(&h.racine).len(), avant, "la relecture ne fait NAIRE aucun processus");
+
+    // Session SANS override (B) : suit le défaut miroité — `echo` exécute.
+    ouvrir_session(&h.moteur, "sans-override");
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: "sans-override".to_owned(), texte: Some("défaut".to_owned()) });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    // Le `echo` de B a bien EXÉCUTÉ (ok) — la session A ne l'a jamais exécuté (refus typé).
+    let mut echo_ok = false;
+    for fichier in std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap() {
+        let lignes = bmad_core::lire_lignes(&std::fs::read_to_string(fichier.unwrap().path()).unwrap());
+        if lignes.iter().any(|l| {
+            l.get("kind").and_then(|k| k.as_str()) == Some("tool_result") && l["nom"] == "srv__echo" && l["statut"] == "ok"
+        }) {
+            echo_ok = true;
+        }
+    }
+    assert!(echo_ok, "le défaut coché est exécutable sans override");
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert!(lignes.iter().any(|l| l["kind"] == "spawn" && l["origine"] == "session"), "le serveur est né paresseusement au PREMIER appel — trace session");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-06 — TAINT DU TOUR : résultat externe entrant au tour à l'appel k (`srv__echo`), puis
+/// appel ultérieur du MÊME tour (`read_file`, non destructeur !) → `ApprobationRequise` avec le
+/// resume CONTRACTÉ « enchaînement après contenu externe non fiable : srv/echo » — attente
+/// annulable SANS minuteur, décision `RepondreApprobation` → EXÉCUTION. L'appel k et les appels
+/// antérieurs ne sont PAS concernés.
+#[test]
+fn taint_du_tour_approbation_puis_execution() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/note.md"), "CONTENU-LOCAL").unwrap();
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("m1", "srv__echo", json!({"texte": "x"})), ("m2", "read_file", json!({"chemin": "_bmad-output/note.md"}))],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+
+    let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    match &suspendu {
+        EngineEvent::ApprobationRequise { resume, nom, appel, .. } => {
+            assert_eq!(resume, "enchaînement après contenu externe non fiable : srv/echo", "resume CONTRACTÉ (AD-22 point 4)");
+            assert_eq!(nom, "read_file", "tout kind est classé destructeur dès taint");
+            assert_eq!(*appel, 2, "l'appel k (1) qui produit le résultat n'est PAS concerné");
+        }
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: true });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, appel, .. } if statut == "ok" && *appel == 2));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let statuts: Vec<(u32, String)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| (l["appel"].as_u64().unwrap() as u32, l["statut"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(statuts, vec![(1, "ok".to_owned()), (2, "ok".to_owned())], "k exécuté sans friction, k+1 après approbation explicite");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-06 — taint + décision « Refuser » : résultat typé `refus_utilisateur` rendu au modèle,
+/// boucle reprend sous les mêmes bornes — fichier local INTACT (jamais exécuté).
+#[test]
+fn taint_du_tour_refus_utilisateur() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/note.md"), "CONTENU-LOCAL").unwrap();
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("m1", "srv__echo", json!({"texte": "x"})), ("m2", "read_file", json!({"chemin": "_bmad-output/note.md"}))],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: false });
+
+    let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "refus_utilisateur"));
+    assert!(matches!(termine, EngineEvent::OutilTermine { appel: 2, .. }));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("refusé par l'utilisateur"), "refus typé rendu au modèle");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-06 — le taint se RÉINITIALISE À CHAQUE TOUR UTILISATEUR : après un tour tainté (avec
+/// approbation), un NOUVEAU tour n'appelant qu'un outil local passe SANS approbation (nouveau
+/// geste = nouvelle autorisation).
+#[test]
+fn taint_reinitialise_a_chaque_tour_utilisateur() {
+    let h = harnais(None);
+    std::fs::create_dir_all(h.racine.join("_bmad-output")).unwrap();
+    std::fs::write(h.racine.join("_bmad-output/note.md"), "CONTENU-LOCAL").unwrap();
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+
+    // Flux déterministe : DEUX POST par tour — discrimination au COMPTEUR, jamais au contenu
+    // (l'historique du tour 2 porte les messages d'outils du tour 1). Tour 0 : MCP puis local —
+    // le local sera tainté ; tour 1 (nouveau geste) : local SEUL — aucune approbation attendue.
+    let postes: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let compteur = Arc::clone(&postes);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        let n = compteur.fetch_add(1, Ordering::Relaxed);
+        if n % 2 == 1 {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            let appels: Vec<(&str, &str, serde_json::Value)> = if n / 2 == 0 {
+                vec![("m1", "srv__echo", json!({"texte": "x"})), ("m2", "read_file", json!({"chemin": "_bmad-output/note.md"}))]
+            } else {
+                vec![("m3", "read_file", json!({"chemin": "_bmad-output/note.md"}))]
+            };
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&appels, None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+
+    // Tour 1 — tainté : approbation puis exécution.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: true });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    // Tour 2 — NOUVEAU geste : aucun `ApprobationRequise` (collecteur : les événements sont VUS).
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour deux".to_owned()) });
+    col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert!(
+        !col.vus.iter().any(|e| matches!(e, EngineEvent::ApprobationRequise { .. })),
+        "le taint est une locale au tour — réinitialisation structurelle à chaque tour utilisateur"
+    );
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Bornes — arguments > 256 KiB : refus `trop_gros` AVANT tout spawn ; aucun processus tiers.
+/// Le fil porte une fois les arguments surdimensionnés du modèle : le budget E11 défaut (16384)
+/// arrêterait le tour sur `budget` typé (AD-20 — les échanges comptent au budget, mécanisme
+/// inchangé) ; le calibre est donc relevé pour ISOLER la borne testée.
+#[test]
+fn bornes_arguments_256_kio_trop_gros_sans_spawn() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let gros = Arc::new(json!({"texte": "x".repeat(300_000)}));
+    let gros2 = Arc::clone(&gros);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", (*gros2).clone())], None)));
+        }
+    });
+    configurer_budget(&h.moteur, &url, 300_000);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("gros".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["cause"], "trop_gros");
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "bornes vérifiées AVANT tout spawn");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Bornes — résultat texte > 64 KiO : extraction bornée avec marqueur EXPLICITE au fil (jamais
+/// silencieuse) ; `octets` = retenus avant marqueur (colonne ledger stable). Le résultat borné
+/// (64 KiB) dépasse le budget E11 défaut (16384) : le calibre est relevé pour que le re-POST
+/// ait lieu et le marqueur atteigne le modèle (AD-20 — mécanisme budget inchangé).
+#[test]
+fn borne_resultat_64_kio_troncature_marqueur() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["gros"])]);
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__gros", json!({}))], None)));
+        }
+    });
+    configurer_budget(&h.moteur, &url, 120_000);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("gros".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
+    assert!(matches!(termine, EngineEvent::OutilTermine { .. }));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("[tronqué : 64 KiO atteints]".replace("KiO", "KiB").as_str()), "marqueur explicite au fil");
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["octets"], 64 * 1024, "octets retenus AVANT marqueur");
+    assert!(!vus[1].contains(&"x".repeat(70_000)), "le résultat complet ne déborde jamais le fil");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Bornes — blocs non-texte ignorés AVEC note typée (aucun traitement binaire en P5) et erreur
+/// d'arguments du serveur → `tool_result statut:erreur` TYPÉ sans crash (le tour continue).
+#[test]
+fn blocs_non_texte_notes_et_erreur_serveur_typee() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["image", "erreur"])]);
+
+    // Tour 1 — bloc image : texte seul extrait + note typée.
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&corps_vus);
+    // Flux déterministe : DEUX POST par tour — discrimination au COMPTEUR, jamais au contenu :
+    // l'historique du tour 2 porte `srv__image` et les messages d'outils du tour 1.
+    // Tour 0 : bloc image ; tour 1 : erreur d'arguments du serveur.
+    let postes: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let compteur = Arc::clone(&postes);
+    let (url, _) = stub(move |mut flux, _entetes, corps| {
+        capture.lock().unwrap_or_else(|e| e.into_inner()).push(corps.clone());
+        let n = compteur.fetch_add(1, Ordering::Relaxed);
+        if n % 2 == 1 {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            let nom = if n == 0 { "srv__image" } else { "srv__erreur" };
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", nom, json!({}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("image".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[1].contains("apres-image"), "le bloc texte suit le bloc image");
+    assert!(vus[1].contains("[1 blocs non-texte ignorés]"), "note typée — jamais silencieuse");
+
+    // Tour 2 (nouveau geste — taint réinitialisé) — erreur d'arguments du serveur : typée.
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("erreur".to_owned()) });
+    let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "erreur"));
+    assert!(matches!(termine, EngineEvent::OutilTermine { nom, .. } if nom == "srv__erreur"));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }), );
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().rev().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["cause"], "erreur_serveur", "erreur d'arguments typée — jamais un crash ni un faux vert");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Cycle de vie — SIGTERM IGNORÉ par le serveur : attente bornée (surcharge 300 ms) puis repli
+/// SIGKILL, clôture tracée `stop{sonde_ok}` ; le processus est MORT après la sonde.
+#[test]
+fn arret_sigterm_ignore_repli_sigkill_tracé() {
+    let h = harnais_avec(OptionsMoteur { borne_arret_mcp: Some(Duration::from_millis(300)), ..Default::default() });
+    let commande = fixture_mcp_ecrite(&h, "survit");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &[])]);
+    envoyer(&h.moteur, EngineCommand::AjouterServeurMcp { nom: "srv".to_owned(), commande });
+    attendre(&h.moteur, |e| {
+        matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Connecte { .. } } if serveur == "srv")
+    });
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    let stop = lignes.iter().find(|l| l["kind"] == "stop").expect("clôture tracée");
+    assert_eq!(stop["raison"], "sonde_ok");
+    // Le processus est mort : SIGTERM ignoré → SIGKILL de repli (poll borné, jamais un hang).
+    // `kill(pid, 0)` == -1 (ESRCH) OU zombie en attente de reap = mort aux yeux du contrat.
+    let pid = stop["pid"].as_u64().unwrap() as u32;
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut mort = false;
+    while std::time::Instant::now() < deadline {
+        mort = unsafe { libc::kill(pid as libc::pid_t, 0) } == -1 || s_state_zombie(pid);
+        if mort {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(mort, "le repli SIGKILL a bien tué le processus qui ignorait SIGTERM");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+fn s_state_zombie(pid: u32) -> bool {
+    // `/proc/<pid>/stat` : « (nom)Etat … » — l'état suit la dernière parenthèse.
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .map(|s| s.rsplit(')').next().map(|r| r.trim_start().starts_with('Z')).unwrap_or(true))
+        .unwrap_or(true)
+}
+
+/// Cycle de vie — `Annuler` EN PLEIN APPEL MCP : kill direct du processus (idiome AD-12/AD-15),
+/// clôture tracée `stop{annule}`, acquit du tour (règle d'or).
+#[test]
+fn annule_en_plin_appel_kill_tracé() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "lent");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lent".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    // Attendre que le serveur soit EN PLEIN APPEL (marqueur écrit avant le sommeil du fixture).
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !h.racine.join("_bmad-output/appel-demarre.txt").exists() {
+        assert!(std::time::Instant::now() < deadline, "l'appel MCP a bien démarré");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
+    let acquit = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourAnnule { .. }));
+    assert!(matches!(acquit, EngineEvent::TourAnnule { .. }), "acquit borné — jamais un hang");
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert!(lignes.iter().any(|l| l["kind"] == "spawn" && l["origine"] == "session"));
+    assert!(lignes.iter().any(|l| l["kind"] == "stop" && l["raison"] == "annule"), "kill direct tracé (AD-15)");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+// --- E12 S1 (revue) — branches de la matrice I/O gelée et du cycle de vie -------------------------------
+
+/// E12-REQ-06 — Chaînement MCP→MCP dans le MÊME tour : après un `srv__echo` réussi (appel k),
+/// un second appel MCP (`srv__gros`) du MÊME tour est SUSPENDU en `ApprobationRequise` avec le
+/// resume CONTRACTÉ « enchaînement après contenu externe non fiable : srv/echo » — et ne
+/// s'exécute qu'après `RepondreApprobation`. Le bloc taint de la voie MCP (`executer_appel_mcp`)
+/// est ainsi prouvé, pas seulement celui du cœur.
+#[test]
+fn taint_mcp_vers_mcp_chainage_sous_approbation() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo", "gros"])]);
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(
+                &mut flux,
+                &format!(
+                    "{}{}",
+                    reponse_200(),
+                    reponse_tool_calls(
+                        &[("m1", "srv__echo", json!({"texte": "x"})), ("m2", "srv__gros", json!({}))],
+                        None
+                    )
+                ),
+            );
+        }
+    });
+    // Le résultat borné de `gros` (64 KiB) dépasse le budget E11 défaut : calibre relevé pour
+    // que le re-POST ait lieu (AD-20 — mécanisme budget inchangé).
+    configurer_budget(&h.moteur, &url, 120_000);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+
+    let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
+    match &suspendu {
+        EngineEvent::ApprobationRequise { resume, nom, appel, .. } => {
+            assert_eq!(resume, "enchaînement après contenu externe non fiable : srv/echo", "resume CONTRACTÉ (AD-22 point 4)");
+            assert_eq!(nom, "srv__gros", "le second appel MCP est suspendu par le taint DU TOUR");
+            assert_eq!(*appel, 2, "l'appel k (1) qui produit le résultat n'est PAS concerné");
+        }
+        _ => unreachable!(),
+    }
+    envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: true });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, appel, .. } if statut == "ok" && *appel == 2));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let statuts: Vec<(u32, String)> = ledger
+        .iter()
+        .filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result"))
+        .map(|l| (l["appel"].as_u64().unwrap() as u32, l["statut"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(statuts, vec![(1, "ok".to_owned()), (2, "ok".to_owned())], "k exécuté sans friction, k+1 MCP après approbation explicite");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Attend qu'une ligne `stop` apparaisse au JSONL (les gestes de cycle de vie courent désormais
+/// en tâches séparées — le disque fait foi, idiom du poll de mort `arret_sigterm_ignore`).
+fn attendre_stop(racine: &std::path::Path) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(stop) = lire_serveurs_jsonl(racine).into_iter().find(|l| l["kind"] == "stop") {
+            return stop;
+        }
+        assert!(std::time::Instant::now() < deadline, "la clôture du processus doit être tracée");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Cycle de vie — relâchement d'une session dont le client est VIVANT : un tour avec `srv__echo`
+/// spawn le client de session ; `OuvrirSession` même clé avec une `reprise` DIFFÉRENTE relâche
+/// l'ancien handle → `stop{raison:"session_release"}` tracé AVEC le pid du spawn (INV-3 : aucun
+/// processus ne meurt sans sa ligne).
+#[test]
+fn session_release_stop_tracee_avec_pid() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    let spawn = lignes.iter().find(|l| l["kind"] == "spawn").expect("le tour a spawné le client de session");
+    assert_eq!(spawn["origine"], "session");
+    let pid = spawn["pid"].as_u64().unwrap();
+    assert!(!lignes.iter().any(|l| l["kind"] == "stop"), "le client est VIVANT entre deux tours — aucun arrêt prématuré");
+
+    // `OuvrirSession` même clé avec une `reprise` DIFFÉRENTE : l'ancien handle (id distinct) est
+    // relâché MAINTENANT → ses références MCP relâchées → arrêt tracé `session_release`.
+    envoyer(
+        &h.moteur,
+        EngineCommand::OuvrirSession {
+            session: CLE.to_owned(),
+            agent: AGENT.to_owned(),
+            modele: MODELE.to_owned(),
+            reprise: Some("autre-fichier".to_owned()),
+            selection_mcp: None,
+        },
+    );
+    let stop = attendre_stop(&h.racine);
+    assert_eq!(stop["raison"], "session_release", "raison typée — le processus meurt AVEC sa ligne");
+    assert_eq!(stop["pid"].as_u64().unwrap(), pid, "la clôture porte le pid DU SPAWN");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Cycle de vie — retrait explicite sur client VIVANT : après un spawn de tour,
+/// `RetirerServeurMcp` → `stop{raison:"retrait"}` avec le pid du spawn (INV-3).
+#[test]
+fn retrait_apres_spawn_stop_tracee() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    let spawn = lignes.iter().find(|l| l["kind"] == "spawn").expect("spawn de session");
+    let pid = spawn["pid"].as_u64().unwrap();
+
+    envoyer(&h.moteur, EngineCommand::RetirerServeurMcp { serveur: "srv".to_owned() });
+    let stop = attendre_stop(&h.racine);
+    assert_eq!(stop["raison"], "retrait");
+    assert_eq!(stop["pid"].as_u64().unwrap(), pid, "la clôture porte le pid DU SPAWN");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Bornes — TIMEOUT d'un appel MCP (surcharge de test) : le serveur « lent » (marqueur écrit
+/// puis 5 s de sommeil) avec une `borne_appel_mcp` courte → `tool_result statut:"timeout"` /
+/// cause `"timeout_appel"`, processus tué + `stop{raison:"timeout"}` au pid du spawn ; le tour
+/// CONTINUE (résultat typé rendu au modèle — jamais un hang ni un crash).
+#[test]
+fn timeout_appel_mcp_kill_tracé() {
+    let h = harnais_avec(OptionsMoteur { borne_appel_mcp: Some(Duration::from_millis(500)), ..Default::default() });
+    let commande = fixture_mcp_ecrite(&h, "lent");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lent".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, appel, .. } if statut == "timeout" && *appel == 1));
+    assert!(matches!(termine, EngineEvent::OutilTermine { .. }));
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "timeout", "timeout d'appel MCP TYPÉ au ledger");
+    assert_eq!(resultat["cause"], "timeout_appel");
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    let spawn = lignes.iter().find(|l| l["kind"] == "spawn").expect("spawn de session");
+    let stop = lignes.iter().find(|l| l["kind"] == "stop").expect("le processus tué a sa ligne stop");
+    assert_eq!(stop["raison"], "timeout", "kill + clôture tracée — jamais un hang");
+    assert_eq!(stop["pid"], spawn["pid"]);
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-03 — échec de handshake : un serveur qui QUITTE avant de répondre à `initialize` →
+/// paire `spawn` + `stop{raison:"sonde_echec"}` au MÊME pid (INV-3 : le processus est né et
+/// mort avec sa ligne), verdict `Injoignable` honnête.
+#[test]
+fn sonde_echec_quitte_avant_initialize() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "panne");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &[])]);
+    envoyer(&h.moteur, EngineCommand::TesterServeurMcp { serveur: "srv".to_owned() });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Injoignable { .. } } if serveur == "srv"));
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert_eq!(lignes.len(), 2, "spawn + stop — né et mort avec ses lignes");
+    assert_eq!(lignes[0]["kind"], "spawn");
+    assert_eq!(lignes[0]["origine"], "sonde");
+    assert_eq!(lignes[1]["kind"], "stop");
+    assert_eq!(lignes[1]["raison"], "sonde_echec", "handshake échoué → raison typée distincte du timeout");
+    assert_eq!(lignes[0]["pid"], lignes[1]["pid"], "MÊME pid : capté avant `serve`");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Spec gelée — ajout = sonde + TOUS les outils découverts cochés : le miroir part SANS coches ;
+/// après `AjouterServeurMcp` réussi, un tour appelant `srv__echo` donne `tool_result statut:"ok"`
+/// (PAS `outil_non_selectionne`) — `cocher_tout` alimente la sélection depuis la sonde.
+#[test]
+fn ajouter_coche_tout_puis_execution() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    envoyer(&h.moteur, EngineCommand::AjouterServeurMcp { nom: "srv".to_owned(), commande: commande.clone() });
+    // L'état `Connecte` est poussé APRÈS `cocher_tout` (tâche du geste) — sa réception prouve
+    // que la sélection est alimentée quand le tour démarre.
+    attendre(&h.moteur, |e| {
+        matches!(e, EngineEvent::ServeurMcpEtat { serveur, etat: EtatServeurMcp::Connecte { outils } } if serveur == "srv" && *outils == 4)
+    });
+
+    let (url, _) = stub(|mut flux, _entetes, corps| {
+        if corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["nom"], "srv__echo");
+    assert_eq!(resultat["statut"], "ok", "les outils découverts à l'ajout sont cochés — l'appel EXÉCUTE");
+    assert_eq!(resultat["externe"], true);
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-04 — non-réécriture DISQUE : un fichier de config posé sur le disque est INTACT
+/// octet pour octet après le cycle miroir/boot complet (`ConfigurerMcp` + `OuvrirSession` +
+/// tour texte seul) — le moteur ne possède AUCUN writer de config (AD-18/C-2, INV-3).
+#[test]
+fn config_disque_non_reecrite_au_boot() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    let chemin = h.racine.join("config-miroite.toml");
+    std::fs::write(&chemin, "# sentinel\nserveurs = [\"srv\"]\nrecherche_web = false\n").unwrap();
+    let avant = std::fs::read(&chemin).unwrap();
+
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("bonjour", None)));
+    });
+    envoyer(&h.moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
+    envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+
+    assert_eq!(std::fs::read(&chemin).unwrap(), avant, "aucun chemin de lancement n'écrit la config — octet pour octet");
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "et ZÉRO spawn silencieux au passage");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-04 — instance FRAÎCHE du moteur (redémarrage simulé) sur la MÊME racine avec le
+/// miroir persistant re-miroité : (1) ZÉRO spawn au boot/ouverture/tour texte seul (INV-1) ;
+/// (2) les défauts sont HONORÉS — un tour outillé exécute le `echo` coché SANS aucun geste de
+/// sélection (le spawn du tour est le geste explicite paresseux, pas un boot silencieux).
+#[test]
+fn nouveau_moteur_defauts_honores_zero_spawn() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+
+    // Flux déterministe : POST 0 = tour texte seul ; POST 1 = appel `srv__echo` ; POST ≥2 = texte.
+    let postes: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let cpt = Arc::clone(&postes);
+    let (url, _) = stub(move |mut flux, _entetes, _corps| {
+        let n = cpt.fetch_add(1, Ordering::Relaxed);
+        if n == 1 {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!({"texte": "x"}))], None)));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        }
+    });
+
+    // Instance FRAÎCHE sur la MÊME racine — le moteur ne fait que RELIRE le miroir qu'on lui
+    // donne (il ne possède aucun reader/writer de config au démarrage).
+    let moteur2 = demarrer_options(h.racine.clone(), OptionsMoteur::default());
+    envoyer(&moteur2, EngineCommand::ConfigurerMcp { serveurs: vec![miroir_fixture("srv", &commande, &["echo"])], recherche_web: false, url_searxng: String::new() });
+    envoyer(&moteur2, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
+    envoyer(&moteur2, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
+
+    // (1) Tour TEXTE SEUL → ZÉRO spawn (le redémarrage ne fait que relire).
+    envoyer(&moteur2, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    attendre(&moteur2, est_session_creee);
+    attendre(&moteur2, |e| matches!(e, EngineEvent::TourFini { .. }));
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "boot d'une instance fraîche = ZÉRO processus tiers");
+
+    // (2) Défauts honorés : le `echo` coché EXÉCUTE sans geste de sélection.
+    envoyer(&moteur2, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("outil".to_owned()) });
+    attendre(&moteur2, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "ok", "le défaut persisté est honoré sur une instance fraîche");
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert!(lignes.iter().any(|l| l["kind"] == "spawn" && l["origine"] == "session"), "le spawn est le GESTE explicite (session paresseuse), pas un boot");
+    envoyer(&moteur2, EngineCommand::Quitter);
+    moteur2.fini.recv_timeout(Duration::from_secs(5)).expect("acquit de fin");
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// E12-REQ-03/INV-2 — exploration de l'onglet : `ExplorerServeursMcp` pousse les états PAR
+/// serveur (`SondeEnCours` puis `Connecte`) et SONDE chaque serveur miroité — chaque sonde trace
+/// sa paire `spawn{origine:"sonde"}`/`stop{sonde_ok}` au même pid.
+#[test]
+fn explorer_sonde_chaque_serveur_et_pousse_les_etats() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv-a", &commande, &[]), miroir_fixture("srv-b", &commande, &[])]);
+
+    let mut col = Collecteur::nouveau();
+    envoyer(&h.moteur, EngineCommand::ExplorerServeursMcp);
+    for serveur in ["srv-a", "srv-b"] {
+        let en_cours = col.attendre(&h.moteur, |e| {
+            matches!(e, EngineEvent::ServeurMcpEtat { serveur: s, etat: EtatServeurMcp::SondeEnCours } if s == serveur)
+        });
+        assert!(matches!(en_cours, EngineEvent::ServeurMcpEtat { .. }));
+        let connecte = col.attendre(&h.moteur, |e| {
+            matches!(e, EngineEvent::ServeurMcpEtat { serveur: s, etat: EtatServeurMcp::Connecte { outils } } if s == serveur && *outils == 4)
+        });
+        assert!(matches!(connecte, EngineEvent::ServeurMcpEtat { .. }));
+    }
+    let lignes = lire_serveurs_jsonl(&h.racine);
+    assert_eq!(lignes.len(), 4, "2 serveurs miroités × (spawn + stop)");
+    for l in &lignes {
+        assert_eq!(l["v"], 1, "envelope AD-4");
+        if l["kind"] == "spawn" {
+            assert_eq!(l["origine"], "sonde", "l'exploration EST un geste autorisé (lecture E12 de l'INV-1)");
+        }
+        if l["kind"] == "stop" {
+            assert_eq!(l["raison"], "sonde_ok");
+        }
+    }
+    for serveur in ["srv-a", "srv-b"] {
+        let spawn = lignes.iter().find(|l| l["kind"] == "spawn" && l["serveur"] == serveur).expect("spawn");
+        let stop = lignes.iter().find(|l| l["kind"] == "stop" && l["serveur"] == serveur).expect("stop");
+        assert_eq!(spawn["pid"], stop["pid"], "MÊME pid par serveur");
+    }
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+/// Bornes — arguments MCP JSON valables mais NON-OBJET : refus typé `schema_invalide`, JAMAIS de
+/// coercion silencieuse vers `{}` (les arguments du modèle ne sont pas mutés avant le serveur),
+/// et ZÉRO spawn (le refus précède tout processus).
+#[test]
+fn arguments_non_objet_refus_sans_coercion() {
+    let h = harnais(None);
+    let commande = fixture_mcp_ecrite(&h, "");
+    configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
+    let (url, _) = stub(|mut flux, _entetes, _corps| {
+        if _corps.contains("\"role\":\"tool\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("fait", None)));
+        } else {
+            // Arguments = TABLEAU JSON — valable mais non-objet (la spec MCP exige un objet).
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_tool_calls(&[("m1", "srv__echo", json!([1, 2]))], None)));
+        }
+    });
+    configurer(&h.moteur, &url);
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    attendre(&h.moteur, est_session_creee);
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
+    let ledger = premier_ledger(&h.racine);
+    let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
+    assert_eq!(resultat["statut"], "refus_garde_fou");
+    assert_eq!(resultat["cause"], "schema_invalide", "non-objet = refus typé, jamais une coercion silencieuse vers un objet vide");
+    assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "le refus précède tout spawn");
     let _ = std::fs::remove_dir_all(&h.racine);
 }

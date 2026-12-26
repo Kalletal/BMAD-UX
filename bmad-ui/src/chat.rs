@@ -2150,7 +2150,7 @@ mod tests {
 
         appliquer(
             &mut etat,
-            &EngineEvent::OutilAppele { session: SESSION_CLE.into(), tour: 1, appel: 1, nom: "read_file".into(), cible: "a.md".into() },
+            &EngineEvent::OutilAppele { session: SESSION_CLE.into(), tour: 1, appel: 1, nom: "read_file".into(), cible: "a.md".into(), externe: None, source: None },
         );
         appliquer(
             &mut etat,
@@ -2161,6 +2161,8 @@ mod tests {
                 nom: "read_file".into(),
                 statut: "ok".into(),
                 extrait: "première ligne".into(),
+                externe: None,
+                source: None,
             },
         );
 

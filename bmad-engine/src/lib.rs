@@ -29,6 +29,7 @@
 //! faux usage au ledger.
 
 pub mod gate;
+pub mod mcp;
 pub mod outils;
 
 use std::collections::HashMap;
@@ -43,6 +44,7 @@ use bmad_core::{
     Frame, Ligne, MessageToolCallWire, MessageWire, RequeteResume, RequeteTour, ToolCallDeltaWire,
     Usage,
 };
+use bmad_core::mcp::{SelectionMcp, ServeurMcpMiroir};
 use bmad_core::outils::{cible_pour_ledger, specs_outils, WHITELIST_SCRIPTS};
 use futures_util::StreamExt;
 
@@ -124,7 +126,32 @@ pub enum EngineCommand {
     /// `reprise: Some(<id fichier>)` (S2, contrat « Reprendre ») : le premier envoi CONTINUE le
     /// MÊME fichier ledger — historique chargé des lignes `message`, append au fichier, nouveau
     /// `session_start` à la renaissance du handle (AD-5). Zéro appel réseau avant `Envoyer` (INV-1).
-    OuvrirSession { session: String, agent: String, modele: String, reprise: Option<String> },
+    /// E12 S1 (AD-22 point 3, champ ADDITIF) — `selection_mcp: Some(serveur → outils cochés)` :
+    /// OVERRIDE PONCTUEL de la session, vit EN MÉMOIRE (jamais réécrit en config — E12-REQ-04
+    /// tient structurellement : aucun chemin de code n'écrit la config depuis un lancement).
+    /// `None` = la session suit le défaut miroité. Précédence effective : override > défaut > vide.
+    OuvrirSession { session: String, agent: String, modele: String, reprise: Option<String>, selection_mcp: Option<SelectionMcp> },
+    /// E12 S1 (AD-22 point 3) — miroir COMPLET de la config MCP app (serveurs + défauts + état
+    /// recherche web) : renvoyée par le shell à CHAQUE édition (même discipline d'identité que
+    /// `Configurer`). Le moteur ne lit JAMAIS la config lui-même (AD-18/C-2) ; les champs web
+    /// existent mais ne déclenchent RIEN en S1 (E13 les consommera). Zéro spawn ici (INV-1).
+    ConfigurerMcp {
+        serveurs: Vec<ServeurMcpMiroir>,
+        recherche_web: bool,
+        url_searxng: String,
+    },
+    /// E12 S1 (AD-22 point 1) — premier affichage de l'onglet MCP : listing du miroir sans spawn
+    /// puis sondes bornées (geste autorisé par la lecture E12 de l'INV-1).
+    ExplorerServeursMcp,
+    /// E12 S1 — re-sonde manuelle d'un serveur (geste : le dot rend le verdict de la dernière
+    /// sonde, INV-2). Spawn tracé `spawn{origine:"sonde"}` + clôture `stop{...}`.
+    TesterServeurMcp { serveur: String },
+    /// E12 S1 — ajout d'un serveur (geste) : miroir + SONDE IMMÉDIATE (spec gelée « test de
+    /// connexion immédiat ») ; tous les outils découverts sont cochés par défaut (spec gelé).
+    AjouterServeurMcp { nom: String, commande: String },
+    /// E12 S1 — retrait d'un serveur (l'UI est DERRIÈRE confirmation explicite — spec gelé) :
+    /// le processus vivant est tué (tracé `stop{raison:"retrait"}`), puis le miroir est mis à jour.
+    RetirerServeurMcp { serveur: String },
     /// Un tour : assemblage → gate budget → POST SSE. `texte: None` = « Réessayer » le tour en
     /// cours (même `tour`, `tentative`+1, message utilisateur jamais dupliqué — AD-3).
     Envoyer { session: String, texte: Option<String> },
@@ -198,10 +225,18 @@ pub enum EngineEvent {
     Vivacite { sessions: Vec<String> },
     /// E08 S3 (AD-14, additif) — un appel d'outil soumis au dispatch (avant exécution). En P4
     /// `chat::appliquer` l'ignore (V6 [ADOPTED] : la preuve reste le watch — testé).
-    OutilAppele { session: String, tour: u32, appel: u32, nom: String, cible: String },
+    /// E12 S1 (AD-22 point 4, champs ADDITIFS) — `externe`/`source` : l'appel porte un outil MCP
+    /// (`<serveur>__<outil>`) d'un serveur configuré ; `source` = `<serveur>/<outil>` citable.
+    OutilAppele { session: String, tour: u32, appel: u32, nom: String, cible: String, externe: Option<bool>, source: Option<String> },
     /// E08 S3 (AD-14, additif) — résultat/refus d'un appel d'outil. `statut` : `ok` /
     /// `refus_garde_fou` / `refus_utilisateur` / `erreur` / `timeout` ; `extrait` borné, une ligne.
-    OutilTermine { session: String, tour: u32, appel: u32, nom: String, statut: String, extrait: String },
+    /// E12 S1 (AD-22 point 4, champs ADDITIFS) — `externe`/`source` sur tout résultat externe.
+    OutilTermine { session: String, tour: u32, appel: u32, nom: String, statut: String, extrait: String, externe: Option<bool>, source: Option<String> },
+    /// E12 S1 (AD-22 point 1, ADDITIF AD-14) — état POUSSÉ d'un serveur MCP à CHAQUE changement
+    /// (idiome push `Vivacite` : zéro polling, zéro état deviné — INV-2). Rendu des cartes (spec
+    /// gelé) : dot = verdict de la dernière sonde ; pill = état réel du processus. `chat::appliquer`
+    /// et consommateurs existants ignorent ce variant (garde `_ => {}`, AD-14).
+    ServeurMcpEtat { serveur: String, etat: crate::mcp::EtatServeurMcp },
     /// E08 S4 (AD-13/AD-14) — sortie destructrice en attente d'approbation explicite : le tour
     /// est SUSPENDU (handle + `verrou_tour` tenus, annulable à tout instant, SANS minuteur).
     /// `approbation` = id à rejouer tel quel dans [`EngineCommand::RepondreApprobation`] ;
@@ -258,6 +293,12 @@ pub struct OptionsMoteur {
     /// tests surchargent avec un script factice sous racine temp ; le modèle ne choisit jamais
     /// le script ni le chemin (argv fixé par le moteur).
     pub script_tickets_py: Option<String>,
+    /// Surcharge E12 S1 de la borne de SONDE MCP (AD-22 point 1) ; `None` = 30 s.
+    pub borne_sonde_mcp: Option<Duration>,
+    /// Surcharge E12 S1 de la borne PAR APPEL MCP (AD-22 point 2) ; `None` = 120 s.
+    pub borne_appel_mcp: Option<Duration>,
+    /// Surcharge E12 S1 de la borne d'arrêt SIGTERM avant repli SIGKILL ; `None` = 2 s.
+    pub borne_arret_mcp: Option<Duration>,
 }
 
 /// Les deux canaux du moteur + l'acquit de fin de thread (shutdown vérifiable : `fini` ne se
@@ -393,6 +434,10 @@ pub(crate) struct Session {
     /// Marqueur d'arrêt app (AE-2) — posé par `shutdown` AVANT l'annulation ; `acquitter_annulation`
     /// écrit alors le marqueur `interrompu:"app_exit"` au lieu de `"user"` (marqueur typé, BUG-02).
     arret_app: AtomicBool,
+    /// E12 S1 (AD-22 point 3) — OVERRIDE PONCTUEL de sélection MCP de la session (champ additif
+    /// `OuvrirSession.selection_mcp`) : vit EN MÉMOIRE SEULEMENT — aucun chemin n'écrit la config
+    /// depuis un lancement (E12-REQ-04 structurel). `None` = la session suit le défaut miroité.
+    selection_mcp: Option<SelectionMcp>,
     /// E08 S4 (AD-13) — attente d'approbation destructrice : `(id émis, émetteur de décision)`.
     /// UN SEUL slot (borne AD-10 : la boucle suspend un appel à la fois) ; l'arm
     /// [`EngineCommand::RepondreApprobation`] compare l'id et envoie la décision ; id inconnu /
@@ -413,6 +458,8 @@ struct AttenteSession {
     /// « Réessayer » (`texte: None`) le rejoue — la session n'est jamais morte à vie après
     /// `ledger_inaccessible`.
     texte_en_attente: Option<String>,
+    /// E12 S1 — override ponctuel de sélection MCP porté par `OuvrirSession` (mémoire seule).
+    selection_mcp: Option<SelectionMcp>,
 }
 
 struct Registre {
@@ -421,17 +468,16 @@ struct Registre {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     attente: Mutex<HashMap<String, AttenteSession>>,
     compteur: AtomicU32,
+    /// E12 S1 (AD-22) — le registre des serveurs MCP : miroir de la config app (miroité par
+    /// `ConfigurerMcp`, JAMAIS lue depuis un lancement — AD-18/C-2), clients vivants, compte de
+    /// références par session, writer `_bmad-output/mcp/serveurs.jsonl`.
+    mcp: Arc<mcp::RegistreMcp>,
 }
 
 impl Registre {
     fn nouveau(racine: PathBuf) -> Self {
-        Self {
-            racine,
-            config: Mutex::default(),
-            sessions: Mutex::default(),
-            attente: Mutex::default(),
-            compteur: AtomicU32::new(0),
-        }
+        let mcp = Arc::new(mcp::RegistreMcp::nouveau(racine.clone()));
+        Self { racine, config: Mutex::default(), sessions: Mutex::default(), attente: Mutex::default(), compteur: AtomicU32::new(0), mcp }
     }
 
     fn vivacite(&self) -> Vec<String> {
@@ -539,7 +585,7 @@ async fn boucle_commandes(
             EngineCommand::Souscrire => {
                 publier(&evt_tx, EngineEvent::Vivacite { sessions: registre.vivacite() });
             }
-            EngineCommand::OuvrirSession { session, agent, modele, reprise } => {
+            EngineCommand::OuvrirSession { session, agent, modele, reprise, selection_mcp } => {
                 // E5 (Q1a) — le clic « Reprendre » EST le geste : si un AUTRE handle vit pour
                 // la même clé, le relâcher MAINTENANT (annulation du tour en vol +
                 // `session_end{raison:"user"}` honnête + garde `relache`) plutôt que d'attendre
@@ -554,6 +600,10 @@ async fn boucle_commandes(
                     if let Some(ancien) = ancien {
                         relacher_ancien(&ancien);
                         registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&session);
+                        // E12 S1 — la session relâchée relâche SES références MCP (processus
+                        // sans plus aucune session référenceuse → arrêt `session_release` tracé).
+                        let bornes = mcp::McpBornes::depuis(&options);
+                        registre.mcp.relacher_session(&session, &bornes).await;
                         publier(&evt_tx, EngineEvent::Vivacite { sessions: registre.vivacite() });
                     }
                 }
@@ -561,10 +611,102 @@ async fn boucle_commandes(
                     .attente
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(session, AttenteSession { agent, modele, reprise, texte_en_attente: None });
+                    .insert(session, AttenteSession { agent, modele, reprise, texte_en_attente: None, selection_mcp });
+            }
+            // --- E12 S1 (AD-22) — commandes MCP : miroir + gestes de cycle de vie -------------------------------
+            // Zéro spawn au boot (INV-1) : `ConfigurerMcp` ne fait que MIROITER la config (le
+            // redémarrage relit, rien ne naît) ; seuls les gestes explicites (ajout/test/Explorer)
+            // sondent, et le premier appel d'un tour spawne paresseusement.
+            EngineCommand::ConfigurerMcp { serveurs, recherche_web, url_searxng } => {
+                let disparus = registre.mcp.configurer(
+                    serveurs,
+                    mcp::EtatRechercheWeb { actif: recherche_web, url_searxng },
+                );
+                pousser_etats_mcp(&registre, &evt_tx);
+                // Un serveur qui disparaît du miroir avec un processus vivant est arrêté (tracé)
+                // — en TÂCHE SÉPARÉE : un serveur qui ignore SIGTERM ne doit JAMAIS geler la
+                // boucle de commandes (`Annuler`/`Envoyer`/`Quitter` restent responsives).
+                if !disparus.is_empty() {
+                    let registre = Arc::clone(&registre);
+                    let evt_tx = evt_tx.clone();
+                    let bornes = mcp::McpBornes::depuis(&options);
+                    tokio::spawn(async move {
+                        for nom in &disparus {
+                            registre.mcp.arreter(nom, "retrait", &bornes).await;
+                        }
+                        pousser_etats_mcp(&registre, &evt_tx);
+                    });
+                }
+            }
+            EngineCommand::ExplorerServeursMcp => {
+                // Premier affichage de l'onglet : listing du miroir SANS spawn puis sondes bornées
+                // (geste autorisé — lecture E12 de l'INV-1). Chaque sonde trace spawn + stop.
+                // Les sondes courent en TÂCHE SÉPARÉE (un serveur hang ne gèle pas la boucle de
+                // commandes) et chaque serveur pousse `SondeEnCours` AVANT sa sonde (INV-2 —
+                // l'UI rend l'accent pulsé sans polling ni état deviné).
+                pousser_etats_mcp(&registre, &evt_tx);
+                let noms: Vec<String> = registre.mcp.miroir().into_iter().map(|s| s.nom).collect();
+                if !noms.is_empty() {
+                    let registre = Arc::clone(&registre);
+                    let evt_tx = evt_tx.clone();
+                    let bornes = mcp::McpBornes::depuis(&options);
+                    tokio::spawn(async move {
+                        for nom in noms {
+                            registre.mcp.verdict_en_cours(&nom);
+                            pousser_etats_mcp(&registre, &evt_tx);
+                            let _ = registre.mcp.sonder(&nom, &bornes).await;
+                            pousser_etats_mcp(&registre, &evt_tx);
+                        }
+                    });
+                }
+            }
+            EngineCommand::TesterServeurMcp { serveur } => {
+                // Re-sonde manuelle (geste) : le dot rendra le verdict de CETTE sonde (INV-2).
+                // La sonde coure en TÂCHE SÉPARÉE — un serveur hang ne gèle pas la boucle.
+                registre.mcp.verdict_en_cours(&serveur);
+                pousser_etats_mcp(&registre, &evt_tx);
+                let registre = Arc::clone(&registre);
+                let evt_tx = evt_tx.clone();
+                let bornes = mcp::McpBornes::depuis(&options);
+                tokio::spawn(async move {
+                    let _ = registre.mcp.sonder(&serveur, &bornes).await;
+                    pousser_etats_mcp(&registre, &evt_tx);
+                });
+            }
+            EngineCommand::AjouterServeurMcp { nom, commande } => {
+                // Ajout = geste : miroir + sonde IMMÉDIATE (spec gelée) ; tous les outils
+                // découverts sont cochés par défaut (spec gelé). Zéro spawn hors de ce geste.
+                // La sonde coure en TÂCHE SÉPARÉE — un serveur hang ne gèle pas la boucle.
+                registre.mcp.ajouter(&nom, &commande);
+                registre.mcp.verdict_en_cours(&nom);
+                pousser_etats_mcp(&registre, &evt_tx);
+                let registre = Arc::clone(&registre);
+                let evt_tx = evt_tx.clone();
+                let bornes = mcp::McpBornes::depuis(&options);
+                tokio::spawn(async move {
+                    if let Ok(decouverts) = registre.mcp.sonder(&nom, &bornes).await {
+                        registre.mcp.cocher_tout(&nom, &decouverts);
+                    }
+                    pousser_etats_mcp(&registre, &evt_tx);
+                });
+            }
+            EngineCommand::RetirerServeurMcp { serveur } => {
+                // Retrait derrière confirmation explicite (UI) : le processus vivant est tué
+                // (tracé `stop{raison:"retrait"}`), puis le miroir est mis à jour. La config
+                // elle-même est réécrite par l'UI (elle la POSSÈDE — AD-18/C-2). L'arrêt coure
+                // en TÂCHE SÉPARÉE — un serveur qui ignore SIGTERM ne gèle pas la boucle.
+                let registre = Arc::clone(&registre);
+                let evt_tx = evt_tx.clone();
+                let bornes = mcp::McpBornes::depuis(&options);
+                tokio::spawn(async move {
+                    registre.mcp.arreter(&serveur, "retrait", &bornes).await;
+                    registre.mcp.retirer(&serveur);
+                    pousser_etats_mcp(&registre, &evt_tx);
+                });
             }
             EngineCommand::Envoyer { session, texte } => {
-                let Some(state) = preparer_envoi(&registre, &session, texte, &evt_tx) else { continue };
+                let bornes = mcp::McpBornes::depuis(&options);
+                let Some(state) = preparer_envoi(&registre, &session, texte, &evt_tx, &bornes).await else { continue };
                 let config = registre.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 // AD-15 — watch FRAIS par tour : créé ici, synchronement, avant le premier poll
                 // possible de la tâche — un `Annuler` drainé avant ce poll ne peut plus être
@@ -600,7 +742,8 @@ async fn boucle_commandes(
                 }
             }
             EngineCommand::Quitter => {
-                shutdown(&registre, &evt_tx).await;
+                let bornes = mcp::McpBornes::depuis(&options);
+                shutdown(&registre, &evt_tx, &bornes).await;
                 break;
             }
         }
@@ -617,7 +760,7 @@ async fn boucle_commandes(
 /// Verrou LIBRE (EDGE-1) : tour pas en vol ou pas encore pollé — aucun token reçu, rien à écrire,
 /// pas d'attente. Borne ([`BORNE_ACQUIT_SHUTDOWN`]) dépassée (pathology : le serveur ne répond
 /// plus à l'annulation) : `session_end` quand même — la fermeture reste bornée, jamais de hang.
-async fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
+async fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>, bornes: &mcp::McpBornes) {
     let sessions: Vec<Arc<Session>> = registre
         .sessions
         .lock()
@@ -650,8 +793,15 @@ async fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
             Details::SessionEnd { raison: "app_exit".to_owned() },
         );
     }
+    // E12 S1 — TOUS les clients MCP vivants sont arrêtés par pid à la fermeture : SIGTERM borné
+    // 2 s → repli SIGKILL, clôture tracée `stop{app_exit}` (discipline bug id 11). La raison
+    // `app_exit` EST la vérité à la fermeture de l'app — pas de relâchement par session avant
+    // (qui tracerait `session_release` alors que c'est toute l'app qui meurt).
+    registre.mcp.arreter_tous("app_exit", bornes).await;
+    pousser_etats_mcp(registre, evt_tx);
     publier(evt_tx, EngineEvent::Vivacite { sessions: Vec::new() });
 }
+
 
 /// Charge l'historique d'une reprise (S2 « Reprendre ») depuis les lignes relues du ledger :
 /// lignes `message` SEULES, dans l'ordre du fichier (le system prompt est EXCLU — assemblé à
@@ -709,11 +859,12 @@ fn relacher_ancien(ancien: &Arc<Session>) {
 /// recharge l'historique de ses lignes `message`, append au MÊME fichier et réécrit un
 /// `session_start` (renaissance du handle, AD-5). Zéro appel réseau avant `Envoyer` (INV-1).
 /// `None` = commande ignorée (session inconnue — silence honnête, jamais de panic).
-fn preparer_envoi(
+async fn preparer_envoi(
     registre: &Registre,
     session: &str,
     texte: Option<String>,
     evt_tx: &mpsc::Sender<EngineEvent>,
+    bornes: &mcp::McpBornes,
 ) -> Option<Arc<Session>> {
     // Reprise sur un fichier DIFFÉRENT du handle vivant : filet de sécurité — le clic a déjà
     // relâché l'ancien handle (E5/Q1a dans `OuvrirSession`) ; si un handle vivant a vécu entre
@@ -733,6 +884,8 @@ fn preparer_envoi(
         if let Some(ancien) = ancien {
             relacher_ancien(&ancien); // annulation AVANT relâchement + session_end honnête.
             registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+            // E12 S1 — relâchement des références MCP de la session relâchée.
+            registre.mcp.relacher_session(session, bornes).await;
             publier(evt_tx, EngineEvent::Vivacite { sessions: registre.vivacite() });
         }
     }
@@ -813,6 +966,7 @@ fn preparer_envoi(
             relache: AtomicBool::new(false),
             verrou_tour: tokio::sync::Mutex::new(()),
             arret_app: AtomicBool::new(false),
+            selection_mcp: attente.selection_mcp.clone(), // E12 S1 : override EN MÉMOIRE seule.
             approbation: Mutex::new(None), // E08 S4 (AD-13) : un seul slot d'attente par session.
             ledger, // déjà un `Mutex<LedgerWriter>` (writer sérialisé par session).
         });
@@ -859,6 +1013,14 @@ fn preparer_envoi(
 
 fn publier(evt_tx: &mpsc::Sender<EngineEvent>, event: EngineEvent) {
     let _ = evt_tx.send(event); // canal fermé (app morte) : silencieux, jamais de panic.
+}
+
+/// E12 S1 (INV-2) — pousse les états MCP DUS (dédupliqués par le registre) : dot/pill rendus
+/// sans polling ni état deviné. Appelé à CHAQUE changement (miroir, sonde, spawn, arrêt).
+fn pousser_etats_mcp(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>) {
+    for (serveur, etat) in registre.mcp.etats_a_pousser() {
+        publier(evt_tx, EngineEvent::ServeurMcpEtat { serveur, etat });
+    }
 }
 
 // --- Pipeline d'un tour ------------------------------------------------------------------------------
@@ -1203,8 +1365,17 @@ async fn tour(
     let mut facteur =
         options.facteur_initial.unwrap_or(FACTEUR_SECURITE_INITIAL).clamp(FACTEUR_BORNE_MIN, FACTEUR_BORNE_MAX);
     // La mesure corrigée VOIT les specs outils — chaque POST de la boucle les porte (AD-9).
-    let specs = specs_outils();
-    let specs_est = est_tokens(&serde_json::to_string(&specs).unwrap_or_default());
+    // E12 S1 : les specs CŒUR (Annexe A) sont statiques ; les specs MCP sont ASSEMBLÉES À CHAQUE
+    // appel interne (sélection effective relue : override > défaut miroité > vide — idiome
+    // `knobs_assemblage`, AD-21 ; serveurs en collision exclus — `collision_nommage` à l'assemblage).
+    let specs_core = specs_outils();
+    let bornes_mcp = mcp::McpBornes::depuis(&options);
+    // E12 S1 (AD-22 point 4) — TAINT DU TOUR : variable LOCALE posée dès qu'un résultat externe
+    // entre au fil ; portée au seam d'approbation (`ContexteApprobation.taint`) — tout appel
+    // ultérieur du MÊME tour est alors classé destructeur (« enchaînement après contenu externe
+    // non fiable : <source> », surface AD-13). Nouveau tour = nouvelle locale → réinitialisation
+    // structurelle à chaque tour utilisateur ; l'appel k qui PRODUIT le résultat n'est pas concerné.
+    let mut taint: Option<String> = None;
 
     let system = system_prompt(&racine, &session.agent);
     let historique = session.historique.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -1262,6 +1433,15 @@ async fn tour(
             travail.extend(historique.iter().cloned());
             travail_charge = true;
         }
+        // E12 S1 — specs MCP ASSEMBLÉES À CHAQUE appel interne : sélection effective RELUE
+        // (override de session > défaut miroité > vide) — un `ConfigurerMcp` en plein tour vaut
+        // au prochain appel interne ; les serveurs en collision sont exclus (`collision_nommage`,
+        // jamais d'ombre silencieuse). AD-20 : les résultats MCP compteront au budget comme les
+        // autres — leurs specs entrent dans la mesure corrigée ici.
+        let selection_mcp = registre.mcp.selection_effective(session.selection_mcp.as_ref());
+        let mut specs = specs_core.clone();
+        specs.extend(registre.mcp.specs_assemblees(&selection_mcp));
+        let specs_est = est_tokens(&serde_json::to_string(&specs).unwrap_or_default());
         // AD-21 point 4 — mesure CORRIGÉE au gate : (messages assemblés + specs outils) × facteur.
         let corrige = est_corrige(&travail, specs_est, facteur);
 
@@ -1587,6 +1767,15 @@ async fn tour(
             let id = ids[i].clone();
             let nom = call.nom.clone();
             let cible = cible_pour_ledger(&nom, &call.arguments);
+            // E12 S1 (AD-22 point 4) — origine externe du NOM soumis : un outil namespaceé
+            // `<serveur>__<outil>` d'un serveur configuré est EXTERNE dès l'appel (avant exécution) ;
+            // `source` = `<serveur>/<outil>` citable (même texte que `tool_result.source`).
+            let (externe_appele, source_appele) = match bmad_core::mcp::decomposer_namespace(&nom) {
+                Some((serveur, outil)) if registre.mcp.serveur(serveur).is_some() => {
+                    (Some(true), Some(format!("{serveur}/{outil}")))
+                }
+                _ => (None, None),
+            };
             // E08-REQ-19 : `tool_call` AVANT exécution — Y COMPRIS les appels refusés par les
             // garde-fous : le couple `{tour, appel}` trace le refus. Le CONTENU n'entre jamais au
             // ledger : cible + tailles seulement (INV-3 — la trace vit sur disque, directement).
@@ -1608,7 +1797,15 @@ async fn tour(
             if !session.relache.load(Ordering::Relaxed) {
                 publier(
                     &evt_tx,
-                    EngineEvent::OutilAppele { session: cle.clone(), tour, appel, nom: nom.clone(), cible: cible.clone() },
+                    EngineEvent::OutilAppele {
+                        session: cle.clone(),
+                        tour,
+                        appel,
+                        nom: nom.clone(),
+                        cible: cible.clone(),
+                        externe: externe_appele,
+                        source: source_appele.clone(),
+                    },
                 );
             }
 
@@ -1624,6 +1821,12 @@ async fn tour(
                 appel,
                 cible: &cible,
                 script_tickets_py: &script_tickets_py,
+                // E12 S1 (AD-22) — la voie MCP vit DANS le seam unique (`executer_appel`) ; le
+                // taint du tour est porté ici : dès qu'un résultat externe est entré, tout appel
+                // ultérieur du MÊME tour est classé destructeur (approbation AD-13).
+                mcp: &registre.mcp,
+                bornes_mcp: &bornes_mcp,
+                taint: taint.as_deref(),
             };
             let sortie =
                 crate::outils::executer_appel(&racine, &nom, &call.arguments, &whitelist, timeout_script, &mut annulation, &contexte)
@@ -1636,6 +1839,10 @@ async fn tour(
 
             // `tool_result` APRÈS exécution/refus (AD-14) : la trace complète d'un appel = ses
             // DEUX lignes corrélées. Extrait borné, une ligne — jamais le contenu d'artefact.
+            // E12 S1 (AD-22 point 4) : `externe`/`source` additifs — le CONTENU externe ne va pas
+            // plus loin au ledger que l'extrait borné existant (règle AD-14).
+            let externe = sortie.externe;
+            let source = sortie.source.clone();
             let extrait: String = sortie.texte_modele.lines().next().unwrap_or("").chars().take(200).collect();
             let (ts, _) = maintenant_local();
             session.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire(
@@ -1649,6 +1856,8 @@ async fn tour(
                     cause: sortie.code.clone(),
                     octets: sortie.octets,
                     extrait: (!extrait.is_empty()).then(|| extrait.clone()),
+                    externe: externe.then_some(true),
+                    source: source.clone(),
                 },
             );
             if !session.relache.load(Ordering::Relaxed) {
@@ -1661,12 +1870,28 @@ async fn tour(
                         nom: nom.clone(),
                         statut: sortie.statut.as_str().to_owned(),
                         extrait,
+                        externe: externe.then_some(true),
+                        source: source.clone(),
                     },
                 );
             }
+            // E12 S1 (INV-2) — les transitions de cycle de vie MCP survenues pendant l'appel
+            // (spawn paresseux `Actif`, arrêt `Arrete`) sont poussées ici (dédupliquées).
+            pousser_etats_mcp(&registre, &evt_tx);
             // E08-REQ-09 : le résultat OU le refus typé est rendu au modèle comme résultat
             // d'outil — jamais un silence (le modèle peut corriger chemin/arguments).
-            travail.push(MessageWire::tool_result(id, sortie.texte_pour_modele()));
+            // E12 S1 (AD-22 point 4) — MARQUAGE DUR au fil : tout résultat externe part préfixé
+            // du marqueur déterministe (le system prompt n'est PAS modifié) ; le taint du tour
+            // est posé ICI — l'appel k qui produit le résultat n'est pas concerné, tout appel
+            // ultérieur du MÊME tour exigera l'approbation explicite.
+            let texte_fil = match &source {
+                Some(src) => format!("{}{}", mcp::prefixe_non_fiable(src), sortie.texte_pour_modele()),
+                None => sortie.texte_pour_modele(),
+            };
+            if externe {
+                taint = source.clone();
+            }
+            travail.push(MessageWire::tool_result(id, texte_fil));
         }
         // Re-POST avec les échanges — le contexte re-assemblé est re-gaté au pas suivant
         // (AD-20/AD-21 : compactage re-évalué à CHAQUE appel interne).
