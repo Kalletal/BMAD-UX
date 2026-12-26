@@ -1,0 +1,7 @@
+# Sonde sortant SHELL vs process app — 2026-12-26 ~23:53 (finding F2 du README)
+$ env | grep -i proxy
+(aucune sortie — pas de proxy d'environnement)
+$ curl -s --max-time 8 -o /dev/null -w 'curl github HTTP %{http_code}\n' https://github.com/searxng/searxng
+curl github HTTP 200
+# => Le shell atteint github.com en HTTPS ; le process app (reqwest) échoue en « error sending request »
+# => panne d'environnement au niveau du process app, pas du contrat code (fetcher prouvé en boucle locale, tour 7).

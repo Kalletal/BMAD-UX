@@ -1,0 +1,2 @@
+1ffb4c35f6f76dac6375d08625d8a659ce197817ea6050c225cccf505ea3e684  /home/gilles/searxng-demo/settings.yml
+2026-12-26 23:46:23.204797683 +0100 /home/gilles/searxng-demo/settings.yml
