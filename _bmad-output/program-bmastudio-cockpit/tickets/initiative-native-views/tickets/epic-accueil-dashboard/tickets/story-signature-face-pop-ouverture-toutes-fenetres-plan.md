@@ -1,0 +1,91 @@
+---
+title: "La signature face-pop ouvre toutes les fenêtres de l'application"
+type: feature
+ticket: '2'
+created: '2026-12-28'
+status: ready-for-dev
+baseline_revision: '55d1a0b3d9a6c821a363f21f1139ab8e6c9a5dab'
+route: full
+route_source: auto
+risk: medium
+review: thorough
+review_source: pinned
+lenses_ran: []
+review_loop_iteration: 0
+followup_review_recommended: false
+context:
+  - _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md
+  - _bmad-output/prototypes/bmad-studio/DESIGN.md
+  - _bmad-output/program-bmastudio-cockpit/tickets/initiative-native-views/tickets/epic-accueil-dashboard/tickets/story-tableau-de-bord-accueil-au-comp-catalogue-flottant-chip-retire-plan.md
+warnings: []
+deferred: []
+---
+
+<intent-contract>
+
+## Intent
+
+**Traces:** E14-REQ-04, INV-2
+
+**Problem:** Clarification Gilles 2026-12-28 : « Le face-pop est à mettre en place à l'ouverture de toutes les fenêtres de l'application, c'est pour ça qu'on l'a mis en place, pas juste pour faire joli. » Après S1, la signature existe en mécanique dormante (`#[allow(dead_code)]` dans main.rs) mais aucune fenêtre réelle ne l'utilise.
+
+**Approach:** Câbler la pose dwPop (.58 s overshoot scale + settle + fade, fermeture reverse 200 ms sans élasticité) à l'ouverture de CHAQUE couche/fenêtre de la pile rail (Sprint, Documents, Sessions, Catalogue/SKILLS, Agents, Palette, Réglages, Chat, Aperçu), en réutilisant la mécanique existante (FP_KEYS_*, fp_open_pose, FACEPOP_OPEN_S/CLOSE_S, FacePopPose) et en conservant les mouvements hors signature (rail D1 .3 s, tooltips ~150 ms, tweens 120–180 ms).
+
+## Boundaries & Constraints
+
+**Always:** E14-REQ-04 (ouverture : pose dwPop complète ; fermeture reverse 200 ms) ; leçon V2b slice 6 (jamais de re-layout/re-rastérisation du texte pendant le tween — la taille de police reste constante) ; hit-test = géométrie FINALE dès l'ouverture (pas de clic avalé par la pose animée) ; INV-2 inchangée ; mouvements hors signature conservés (rail D1, tooltips, fermetures 120–180 ms des autres couches).
+
+**Never:** pas de panneau projet (n'existe pas encore dans l'app Rust — hors périmètre, tracé) ; pas de réintroduction d'un chip/overlay de démo ; ne pas toucher `.gitignore`/`AGENTS.md` ; jamais push ; ne pas modifier le test `chip_demo_absent_du_code` sauf refactor borné noté au triage S1 (B10/V4 defer — à S2 : si la signature réintroduit des noms proches dans main.rs, recoper le test sur le libellé/Id du chip de démo uniquement).
+
+## I/O & Edge-Case Matrix
+
+| ID | Scenario | Input / State | Expected Output / Behavior | Error Handling |
+|----|----------|--------------|---------------------------|----------------|
+| E14-REQ-04 | OPEN_ANY_WINDOW | une couche quelconque est poussée (clic, Ctrl+K, geste dashboard) | sa peinture suit la pose dwPop : capture mi-overshoot scale >1 visible ; settle 1.0 au terme ; fade d'entrée | None |
+| E14-REQ-04 | CLOSE_ANY_WINDOW | Échap / ✕ sur une couche ouverte | fermeture reverse 200 ms sans élasticité depuis la pose courante ; contenu retiré au terme | Échap en pleine ouverture = continuité (snapshot pose) |
+| E14-REQ-04 | INTERACT_DURING_OPEN | clic pendant l'ouverture | le geste porte sur la géométrie finale (la couche est interactive immédiatement) | None |
+| E14-REQ-04 | STACKED | deux couches ouvertes | chaque couche porte SA propre horodatage d'ouverture ; le pop du dessus joue sa fermeture sans affecter la dessous | None |
+| INV-2 | NO_FAKE | aucune session | inchangé — la signature n'introduit aucun état faux | None |
+
+</intent-contract>
+
+## Code Map
+
+- `bmad-ui/src/main.rs` -- mécanisme GARDÉ par S1 à CONSOMMER ici : `FACEPOP_OPEN_S`/`FACEPOP_CLOSE_S`, `FP_KEYS_*`, `fp_open_pose`, `FacePopPose`, `track_sample`, `css_bezier` (retirer les `#[allow(dead_code)]`) ; helper pur de fermeture reverse à extraire de l'ancien overlay (interpolation depuis une pose snapshot vers `FP_HIDDEN`, ease `css_bezier(uc, 0,0,0.58,1)`).
+- `bmad-ui/src/rail.rs` -- `NavState` (pile `couches`, `ouvrir_couche`, `ouvrir_palette`, `pop_couche`) : ajouter horodatages d'ouverture par couche + liste de fermetures en cours ; `dessiner_couches` applique la pose à chaque couche peinte (rect transformé + chrome/fade) ; `geom_couche` reste la géométrie FINALE pour le hit-test.
+- Points de push directs hors NavState (à centraliser) : `main.rs` — Chat (`gestes.agent_choisi`/`retour_sessions`), Réglages (`gestes.ouvrir_reglages`), Sprint/Sessions/Aperçu (`gestes_dash` S1), Sélecteur Sessions (`inviter`) ; `rail.rs` — `ouvrir_couche`, `ouvrir_palette`, `pop_couche` (+ cas spécial sélecteur Sessions dans l'handler Esc de main.rs).
+- `bmad-ui/src/chat.rs` -- tween d'ouverture actuel `CHAT_TWEEN_S` (fade 150 ms « SANS face-pop ») : remplacé par la signature pour l'ouverture (le commentaire 815 est périmé — recopier).
+- Tests : helpers purs (pose→rect, machine fermeture) + test de pile (deux horodatages indépendants).
+
+## Tasks & Acceptance
+
+**Execution:**
+- [ ] `bmad-ui/src/main.rs` -- consommer la mécanique face-pop : helpers purs ouverts/fermeture + retirer les `#[allow(dead_code)]`.
+- [ ] `bmad-ui/src/rail.rs` -- NavState horodatages + fermetures ; `dessiner_couches` pose dwPop à l'ouverture de chaque couche (chrome + fade + transform géométrique du rect, hit-test final) ; centraliser push/pop.
+- [ ] `bmad-ui/src/chat.rs` -- ouverture du chat = signature (recopier le commentaire 815).
+- [ ] `bmad-ui/src/rail.rs` + `main.rs` -- tests purs (pose, fermeture, pile) ; refactor borné de `chip_demo_absent_du_code` (B10/V4).
+
+**Acceptance Criteria:**
+- E14-REQ-04: WHEN une fenêtre s'ouvre, THEN la pose dwPop complète est observable (mi-overshoot capturé) ; THEN la fermeture reverse 200 ms sans élasticité ; THEN les mouvements hors signature sont inchangés.
+
+## Implementation Notes
+
+## Plan Change Log
+
+## Review Triage Log
+
+## Design Notes
+
+- Transform géométrique par couche : rect transformé (scale autour du centre, compression horizontale cos(ry) comme l'ancien overlay, translate tx/ty % de la boîte) passé aux `peindre_*` ; le contenu se dispose dans un rect animé (taille de police constante — pas de morphose de glyphes, leçon V2b respectée) ; chrome peint dans le rect transformé.
+- Fade sur fond sombre : voile `BG_DARK` d'alpha (1−opacity) au-dessus du rect de la couche pendant le tween — approximation honnête documentée (egui n'a pas d'opacité de groupe) ; le cockpit dessous étant sombre, le rendu équivaut à un fade.
+- Fermeture : au pop, snapshot de la pose courante → couche peinte en non-interactive pendant 200 ms reverse depuis cette pose, puis retirée (pile réelle déjà poppée).
+- Chaque couche porte son horodatage à SON premier push (pile empilée = ouvertures indépendantes).
+
+## Verification
+
+**Commands:**
+- `cargo test --workspace` -- expected: verts, 0 warning.
+- `cargo build --workspace` -- expected: SUCCESS.
+
+**Manual checks (if no CLI):**
+- Revue visuelle AGENTS.md : capture mi-overshoot + capture settle pour au moins chat, Réglages, Sprint, palette ; fermeture reverse observée ; captures dans `_bmad-output/evidence-e14-s2-face-pop/`.
