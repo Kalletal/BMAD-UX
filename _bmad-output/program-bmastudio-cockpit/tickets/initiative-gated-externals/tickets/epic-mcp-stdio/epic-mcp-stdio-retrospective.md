@@ -1,7 +1,7 @@
 ---
 epic: epic-mcp-stdio
 date: 2026-12-26
-verdict: accepted-with-open-items   # verdict machine — confirmation humaine Gilles en attente
+verdict: accepted-with-open-items   # confirmé Gilles 2026-12-26
 criteria: declared
 headless: false
 ---
@@ -412,7 +412,7 @@ décision / pourquoi, nommant plan + commit + REQ/INV gouvernés). Emplacement p
 ## Acceptance verdict
 
 **Verdict machine : `accepted-with-open-items`** — critères **déclarés** (Requirements + Done when de
-l'épopée) ; la décision humaine prime : confirmation de Gilles en attente. Pas `rejected` :
+l'épopée) ; **confirmé par Gilles le 2026-12-26**. Pas `rejected` :
 `pending_tickets` vide (3/3 done — S1 `07c2fa8`, S2 `e6d33b5`+`941b0e2`, S3 evidence `4a5838d`) et
 aucun finding bloquant.
 
