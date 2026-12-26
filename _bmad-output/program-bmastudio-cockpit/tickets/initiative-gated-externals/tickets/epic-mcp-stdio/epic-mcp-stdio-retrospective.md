@@ -10,14 +10,15 @@ headless: false
 
 Rétrospective interactive (`bmad-retrospective`, sans `-H`) menée le 2026-12-26 sur l'épopée dont les
 trois stories sont `done` (S2 validée Gilles `35b6a93`, S3 terminée Gilles `e7cb119`). Seule écriture
-de ce run : ce document (plus les decision records que Gilles approuve en phase 4).
+de ce run : ce document (plus les decision records écrits en phase 4 sous délégation Gilles —
+AD-23/AD-24/AD-25).
 
 ## Epic summary
 
 **Épopée** : [epic-mcp-stdio.md](epic-mcp-stdio.md) — « Un serveur MCP stdio ajoute ses outils filtrés
 à la session, le défaut survit au redémarrage » (P5, risque medium). Requirements **déclarés**
-(E12-REQ-01..06), Invariants INV-1/INV-2/INV-3, `Done when` en 6 cases (toutes encore décochées — la
-clôture est l'etape suivante, pas un fait), pas d'OKR numérique en source (`okrs: []` — critères de
+(E12-REQ-01..06), Invariants INV-1/INV-2/INV-3, `Done when` en 6 cases (toutes décochées au moment du run ;
+la clôture a suivi le même jour — note de clôture au fichier épique), pas d'OKR numérique en source (`okrs: []` — critères de
 sortie P5 du doc v2.0.0 tiennent lieu de cibles). Critères **déclarés**, pas profilés.
 
 **Tickets** (`tickets.py status <folder>`, ordre de build) :
@@ -386,11 +387,20 @@ cadences à confirmer par Gilles.
 ## Decision records
 
 Test du rubric d'acceptation sur les décisions des plans (frozen blocks, Design Notes, Plan Change
-Log S2) : **4 décisions proposées, AUCUNE écrite** — run interactif : chaque ADR est demandé à Gilles
-l'un après l'autre ; seuls les approuvés seront écrits (`adr-<slug>.md`, une phrase contexte /
-décision / pourquoi, nommant plan + commit + REQ/INV gouvernés). Emplacement proposé : dossier
-`decision-record-<slug>/` de l'épopée (convention du dépôt, précédent AD-21/AD-22) ou `docs/decisions/`
-— à convenance de Gilles. Le commit reste une préoccupation de l'utilisateur.
+Log S2) : **4 décisions proposées**. Gilles a délégué le choix (« je n'en sais rien, prends la
+meilleure solution », 2026-12-26). Issue :
+
+- **AD-23 (= ADR-1) — écrit** : [adr-23-syntaxe-config-mcp.md](decision-record-e12-retro/adr-23-syntaxe-config-mcp.md) —
+  décision de build E12 S2 consignée a posteriori (Design Notes plan S2, commit `e6d33b5`).
+- **AD-24 (= ADR-2) — écrit** : [adr-24-override-lancement-sans-surface-v1.md](decision-record-e12-retro/adr-24-override-lancement-sans-surface-v1.md) —
+  décision produit Gilles 2026-12-26 (commit `a7eff41`).
+- **ADR-3 — non retenu** : borderline réversible (additif AD-14), déjà consignée au Design Notes S2 ;
+  un record n'aurait pas empêché de confusion future, il n'aurait fait que du bruit.
+- **AD-25 (= ADR-4) — écrit** : [adr-25-idiome-demo-hitl-agent-mene.md](decision-record-e12-retro/adr-25-idiome-demo-hitl-agent-mene.md) —
+  idiomme formalisé au mandat E12 S3 (commit `503678a`), consigné a posteriori.
+
+Chaque record nomme plan + commit + REQ/INV gouvernés et sa base d'adoption exacte. Les quatre
+analyses du rubric restent ci-dessous.
 
 - **ADR-1 — syntaxe de config MCP** : une ligne `mcp_serveur = <JSON ServeurMcpMiroir>` par serveur
   (plan S2 Design Notes, commit `e6d33b5`). Retenue : difficile à inverser (format persisté),
