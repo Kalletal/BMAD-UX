@@ -256,6 +256,14 @@ pub struct RegistreMcp {
     miroir: Mutex<Vec<ServeurMcpMiroir>>,
     web: Mutex<EtatRechercheWeb>,
     clients: Mutex<HashMap<String, std::sync::Arc<ClientVivant>>>,
+    /// Processus nés mais PAS ENCORE client stable (handshake MCP ou sonde en cours) : un
+    /// `arreter` piloté (retrait / relâchement / app_exit) doit pouvoir les tuer et tracer leur
+    /// `stop` — sans quoi un retrait en plein sonde orphelinerait l'enfant (revue visuelle E12-S2 :
+    /// serveur « muet » survivait à son retrait).
+    enfants: Mutex<HashMap<String, u32>>,
+    /// Pids déjà tués + tracés par un `arreter` externe : la tâche propriétaire de l'enfant ne
+    /// re-trace PAS sa propre clôture (ligne `stop` exactement une fois par processus, INV-3).
+    pid_traces: Mutex<std::collections::HashSet<u32>>,
     /// Verrou ASYNCHROME par serveur, tenu pendant `lancer_client` + insert : deux appels
     /// concurrents du PREMIER tour ne peuvent pas double-spawn (le perdant réutilise le client
     /// gagné — sans quoi l'Arc écrasé mourrait par son garde de drop SANS ligne `stop`, INV-3).
@@ -272,12 +280,22 @@ pub struct RegistreMcp {
 
 impl RegistreMcp {
     pub fn nouveau(racine: PathBuf) -> Self {
+        // Racine vide = repli documenté sur le répertoire courant (main.rs E02-REQ-05, OQ1) :
+        // résolu ici pour qu'aucun usage aval ne reçoive un `PathBuf` vide — `current_dir("")`
+        // fait échouer le spawn en ENOENT (chdir("")), observé en revue visuelle E12-S2.
+        let racine = if racine.as_os_str().is_empty() {
+            std::env::current_dir().unwrap_or(racine)
+        } else {
+            racine
+        };
         let trace = TraceurServeurs::nouveau(&racine);
         Self {
             racine,
             miroir: Mutex::default(),
             web: Mutex::default(),
             clients: Mutex::default(),
+            enfants: Mutex::default(),
+            pid_traces: Mutex::default(),
             verrous_spawn: Mutex::default(),
             refs_session: Mutex::default(),
             verdicts: Mutex::default(),
@@ -510,26 +528,40 @@ impl RegistreMcp {
             return Err(ErreurMcp::CommandeVide); // rien n'est né : aucune ligne (INV-3 tient).
         }
         let mut cmd = tokio::process::Command::new(&argv[0]);
-        cmd.args(&argv[1..]).current_dir(&self.racine);
+        cmd.args(&argv[1..]);
+        // Ancre sur la racine du projet SAUF chemin vide : `current_dir("")` ferait échouer le
+        // spawn en ENOENT (chdir("")) ; vide = hériter du cwd, convention documentée (E12-S2).
+        if !self.racine.as_os_str().is_empty() {
+            cmd.current_dir(&self.racine);
+        }
         // argv TABLEAU — JAMAIS de shell (`sh -c` interdit, AD-12 étendue).
         let transport = TokioChildProcess::new(cmd).map_err(|e| ErreurMcp::SpawnEchoue(e.to_string()))?;
         let Some(pid) = transport.id() else {
             return Err(ErreurMcp::SpawnEchoue("pid du processus introuvable avant le handshake".to_owned()));
         };
         self.tracer_spawn(serveur, pid, origine, &argv.join(" "));
+        // Enfant « non stable » dès la naissance : un `arreter` concurrent doit pouvoir le tuer.
+        self.enfants.lock().unwrap_or_else(|e| e.into_inner()).insert(serveur.to_owned(), pid);
         let service = tokio::select! {
             initialise = tokio::time::timeout(bornes.sonde, ServiceExt::serve((), transport)) => match initialise {
                 Ok(Ok(service)) => service,
                 Ok(Err(e)) => {
                     // Handshake échoué : le drop du transport tuerait l'enfant — on le tue EXPLICITEMENT
-                    // (discipline SIGTERM bornée) et la clôture est tracée.
-                    tuer_borne(pid, bornes.arret).await;
-                    self.tracer_stop(serveur, pid, "sonde_echec");
+                    // (discipline SIGTERM bornée) et la clôture est tracée, SAUF si un `arreter`
+                    // externe l'a déjà tué + tracé (marque `pid_traces` — INV-3 exactement une fois).
+                    self.enfants.lock().unwrap_or_else(|e| e.into_inner()).remove(serveur);
+                    if !self.pid_deja_trace(pid) {
+                        tuer_borne(pid, bornes.arret).await;
+                        self.tracer_stop(serveur, pid, "sonde_echec");
+                    }
                     return Err(ErreurMcp::Transport(e.to_string()));
                 }
                 Err(_) => {
-                    tuer_borne(pid, bornes.arret).await;
-                    self.tracer_stop(serveur, pid, "timeout");
+                    self.enfants.lock().unwrap_or_else(|e| e.into_inner()).remove(serveur);
+                    if !self.pid_deja_trace(pid) {
+                        tuer_borne(pid, bornes.arret).await;
+                        self.tracer_stop(serveur, pid, "timeout");
+                    }
                     return Err(ErreurMcp::SondeTimeout);
                 }
             },
@@ -584,6 +616,9 @@ impl RegistreMcp {
             }
         };
         let listing = tokio::time::timeout(bornes.sonde, service.peer().list_all_tools()).await;
+        // L'enfant n'est plus « en handshake » : chaque branche ci-dessous en devient propriétaire
+        // (ou un `arreter` externe, marque `pid_traces`, si un retrait tombe en plein sonde).
+        self.enfants.lock().unwrap_or_else(|e| e.into_inner()).remove(nom);
         match listing {
             Ok(Ok(tools)) => {
                 let decouverts: Vec<OutilDecouvert> = tools
@@ -595,25 +630,35 @@ impl RegistreMcp {
                     })
                     .collect();
                 self.cache_outils(nom, decouverts.clone());
-                tuer_borne(pid, bornes.arret).await;
-                self.tracer_stop(nom, pid, "sonde_ok");
+                if !self.pid_deja_trace(pid) {
+                    tuer_borne(pid, bornes.arret).await;
+                    self.tracer_stop(nom, pid, "sonde_ok");
+                    self.verdicts.lock().unwrap_or_else(|e| e.into_inner()).insert(nom.to_owned(), VerdictSonde::Connecte { outils: decouverts.len() });
+                }
                 drop(service);
-                self.verdicts.lock().unwrap_or_else(|e| e.into_inner()).insert(nom.to_owned(), VerdictSonde::Connecte { outils: decouverts.len() });
                 Ok(decouverts)
             }
             Ok(Err(e)) => {
-                tuer_borne(pid, bornes.arret).await;
-                self.tracer_stop(nom, pid, "sonde_echec");
+                let deja_trace = self.pid_deja_trace(pid);
+                if !deja_trace {
+                    tuer_borne(pid, bornes.arret).await;
+                    self.tracer_stop(nom, pid, "sonde_echec");
+                }
                 drop(service);
                 let cause = e.to_string();
-                self.verdicts.lock().unwrap_or_else(|e| e.into_inner()).insert(nom.to_owned(), VerdictSonde::Injoignable { cause: cause.clone() });
+                if !deja_trace {
+                    self.verdicts.lock().unwrap_or_else(|e| e.into_inner()).insert(nom.to_owned(), VerdictSonde::Injoignable { cause: cause.clone() });
+                }
                 Err(ErreurMcp::Transport(cause))
             }
             Err(_) => {
-                tuer_borne(pid, bornes.arret).await;
-                self.tracer_stop(nom, pid, "timeout");
+                let deja_trace = self.pid_deja_trace(pid);
+                if !deja_trace {
+                    tuer_borne(pid, bornes.arret).await;
+                    self.tracer_stop(nom, pid, "timeout");
+                    self.verdicts.lock().unwrap_or_else(|e| e.into_inner()).insert(nom.to_owned(), VerdictSonde::Injoignable { cause: "timeout".to_owned() });
+                }
                 drop(service);
-                self.verdicts.lock().unwrap_or_else(|e| e.into_inner()).insert(nom.to_owned(), VerdictSonde::Injoignable { cause: "timeout".to_owned() });
                 Err(ErreurMcp::SondeTimeout)
             }
         }
@@ -639,6 +684,7 @@ impl RegistreMcp {
         let commande = self.serveur(nom).ok_or(ErreurMcp::ServeurInconnu)?.commande;
         let client = self.lancer_client(nom, &commande, OrigineSpawn::Session, bornes).await?;
         let pid = client.pid;
+        self.enfants.lock().unwrap_or_else(|e| e.into_inner()).remove(nom);
         self.clients.lock().unwrap_or_else(|e| e.into_inner()).insert(nom.to_owned(), std::sync::Arc::new(client));
         Ok(pid)
     }
@@ -706,18 +752,47 @@ impl RegistreMcp {
     /// `stop{raison}`. Un serveur sans processus vivant : no-op honnête, aucune ligne fantôme.
     pub async fn arreter(&self, nom: &str, raison: &str, bornes: &McpBornes) {
         let client = self.clients.lock().unwrap_or_else(|e| e.into_inner()).remove(nom);
-        let Some(client) = client else { return };
-        tuer_borne(client.pid, bornes.arret).await;
-        self.tracer_stop(nom, client.pid, raison);
-        drop(client);
+        if let Some(client) = client {
+            tuer_borne(client.pid, bornes.arret).await;
+            self.tracer_stop(nom, client.pid, raison);
+            drop(client);
+            return;
+        }
+        // Pas de client stable : l'enfant est en handshake / sonde — le tuer ICI et marquer le
+        // pid comme déjà tracé (la tâche propriétaire ne re-trace pas — INV-3 exactement une fois).
+        // Liaison locale OBLIGATOIRE : un temporaire de garde dans le scrutinee d'un `if let`
+        // survivrait à l'`await` (futur non-Send).
+        let pid_enfant = self.enfants.lock().unwrap_or_else(|e| e.into_inner()).remove(nom);
+        if let Some(pid) = pid_enfant {
+            // Marque AVANT le kill : la tâche propriétaire peut reprendre PENDANT l'`await`
+            // de `tuer_borne` (runtime current-thread) et doit voir la marque — sinon double
+            // ligne `stop` (revue E12-S2, test `arreter_tue_sonde_en_cours_sans_double_stop`).
+            self.pid_traces.lock().unwrap_or_else(|e| e.into_inner()).insert(pid);
+            tuer_borne(pid, bornes.arret).await;
+            self.tracer_stop(nom, pid, raison);
+        }
     }
 
-    /// Arrête TOUS les clients vivants (`app_exit` au shutdown — raison typée tracée par serveur).
+    /// Arrête TOUS les processus vivants (`app_exit` au shutdown — raison typée tracée par
+    /// serveur) : clients stables ET enfants en handshake / sonde (sinon un app_exit orphelinerait).
     pub async fn arreter_tous(&self, raison: &str, bornes: &McpBornes) {
-        let noms: Vec<String> = self.clients.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        let mut noms: Vec<String> = self.clients.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        // Garde liée à un temporaire de fin d'instruction (jamais à travers un `await` — Send).
+        let enfants: Vec<String> = self.enfants.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        for nom in enfants {
+            if !noms.iter().any(|n| n == &nom) {
+                noms.push(nom.clone());
+            }
+        }
         for nom in noms {
             self.arreter(&nom, raison, bornes).await;
         }
+    }
+
+    /// Consomme la marque « pid déjà tué + tracé par un `arreter` externe » (INV-3 : une seule
+    /// ligne `stop` par processus).
+    fn pid_deja_trace(&self, pid: u32) -> bool {
+        self.pid_traces.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid)
     }
 
     // --- Compte de références par session (AD-22 point 1) ------------------------------------------------------
@@ -910,6 +985,59 @@ mod tests {
         assert_eq!(lignes[0]["commande"], "python3 serveur.py");
         assert_eq!(lignes[1]["kind"], "stop");
         assert_eq!(lignes[1]["raison"], "sonde_ok");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Racine vide (`PathBuf::from("")) résolue au répertoire courant à la construction —
+    /// convention documentée (main.rs E02-REQ-05). Un chemin vide passé à `current_dir` fait
+    /// échouer le spawn en ENOENT (revue visuelle E12-S2 : fixture valide « Injoignable »).
+    #[test]
+    fn racine_vide_resolue_en_repertoire_courant() {
+        let registre = RegistreMcp::nouveau(std::path::PathBuf::new());
+        assert_eq!(registre.racine, std::env::current_dir().unwrap(), "racine vide = cwd, jamais un chemin vide");
+        assert!(!registre.racine.as_os_str().is_empty(), "jamais de chemin vide après normalisation");
+    }
+
+    /// Retrait en plein sonde : l'enfant en handshake jamais complet est tué par `arreter` et sa
+    /// clôture `stop{raison:"retrait"}` tracée EXACTEMENT UNE FOIS ; la tâche sonde reprend avec
+    /// une erreur sans re-tracer (INV-3 — revue visuelle E12-S2 : enfant orphelin).
+    #[test]
+    fn arreter_tue_sonde_en_cours_sans_double_stop() {
+        let tmp = std::env::temp_dir().join(format!("bmad-mcp-retrait-sonde-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let script = tmp.join("muet.py");
+        std::fs::write(&script, "import time\nwhile True:\n    time.sleep(0.1)\n").unwrap();
+        let registre = std::sync::Arc::new(RegistreMcp::nouveau(tmp.clone()));
+        registre.ajouter("mu", &format!("python3 {}", script.display()));
+        let bornes = McpBornes::standard();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let trace = tmp.join("_bmad-output").join("mcp").join("serveurs.jsonl");
+        let err = rt.block_on(async {
+            let task = {
+                let r = std::sync::Arc::clone(&registre);
+                tokio::spawn(async move { r.sonder("mu", &bornes).await })
+            };
+            for _ in 0..2000 {
+                if !registre.enfants.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !registre.enfants.lock().unwrap_or_else(|e| e.into_inner()).is_empty(),
+                "l'enfant naissant est enregistré tant qu'il n'est pas client stable"
+            );
+            registre.arreter("mu", "retrait", &bornes).await;
+            registre.retirer("mu");
+            task.await.expect("tâche sonde paniquée?").err()
+        });
+        let brut = std::fs::read_to_string(&trace).unwrap_or_default();
+        let lignes = bmad_core::lire_lignes(&brut);
+        let stops: Vec<_> = lignes.iter().filter(|l| l["kind"] == "stop").collect();
+        assert_eq!(stops.len(), 1, "stop exactement une fois par processus : {}", brut);
+        assert_eq!(stops[0]["raison"], "retrait", "la raison tracée est celle du retrait");
+        assert!(err.is_some(), "la sonde a repris avec une erreur après le kill externe");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

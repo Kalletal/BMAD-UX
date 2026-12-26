@@ -2139,9 +2139,11 @@ fn peindre_carte_mcp(
         etat.mcp_confirmation_retrait = Some(serveur.nom.clone()); // JAMAIS destructif au clic nu.
     }
 
-    // --- Confirmation EXPLICITE en ligne dans la carte (spec gelé E12-REQ-05). ---
+    // --- Confirmation EXPLICITE en ligne dans la carte (spec gelé E12-REQ-05) : SOUS la rangée
+    // d'actions — le curseur `y` doit franchir la hauteur des actions (la hauteur calculée inclut
+    // déjà ce saut ; l'oubli faisait chevaucher la ligne sur les boutons — revue visuelle E12-S2). ---
     if confirmation {
-        y += 8.0 * p;
+        y += h_actions + 8.0 * p;
         let g_q = galley(ui, &format!("Retirer « {} » ?", serveur.nom), 11.0, super::MUTED);
         ui.painter().galley(
             pos2(carte.left() + hpad, y + (h_actions - g_q.size().y) * 0.5),

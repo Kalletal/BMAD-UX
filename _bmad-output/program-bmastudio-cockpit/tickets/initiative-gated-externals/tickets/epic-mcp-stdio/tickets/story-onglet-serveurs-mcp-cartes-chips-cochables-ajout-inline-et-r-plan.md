@@ -229,6 +229,22 @@ et C (fichier d'inventaire relu à la place — hors contrat de trace gelé, dé
   `explorer_mcp` une fois (même chemin que le clic pilule, via [`traduire_gestes_mcp`]) ; les
   verdicts périmés ne survivent plus à la fermeture/ouverture de la couche. Design Notes amendées
   en conséquence.
+- 2026-12-26 — correctif de revue visuelle G12 (moteur) : `racine` vide (aucun argument CLI) est
+  normalisée en répertoire courant dans `RegistreMcp::nouveau`, et `lancer_client` saute
+  `current_dir` si la racine est vide (`bmad-engine/src/mcp.rs`) — `current_dir("")` faisait échouer
+  le spawn en ENOENT et un fixture valide s'affichait « Injoignable ». Test de régression
+  `racine_vide_resolue_en_repertoire_courant`.
+- 2026-12-26 — correctif de revue visuelle G13 (UI) : la ligne de confirmation « Retirer « X » ?
+  [Confirmer][Annuler] est peinte SOUS la rangée d'actions (`y += h_actions + 8.0 * p` dans
+  `peindre_carte_mcp`, `bmad-ui/src/reglages.rs`) — l'oubli de `h_actions` la faisait chevaucher les
+  boutons Tester/Retirer (point G8 du plan à re-vérifier visuellement). Vérification live captures
+  27→29, re-vérifiée 51.
+- 2026-12-26 — correctif de revue visuelle G14 (moteur) : le retrait en plein sonde orphelinait
+  l'enfant en handshake (tué nulle part, aucune ligne `stop`) ; cartes `enfants` (pids nés mais pas
+  clients stables) + `pid_traces` (marque insérée AVANT le kill) dans `RegistreMcp`, `arreter` /
+  `arreter_tous` les tuent et tracent, garde `pid_deja_trace` pour l'INV-3 (exactement une ligne
+  `stop` par processus). Test de régression `arreter_tue_sonde_en_cours_sans_double_stop` ;
+  vérification live : une seule ligne `stop{raison:"retrait"}` + processus tué.
 
 ## Review Triage Log
 
@@ -256,32 +272,66 @@ Revue thorough 2026-12-26 — 4 lenses (blind-hunter, edge-case-hunter, verifica
 
 **Regroupements** : G1 = doublons de nom (3 membres, medium) · G4 = glu shell non testée (3 membres, medium) · G6 = collision non testée (2 membres, medium). G2, G3, G5, G7, G8, G9, G10, G11 = entrées singles. Aucune entrée `intent_gap` ni `bad_plan` → pas de boucle ; `review_loop_iteration` reste 0. Tous les survivants routés **patch** (correctifs diff-local, aucune surface publique neuve, états démontrés).
 
-## Journal de revue visuelle (règle AGENTS.md — 2026-12-26)
+## Journal de revue visuelle (règle AGENTS.md — 2026-12-26, revue COMPLÈTE)
 
-- **Méthode** : app lancée depuis le workspace avec `XDG_CONFIG_HOME` isolé (scratchpad de la session)
-  — la config réelle de Gilles (`~/.config/bma-studio/config.toml`) n'a jamais été touchée (md5 inchangé).
-  Fenêtre « BMAStudio » 1280×800 ouverte pendant la vérification.
-- **Capture boot** : `~/.lmstudio/scratchpads/bf/e12-s2-visual/01-boot.png` — vue catalogue rendue
-  normalement, aucun chrome non voulu, titre de fenêtre correct.
-- **INV-1 vérifié en live au boot** : `ps` ne montre AUCUN processus tiers MCP (fixture / commande
-  fausse) et `_bmad-output/mcp/serveurs.jsonl` absent → zéro spawn au lancement ✓ (boot = miroir
-  `ConfigurerMcp` seul).
-- **Contrainte consignée explicitement (jamais omise en silence)** : l'injection d'entrée via
-  computer-use-linux est indisponible dans cette session — la route pointeur renvoie « Invalid URL »
-  (portal RemoteDesktop), la route clavier passe mais l'app n'a AUCUN chemin clavier vers Réglages
-  (engrenage + lien bloc vide chat = pointeur seul ; `Entrée` ne route que les décisions V8) ;
-  ydotool/xdotool/uinput absents (`doctor()`). L'onglet MCP n'a donc pas pu être piloté ni capturé
-  sur la fenêtre réelle (cartes, chips, ajout inline, confirmation de retrait).
-- **Preuve fonctionnelle compensatoire** : le harnais synthétique `peinture_onglet_mcp_gestes_synthetiques`
-  conduit de vrais `egui::Event::PointerButton` à travers le code de peinture réel et vérifie les effets
-  observables (toggle chip, « Confirmer » → geste retrait, bouton pointillé → formulaire, pilule → geste
-  explorer, collision → clic chip sans effet) ; tests purs verdict/cache/persistence ; test moteur du
-  canal inventaire.
-- **Écarts visuels constatés** : aucun capturé (onglet non pilotable) ; l'écart géométrique G8
-  (rangée d'actions par-dessus un bloc collision/note wrapé) a été corrigé préventivement en revue
-  (géométrie vérifiée au code) — confirmation visuelle à refaire quand l'injection d'entrée sera
-  restaurée.
-- App terminée en fin de revue ; aucun serveur ni watcher laissé vivant.
+- **Méthode** : app lancée depuis le workspace avec `XDG_CONFIG_HOME` isolé (scratchpad de la
+  session) — la config réelle de Gilles (`~/.config/bma-studio/config.toml`) n'a jamais été touchée
+  (md5 `a098acdd89cd8db4cfbbdff0fff3c301` revérifié en fin de session). Fenêtre « BMAStudio »
+  1280×800 ouverte pendant toute la vérification ; captures toutes via computer-use-linux
+  `screenshot` (recadrage fenêtre).
+- **Routes d'entrée/observation (contraintes d'environnement, consignées comme exigé)** : les routes
+  pointeur de computer-use-linux sont cassées dans cette session (« Invalid URL » / portal « Invalid
+  session » ; redémarrage MCP + suppression du jeton portal périmé insuffisants ; sudo bloqué, `/dev/uinput`
+  refusé, ydotool/xdotool absents). L'app a donc été relancée sous XWayland (`env -u WAYLAND_DISPLAY`)
+  et les clics envoyés via un helper XTEST (`/tmp/xh.py`, même mécanisme XTEST que le serveur MCP
+  lui-même emploie en X11 natif) ; saisie clavier via MCP `type_text`/`press_key` (keysyms portal,
+  fiable — le `type` XTEST corrompt sous AZERTY). Quirks egui consignés : le wheel ne scrolle que
+  pointé sur la colonne scrollable ; egui annule le scroll si un champ texte est focalisé
+  (défocaliser avant de scroller) ; `type_text` peut tronquer ~70 car. une fois → commandes courtes
+  ou vérification+retry. Deux clics manqués de l'automate (corps de carte « mort », puis « Annuler »
+  au lieu de « Confirmer ») sont des erreurs de coordonnées de l'opérateur, pas des anomalies d'app —
+  corrigées par re-mesure sur zoom pixel.
+- **Checklist vérifiée (captures `~/.lmstudio/scratchpads/bf/e12-s2-visual/`, 01→53 ; crops de
+  diagnostic `zoom-*.png`)** :
+  - Boot catalogue rendu normalement, aucun chrome non voulu (01, 10, 12, 20) ; **INV-1 en live** : à
+    aucun boot aucun processus tiers MCP, `serveurs.jsonl` muet (10, 20).
+  - Ouverture Réglages via engrenage (14) ; états honnêtes de l'onglet MCP : fixture dot vert
+    « Connecté » + 4 outils découverts + chips ✓echo/✓erreur (seed config), « mort » dot rouge
+    « Injoignable — vérifie la commande » avec cause citable (21).
+  - Discipline trace `_bmad-output/mcp/serveurs.jsonl` : spawn→stop{sonde_ok} pour les sondes
+    réussies, spawn→stop{sonde_echec} pour commande invalide, AUCUNE ligne pour un spawn qui échoue
+    avant handshake ; `stop{raison:"retrait"}` exactement une fois par processus tué (lignes 14–25).
+  - « Sonde en cours… » avec dot pulsé (33, 41) ; formulaire inline : champs nom/commande, « Connecter »
+    désactivé sans commande (23, 24, 31, 36–40, 47).
+  - **Ajout inline → carte avec outils cochés par défaut** : « second » dot vert « Connecté », 4 chips
+    ✓echo/✓gros/✓image/✓erreur cochées dès l'ajout (48), config réécrite par l'UI avec
+    `outils_coches` = 4 outils + `outils_decouverts` peuplé, trace spawn→stop{sonde_ok} (20–21, 24–25).
+  - **Retrait** : confirmation d'abord, jamais destructif au clic nu (27, 45, 51) ; carte disparue +
+    config réécrite par l'UI (30, 35, 46, 52) ; retrait d'un processus VIVANT en plein sonde : kill +
+    une seule ligne `stop{raison:"retrait"}` (42 + trace 16–17).
+  - Échec honnête sur commande invalide : « erreur de transport MCP : connection closed: initialize
+    response » (43).
+  - **Régressions onglets voisins** : pilule « Serveur d'inférence » rend son onglet intact (49) ;
+    retour « Serveurs MCP » préserve l'état de la liste (50) ; `Esc` ferme Réglages → catalogue rendu
+    (53).
+- **Findings détectés PENDANT la revue, corrigés le même jour (2026-12-26)** :
+  - **G12 (moteur)** : `racine` vide (aucun argument CLI) → `current_dir("")` → spawn MCP en ENOENT →
+    fixture valide affichée « Injoignable ». Correctif : normalisation racine vide → cwd dans
+    `RegistreMcp::nouveau` + saut de `current_dir` si vide dans `lancer_client`
+    (`bmad-engine/src/mcp.rs`) ; test `racine_vide_resolue_en_repertoire_courant` ; re-vérifié live
+    (fixture « Connecté », 21).
+  - **G13 (UI)** : ligne de confirmation « Retirer « X » ? [Confirmer][Annuler] » chevauchait la rangée
+    Tester/Retirer (`y += h_actions` oublié ; point G8 du plan à re-vérifier visuellement). Correctif :
+    `y += h_actions + 8.0 * p;` (`bmad-ui/src/reglages.rs`, `peindre_carte_mcp`) ; vérifié live
+    (27→29) et re-vérifié sur le retrait final (51).
+  - **G14 (moteur)** : retrait en plein sonde orphelinait l'enfant en handshake (tué nulle part, aucune
+    ligne `stop`). Correctif : cartes `enfants` + `pid_traces`, `arreter`/`arreter_tous` les tuent et
+    tracent, garde `pid_deja_trace` (INV-3) ; test `arreter_tue_sonde_en_cours_sans_double_stop` ;
+    vérifié live (trace 16–17).
+  - Piège d'outillage consigné : `cargo test --workspace` ne relink PAS `target/debug/bmad-ui` →
+    toujours `cargo build --workspace` avant de relancer l'app après une édition moteur (un double-stop
+    observé venait d'un binaire périmé).
+- App terminée en fin de revue ; aucun serveur ni watcher laissé vivant (vérifié par `ps`/`pgrep`).
 
 ## Design Notes
 
