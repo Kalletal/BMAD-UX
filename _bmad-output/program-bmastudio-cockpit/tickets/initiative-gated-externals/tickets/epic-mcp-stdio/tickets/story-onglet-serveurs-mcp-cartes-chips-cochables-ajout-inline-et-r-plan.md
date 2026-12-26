@@ -164,35 +164,35 @@ et C (fichier d'inventaire relu à la place — hors contrat de trace gelé, dé
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `bmad-ui/src/reglages.rs` -- config persistée étendue : champs `serveurs:
+- [x] `bmad-ui/src/reglages.rs` -- config persistée étendue : champs `serveurs:
       Vec<ServeurMcpMiroir>` + `url_searxng: String` ; parser/serializer dans l'idiome plat
       (syntaxe choisie : UNE ligne `mcp_serveur = <JSON ServeurMcpMiroir>` par serveur, accumulée
       dans l'ordre — voir Design Notes) ; tests aller-retour + lignes corrompues/garbage.
-- [ ] `bmad-ui/src/reglages.rs` -- état MCP transitoire dans `EtatReglages` (cartes : map
+- [x] `bmad-ui/src/reglages.rs` -- état MCP transitoire dans `EtatReglages` (cartes : map
       `serveur → EtatServeurMcp` poussé ; `ajouts_en_cours` ; formulaire ouvert/nom/commande ;
       confirmation retrait `Option<String>`) + fonction PURE `appliquer_evt_mcp` (`ServeurMcpEtat`
       → map ; `ServeurMcpOutils` (Q1=A) → cache écrit + coches=tout si ajout en attente ; serveur
       absent de la config → ignoré) + tests unitaires.
-- [ ] `bmad-ui/src/reglages.rs` -- `Gestes` étendus (`explorer_mcp` au clic onglet, `tester:
+- [x] `bmad-ui/src/reglages.rs` -- `Gestes` étendus (`explorer_mcp` au clic onglet, `tester:
       Option<String>`, `ajouter: Option<(String, String)>`, `retirer: Option<String>`) + peinture de
       l'onglet MCP au comp regmcp : cartes (dot/pill/nom/commande/subline verdict+cause), chips
       cochables (toggle → `outils_coches`, collision → barrées désactivées), bouton pointillé +
       formulaire inline (Connecter désactivé champ vide), confirmation retrait en ligne, bouton
       Tester par carte ; `peindre_corps_mcp_vide` remplacé ; scrolling colonne gauche (idiome V10).
-- [ ] `bmad-ui/src/main.rs` -- boot : envoi `ConfigurerMcp` miroir ; `cle_config_mcp` +
+- [x] `bmad-ui/src/main.rs` -- boot : envoi `ConfigurerMcp` miroir ; `cle_config_mcp` +
       `mcp_envoyee` + bloc édition→`ConfigurerMcp` (idiome L953-968) ; dispatch des gestes MCP vers
       `engine_tx` (Ajouter : commande + entrée config immédiate + `ajouts_en_cours` ; Retirer :
       `RetirerServeurMcp` + retrait de la config) ; call site `EtatPompage` étendu.
-- [ ] `bmad-ui/src/pont.rs` -- bras MCP dans `EtatPompage`/`pomper_evenements` (appel de
+- [x] `bmad-ui/src/pont.rs` -- bras MCP dans `EtatPompage`/`pomper_evenements` (appel de
       `reglages::appliquer_evt_mcp`, ordre de la file préservé) + tests_pont (règle d'or chat,
       vivacité, rescan : inchangés).
-- [ ] `bmad-ui/src/rail.rs` -- merge des nouveaux champs `Gestes` dans le bras Reglages ; tests
+- [x] `bmad-ui/src/rail.rs` -- merge des nouveaux champs `Gestes` dans le bras Reglages ; tests
       rail existants verts (champs additifs avec Default).
-- [ ] `bmad-engine/src/lib.rs` -- variante ADDITIVE `EngineEvent::ServeurMcpOutils { serveur,
+- [x] `bmad-engine/src/lib.rs` -- variante ADDITIVE `EngineEvent::ServeurMcpOutils { serveur,
       outils: Vec<OutilDecouvert> }` (décision Q1) poussée après chaque `sonder` réussie des gestes
       Ajouter/Tester/Explorer (payload = cache rafraîchi, même point que le push `Connecte` déjà
       testé S1) + test moteur du push ; AUCUN autre changement engine.
-- [ ] `bmad-ui/src/reglages.rs` -- tests de glu : identité `cle_config_mcp` (chaque édition — chip,
+- [x] `bmad-ui/src/reglages.rs` -- tests de glu : identité `cle_config_mcp` (chaque édition — chip,
       ajout, retrait, switch web — fait diverger la clé), `appliquer_evt_mcp` (chaque variant +
       coches-tout au seul geste d'ajout + guards), round-trip persistance serveurs.
 
