@@ -43,3 +43,6 @@ preuve.
 Soit le relink en phase Streaming conserve la phase du tour (composeur + « ■ Arrêter » actifs),
 soit le relink est mis en file jusqu'à la fin du tour avec état nommé — jamais un Repos silencieux
 pendant un tour vivant ; test discriminant relink-mid-stream (glue pure + bras shell).
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer → ticket gestionnaire sessions** (P2). Relier un panneau pendant un tour en cours le fait tomber en Repos avec Envoyer désactivé — état intermédiaire trompeur (INV-2 surface session). Correctif proposé : rebrancher le panneau sur la session vivante ou afficher l'état réel avec geste de reprise.

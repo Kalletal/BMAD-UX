@@ -39,3 +39,6 @@ Préexistant — hors périmètre de la story de preuve, consigné ici.
 
 Un état nommé au boot quand la racine est vide (refus explicite ou repli sur la racine projet
 résolue), jamais un silence assorti d'outils cassés ; test discriminant boot-sans-argv.
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer → ticket robustesse lancement** (P2). Lancement sans argv[1] = racine vide, confinement moteur refuse les outils chemin — échec HONNÊTE par conception (jamais muet), mais UX de repli manquante (dialog choix racine ?). Candidat UX+robustesse ; risque faible de patch mais périmètre confinement à mesurer.

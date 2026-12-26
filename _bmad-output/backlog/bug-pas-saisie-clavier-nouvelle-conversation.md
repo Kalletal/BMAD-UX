@@ -47,3 +47,6 @@ Widget custom hors du système de navigation clavier (`NavState`/`Stop`, rail.rs
 ## Notes
 
 - Assumption : severity P3 — ergonomie clavier, contournements existants (souris ; roster) ; l'accès formel clavier n'est pas contracté en P4 (règle repo : accessibilité formelle opt-in, activations clavier différées nommément au contrat P4). Entrée backlog créée sur feu vert Gilles 2026-12-23.
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer** (ergonomie P3). Le picker d'agent s'ouvre au clic « ＋ Nouvelle conversation » (observé E13 S2/S3) ; la saisie clavier directe manque. Candidat lot ergonomie avec R7/R8 rétro E13 (clics avalés après fermeture de couche, hit-area toggle) — un seul ticket UX cohérent plutôt que trois épars.

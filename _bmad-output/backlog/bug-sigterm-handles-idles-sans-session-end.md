@@ -39,3 +39,6 @@ consignée comme écart, pas comme déviation actée.
 Lecture du chemin shutdown : si SIGTERM/app_exit n'écrit pas `session_end` par conception, le
 contrat doit le nommer (ou écrire la ligne avec raison `app_exit`/`sigterm`) ; test discriminant
 shutdown avec handle idle ouvert.
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer → famille E12 rétro AI-2** (traces de clôture). Même theme que ADV-3/AI-2 E12 (SIGTERM borné, marques pid, session_end) : lot « propreté traces moteur » à grouper ; INV-3 sur-promet en cas de drop — candidat test de trace.

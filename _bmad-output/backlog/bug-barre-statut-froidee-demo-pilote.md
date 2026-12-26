@@ -47,3 +47,6 @@ L'horodatage de la barre n'est pas rafraîchi sur les recompute du watcher (vN+1
 ## Notes
 
 - Assumption : severity P3 — affichage seulement, le watch est prouvé fonctionnel (vN+1, compteur meut) ; aucun impact sur les données ni les garde-fous. Entrée backlog créée sur feu vert Gilles 2026-12-23 (fermeture E08).
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer → note démo** (observé pendant la démo pilote E12 S3, pas pendant les runs E13 : barre « Watcher actif — données du … » fraîche sur les captures E13 S2/S3). Re-vérifier sur build courant avant de trier correctif/accept ; si la fraîcheur suit le watcher en E13, fermer comme résolu par le temps.

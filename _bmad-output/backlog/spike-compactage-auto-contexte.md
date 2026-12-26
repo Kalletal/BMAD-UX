@@ -62,3 +62,6 @@ bug id 9 fermé avec S1. Spike clos par ce record ; le chiffrage par tier reste 
   quel quoi, sans conflit de seuils.
 - Si le compactage est retenu : ticket de build dérivé (épopée à désigner) ; sinon : repli
   documenté (délestage calibré seul) dans le memlog de l'initiative concernée.
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer → spike Sofia** (contrat produit). Le contrat de compactage auto (résumer vs délever, par tier, coût) reste une question produit ; les knobs V10/AD-21 livrés (seuil/méthode/automatisme) suffisent à l'usage courant E13 ; spike à planifier quand la mesure de débit P6 ou la demande utilisateur l'exigera.

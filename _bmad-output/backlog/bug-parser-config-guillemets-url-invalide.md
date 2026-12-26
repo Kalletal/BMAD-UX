@@ -48,3 +48,6 @@ Asymétrie serializer/parser dans `bmad-ui/src/reglages.rs` : le serializer quot
 ## Notes
 
 - Assumption : severity P2 — borné par le contournement (config non quotée à la main), mais un round-trip qui corrompt la config est un piège pour tout utilisateur des Réglages ; Gilles peut remonter. Entrée backlog créée sur feu vert Gilles 2026-12-23 (revue visuelle S4).
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer → sweep correctif dédié** (P2, refined, sans plan). Vérifié NON impacté par E13 S2 (round-trip app = identité brute→brut, pincé par `url_searxng_aller_retour`) ; le bug vise les configs ÉCRITES quotées à la main (scalaire brut vs vrai lecteur TOML — famille `#`/guillemets/sauts de ligne, cf. evidence E13 S3 F3/R3). Correctif = strip des guillemets au parse OU citation au serialize — décision de forme au ticket ; risque de régression sur les configs existantes de Gilles à mesurer avant patch.

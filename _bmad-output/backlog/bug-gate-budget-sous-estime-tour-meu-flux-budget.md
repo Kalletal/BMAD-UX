@@ -54,3 +54,6 @@ résume plutôt que tuer rendrait l'écart moins violent, mais ne le remplace pa
 Promu le 2026-12-23 : le spike id 10 devient le contrat du nouvel epic
 `epic-compactage-contexte` (E11, story S1 moteur) — l'écart estimation/compte serveur y sera tranché
 par le contrat Winston ; ce bug reste debout jusqu'à la livraison de S1.
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer → spike/mesure** (P1 côté fiabilité). Le gate budget sous-estime les contextes riches en tool_calls → tour meurt en flux_budget en plein stream. Mesure live E13 S3 : tokens_est vs usage serveur divergent déjà visibles au ledger (ex. tour 6 : tokens_est 448 vs usage total 2515) — alimente le spike ; correctif = facteur de correction ou marge sur specs outils (AD-20/21 déjà en place, à recalibrer).

@@ -50,3 +50,6 @@ L'état du composeur (texte + focus) n'est pas conservé à travers la fermeture
 ## Notes
 
 - Assumption : severity P2 — perte de texte réelle pour l'utilisateur (pas qu'un affichage), contournement existant (ressaisir) ; décision produit à trancher au raffinage (préserver le brouillon vs confirmer explicitement). Entrée backlog créée sur feu vert Gilles 2026-12-23 (fermeture E08).
+## Triage sweep 2026-12-26 (mandat global Gilles — best-effort, sous clôture programme)
+
+- Disposition : **defer** (ergonomie P2). Séquence Échap + clic hors panneau perd le texte composeur — même famille UX que R7/R8 (lot ergonomie candidat ci-dessus) ; perte de texte utilisateur = gravité réelle mais contour trivial (re-saisie) ; correctif proposé au lot UX.

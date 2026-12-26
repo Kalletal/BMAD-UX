@@ -30,4 +30,13 @@ Deux agents au moins tournent en concurrence avec des dots pulsants indépendant
 ## Notes
 
 - Decision: 2026-12-16 — initiative marquée déferrable : dernière du programme, reprise seulement après mesure de débit.
-- Open question: débit réel multi-agents avec Qwen4 sur le serving LM Studio du PC fixe (Winston, début P6).
+- Open question: débit réel multi-agents avec Qwen4 sur le serving LM Studio du PC fixe (Winston, début P6).- Decision: 2026-12-26 — **Évaluation P6 sous mandat global Gilles : DÉFERRÉE (statu quo gelé 2026-12-16
+  confirmé)**. Raisons : (1) décision produit antérieure gelée « déferrable », initiative vide par
+  design (« si reprise ») — découper un epic P6 maintenant inventerait du scope hors contrat gelé ;
+  (2) le gate « mesurer le débit avant toute promesse de latence » exige une capacité serving dédiée :
+  la mesure mono-session disponible (ledger E13 S3 : ~161-179 tok/s sur qwen4-35b-a3b résident via
+  tailscale, endpoint partagé) ne permet PAS une mesure honnête de concurrence N sans charger un
+  serving partagé ; (3) rien dans les outcomes P1-P5 ne dépend de P6 (sessions séquentielles +
+  annulation fonctionnelles, dots honnêtes). Déclencheurs de reprise : décision explicite de Gilles
+  OU capacité serving dédiée fournie OU demande utilisateur de table ronde parallèle. Data point
+  consigné ici pour la future mesure. Programme : case INIT-06 laissée décochée (« si reprise »).
