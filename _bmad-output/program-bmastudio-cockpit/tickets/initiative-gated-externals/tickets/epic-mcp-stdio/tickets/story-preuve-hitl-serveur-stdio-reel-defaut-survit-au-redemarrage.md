@@ -114,3 +114,11 @@ de mesure consigné au plan — rien de fabriqué, interprétation à Gilles.
   pas de la difficulté sémantique des choix (AD-22 point 6).
 - Note: l'interprétation du seuil mesuré appartient à Gilles — ASSUMPTION l.193 amendée par décision
   produit explicite uniquement ; le spec gelé ne fixe aucun nombre et ne se rouvre pas.
+- Decision: 2026-12-26 — Open Question #2 du plan résolue par Gilles : option A. v1 n'a PAS de surface
+  UI d'override (`OuvrirSession.selection_mcp: None` aux deux chemins ; mécanisme moteur prêt et testé
+  en S1). E12-REQ-04 est prouvé au niveau moteur : redémarrage réel + diff config en live dans la démo,
+  « override ne réécrit jamais le défaut » couvert par le test S1 + l'absence structurelle de chemin
+  d'écriture ; le constat « pas de surface v1 » est noté en finding daté à l'evidence (jamais inventé).
+  Zéro code dans cette story. La surface d'override (chips éditables au geste de lancement) sera un
+  ticket dédié écrit par Sofia par la suite — elle ne bloque pas S3. Reste ouvert : Open Question #1
+  (mandat de la démo, A agent mené / B Gilles mène) — décision Gilles avant run.
