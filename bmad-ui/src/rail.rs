@@ -169,6 +169,19 @@ struct TweenRail {
 /// Glissement comp `.app{transition:... .3s cubic-bezier(.4,0,.2,1)}` — décision D1.
 const RAIL_SLIDE_S: f32 = 0.3;
 
+/// E14-REQ-04 — fermeture en cours (CLOSE_ANY_WINDOW) : au pop, la pose COURANTE est
+/// snapshotée puis la couche est peinte NON-INTERACTIVE pendant 200 ms en reverse depuis
+/// cette pose (continuité si le pop tombe en pleine ouverture), sans jamais affecter la
+/// couche dessous (la pile réelle est déjà poppée). `profondeur` = position de cascade au
+/// moment du pop (la fermeture garde sa place visuelle d'origine).
+#[derive(Clone, Copy)]
+struct CoucheFermeture {
+    couche: Couche,
+    profondeur: usize,
+    pose_depart: super::FacePopPose,
+    debut: std::time::Instant,
+}
+
 /// État complet du chrome de navigation — la sémantique vit ici (testée), pas dans le rendu.
 #[derive(Default)]
 pub struct NavState {
@@ -176,6 +189,13 @@ pub struct NavState {
     pub selection: usize,
     /// Pile Esc — `last()` = couche du dessus. Vide = cockpit nu.
     pub couches: Vec<Couche>,
+    /// E14-REQ-04 — horodatage d'ouverture PAR couche (parallèle à `couches`, alimenté
+    /// exclusivement par [`NavState::pousser`] et ses dérivés) : chaque couche empilée porte
+    /// SON propre instant — deux couches ouvertes = deux ouvertures indépendantes.
+    ouvert_at: Vec<std::time::Instant>,
+    /// E14-REQ-04 — fermetures reverse en cours (snapshot au pop), purgées à terme par
+    /// `dessiner_couches`.
+    fermetures: Vec<CoucheFermeture>,
     /// Focus clavier courant (None = aucune navigation clavier encore entamée).
     pub focus: Option<Stop>,
     /// Rail replié ? (Ctrl+B — décision D1 : idiome comp « hidden-side ».) Cible du tween.
@@ -226,33 +246,109 @@ impl NavState {
     pub fn ouvrir_couche(&mut self, i: usize) {
         if i == REGLAGES {
             if !self.couches.contains(&Couche::Reglages) {
-                self.couches.push(Couche::Reglages);
+                self.pousser(Couche::Reglages);
             }
         } else if i == SESSIONS {
             // E14 : le panneau Sessions est implémenté (plus de placeholder `VueAttente`), mais
             // son ouverture pousse toujours une couche `Attente(SESSIONS)` — routée vers
             // `peindre_panneau_sessions` dans `dessiner_couches`. Sans ce bras, `attente: None`
             // neutralisait le clic (régression constatée en revue visuelle post-patch).
-            self.couches.push(Couche::Attente(i));
+            self.pousser(Couche::Attente(i));
         } else if items().get(i).and_then(|d| d.attente).is_some() {
-            self.couches.push(Couche::Attente(i));
+            self.pousser(Couche::Attente(i));
         }
         self.selection = i;
+    }
+
+    /// E14-REQ-04 — push CENTRALISÉ de la pile : chaque couche porte SON horodatage
+    /// d'ouverture à sa poussée (pile empilée = ouvertures indépendantes). TOUT push passe
+    /// par ici (rail, palette, chat, Réglages, dashboard) — un `couches.push` direct
+    /// laisserait la couche sans horodatage et hors signature.
+    pub fn pousser(&mut self, couche: Couche) {
+        self.couches.push(couche);
+        self.ouvert_at.push(std::time::Instant::now());
+    }
+
+    /// Push si la couche est absente de la pile (anti-doublon de Réglages/Chat/Sprint/
+    /// Sessions/Sélecteur) — sémantique identique aux `contains` + push d'origine, avec
+    /// horodatage.
+    pub fn pousser_si_absent(&mut self, couche: Couche) {
+        if !self.couches.contains(&couche) {
+            self.pousser(couche);
+        }
+    }
+
+    /// Retire TOUTE instance de `couche` puis la repousse AU-DESSUS avec un horodatage NEUF
+    /// (idiome Aperçu du shell : la réouverture rejoue sa signature).
+    pub fn remonter(&mut self, couche: Couche) {
+        while let Some(pos) = self.couches.iter().position(|c| *c == couche) {
+            self.couches.remove(pos);
+            self.ouvert_at.remove(pos);
+        }
+        self.pousser(couche);
+    }
+
+    /// E14-REQ-04 — pose d'ouverture COURANTE à la profondeur `d` : échantillonnée depuis
+    /// l'horodatage PROPRE de la couche (chaque couche de la pile a la sienne). Sans
+    /// horodatage (push direct hors `pousser` — tests uniquement), la couche est considérée
+    /// fraîchement ouverte : jamais de panique, jamais de pose inventée.
+    fn pose_ouverture(&self, d: usize, maintenant: std::time::Instant) -> super::FacePopPose {
+        let debut = self.ouvert_at.get(d).copied().unwrap_or(maintenant);
+        super::fp_open_at(debut.elapsed().as_secs_f32())
+    }
+
+    /// Un tween tourne-t-il encore (ouverture d'une couche OU fermeture reverse) ? L'appelant
+    /// arme le repaint — idioome immediate-mode.
+    pub fn en_mouvement(&self, maintenant: std::time::Instant) -> bool {
+        if !self.fermetures.is_empty() {
+            return true;
+        }
+        self.couches.iter().enumerate().any(|(d, _)| {
+            let debut = self.ouvert_at.get(d).copied().unwrap_or(maintenant);
+            maintenant.duration_since(debut).as_secs_f32() < super::FACEPOP_OPEN_S
+        })
+    }
+
+    /// La pile OU une fermeture reverse vit-elle encore ? Le shell n'enlève son Area overlay
+    /// (backdrop + couches) que quand les DEUX sont tues — sinon la fermeture serait coupée
+    /// au premier frame après le pop.
+    pub fn a_des_couches_ou_fermetures(&self) -> bool {
+        !self.couches.is_empty() || !self.fermetures.is_empty()
     }
 
     /// Ctrl+K — ouvre la couche palette ; déjà au sommet ? no-op silencieux (anti-doublon sur
     /// double frappe). La couche reçoit le focus à l'ouverture (contrat du plan).
     pub fn ouvrir_palette(&mut self) {
         if self.couches.last() != Some(&Couche::Palette) {
-            self.couches.push(Couche::Palette);
+            self.pousser(Couche::Palette);
         }
         self.focus = Some(Stop::ChampPalette);
     }
 
-    /// Esc — referme UNIQUEMENT la couche du dessus ; pile vide = no-op (aucun effet sur le
-    /// catalogue). Si la palette ferme, son champ-focus n'existe plus → focus libéré.
+    /// Esc / ✕ / clic backdrop — referme UNIQUEMENT la couche du dessus ; pile vide = no-op
+    /// (aucun effet sur le catalogue). E14-REQ-04 : le pop AMORCE la fermeture reverse 200 ms
+    /// depuis la pose snapshot au pop (la couche continue de se peindre non-interactive au
+    /// terme de la pile réelle déjà poppée). Si la palette ferme, son champ-focus n'existe
+    /// plus → focus libéré.
     pub fn pop_couche(&mut self) {
+        let maintenant = std::time::Instant::now();
+        if let Some(couche) = self.couches.pop() {
+            let profondeur = self.couches.len(); // position de cascade AVANT pop.
+            let pose_depart = self.pose_ouverture(profondeur, maintenant);
+            self.ouvert_at.pop();
+            self.fermetures.push(CoucheFermeture { couche, profondeur, pose_depart, debut: maintenant });
+        }
+        if self.focus == Some(Stop::ChampPalette) && !self.couches.contains(&Couche::Palette) {
+            self.focus = None;
+        }
+    }
+
+    /// Pop SANS signature — réservé à la machine interne de la palette après copie : son
+    /// propre tween de fermeture 150 ms (mouvement hors signature conservé) reste le seul
+    /// exit ; un reverse 200 ms par-dessus serait redondant (boundary E14 S2).
+    pub fn pop_couche_sans_signature(&mut self) {
         self.couches.pop();
+        self.ouvert_at.pop();
         if self.focus == Some(Stop::ChampPalette) && !self.couches.contains(&Couche::Palette) {
             self.focus = None;
         }
@@ -1350,9 +1446,6 @@ pub fn dessiner_couches(
     mut chat: Option<(&mut super::chat::EtatChat, String, Option<usize>)>,
     // E06-REQ-01 — état du panneau Sessions (sélecteur inline, roster live).
     sessions: &mut EtatSessions,
-    // E06-REQ-01 — instant d'ouverture du chat (tween 120–180 ms sans face-pop) ; `None` = pas
-    // de tween (la couche est déjà ouverte depuis longtemps).
-    chat_ouvert_at: Option<std::time::Instant>,
     // E10-REQ-01 — cache d'affichage de la preview partagée (couche dédiée `Couche::Aperçu`) :
     // état porté par l'app, rechargé du disque à chaque vN strictement supérieur (INV-3).
     mut apercu: Option<&mut super::documents_view::ApercuCouche>,
@@ -1365,16 +1458,22 @@ pub fn dessiner_couches(
     // d'origine) ; `None` = couche non câblée (impossible via le shell).
     mut catalogue: Option<super::CataloguePanneau>,
 ) -> GestesPile {
-    if nav.couches.is_empty() {
+    // E14-REQ-04 — purge des fermetures terminées AVANT tout : une couche poppée vit encore
+    // 200 ms dans `fermetures` (reverse depuis sa pose snapshot), pas dans la pile réelle.
+    let maintenant = std::time::Instant::now();
+    nav.fermetures
+        .retain(|f| maintenant.duration_since(f.debut).as_secs_f32() < super::FACEPOP_CLOSE_S);
+    if !nav.a_des_couches_ou_fermetures() {
         return GestesPile::default();
+    }
+    // Tween en cours (ouverture d'une couche OU fermeture reverse) : redessiner chaque frame —
+    // idioome immediate-mode, jamais de timer caché.
+    if nav.en_mouvement(maintenant) {
+        ui.ctx().request_repaint();
     }
     let mut gestes = GestesPile::default();
     let p = ui.pixels_per_point();
 
-    // Peinture après les interactions ci-dessous : painter CLONÉ avec clip REMPLACÉ au screen_rect
-    // (`with_clip_rect` INTERSECTE — le même piège documenté côté face-pop E01). Sans ce clone,
-    // le backdrop resterait rogné au panneau central et ne couvrirrait ni titlebar, ni rail,
-    // ni barre de statut — le comp `.ovl{inset:0}` couvre tout le viewport.
     let n = nav.couches.len();
 
     // Ordre d'allocation = z-ordre pour egui : `find_closest_within` transe l'égalité de distance
@@ -1388,23 +1487,37 @@ pub fn dessiner_couches(
     // `palette::peindre_palette` qui reçoit `nav` EN MUT (pop de la fermeture après copie) — un
     // emprunt simultané de `nav.couches` pendant la boucle serait impossible autrement.
     let couches: Vec<Couche> = nav.couches.clone();
+    // Allocation des rects = GÉOMÉTRIE FINALE (E14-REQ-04 INTERACT_DURING_OPEN) : la couche est
+    // interactive dès son premier frame d'ouverture — aucun clic n'est avalé par la pose animée
+    // (le transform ne touche que la PEINTURE, jamais le hit-test).
     for (d, couche) in couches.iter().enumerate() {
         let rect = geom_couche(screen, d, p, *couche);
         ui.interact(rect, Id::new(("couche_carte", d)), Sense::click());
     }
     let clic_backdrop = ui.interact(screen, Id::new("couches_backdrop"), Sense::click()).clicked();
 
+    // Copie des fermetures en cours AVANT la closure de peinture (celle-ci emprunte `nav` en
+    // mut pour la palette — un emprunt simultané de `nav.fermetures` serait impossible autrement).
+    let fermetures: Vec<CoucheFermeture> = nav.fermetures.clone();
+
     {
-        // Backdrop `.ovl` : rgba(8,10,14,.55) — même token que le face-pop E01 (précédent direct).
+        // Peinture après les interactions ci-dessus : painter CLONÉ avec clip REMPLACÉ au
+        // screen_rect (`with_clip_rect` INTERSECTE — le même piège documenté côté face-pop E01).
+        // Sans ce clone, le backdrop resterait rogné au panneau central et ne couvrirrait ni
+        // titlebar, ni rail, ni barre de statut — le comp `.ovl{inset:0}` couvre tout le viewport.
         let mut painter = ui.painter().clone();
         painter.set_clip_rect(screen);
-        painter.rect_filled(
-            screen,
-            CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(8, 10, 14, (0.55 * 255.0) as u8),
-        );
-        // Une carte par couche en cascade — plus récente dessinée en dernier (dessus de pile).
-        for (d, couche) in couches.iter().enumerate() {
+
+        // Dispatch de peinture d'UNE couche — MÊME corps pour les couches OUVERTES (seule la
+        // couche du DESSUS interactive) et les fermetures reverse (toujours non-interactives,
+        // E14-REQ-04 CLOSE_ANY_WINDOW). `rect` = rect TRANSFORMÉ par la pose courante ; `nav`
+        // passé en paramètre (la palette l'emprunte en mut pour le pop de sa fermeture après copie).
+        let mut peindre_couche = |ui: &mut egui::Ui,
+                                  d: usize,
+                                  couche: Couche,
+                                  actif: bool,
+                                  rect: Rect,
+                                  nav: &mut NavState| {
             match couche {
                 // E14-REQ-03 : la couche SKILLS est le catalogue RÉEL en panneau flottant — le
                 // corps (lignes du scan, scroll, erreur typée E02-REQ-05, tooltip) vit dans le
@@ -1416,26 +1529,26 @@ pub fn dessiner_couches(
                     if let Some(cat) = catalogue.as_mut() {
                         super::peindre_catalogue_panneau(
                             ui,
-                            geom_couche(screen, d, p, *couche),
+                            rect,
                             cat.offset,
                             cat.tip,
                             cat.catalog,
-                            d + 1 == n,
+                            actif,
                             d,
                         );
-                        continue;
+                        return;
                     }
-                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
                 // Slice E04-REQ-02 : la couche Sprint est le premier panneau à CONTENU RÉEL —
                 // elle délègue sa peinture entière au module dédié (drill-down paginé au comp
                 // validé). SEULE la couche du DESSUS est interactive (pas de navigation invisible).
                 Couche::Attente(SPRINT) => {
                     if let Some(vue) = sprint.as_deref_mut() {
-                        super::tickets_view::peindre_panneau(ui, geom_couche(screen, d, p, *couche), vue, d + 1 == n);
-                        continue;
+                        super::tickets_view::peindre_panneau(ui, rect, vue, actif);
+                        return;
                     }
-                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
                 // Slice S2 (E04-REQ-03) : la couche Documents délègue sa peinture au module dédié
                 // (listing `_bmad-output/` en direct du disque). La liste vit dans l'état de l'app,
@@ -1446,27 +1559,27 @@ pub fn dessiner_couches(
                     if let Some(etat) = docs_etat.as_mut() {
                         super::documents_view::peindre_panneau(
                             ui,
-                            geom_couche(screen, d, p, *couche),
+                            rect,
                             racine_projet,
                             docs_disque,
                             docs_version,
                             etat,
-                            d + 1 == n,
+                            actif,
                             // E06 S2 (bug 3) : profondeur de la couche — discrimine les ids
                             // d'interaction (fil, ligne, corps, thumb) pour que deux couches
                             // Documents empilées ne se volent pas les gestures.
                             d,
                         );
-                        continue;
+                        return;
                     }
-                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
                 // Slice S2 (E04-REQ-04) : la couche Sessions est un panneau STATIQUE honnête —
                 // contenu figé au vocabulaire des dots E03 (INV-2 par construction). E06 : le
                 // corps placeholder survit INTACT ; « ＋ Nouvelle conversation » + sélecteur
                 // inline s'ajoutent (boundary de la story S1) — gestes remontés au shell.
                 Couche::Attente(SESSIONS) => {
-                    let retours = peindre_panneau_sessions(ui, geom_couche(screen, d, p, *couche), sessions, d + 1 == n);
+                    let retours = peindre_panneau_sessions(ui, rect, sessions, actif);
                     if retours.nouvelle {
                         gestes.nouvelle_conversation = true;
                     }
@@ -1479,28 +1592,24 @@ pub fn dessiner_couches(
                     if let Some(i) = retours.ligne {
                         gestes.ligne_session = Some(i);
                     }
-                    continue;
+                    return;
                 }
                 // E06-REQ-01 — la couche Chat délègue sa peinture entière au module dédié
                 // (contrat EXPERIENCE : états K0–K4, règle d'or). SEULE la couche du DESSUS est
                 // interactive — mêmes bornes que Sprint/Documents/Réglages.
                 Couche::Chat => {
                     if let Some((etat_chat, modele, budget)) = chat.as_mut() {
-                        // Tween d'ouverture 120–180 ms SANS face-pop : fade + montée 12 px
-                        // (courbe ease-out CSS standard, idiome face-pop close).
-                        let brut = chat_ouvert_at
-                            .map(|t| (t.elapsed().as_secs_f32() / super::CHAT_TWEEN_S).clamp(0.0, 1.0))
-                            .unwrap_or(1.0);
-                        let alpha = super::css_bezier(brut, 0.0, 0.0, 0.2, 1.0);
-                        if alpha < 1.0 {
-                            ui.ctx().request_repaint(); // le tween tourne : redessiner chaque frame.
-                        }
+                        // E14-REQ-04 — l'ouverture du chat suit la signature face-pop comme
+                        // toute couche : le transform géométrique et le voile de fade sont
+                        // portés par le rail ; `tween` ne porte plus que le canal d'opacité
+                        // (fade interne du chat, bandeau d'approbation).
+                        let alpha = nav.pose_ouverture(d, maintenant).opacity;
                         let retours = super::chat::peindre_chat(
                             ui,
-                            geom_couche(screen, d, p, *couche),
+                            rect,
                             etat_chat,
                             &modele,
-                            d + 1 == n,
+                            actif,
                             alpha,
                             *budget,
                             nav.focus,
@@ -1528,9 +1637,9 @@ pub fn dessiner_couches(
                         if retours.fermer {
                             gestes.fermer = true;
                         }
-                        continue;
+                        return;
                     }
-                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
                 // E10-REQ-01 — la preview partagée empilée au-dessus du chat délègue sa peinture
                 // au module Documents (même corps rendu, même discipline de cache vN). SEULE la
@@ -1541,26 +1650,26 @@ pub fn dessiner_couches(
                         // mort vers le shell — BH-03/EC-02/EC-06/VG-O1/IA-03).
                         super::documents_view::peindre_apercu_dedie(
                             ui,
-                            geom_couche(screen, d, p, *couche),
+                            rect,
                             etat,
                             docs_version,
                             racine_projet,
-                            d + 1 == n,
+                            actif,
                             d,
                         );
-                        continue;
+                        return;
                     }
-                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
                 // E10-REQ-03 — la couche Palette Ctrl+K délègue sa peinture entière au module
                 // dédié (fuzzy sur le snapshot watch, copie `/{slug}`, fermeture après copie).
                 // SEULE la couche du DESSUS est interactive — mêmes bornes que les autres.
                 Couche::Palette => {
                     if let Some(etat) = palette.as_deref_mut() {
-                        super::palette::peindre_palette(ui, geom_couche(screen, d, p, *couche), etat, d + 1 == n, nav, d);
-                        continue;
+                        super::palette::peindre_palette(ui, rect, etat, actif, nav, d);
+                        return;
                     }
-                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
                 // E05-REQ-01 (slice S1 réglages) : la couche Réglages délègue sa peinture entière
                 // au module dédié (contrat figé + persistance). SEULE la couche du DESSUS est
@@ -1574,11 +1683,11 @@ pub fn dessiner_couches(
                         // « Évaluer le modèle » de la carte gate (geste INV-1 du harnais S1).
                         let retours = super::reglages::peindre_panneau(
                             ui,
-                            geom_couche(screen, d, p, *couche),
+                            rect,
                             etat,
                             ping,
                             carte,
-                            d + 1 == n,
+                            actif,
                         );
                         gestes.clic_ping |= retours.clic_ping;
                         gestes.clic_evaluer |= retours.clic_evaluer;
@@ -1595,19 +1704,47 @@ pub fn dessiner_couches(
                         if retours.retirer_mcp.is_some() {
                             gestes.retirer_mcp = retours.retirer_mcp;
                         }
-                        continue;
+                        return;
                     }
-                    dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p);
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
-                _ => dessiner_carte(ui, &painter, geom_couche(screen, d, p, *couche), *couche, nav.focus, p),
+                _ => dessiner_carte(ui, &painter, rect, couche, nav.focus, p),
             }
+        };
+        // Backdrop `.ovl` : rgba(8,10,14,.55) — même token que le face-pop E01 (précédent direct).
+        painter.rect_filled(
+            screen,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(8, 10, 14, (0.55 * 255.0) as u8),
+        );
+        // Couches OUVERTES en cascade — chaque couche échantillonne SA pose dwPop depuis SON
+        // horodatage propre (E14-REQ-04 OPEN_ANY_WINDOW) ; plus récente dessinée en dernier
+        // (dessus de pile).
+        for (d, couche) in couches.iter().enumerate() {
+            let pose = nav.pose_ouverture(d, maintenant);
+            let rect_pose = super::rect_transforme(geom_couche(screen, d, p, *couche), &pose);
+            peindre_couche(ui, d, *couche, d + 1 == n, rect_pose, nav);
+            voile_fade(&painter, rect_pose, pose.opacity, p);
+        }
+        // Couches en FERMETURE : reverse 200 ms depuis la pose snapshot au pop (SANS élasticité),
+        // peint NON-INTERACTIF au-dessus de la pile restante — la pile réelle est déjà poppée,
+        // la couche dessous n'est jamais affectée (matrice STACKED).
+        for f in &fermetures {
+            let u =
+                (maintenant.duration_since(f.debut).as_secs_f32() / super::FACEPOP_CLOSE_S).clamp(0.0, 1.0);
+            let pose = super::fp_close_pose(f.pose_depart, u);
+            let rect_pose = super::rect_transforme(geom_couche(screen, f.profondeur, p, f.couche), &pose);
+            peindre_couche(ui, f.profondeur, f.couche, false, rect_pose, nav);
+            voile_fade(&painter, rect_pose, pose.opacity, p);
         }
     }
 
     // Clic hors de la carte du DESSUS referme le haut de pile (matrice gelée : « Esc ou clic
     // backdrop ») — mécanisme du backdrop face-pop E01 réutilisé ; réponse capturée plus haut car
     // l'allocation du backdrop a remonté avant la peinture (voir commentaire d'ordre ci-dessus).
-    if clic_backdrop {
+    // Garde `n > 0` : pile vide + fermetures seules (reverse en cours) = plus de haut de pile
+    // à refermer — le backdrop de transition ne doit rien popper.
+    if clic_backdrop && n > 0 {
         let top_rect = geom_couche(screen, n - 1, p, couches[n - 1]);
         let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
             Some(pt) => !top_rect.contains(pt),
@@ -1619,6 +1756,24 @@ pub fn dessiner_couches(
         }
     }
     gestes
+}
+
+/// E14-REQ-04 — fade sur fond sombre : voile `BG_DARK` d'alpha (1−opacity) AU-DESSUS du rect
+/// transformé de la couche pendant son tween — approximation honnête documentée au plan (egui
+/// n'a pas d'opacité de groupe) : le cockpit dessous étant sombre, le rendu équivaut à un fade.
+/// Radius 20 (`rounded.xl`) — le radius modal du face-pop (DESIGN.md Shapes).
+fn voile_fade(painter: &egui::Painter, rect: Rect, opacity: f32, p: f32) {
+    if opacity >= 1.0 {
+        return; // pose de repos : aucun voile — rendu au terme strictement identique au pré-tween.
+    }
+    let c = super::BG_DARK;
+    let a = ((1.0 - opacity).clamp(0.0, 1.0) * 255.0).round() as u8;
+    let voile = painter.clone();
+    voile.rect_filled(
+        rect,
+        CornerRadius::same((20.0 * p).round() as u8),
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a),
+    );
 }
 
 /// Une carte de couche : idiom face-pop en plus compact — pastille accent + titre (rangée 1),
@@ -2099,6 +2254,72 @@ mod tests_nav {
 mod tests_couches {
     use super::*;
 
+    /// E14-REQ-04 — ages l'ouverture de TOUTES les couches jusqu'à la pose de repos (géométrie
+    /// FINALE) : les tests qui cliquent sur le CONTENU d'un panneau (✕, boutons) pincent la
+    /// géométrie peinte, pas le tween d'ouverture.
+    fn ageder_pile(nav: &mut NavState) {
+        for t in nav.ouvert_at.iter_mut() {
+            *t -= std::time::Duration::from_secs(5);
+        }
+    }
+
+    /// E14-REQ-04 STACKED — deux couches portent CHACUN son horodatage d'ouverture ; le pop
+    /// du dessus amorce SON propre reverse 200 ms sans toucher la dessous (qui garde sa
+    /// position de pile ET son horodatage).
+    #[test]
+    fn pile_deux_horodatages_fermeture_isolement() {
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(SPRINT);
+        nav.ouvrir_couche(DOCUMENTS);
+        assert_eq!(nav.couches.len(), 2);
+        assert_eq!(nav.ouvert_at.len(), 2, "chaque couche porte SON horodatage");
+        nav.pop_couche(); // haut de pile (Documents).
+        assert_eq!(nav.couches, vec![Couche::Attente(SPRINT)], "la pile réelle est déjà poppée");
+        assert_eq!(nav.ouvert_at.len(), 1, "la dessous garde SON horodatage");
+        assert_eq!(nav.fermetures.len(), 1, "le dessus amorce SON propre reverse");
+        let f = nav.fermetures[0];
+        assert_eq!(f.couche, Couche::Attente(DOCUMENTS));
+        assert_eq!(f.profondeur, 1, "position de cascade au moment du pop");
+    }
+
+    /// E14-REQ-04 — Échap en pleine ouverture = continuité : le snapshot est la pose COURANTE
+    /// (couche fraîche ≈ u = 0, scale ~0.6), pas la pose de repos (scale 1.0).
+    #[test]
+    fn pop_en_pleine_ouverture_snapshot_pose_courante() {
+        let mut nav = NavState::default();
+        nav.pousser(Couche::Chat); // couche fraîche : u ≈ 0.
+        nav.pop_couche();
+        let f = nav.fermetures[0];
+        assert!(
+            f.pose_depart.scale < 0.7,
+            "snapshot = pose d'ouverture en cours (scale ~0.6), pas le repos (1.0)"
+        );
+    }
+
+    /// E14-REQ-04 — la machine palette (après copie) pop SANS signature : SON tween de fade
+    /// 150 ms propre reste le seul exit (mouvement hors signature conservé).
+    #[test]
+    fn pop_sans_signature_ne_cree_pas_de_fermeture() {
+        let mut nav = NavState::default();
+        nav.ouvrir_palette();
+        nav.pop_couche_sans_signature();
+        assert!(nav.couches.is_empty());
+        assert!(nav.fermetures.is_empty(), "pas de reverse 200 ms par-dessus le fade palette");
+        assert_eq!(nav.focus, None);
+    }
+
+    /// E14-REQ-04 — `remonter` (idiome Aperçu) : retire toute instance puis repousse au-dessus
+    /// avec horodatage neuf ; le vecteur parallèle reste synchronisé (pas de décalage).
+    #[test]
+    fn remonter_repush_au_dessus_avec_horodatage_neuf() {
+        let mut nav = NavState::default();
+        nav.pousser(Couche::Chat);
+        nav.pousser(Couche::Apercu);
+        nav.remonter(Couche::Chat);
+        assert_eq!(nav.couches, vec![Couche::Apercu, Couche::Chat]);
+        assert_eq!(nav.ouvert_at.len(), 2, "vecteur parallèle intact");
+    }
+
     /// E05-REQ-01 EDGE_BACKDROP — fenêtre Réglages ouverte :
     /// - clic DANS la carte → la couche reste (le garde-fou `outside` fonctionne) ;
     /// - clic HORS de la carte → la couche du dessus se referme (idiome backdrop partagé E01/E03).
@@ -2143,8 +2364,7 @@ mod tests_couches {
                         None,
                         None,
                         &mut sessions,
-                        None,
-                        None, // E10 — aperçu non câblé dans ce test de couche.
+                                                None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         None, // E14 — catalogue non câblé dans ce test de couche.
                     );
@@ -2178,8 +2398,7 @@ mod tests_couches {
                         None,
                         None,
                         &mut sessions,
-                        None,
-                        None, // E10 — aperçu non câblé dans ce test de couche.
+                                                None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         None, // E14 — catalogue non câblé dans ce test de couche.
                     );
@@ -2197,6 +2416,7 @@ mod tests_couches {
         let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
         let mut nav = NavState::default();
         nav.ouvrir_couche(REGLAGES);
+        ageder_pile(&mut nav); // E14-REQ-04 — pose de repos : le ✕ est pinné à la géométrie FINALE.
         let mut etat = super::super::reglages::EtatReglages::default();
         // E07-REQ-06 — la branche Réglages exige les TROIS états (champs + ping + carte gate).
         let mut carte_gate = super::super::reglages::EtatCarteGate::default();
@@ -2244,8 +2464,7 @@ mod tests_couches {
                             Some(carte_gate),
                             None,
                             &mut sessions,
-                            None,
-                            None, // E10 — aperçu non câblé dans ce test de couche.
+                                                        None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                             None, // E14 — catalogue non câblé dans ce test de couche.
                         );
@@ -2275,6 +2494,7 @@ mod tests_couches {
 
         // 2) Clic ailleurs dans l'en-tête (zone titre) → pas de fermeture.
         nav.ouvrir_couche(REGLAGES);
+        ageder_pile(&mut nav); // E14-REQ-04 — pose de repos (même discipline que le cas 1).
         run(&ctx, &mut nav, &mut etat, &mut carte_gate, &docs, vec![], &mut ret); // chauffe (pile re-ouverte).
         ret = GestesPile::default();
         run(
@@ -2337,8 +2557,7 @@ mod tests_couches {
                             Some(carte),
                             None,
                             &mut sessions,
-                            None,
-                            None, // E10 — aperçu non câblé dans ce test de couche.
+                                                        None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                             None, // E14 — catalogue non câblé dans ce test de couche.
                         );
@@ -2350,6 +2569,7 @@ mod tests_couches {
         // 1) Modele résolu : frame de chauffe (peint le bouton, miroir du rect), puis clic → geste.
         let mut nav = NavState::default();
         nav.ouvrir_couche(REGLAGES);
+        ageder_pile(&mut nav); // E14-REQ-04 — pose de repos : la géométrie pinnée est la FINALE.
         let mut etat = super::super::reglages::EtatReglages::default();
         etat.modele = "qwen4-test".to_owned();
         let mut carte = super::super::reglages::EtatCarteGate::default();
@@ -2373,6 +2593,7 @@ mod tests_couches {
         // 3) `modele` vide : bouton désactivé — jamais d'évaluation aveugle.
         let mut nav2 = NavState::default();
         nav2.ouvrir_couche(REGLAGES);
+        ageder_pile(&mut nav2); // E14-REQ-04 — même discipline que le cas 1.
         let mut etat2 = super::super::reglages::EtatReglages::default(); // modele vide (défaut).
         let mut carte2 = super::super::reglages::EtatCarteGate::default();
         run(&ctx, &mut nav2, &mut etat2, &mut carte2, vec![], &mut ret);

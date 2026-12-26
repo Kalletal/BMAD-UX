@@ -3,14 +3,14 @@ title: "La signature face-pop ouvre toutes les fenêtres de l'application"
 type: feature
 ticket: '2'
 created: '2026-12-28'
-status: ready-for-dev
+status: in-review
 baseline_revision: '55d1a0b3d9a6c821a363f21f1139ab8e6c9a5dab'
 route: full
 route_source: auto
 risk: medium
 review: thorough
 review_source: pinned
-lenses_ran: []
+lenses_ran: [blind-hunter, edge-case-hunter, verification-gap, intent-alignment]
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -60,15 +60,22 @@ deferred: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `bmad-ui/src/main.rs` -- consommer la mécanique face-pop : helpers purs ouverts/fermeture + retirer les `#[allow(dead_code)]`.
-- [ ] `bmad-ui/src/rail.rs` -- NavState horodatages + fermetures ; `dessiner_couches` pose dwPop à l'ouverture de chaque couche (chrome + fade + transform géométrique du rect, hit-test final) ; centraliser push/pop.
-- [ ] `bmad-ui/src/chat.rs` -- ouverture du chat = signature (recopier le commentaire 815).
-- [ ] `bmad-ui/src/rail.rs` + `main.rs` -- tests purs (pose, fermeture, pile) ; refactor borné de `chip_demo_absent_du_code` (B10/V4).
+- [x] `bmad-ui/src/main.rs` -- consommer la mécanique face-pop : helpers purs ouverts/fermeture + retirer les `#[allow(dead_code)]`.
+- [x] `bmad-ui/src/rail.rs` -- NavState horodatages + fermetures ; `dessiner_couches` pose dwPop à l'ouverture de chaque couche (chrome + fade + transform géométrique du rect, hit-test final) ; centraliser push/pop.
+- [x] `bmad-ui/src/chat.rs` -- ouverture du chat = signature (recopier le commentaire 815).
+- [x] `bmad-ui/src/rail.rs` + `main.rs` -- tests purs (pose, fermeture, pile) ; refactor borné de `chip_demo_absent_du_code` (B10/V4).
 
 **Acceptance Criteria:**
 - E14-REQ-04: WHEN une fenêtre s'ouvre, THEN la pose dwPop complète est observable (mi-overshoot capturé) ; THEN la fermeture reverse 200 ms sans élasticité ; THEN les mouvements hors signature sont inchangés.
 
 ## Implementation Notes
+
+- 2026-12-27 (implémentation S2) : mécanique face-pop consommée telle quelle — `FACEPOP_OPEN_S/CLOSE_S`, `FP_KEYS_*`, `fp_open_pose`, `FacePopPose`, `track_sample`, `css_bezier` sans aucun `#[allow(dead_code)]` résiduel ; nouveaux helpers purs `fp_open_at` (pose à un elapsed), `fp_close_pose` (snapshot → `FP_HIDDEN`, ease-out CSS `cubic-bezier(0,0,.58,1)`, sans élasticité) et `rect_transforme` (scale centre + compression cos(ry) + translate (tx+50) % de la boîte — ancrage −50 % documenté : les tracks CSS sont centrées autour du recentrage `left/top:50%; translate(-50%,-50%)` du comp v1 ; à la pose de repos le rect transformé EST le rect d'origine).
+- `rail.rs` : `NavState` porte `ouvert_at` (horodatage PAR couche, parallèle à `couches`) et `fermetures` (snapshots au pop) ; push centralisés (`pousser`, `pousser_si_absent`, `remonter`) ; `pop_couche` amorce le reverse 200 ms depuis la pose COURANTE (continuité en pleine ouverture) ; `pop_couche_sans_signature` réservé à la machine palette après copie (son fade 150 ms propre reste le seul exit — mouvement hors signature conservé). `dessiner_couches` : dispatch de peinture factorisé en closure (mêmes corps pour couches ouvertes et fermetures non-interactives) ; chaque couche peinte dans son rect TRANSFORMÉ + voile `BG_DARK` d'alpha (1−opacity) radius 20 (approximation honnête documentée : egui n'a pas d'opacité de groupe) ; hit-test = géométrie FINALE inchangée (allocation `couche_carte` + backdrop) ; l'Area du shell survit tant qu'une fermeture tourne (`a_des_couches_ou_fermetures`) ; garde `n > 0` sur le clic backdrop quand seules des fermetures restent.
+- Push directs hors NavState centralisés dans `main.rs` : Sprint/Inviter/Chat/Rouvrir/Relier/Reprendre → `pousser_si_absent`, Aperçu → `remonter`, Réglages → `pousser` ; champ app `chat_ouvert_at` et paramètre homonyme de `dessiner_couches` supprimés (l'horodatage vit dans NavState).
+- `chat.rs` : tween E06 « fade + montée 12 px SANS face-pop » remplacé par la signature — le paramètre `tween` ne porte plus que le canal d'opacité (fade interne + bandeau d'approbation), la montée 12 px supprimée (le translate de la pose la remplace) ; commentaire 815 recopié honnêtement.
+- Tests : `tests_facepop_purs` (main.rs — overshoot/repos exact, machine reverse monotone sans élasticité, rect transformé repos = original et agrandi mi-overshoot) ; `rail::tests_couches` (pile à deux horodatages + fermeture isolée, snapshot en pleine ouverture, pop sans signature palette, `remonter` synchronisé) ; helper `ageder_pile` pour les tests qui cliquent le CONTENU d'un panneau (géométrie pinnée au repos). Refactor borné B10/V4 : `chip_demo_absent_du_code` ne pinse plus que l'Id et le libellé du chip de démo (la signature réintroduit des noms proches légitimes dans main.rs).
+- Vérification : `cargo test --workspace` 468 verts 0 échec 0 warning ; `cargo build --workspace` SUCCESS ; revue visuelle AGENTS.md dans `_bmad-output/evidence-e14-s2-face-pop/` (README : limitation de latence portal tracée — le pic d'overshoot 100 ms est non capturable par le portal ≈ 450 ms ; les captures mi-ouverture saisissent la phase settle avec géométrie mesurablement ≠ repos ; le pic et le reverse sont pinnés par les tests purs).
 
 ## Plan Change Log
 
@@ -89,3 +96,5 @@ deferred: []
 
 **Manual checks (if no CLI):**
 - Revue visuelle AGENTS.md : capture mi-overshoot + capture settle pour au moins chat, Réglages, Sprint, palette ; fermeture reverse observée ; captures dans `_bmad-output/evidence-e14-s2-face-pop/`.
+
+Preuves (2026-12-27, `_bmad-output/evidence-e14-s2-face-pop/` + README) : 00 dashboard au comp, 01–04 Réglages settle (1255 px = contrat) et mi-pose (1258–1262 px ≠ repos — tween réel), 05–06 Sprint mi-pose/repos (682/680 px), 07–08 palette empilée sur Sprint, 10 palette seule au repos (560 px), 11–12 Sessions + sélecteur roster live, 13–14 chat au-dessus de Sessions (cascade d=1 exacte 310→1030, haut 126), 15 fermeture : chat retiré, Sessions intacte. Écart tracé au README : le pic d'overshoot 1.075 (~100 ms) est NON capturable via le portal (latence ≈ 450 ms mesurée) — les captures mi-ouverture saisissent la phase settle ; le pic complet et le reverse 200 ms sont pinnés par les tests purs (`tests_facepop_purs`, `rail::tests_couches`).

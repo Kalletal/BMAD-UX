@@ -446,7 +446,10 @@ pub fn peindre_palette(
                     alpha = 1.0 - super::css_bezier(brut, 0.0, 0.0, 0.2, 1.0);
                 }
                 PhaseApresCopie::Pop => {
-                    nav.pop_couche();
+                    // E14-REQ-04 — pop SANS signature : la machine vient de finir SON propre
+                    // tween de fade 150 ms (mouvement hors signature conservé) ; un reverse
+                    // 200 ms par-dessus ferait réapparaître une couche déjà éteinte.
+                    nav.pop_couche_sans_signature();
                     // Le backdrop de CETTE frame est déjà peint SANS la palette (pile clonée avant
                     // le pop) : demander un repaint sinon l'UI peut rester sur une frame éteinte
                     // périmée jusqu'à un événement tiers.

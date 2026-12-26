@@ -1250,13 +1250,15 @@ mod tests {
         assert_eq!(hub_stat(0, 12), "● 0 travaillent · 12 à la table — complète");
     }
 
-    /// E14-REQ-03 — non-régression : plus AUCUN chip de démo ni overlay de démo dans le code
-    /// (le plan exige le retrait du chip « Déclencher le face-pop » et de `draw_facepop_overlay`).
+    /// E14-REQ-03 — non-régression : le chip de DÉMO a disparu du code (Id + libellé pinnés).
+    /// Refactor borné tracé au triage S1 (B10/V4, reprise à S2) : depuis que la signature
+    /// face-pop ouvre toutes les fenêtres réelles (E14-REQ-04), main.rs porte légitimement des
+    /// noms proches (`FP_KEYS_*`, `fp_open_pose`, `FACEPOP_*`) — le test ne pinse plus que
+    /// l'Id et le libellé du chip de démo, jamais la mécanique de signature même.
     #[test]
     fn chip_demo_absent_du_code() {
         const MAIN: &str = include_str!("main.rs");
         assert!(!MAIN.contains("facepop_chip"), "l'Id du chip de démo doit avoir disparu");
         assert!(!MAIN.contains("Déclencher le face-pop"), "le libellé du chip de démo doit avoir disparu");
-        assert!(!MAIN.contains("draw_facepop_overlay"), "l'overlay de démo doit avoir disparu");
     }
 }

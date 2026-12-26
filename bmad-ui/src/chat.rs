@@ -567,8 +567,8 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Color32 {
     )
 }
 
-/// Teinte d'une couleur pour le fade d'ouverture (tween 120–180 ms sans face-pop) : alpha modulé,
-/// RGB intacts.
+/// Teinte d'une couleur pour le fade d'ouverture (canal d'opacité de la pose face-pop —
+/// E14-REQ-04) : alpha modulé, RGB intacts.
 fn teinte(c: Color32, alpha: f32) -> Color32 {
     if alpha >= 1.0 { c } else { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * alpha).round() as u8) }
 }
@@ -810,9 +810,13 @@ fn galley_avec_caret(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, 
     ui.ctx().fonts(|f| f.layout_job(job))
 }
 
-/// Peint le panneau chat dans `rect` (déjà géométré par le rail). `actif` = couche du dessus
-/// (seule elle est interactive) ; `tween` = progression d'ouverture [0,1] (fade + montée 12 px,
-/// 120–180 ms — SANS face-pop : le radius 20 + overshoot reste la signature des profils).
+/// Peint le panneau chat dans `rect` (déjà transformé par la pose courante au rail). `actif` =
+/// couche du dessus (seule elle est interactive). E14-REQ-04 — ouverture du chat = signature
+/// face-pop comme toute fenêtre de la pile : le transform géométrique (scale/rotateY/translate)
+/// et le voile de fade sont portés par le rail (`NavState` + `rect_transforme` + `voile_fade`).
+/// Le paramètre `tween` ne porte PLUS que le canal d'opacité (fade interne des couleurs et du
+/// bandeau d'approbation) — l'ancien tween E06 « fade + montée 12 px SANS face-pop » (le
+/// commentaire périmé du plan S2 est recopié ici) est remplacé par la signature.
 /// `budget` = `budget_calibre` des Réglages (Option, AD-6) : gate du « · X % du contexte ».
 pub fn peindre_chat(
     ui: &mut egui::Ui,
@@ -827,8 +831,9 @@ pub fn peindre_chat(
     let mut gestes = GestesChat::default();
     let p = ui.pixels_per_point();
     let alpha = tween.clamp(0.0, 1.0);
-    // Montée douce sans face-pop : 12 px vers le haut sur la durée du tween.
-    let rect = rect.translate(egui::vec2(0.0, (1.0 - alpha) * 12.0 * p));
+    // E14-REQ-04 — plus de montée 12 px propre à E06 : le translate de la pose dwPop (porté
+    // par le rail via `rect_transforme`) remplace le mouvement — taille de police constante
+    // (leçon V2b slice 6), seul le rect est transformé.
 
     // Carte : fond panel-dark + liseré 1 px line-dark, radius rounded.lg 14 px.
     let r = CornerRadius::same((14.0 * p).round() as u8);

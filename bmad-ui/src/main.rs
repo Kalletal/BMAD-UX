@@ -121,10 +121,6 @@ const STATUSBAR_HEIGHT: f32 = 26.0;
 /// pour les ~150 ms), en secondes.
 const TOOLTIP_DELAY_S: f64 = 0.15;
 
-/// E06-REQ-01 — tween d'ouverture du panneau chat : 150 ms (dans la fenêtre contractuelle
-/// 120–180 ms), SANS face-pop (le radius 20 + overshoot .58s reste la signature des profils).
-const CHAT_TWEEN_S: f32 = 0.15;
-
 // --- E01-REQ-06 : la signature face-pop en tween immediate-mode -------------------------
 // Track dwPop complète (.58 s, pic overshoot scale 1.075 @52 %, settle .982@72 % puis
 // 1.012@88 %) — chiffres figés de EARS E01-REQ-06 et tokens motion.face-pop-open de
@@ -132,20 +128,16 @@ const CHAT_TWEEN_S: f32 = 0.15;
 // cf. memlog de l'epic). Pas d'API d'animation egui : c'est volontairement un échantillonnage
 // manuel par frame — le tween EST la mécanique immediate-mode que le gate sensoriel valide.
 
-/// Durée de l'ouverture signature (DESIGN.md motion.face-pop-open : .58 s) — GARDÉE par le plan
-/// (E14) : réutilisée par la story S2 (face-pop = idiome d'ouverture des fenêtres réelles).
-#[allow(dead_code)]
+/// Durée de l'ouverture signature (DESIGN.md motion.face-pop-open : .58 s) — E14-REQ-04 :
+/// l'ouverture de CHAQUE fenêtre de la pile rail suit cette pose (story S2 de l'épic).
 const FACEPOP_OPEN_S: f32 = 0.58;
 /// Sortie « reverse » sans élasticité (DESIGN.md : close en 200 ms ease-out), en secondes.
-#[allow(dead_code)]
 const FACEPOP_CLOSE_S: f32 = 0.20;
 
 // Tracks dwPop du prototype v1 — [(fraction de la durée, valeur)]. Unités CSS :
 // translate en % de la boîte du panneau, rotateY en degrés.
-#[allow(dead_code)] // tracks dwPop gardées par le plan (E14) pour la story S2.
 const FP_KEYS_SCALE: [(f32, f32); 5] =
     [(0.0, 0.6), (0.52, 1.075), (0.72, 0.982), (0.88, 1.012), (1.0, 1.0)];
-#[allow(dead_code)]
 const FP_KEYS_ROT: [(f32, f32); 5] = [
     (0.0, -18.0),
     (0.52, 4.0),
@@ -153,7 +145,6 @@ const FP_KEYS_ROT: [(f32, f32); 5] = [
     (0.88, 0.5),
     (1.0, 0.0),
 ];
-#[allow(dead_code)]
 const FP_KEYS_TX: [(f32, f32); 5] = [
     (0.0, -40.0),
     (0.52, -51.2),
@@ -161,7 +152,6 @@ const FP_KEYS_TX: [(f32, f32); 5] = [
     (0.88, -50.3),
     (1.0, -50.0),
 ];
-#[allow(dead_code)]
 const FP_KEYS_TY: [(f32, f32); 5] = [
     (0.0, -45.0),
     (0.52, -50.6),
@@ -170,11 +160,9 @@ const FP_KEYS_TY: [(f32, f32); 5] = [
     (1.0, -50.0),
 ];
 /// Opacité : keys CSS dwPop (0 % invisible → 30 % opaque), puis tenue à 1.
-#[allow(dead_code)]
 const FP_KEYS_ALPHA: [(f32, f32); 2] = [(0.0, 0.0), (0.3, 1.0)];
 /// Pose cachée de la fermeture : base CSS `.agent-drawer` du comp v1 (scale .64,
 /// rotateY −18°…−14°, recentré, opacity 0).
-#[allow(dead_code)]
 const FP_HIDDEN: FacePopPose = FacePopPose {
     scale: 0.64,
     ry_deg: -14.0,
@@ -582,8 +570,6 @@ struct BmaStudioApp {
     /// E06-REQ-03 (S2) — rescan demandé (fin de tour `TourFini`, nouvelle session `SessionCreee`) :
     /// les totaux des lignes sont corrigés par l'`usage` serveur à chaque TourFini.
     sessions_a_rescanner: bool,
-    /// E06 — instant d'ouverture de la couche Chat (tween 120–180 ms sans face-pop).
-    chat_ouvert_at: Option<std::time::Instant>,
     /// E06 — dernière configuration envoyée au moteur (`Configurer`) : renvoyée à chaque édition
     /// des Réglages (le moteur ne lit JAMAIS la config app lui-même).
     config_envoyee: String,
@@ -684,7 +670,7 @@ impl BmaStudioApp {
         // E14 — premier rescan du dashboard au boot (INV-3 : lecture directe du disque).
         let mut dash = dashboard::EtatDashboard::default();
         dash.rescanner(&racine_projet);
-        Self { scroll_offset: 0.0, tip: TipState::default(), dash, catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, chat_ouvert_at: None, config_envoyee, mcp_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
+        Self { scroll_offset: 0.0, tip: TipState::default(), dash, catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, config_envoyee, mcp_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
     }
 }
 
@@ -958,11 +944,9 @@ fn ping_a_invalider(
         && (url != s_url.as_str() || cle != s_cle.as_str() || timeout_s != *s_timeout)
 }
 
-/// Pose du panneau à un instant t, dans les unités CSS de la track dwPop — GARDÉE par le plan
-/// (E14) : la signature face-pop réapparaît à l'ouverture de toutes les fenêtres réelles
-/// (story S2 de l'épic) ; les tracks et poses ci-dessous sont réutilisées telles quelles.
+/// Pose du panneau à un instant t, dans les unités CSS de la track dwPop — E14-REQ-04 :
+/// consommée par `rail::NavState` pour l'ouverture/la fermeture de CHAQUE couche de la pile.
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // réutilisée par la story S2 (signature face-pop des fenêtres réelles).
 struct FacePopPose {
     scale: f32,
     ry_deg: f32,
@@ -1329,7 +1313,7 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, catalog, catalog_version, nav, arbres, sprint, dash, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, chat_ouvert_at, gate, gate_rx, etat_apercu, palette, .. } = self;
+        let Self { scroll_offset, tip, catalog, catalog_version, nav, arbres, sprint, dash, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, gate, gate_rx, etat_apercu, palette, .. } = self;
         // E14-REQ-01 — la vue de base est le dashboard au comp : peinture sur données réelles
         // (arbres vN, roster + lignes rescannés, sessions vivantes). Le catalogue skills réel a
         // quitté cette surface pour la couche `SKILLS` du rail (E14-REQ-03).
@@ -1364,7 +1348,10 @@ impl eframe::App for BmaStudioApp {
         // les widgets peints DANS l'Area (✕, « Tester la connexion », switch…) reçoivent leurs
         // clics — même couche, ajoutés après le widget « move » de l'Area.
         let mut gestes = rail::GestesPile::default();
-        if !nav.couches.is_empty() {
+        // E14-REQ-04 — l'Area survit TANT QU'UNE fermeture reverse tourne encore (pile vide
+        // mais `fermetures` non vides) : sans ça, le pop ferait disparaître la couche et
+        // le backdrop d'un coup avant les 200 ms de fermeture.
+        if nav.a_des_couches_ou_fermetures() {
             // E06 — `modele`/`timeout_s` LIVE capturés AVANT l'appel (le bloc vide du chat est
             // re-évalué chaque frame depuis ces valeurs — pas d'impasse périmée).
             // E11 S2 (option A V10) — le budget est TOUJOURS résolu (knob ou défaut du contrat
@@ -1399,7 +1386,6 @@ impl eframe::App for BmaStudioApp {
                         // pour le wording figé du timeout (capturés ci-dessus).
                         chat_args,
                         sessions,
-                        *chat_ouvert_at,
                         // E10-REQ-01 — couche `Couche::Aperçu` : cache porté par l'app, peint par
                         // le dispatch rail (même corps rendu que le drill-down Documents).
                         Some(etat_apercu),
@@ -1435,17 +1421,15 @@ impl eframe::App for BmaStudioApp {
                     .etat
                     .aller(tickets_view::Niveau::Stories { init_id: init, epic_id: epic }, std::time::Instant::now());
             }
-            if !nav.couches.contains(&rail::Couche::Attente(rail::SPRINT)) {
-                nav.couches.push(rail::Couche::Attente(rail::SPRINT));
-            }
+            // E14-REQ-04 — push centralisé (`pousser_si_absent`) : la couche porte SON
+            // horodatage d'ouverture et sonnera la signature à sa poussée.
+            nav.pousser_si_absent(rail::Couche::Attente(rail::SPRINT));
             ctx.request_repaint();
         }
         if gestes_dash.inviter {
             // Pill « Inviter un agent » → sélecteur Sessions (scan live du roster, INV-3).
             sessions.entrer_selecteur(racine_projet);
-            if !nav.couches.contains(&rail::Couche::Attente(rail::SESSIONS)) {
-                nav.couches.push(rail::Couche::Attente(rail::SESSIONS));
-            }
+            nav.pousser_si_absent(rail::Couche::Attente(rail::SESSIONS));
             ctx.request_repaint();
         }
         if let Some(cmd) = gestes_dash.hero_copier.take() {
@@ -1459,8 +1443,9 @@ impl eframe::App for BmaStudioApp {
             // « Voir la story » : preview partagée du plan réel du disque (même couche et même
             // cache vN que Documents/bulles — INV-3).
             etat_apercu.ouvrir_absolu(&chemin, &rel, *docs_version);
-            nav.couches.retain(|c| *c != rail::Couche::Apercu);
-            nav.couches.push(rail::Couche::Apercu);
+            // E14-REQ-04 — `remonter` : retire toute instance puis repousse AU-DESSUS avec un
+            // horodatage neuf (l'aperçu rouverte rejoue SA signature d'ouverture).
+            nav.remonter(rail::Couche::Apercu);
             ctx.request_repaint();
         }
         if gestes.clic_ping {
@@ -1529,7 +1514,7 @@ impl eframe::App for BmaStudioApp {
         }
         if gestes.ouvrir_reglages {
             if !nav.couches.contains(&rail::Couche::Reglages) {
-                nav.couches.push(rail::Couche::Reglages);
+                nav.pousser(rail::Couche::Reglages); // E14-REQ-04 — push horodaté (anti-doublon gardé par le `contains` ci-dessus).
                 // INV-1 (figé) — « CHAQUE affichage » de l'onglet MCP déclenche listing + sondes :
                 // rouvrir Réglages avec `voir_mcp` déjà vrai EST un affichage de l'onglet — même
                 // chemin que le clic pilule (levé ici, consommé par le dispatch MCP juste en dessous).
@@ -1577,11 +1562,11 @@ impl eframe::App for BmaStudioApp {
                         selection_mcp: None, // E12 S1 : pas de surface override UI (S2) — défaut miroité seul.
                     });
                 }
-                if !nav.couches.contains(&rail::Couche::Chat) {
-                    nav.couches.push(rail::Couche::Chat);
-                }
+                // E14-REQ-04 — l'ouverture du chat suit la signature face-pop comme toute
+                // couche : l'horodatage vit dans `NavState` (push centralisé), plus de tween
+                // propre à E06.
+                nav.pousser_si_absent(rail::Couche::Chat);
                 sessions.selecteur = false;
-                *chat_ouvert_at = Some(std::time::Instant::now()); // tween d'ouverture 150 ms.
             }
             ctx.request_repaint();
         }
@@ -1615,10 +1600,7 @@ impl eframe::App for BmaStudioApp {
                     // Ligne VIVANTE, panneau déjà lié À CETTE session : état conservatif E06
                     // intact, seule la couche est rouverte. Zéro appel moteur (INV-1).
                     rail::DecisionClicLigne::Rouvrir => {
-                        if !nav.couches.contains(&rail::Couche::Chat) {
-                            nav.couches.push(rail::Couche::Chat);
-                            *chat_ouvert_at = Some(std::time::Instant::now());
-                        }
+                        nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
                     }
                     // Ligne VIVANTE, panneau lié ailleurs (ou fermé) : relecture du ledger de LA
                     // ligne (INV-3) + liaison du panneau à la clé du handle + `session_creee`
@@ -1633,10 +1615,7 @@ impl eframe::App for BmaStudioApp {
                         let mut etat_chat = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
                         rail::lier_panneau_vivant(&mut etat_chat, &sessions.vivantes);
                         *chat = Some(etat_chat);
-                        if !nav.couches.contains(&rail::Couche::Chat) {
-                            nav.couches.push(rail::Couche::Chat);
-                            *chat_ouvert_at = Some(std::time::Instant::now());
-                        }
+                        nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
                     }
                     // Ligne morte : « Reprendre » (Q1 Gilles 2026-12-22) : chat relu en K4 (fil
                     // depuis le ledger, 3e temps de l'arc, composer actif) lié à SA clé ; la
@@ -1648,11 +1627,8 @@ impl eframe::App for BmaStudioApp {
                         let etat_chat = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
                         *chat = Some(etat_chat);
                         let _ = engine_tx.send(commande);
-                        if !nav.couches.contains(&rail::Couche::Chat) {
-                            nav.couches.push(rail::Couche::Chat);
-                        }
+                        nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
                         sessions.selecteur = false;
-                        *chat_ouvert_at = Some(std::time::Instant::now());
                     }
                 }
             }
@@ -2081,7 +2057,6 @@ fn css_bezier(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 /// par intervalle : un segment dont la courbe dépasse 1 en cours de route déborde donc
 /// légèrement au-delà de sa valeur cible, exactement comme dans un navigateur. Au-delà du
 /// dernier repère la dernière valeur est tenue.
-#[allow(dead_code)] // réutilisée par la story S2 (tracks dwPop).
 fn track_sample(keys: &[(f32, f32)], u: f32, ease: impl Fn(f32) -> f32) -> f32 {
     let last = keys.len() - 1;
     for w in 0..last {
@@ -2098,7 +2073,6 @@ fn track_sample(keys: &[(f32, f32)], u: f32, ease: impl Fn(f32) -> f32) -> f32 {
 /// Pose de l'ouverture à l'avancement u = elapsed / .58 : chaque canal est sa propre track
 /// dwPop easées segment par segment par la courbe signature — le dépassement du pic vient des
 /// deux sources à la fois (valeurs des keys ET dépassement de la courbe), fidèlement au CSS.
-#[allow(dead_code)] // réutilisée par la story S2 (signature face-pop des fenêtres réelles).
 fn fp_open_pose(u: f32) -> FacePopPose {
     let open = |x: f32| css_bezier(x, 0.22, 1.45, 0.36, 1.0);
     FacePopPose {
@@ -2108,6 +2082,48 @@ fn fp_open_pose(u: f32) -> FacePopPose {
         ty_pct: track_sample(&FP_KEYS_TY, u, open),
         opacity: track_sample(&FP_KEYS_ALPHA, u, open).clamp(0.0, 1.0),
     }
+}
+
+/// E14-REQ-04 — pose d'ouverture à un elapsed donné en secondes (u = elapsed / .58 borné) :
+/// au terme, la pose de repos EXACTE (échelle 1, translate −50 %/−50 % qui recentre, opacity 1).
+fn fp_open_at(elapsed_s: f32) -> FacePopPose {
+    fp_open_pose((elapsed_s / FACEPOP_OPEN_S).clamp(0.0, 1.0))
+}
+
+/// E14-REQ-04 — fermeture « reverse » (DESIGN.md : 200 ms ease-out, AUCUNE élasticité) :
+/// interpole chaque canal depuis la pose snapshot au pop vers [`FP_HIDDEN`], easée par la
+/// courbe `ease-out` CSS standard (`cubic-bezier(0,0,.58,1)`). u = elapsed / FACEPOP_CLOSE_S
+/// (borné par appelant). Pure et testée : la machine de fermeture vit ici.
+fn fp_close_pose(depuis: FacePopPose, u: f32) -> FacePopPose {
+    let e = css_bezier(u.clamp(0.0, 1.0), 0.0, 0.0, 0.58, 1.0);
+    let vers = |a: f32, b: f32| a + (b - a) * e;
+    FacePopPose {
+        scale: vers(depuis.scale, FP_HIDDEN.scale),
+        ry_deg: vers(depuis.ry_deg, FP_HIDDEN.ry_deg),
+        tx_pct: vers(depuis.tx_pct, FP_HIDDEN.tx_pct),
+        ty_pct: vers(depuis.ty_pct, FP_HIDDEN.ty_pct),
+        opacity: vers(depuis.opacity, FP_HIDDEN.opacity),
+    }
+}
+
+/// E14-REQ-04 — transform géométrique du rect d'une couche par sa pose (leçon V2b slice 6 :
+/// JAMAIS de re-rastérisation de texte — la taille de police reste constante, le transform
+/// ne touche que la GÉOMÉTRIE) : scale autour du centre, compression horizontale cos(ry)
+/// (approximation du rotateY, même idiome que l'ancien overlay), translate tx/ty en % de la
+/// boîte ORIGINALE — les tracks CSS sont ancrées AUTOUR de −50 % (le recentrage `left:50%;
+/// top:50%; translate(-50%,-50%)` du comp v1) : l'offset utile est donc (tx + 50) % de la
+/// boîte. À la pose de repos (u = 1, tx = ty = −50) l'offset est nul et le résultat EST le
+/// rect d'origine — le rendu au terme est identique au pré-tween.
+fn rect_transforme(rect: Rect, pose: &FacePopPose) -> Rect {
+    let cos_ry = pose.ry_deg.to_radians().cos().max(0.05);
+    let centre = egui::pos2(
+        rect.center().x + (pose.tx_pct + 50.0) / 100.0 * rect.width(),
+        rect.center().y + (pose.ty_pct + 50.0) / 100.0 * rect.height(),
+    );
+    Rect::from_center_size(
+        centre,
+        egui::vec2(rect.width() * pose.scale * cos_ry, rect.height() * pose.scale),
+    )
 }
 
 // --- Slice E03-REQ-03 — barre de statut basse 26 px : fraîcheur + dégradation honnêtes -------
@@ -2960,6 +2976,64 @@ mod tests_f7_premier_entree {
         decision.set(Some(true));
         frame(&ctx, screen, touche(egui::Key::Enter), &mut texte, &mut nav, &decision);
         assert_eq!(decision.get(), None, "INV-1 : aucune décision pendant la saisie (2e pression — F7 ne migre pas ici)");
+    }
+}
+
+#[cfg(test)]
+// --- E14 S2 — signature face-pop : helpers purs (pose → rect, machine de fermeture) -------------
+
+mod tests_facepop_purs {
+    use super::*;
+
+    /// E14-REQ-04 OPEN_ANY_WINDOW — la signature est observable : mi-overshoot scale > 1
+    /// (capture possible), settle 1.0 EXACT au terme, fade d'entrée 0 → 1.
+    #[test]
+    fn ouverture_overshoot_puis_repos_exact() {
+        let mi = fp_open_pose(0.52); // pic d'overshoot (key scale 1.075)
+        assert!(mi.scale > 1.0, "mi-overshoot : scale > 1 (capture contractuelle)");
+        let repos = fp_open_at(FACEPOP_OPEN_S + 1.0); // terme dépassé
+        assert!((repos.scale - 1.0).abs() < 1e-6, "settle : scale exactement 1.0 au terme");
+        assert!((repos.opacity - 1.0).abs() < 1e-6, "settle : opacity exactement 1.0");
+        assert!(fp_open_at(0.0).opacity < 0.05, "fade d'entrée : invisible à u = 0");
+    }
+
+    /// E14-REQ-04 CLOSE_ANY_WINDOW — machine reverse : snapshot strict à u = 0,
+    /// `FP_HIDDEN` EXACT à u = 1, SANS élasticité (scale et opacity monotones — DESIGN.md
+    /// « no elastic exit »).
+    #[test]
+    fn fermeture_reverse_sans_elasticite() {
+        let depart = fp_open_pose(1.0); // pose de repos
+        let p0 = fp_close_pose(depart, 0.0);
+        assert!((p0.scale - depart.scale).abs() < 1e-6, "u = 0 : snapshot strict (continuité)");
+        assert!((p0.opacity - depart.opacity).abs() < 1e-6);
+        let p1 = fp_close_pose(depart, 1.0);
+        assert!((p1.scale - FP_HIDDEN.scale).abs() < 1e-6, "u = 1 : pose cachée exacte");
+        assert!((p1.opacity - FP_HIDDEN.opacity).abs() < 1e-6);
+        let mut prec_s = f32::MAX;
+        let mut prec_o = f32::MAX;
+        for i in 0..=40 {
+            let p = fp_close_pose(depart, i as f32 / 40.0);
+            assert!(p.scale <= prec_s + 1e-6, "scale monotone : aucune élasticité de sortie");
+            assert!(p.opacity <= prec_o + 1e-6, "opacity monotone : aucune élasticité de sortie");
+            prec_s = p.scale;
+            prec_o = p.opacity;
+        }
+    }
+
+    /// E14-REQ-04 — transform géométrique : pose de repos = rect D'ORIGINE strict (le
+    /// translate −50 % recentre ; rendu au terme identique au pré-tween) ; mi-overshoot =
+    /// rect AGRANDI (scale > 1 visible — le hit-test, lui, reste sur la géométrie FINALE).
+    #[test]
+    fn rect_transforme_repos_et_mi_ouverture() {
+        let rect = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(680.0, 540.0));
+        let r_repos = rect_transforme(rect, &fp_open_pose(1.0));
+        assert!((r_repos.min.x - rect.min.x).abs() < 1e-3, "repos : bord gauche intact");
+        assert!((r_repos.min.y - rect.min.y).abs() < 1e-3, "repos : bord haut intact");
+        assert!((r_repos.max.x - rect.max.x).abs() < 1e-3, "repos : bord droit intact");
+        assert!((r_repos.max.y - rect.max.y).abs() < 1e-3, "repos : bord bas intact");
+        let r_mi = rect_transforme(rect, &fp_open_pose(0.52));
+        assert!(r_mi.width() > rect.width(), "mi-overshoot : rect agrandi (scale > 1)");
+        assert!(r_mi.height() > rect.height());
     }
 }
 
