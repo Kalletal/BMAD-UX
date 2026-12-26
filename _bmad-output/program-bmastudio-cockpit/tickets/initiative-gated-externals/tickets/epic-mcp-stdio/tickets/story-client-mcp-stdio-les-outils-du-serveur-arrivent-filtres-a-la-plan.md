@@ -3,7 +3,7 @@ title: 'Client MCP stdio : les outils du serveur arrivent filtrés à la session
 type: feature
 ticket: '1'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: 'df22321637566b1126e3286337210d1a4ace9529'
 route: full
 route_source: auto
