@@ -533,6 +533,15 @@ pub(crate) async fn executer_appel(
         }
     }
 
+    // 0bis. E13 S1 (AD-22 point 5) — voie WEB dans le seam unique (AD-11) : `web_search` /
+    // `fetch_url` (noms RÉSERVÉS côté MCP — un serveur ne peut pas les porter). Même discipline
+    // que la voie MCP : branche dédiée AVANT `valider_appel` (le refus `recherche_desactivee`
+    // dépend de l'état miroité, pas de la validation pure) ; `bmad_core::outils::valider_appel`
+    // continue de REFUSER ces noms — défense en profondeur si la branche était sautée.
+    if bmad_core::outils::OUTILS_WEB.contains(&nom) {
+        return executer_appel_web(contexte, nom, arguments, annulation).await;
+    }
+
     // 1. Validation pure (E08-REQ-06, AD-11/12) — JAMAIS exécuté hors whitelist. Le refus est
     // tracé (`tool_result`) et rendu au modèle ; la borne AD-10 coupe l'entêtement.
     let whitelist_refs: Vec<&str> = whitelist_scripts.iter().map(String::as_str).collect();
@@ -875,6 +884,121 @@ async fn executer_appel_mcp(
         Err(crate::mcp::ErreurMcp::Annule) => None,
         Err(e) => Some(SortieAppel {
             statut: if matches!(e, crate::mcp::ErreurMcp::AppelTimeout) { StatutAppel::Timeout } else { StatutAppel::Erreur },
+            code: Some(e.code().to_owned()),
+            texte_modele: e.message(),
+            octets: arguments.len() as u64,
+            externe: false,
+            source: None,
+        }),
+    }
+}
+
+/// E13 S1 (AD-22 points 4/5) — la voie WEB dans le seam unique (AD-11) : le garde-fou E12 point 4
+/// est CONSOMMÉ TEL QUEL (aucune variante web). NIVEAU 2 du zéro émission (E13-REQ-01) : hors
+/// activation (switch éteint OU instance non configurée) → refus typé `recherche_desactivee` tracé
+/// et rendu au modèle — AUCUNE connexion sortante n'est tentée (niveau 3 prouvé en test : stub
+/// SearXNG qui compte à zéro). Succès → `externe:true` + `source: searxng/<outil>` : l'appelant
+/// prefixe le fil du marqueur `[CONTENU EXTERNE NON FIABLE — …]` et pose le TAINT du tour (même
+/// surface d'approbation AD-13 que la voie MCP). Erreurs du client → causes TYPÉES citables,
+/// jamais muettes (INV-2) ; `None` = annulation du tour (AD-15).
+async fn executer_appel_web(
+    contexte: &ContexteApprobation<'_>,
+    nom: &str,
+    arguments: &str,
+    annulation: &mut tokio::sync::watch::Receiver<bool>,
+) -> Option<SortieAppel> {
+    let refus = |code: &str, texte: String| SortieAppel {
+        statut: StatutAppel::RefusGardeFou,
+        code: Some(code.to_owned()),
+        texte_modele: texte,
+        octets: arguments.len() as u64,
+        externe: false,
+        source: None,
+    };
+
+    // 1. Switch miroité RELU AU DISPATCH (E13-REQ-01 niveaux 2+3) : éteint (défaut) ou instance
+    //    SearXNG non configurée → refus typé `recherche_desactivee`, message ACTIONNABLE — le
+    //    geste explicite (activer + configurer) est le seul chemin vers une émission.
+    let web = contexte.mcp.recherche_web();
+    if !web.actif || web.url_searxng.trim().is_empty() {
+        return Some(refus(
+            "recherche_desactivee",
+            "recherche web désactivée — active le switch « Recherche web des agents » dans les Réglages et configure ton instance SearXNG sans clé (contrainte gelée : fournisseurs à clé exclus, AD-22)".to_owned(),
+        ));
+    }
+
+    // 2. Bornes engine-side (idiomme `executer_appel_mcp`) : arguments ≤ 256 KiB + objet JSON +
+    //    schéma typé (`deny_unknown_fields`) — validés AVANT tout appel sortant.
+    if arguments.len() > bmad_core::outils::PLAFOND_ARGUMENTS_OCTETS {
+        return Some(refus("trop_gros", format!("arguments au-delà de {} octets", bmad_core::outils::PLAFOND_ARGUMENTS_OCTETS)));
+    }
+    let valide = match crate::searxng::valider_arguments_web(nom, arguments) {
+        Ok(valide) => valide,
+        Err(message) => return Some(refus("schema_invalide", message)),
+    };
+
+    // 3. TAINT DU TOUR (AD-22 point 4 consommé tel quel) : dès qu'un résultat externe est entré
+    //    CE tour, tout appel ultérieur — web compris — exige l'approbation explicite (surface
+    //    AD-13 existante, aucun minuteur). L'appel k qui produit le résultat n'est pas concerné.
+    if let Some(source_taint) = contexte.taint {
+        match suspendre(contexte, nom, arguments.len() as u64, annulation, format!("enchaînement après contenu externe non fiable : {source_taint}")).await {
+            IssueSuspension::NonDestructeur | IssueSuspension::Approuve => {} // l'exécution bornée suit.
+            IssueSuspension::Refus(sortie) => return Some(sortie),
+            IssueSuspension::Annule => return None,
+        }
+    }
+
+    // 4. Exécution bornée — client SearXNG (timeout 15 s, bornes AD-22 pt 5) ; `Annuler` du tour
+    //    coupe l'appel en vol (idiome AD-15 : select biased, aucun hang).
+    let source = format!("searxng/{nom}");
+    let resultat = tokio::select! {
+        biased;
+        _ = annulation_pose(annulation) => return None,
+        r = async {
+            match valide {
+                crate::searxng::ArgumentsWeb::Recherche(args) => {
+                    crate::searxng::rechercher(&web.url_searxng, &args.requete, &crate::searxng::OptionsRecherche::depuis(&args))
+                        .await
+                        .map(|bloc| bloc.texte)
+                }
+                crate::searxng::ArgumentsWeb::Fetch(args) => crate::searxng::fetcher(&args.url).await.map(|fil| fil.texte),
+            }
+        } => r,
+    };
+    match resultat {
+        // Succès — résultat EXTERNE : `externe:true` + `source` au ledger/événements, marqueur dur
+        // au fil et taint posés par l'appelant (E12 pt 4 consommé, aucune variante web).
+        Ok(texte) => Some(SortieAppel {
+            statut: StatutAppel::Ok,
+            code: None,
+            texte_modele: texte.clone(),
+            octets: texte.len() as u64,
+            externe: true,
+            source: Some(source),
+        }),
+        // Refus GARDÉ-FOU du client (bornes AD-22 pt 5) : tracés + rendus au modèle, JAMAIS muets.
+        Err(e @ (crate::searxng::ErreurSearxng::SchemeRefuse { .. }
+        | crate::searxng::ErreurSearxng::TypeRefuse { .. }
+        | crate::searxng::ErreurSearxng::TropDeRedirections)) => Some(SortieAppel {
+            statut: StatutAppel::RefusGardeFou,
+            code: Some(e.code().to_owned()),
+            texte_modele: e.message(),
+            octets: arguments.len() as u64,
+            externe: false,
+            source: None,
+        }),
+        Err(crate::searxng::ErreurSearxng::Timeout) => Some(SortieAppel {
+            statut: StatutAppel::Timeout,
+            code: Some("timeout_recherche".to_owned()),
+            texte_modele: crate::searxng::ErreurSearxng::Timeout.message(),
+            octets: arguments.len() as u64,
+            externe: false,
+            source: None,
+        }),
+        // Échec HONNÊTE (INV-2) : statut inattendu, 403 `searxng_format_json_desactive`, réponse
+        // illisible, transport — causes citables, jamais un faux succès ni un silence.
+        Err(e) => Some(SortieAppel {
+            statut: StatutAppel::Erreur,
             code: Some(e.code().to_owned()),
             texte_modele: e.message(),
             octets: arguments.len() as u64,

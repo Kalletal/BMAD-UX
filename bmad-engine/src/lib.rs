@@ -31,6 +31,7 @@
 pub mod gate;
 pub mod mcp;
 pub mod outils;
+pub mod searxng;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1458,6 +1459,14 @@ async fn tour(
         let selection_mcp = registre.mcp.selection_effective(session.selection_mcp.as_ref());
         let mut specs = specs_core.clone();
         specs.extend(registre.mcp.specs_assemblees(&selection_mcp));
+        // E13 S1 (AD-22 point 5) — NIVEAU 1 du zéro émission (E13-REQ-01) : les specs `web_search`
+        // /`fetch_url` ne sont publiées QUE switch « Recherche web des agents » activé (miroité
+        // par `ConfigurerMcp`) ; éteint (défaut), le corps du POST porte cœur + MCP seulement et
+        // la détection du switch ne déclenche RIEN (INV-1 — zéro appel sortant). Les specs web
+        // comptent au budget AD-20/21 : elles sont dans `specs` AVANT la mesure corrigée ici.
+        if registre.mcp.recherche_web().actif {
+            specs.extend(bmad_core::outils::specs_web());
+        }
         let specs_est = est_tokens(&serde_json::to_string(&specs).unwrap_or_default());
         // AD-21 point 4 — mesure CORRIGÉE au gate : (messages assemblés + specs outils) × facteur.
         let corrige = est_corrige(&travail, specs_est, facteur);

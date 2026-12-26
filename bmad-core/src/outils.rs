@@ -54,6 +54,13 @@ pub const MARQUEUR_TRONCATURE_SCRIPT_STDERR: &str = "\n[tronqué : 16 KiB attein
 /// générique. Un nom hors liste = refus `schema_invalide` au dispatch.
 pub const OUTILS: [&str; 5] = ["read_file", "glob", "write_artifact", "run_script", "update_state"];
 
+/// Les 2 outils WEB (Annexe A révisée, AD-22) — publiés SEULEMENT switch « Recherche web des
+/// agents » activé + instance SearXNG configurée (E13-REQ-01, niveau 1 du zéro émission) ;
+/// noms RÉSERVÉS côté MCP ([`crate::mcp::NOMS_RESERVES_MCP`]) — un serveur MCP ne peut jamais
+/// les porter. Exécution : voie dédiée du seam unique ([bmad-engine src/outils.rs], AD-11) ;
+/// [`valider_appel`] continue de les REFUSER (défense en profondeur si la voie était sautée).
+pub const OUTILS_WEB: [&str; 2] = ["web_search", "fetch_url"];
+
 /// Les specs `tools[]` publiées à CHAQUE POST de la boucle (AD-9) — schémas JSON des arguments
 /// typées ci-dessous (double maintenance garantie par la même matrice de refus, AD-11).
 pub fn specs_outils() -> Vec<ToolSpecWire> {
@@ -135,6 +142,51 @@ pub fn specs_outils() -> Vec<ToolSpecWire> {
                         "resume": {"type": "string", "description": "OPTIONNEL — une phrase expliquant cette mise à jour ; relayée VERBATIM à l'utilisateur."}
                     },
                     "required": ["dossier", "ticket", "etat"],
+                    "additionalProperties": false
+                }),
+            },
+        },
+    ]
+}
+
+// --- Specs des 2 outils web (E13 S1, AD-22 point 5) ------------------------------------------------------------
+
+/// Les specs `tools[]` des 2 outils web — SOURCE UNIQUE des schémas publiés (même discipline
+/// AD-11 que [`specs_outils`] : double maintenance schéma/voie-d'exécution garantie par le même
+/// contrat). Bornes citées dans les descriptions (AD-22 point 5) : ≤ 10 résultats + marqueur,
+/// bloc ≤ 32 KiB + marqueur, timeout 15 s ; `fetch_url` : http(s) seuls, texte seuls,
+/// 256 KiB + marqueur, redirections ≤ 3, JAMAIS d'exécution ni d'écriture.
+pub fn specs_web() -> Vec<ToolSpecWire> {
+    vec![
+        ToolSpecWire {
+            kind: "function",
+            function: FonctionWire {
+                name: "web_search".to_owned(),
+                description: "Recherche web via l'instance SearXNG locale configurée (sans clé, opt-in). ≤ 10 résultats (marqueur explicite au-delà), titre/URL/extrait tronqués — le HTML complet n'entre jamais au fil. Timeout 15 s. Résultat marqué contenu externe non fiable.".to_owned(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "requete": {"type": "string", "description": "La requête de recherche."},
+                        "categories": {"type": "string", "description": "OPTIONNEL — catégories SearXNG (ex. `general`, `images`, `news`)."},
+                        "language": {"type": "string", "description": "OPTIONNEL — langue des résultats (ex. `fr`)."},
+                        "pageno": {"type": "integer", "description": "OPTIONNEL — numéro de page de résultats (à partir de 1)."}
+                    },
+                    "required": ["requete"],
+                    "additionalProperties": false
+                }),
+            },
+        },
+        ToolSpecWire {
+            kind: "function",
+            function: FonctionWire {
+                name: "fetch_url".to_owned(),
+                description: "Récupère une URL http/https en TEXTE SEUL — schémas http(s) seuls (`file://` refusé), types `text/*` et `application/json` seuls (binaire refusé), redirections ≤ 3, corps borné 256 KiB avec marqueur de troncature explicite. N'exécute JAMAIS et n'écrit JAMAIS rien — le résultat est du texte au fil, marqué contenu externe non fiable.".to_owned(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "URL http(s) à récupérer en texte seul."}
+                    },
+                    "required": ["url"],
                     "additionalProperties": false
                 }),
             },
@@ -555,6 +607,37 @@ mod tests {
             assert!(spec.function.parameters.get("properties").is_some());
             assert!(!spec.function.description.is_empty());
         }
+    }
+
+    /// E13 S1 (AD-22 point 5) — les 2 outils web : noms EXACTEMENT [`OUTILS_WEB`], schémas
+    /// présents, `requete`/`url` requis, bornes citées aux descriptions (source unique des
+    /// schémas publiés — même discipline que [`specs_outils`], AD-11). Défense en profondeur :
+    /// [`valider_appel`] (cœur PUR) refuse TOUJOURS ces noms — la voie web vit dans le seam.
+    #[test]
+    fn specs_web_deux_outils() {
+        let specs = specs_web();
+        let noms: Vec<&str> = specs.iter().map(|s| s.function.name.as_str()).collect();
+        assert_eq!(noms, OUTILS_WEB.to_vec());
+        for spec in &specs {
+            assert_eq!(spec.kind, "function");
+            assert!(!spec.function.description.is_empty());
+            assert!(spec.function.parameters.get("properties").is_some());
+            assert_eq!(spec.function.parameters["additionalProperties"], serde_json::json!(false));
+        }
+        let recherche = &specs[0].function.parameters;
+        assert_eq!(recherche["required"], serde_json::json!(["requete"]));
+        assert!(recherche["properties"].get("categories").is_some());
+        assert!(recherche["properties"].get("language").is_some());
+        assert!(recherche["properties"].get("pageno").is_some());
+        let fetch = &specs[1].function.parameters;
+        assert_eq!(fetch["required"], serde_json::json!(["url"]));
+        // Les bornes AD-22 pt 5 sont CITÉES aux descriptions (contrat lisible par le modèle).
+        assert!(specs[0].function.description.contains("10"), "borne résultats citée");
+        assert!(specs[1].function.description.contains("256"), "borne corps citée");
+        // Défense en profondeur : le cœur PUR refuse ces noms (la voie web passe AVANT, comme
+        // la voie MCP — idiomme `executer_appel`).
+        assert_eq!(valider_appel("web_search", "{}", WL).unwrap_err().code(), "schema_invalide");
+        assert_eq!(valider_appel("fetch_url", "{}", WL).unwrap_err().code(), "schema_invalide");
     }
 
     /// Nom hors whitelist → schema_invalide (jamais d'outil shell générique, E08-REQ-03).
