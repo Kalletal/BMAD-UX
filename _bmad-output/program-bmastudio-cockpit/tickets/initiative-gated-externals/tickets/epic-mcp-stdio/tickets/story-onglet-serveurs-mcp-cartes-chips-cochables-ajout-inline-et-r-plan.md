@@ -3,7 +3,7 @@ title: 'Onglet Serveurs MCP : cartes, chips cochables, ajout inline et retrait d
 type: feature
 ticket: '2'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: 'ce8f83ee39f4da13c9cadbcb742f7fa93b05bb4b'
 route: full
 route_source: auto
