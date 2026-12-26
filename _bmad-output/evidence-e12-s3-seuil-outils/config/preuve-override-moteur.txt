@@ -1,0 +1,8 @@
+# Preuve structurelle override E12-REQ-04 (option A, décision Gilles 2026-12-26)
+## Pas de surface UI v1 : OuvrirSession.selection_mcp toujours None aux deux chemins
+1511:                        selection_mcp: None, // E12 S1 : pas de surface override UI (S2) — défaut miroité seul.
+2445:            selection_mcp: None, // E12 S1 : pas de surface override UI (S2).
+## Test S1 de non-réécriture (relecture disque) :
+## Tests S1 (bmad-engine/tests/integration.rs) :
+fn defaut_miroite_override_memoire_seule() {
+fn config_disque_non_reecrite_au_boot() {

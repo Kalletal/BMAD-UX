@@ -1,0 +1,11 @@
+# Config DEDIÉE E12 S3 — instance isolée (XDG_CONFIG_HOME). La config de Gilles (~/.config/bma-studio/config.toml) n'est jamais écrite par ce germe.
+url = http://100.122.213.77:1234/v1
+cle_api = 
+timeout_s = 30
+modele = qwen4-35b-a3b
+seuil_compactage = 93.75
+methode_compactage = hybride
+compactage_automatique = 1
+budget_calibre = 16384
+url_searxng = 
+mcp_serveur = {"nom":"fixture","commande":"/usr/bin/python3 /home/gilles/Documents/ProjetsAI/BMAD-UX/_bmad-output/evidence-e12-s3-seuil-outils/harnais/serveur_fixture.py --outils 5","outils_coches":["calculer","traduire","meteo","rappel","convertir"],"outils_decouverts":[{"nom":"calculer","description":"Calcule une expression arithmetique (+ - * / % ** et parentheses).","schema":{"type":"object","properties":{"expression":{"type":"string","description":"Expression arithmetique, ex. 17*23 ou (8+4)*3"}},"required":["expression"],"description":"Evaluateur arithmetique borne."}},{"nom":"traduire","description":"Traduit un mot ou texte court vers une langue supportee (mock deterministe).","schema":{"type":"object","properties":{"texte":{"type":"string","description":"Texte a traduire"},"langue":{"type":"string","enum":["fr","en","es","de","it"],"description":"Langue cible"}},"required":["texte","langue"],"description":"Traduction vers fr/en/es/de/it."}},{"nom":"meteo","description":"Donne la meteo (temperature et vent) d'une ville (valeurs deterministes).","schema":{"type":"object","properties":{"ville":{"type":"string","description":"Nom de la ville"}},"required":["ville"],"description":"Meteo simulee deterministe par ville."}},{"nom":"rappel","description":"Enregistre un rappel avec un identifiant croissant.","schema":{"type":"object","properties":{"texte":{"type":"string","description":"Contenu du rappel"}},"required":["texte"],"description":"Bloc-notes de rappels."}},{"nom":"convertir","description":"Convertit une valeur entre unites (c/f, km/mi, kg/lb).","schema":{"type":"object","properties":{"valeur":{"type":"number","description":"Valeur a convertir"},"de":{"type":"string","enum":["c","f","km","mi","kg","lb"],"description":"Unite source"},"vers":{"type":"string","enum":["c","f","km","mi","kg","lb"],"description":"Unite cible"}},"required":["valeur","de","vers"],"description":"Conversions d'unites."}}]}

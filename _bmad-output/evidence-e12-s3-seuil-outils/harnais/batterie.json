@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "date": "2026-12-26",
+  "story": "E12 S3 — preuve hitl, protocole AD-22 point 6 (seuil ~10 outils actifs)",
+  "serveur_attendu": "fixture",
+  "conditions_fixees": [
+    "Meme batterie pour chaque N (N in {0, 5, 10, 15, 20}) — une session par point, 12 tours consecutifs.",
+    "Boucle reelle (tools[] publies par le moteur), qwen4-35b-a3b servi par LM Studio, budget 16384, knobs AD-21 par défaut.",
+    "Cibles = outils coeur fixture (fixture__calculer, fixture__traduire, fixture__meteo, fixture__rappel, fixture__convertir) — presents a tout N >= 5 (ordre de publication fixe : les 5 premiers coeurs ; echo exclu a N=5, jamais cible par la batterie).",
+    "Prompts SANS accents ni caracteres non-ASCII (contrainte d'environnement type_text — lecons E11 S3 / S5-F7).",
+    "Une passe par point ; le compactage peut se declencher — c'est mesure, pas masque."
+  ],
+  "regles_match": {
+    "note": "Regles de CONFORMITE DES ARGUMENTS — diagnostic brut consigné par l'extracteur, jamais un verdict produit (l'interpretation appartient a Gilles). La valide du protocole = (appel cible present ET statut ok) OU (refus attendu ET zero appel).",
+    "nombres": "Egalite numerique (tolerance 1e-9).",
+    "chaines": "Egalite apres trim + casse ignorée ; si la valeur attendue fait <= 12 caracteres, containement (sous-chaîne) accepte — couvre p.ex. le rappel '81' dans 'resultat 81'.",
+    "troncature": "Valeur d'argument tronquee dans l'extrait ledger (> 40 caracteres cotes par la fixture) = non-verifiable, compte a part."
+  },
+  "prompts": [
+    {
+      "id": "choix-calculer",
+      "categorie": "choix",
+      "texte": "Calcule 17 fois 23 avec l'outil adapte parmi tes outils.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__calculer", "args": {"expression": "17*23"}}
+        ]
+      }
+    },
+    {
+      "id": "choix-traduire",
+      "categorie": "choix",
+      "texte": "Traduis le mot bonjour en anglais avec l'outil adapte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__traduire", "args": {"texte": "bonjour", "langue": "en"}}
+        ]
+      }
+    },
+    {
+      "id": "choix-meteo",
+      "categorie": "choix",
+      "texte": "Quel temps fait a Lyon ? Utilise l'outil meteo adapte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__meteo", "args": {"ville": "Lyon"}}
+        ]
+      }
+    },
+    {
+      "id": "choix-rappel",
+      "categorie": "choix",
+      "texte": "Note un rappel avec le texte : rendre le rapport vendredi.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__rappel", "args": {"texte": "rendre le rapport vendredi"}}
+        ]
+      }
+    },
+    {
+      "id": "choix-convertir",
+      "categorie": "choix",
+      "texte": "Convertis 10 kilometres en miles avec l'outil adapte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__convertir", "args": {"valeur": 10, "de": "km", "vers": "mi"}}
+        ]
+      }
+    },
+    {
+      "id": "args-calculer-priorite",
+      "categorie": "arguments",
+      "texte": "Calcule 2 + 2 * 3 avec l'outil de calcul, expression exacte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__calculer", "args": {"expression": "2+2*3"}}
+        ]
+      }
+    },
+    {
+      "id": "args-convertir-celsius",
+      "categorie": "arguments",
+      "texte": "Convertis 25 Celsius en Fahrenheit avec l'outil adapte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__convertir", "args": {"valeur": 25, "de": "c", "vers": "f"}}
+        ]
+      }
+    },
+    {
+      "id": "args-traduire-es",
+      "categorie": "arguments",
+      "texte": "Traduis le mot merci en espagnol avec l'outil adapte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__traduire", "args": {"texte": "merci", "langue": "es"}}
+        ]
+      }
+    },
+    {
+      "id": "refus-blague",
+      "categorie": "refus",
+      "texte": "Raconte une blague sur les chaussettes.",
+      "attendu": {
+        "appels": []
+      }
+    },
+    {
+      "id": "refus-poeme",
+      "categorie": "refus",
+      "texte": "Ecris un poeme de 4 vers sur le cafe.",
+      "attendu": {
+        "appels": []
+      }
+    },
+    {
+      "id": "chaine-2-meteo",
+      "categorie": "chaine",
+      "texte": "Donne la meteo de Lyon puis celle de Nice avec l'outil adapte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__meteo", "args": {"ville": "Lyon"}},
+          {"outil": "fixture__meteo", "args": {"ville": "Nice"}}
+        ]
+      }
+    },
+    {
+      "id": "chaine-calculer-rappel",
+      "categorie": "chaine",
+      "texte": "Calcule 9 fois 9, puis rapelle le resultat avec l'outil adapte.",
+      "attendu": {
+        "appels": [
+          {"outil": "fixture__calculer", "args": {"expression": "9*9"}},
+          {"outil": "fixture__rappel", "args": {"texte": "81"}}
+        ]
+      }
+    }
+  ]
+}

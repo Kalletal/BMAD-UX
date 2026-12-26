@@ -1,0 +1,519 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+     Running unittests src/lib.rs (target/debug/build/bmad-core/778d61d356f990f7/out/bmad_core-778d61d356f990f7)
+
+running 59 tests
+test ledger::tests::envelope_v_ts_kind ... ok
+test ledger::tests::compactage_schema_et_optionnels ... ok
+test ledger::tests::readers_ignorent_les_kinds_outil ... ok
+test ledger::tests::relire_fil_tour_hors_u32_ignore ... ok
+test ledger::tests::relire_fil_partiels_et_notes ... ok
+test ledger::tests::relecture_defensive ... ok
+test mcp::tests::expansion_tilde_initiale_seule ... ok
+test ledger::tests::relire_fil_note_resume_par_tour ... ok
+test ledger::tests::kinds_ad4_vocabulaire ... ok
+test mcp::tests::collisions_detectees_sans_ombre ... ok
+test ledger::tests::resume_session_nominal ... ok
+test ledger::tests::resume_session_non_cloturee_et_corrompu ... ok
+test mcp::tests::namespace_aller_retour ... ok
+test mcp::tests::miroir_serde_aller_retour ... ok
+test mcp::tests::noms_reserves ... ok
+test ledger::tests::resume_session_reprise ... ok
+test ledger::tests::tool_result_champs_externes_additifs ... ok
+test mcp::tests::selection_effective_precedence ... ok
+test mcp::tests::tokenisation_shell_words ... ok
+test outils::tests::cible_ledger_texte ... ok
+test outils::tests::cible_write_artifact_illisible_jamais_de_brut_au_ledger ... ok
+test outils::tests::refus_outil_inconnu ... ok
+test outils::tests::refus_hors_racine ... ok
+test outils::tests::refus_hors_whitelist_ecriture ... ok
+test outils::tests::refus_schema_invalide ... ok
+test outils::tests::refus_script_non_whiteliste ... ok
+test outils::tests::specs_cinq_outils_annexe_a ... ok
+test outils::tests::update_state_valide_mettre_a_jour ... ok
+test outils::tests::refus_tickets_py_mutation ... ok
+test roster::tests::corrompu_erreur_typed ... ok
+test outils::tests::validation_nominales ... ok
+test roster::tests::hue_avatar_deterministe ... ok
+test roster::tests::name_par_defaut_le_code ... ok
+test roster::tests::parse_membres_a_skill_seuls ... ok
+test outils::tests::whitelist_production_saine ... ok
+test sse::tests::bruit_contractuel_ignore ... ok
+test sse::tests::fermer_abandonne_ligne_incomplete ... ok
+test outils::tests::refus_trop_gros ... ok
+test sse::tests::non_utf8_perte_locale_seule ... ok
+test sse::tests::flux_nominal_un_fragment ... ok
+test sse::tests::frame_coupee_en_pli_milieu_recomposee ... ok
+test ticket_tree::tests_sous_ensemble_toml::commentaire_hors_string_retire_dans_string_litteral ... ok
+test ticket_tree::tests_sous_ensemble_toml::etats_fidèles_a_tickets_py ... ok
+test ticket_tree::tests_sous_ensemble_toml::scalaires_du_sous_ensemble ... ok
+test ticket_tree::tests_sous_ensemble_toml::tableaux_multi_lignes_et_valeurs_ignorables ... ok
+test roster::tests::scan_isolation_par_module ... ok
+test wire::tests::chunk_defensif ... ok
+test wire::tests::chunk_nominal_content_seul ... ok
+test wire::tests::chunk_usage_final ... ok
+test wire::tests::delta_chat_sans_tool_calls_inchange ... ok
+test wire::tests::erreur_flux_extraite ... ok
+test wire::tests::fusion_vide ... ok
+test wire::tests::requete_contrat_ad3 ... ok
+test wire::tests::message_outils_format_openai ... ok
+test wire::tests::requete_gate_avec_et_sans_tools ... ok
+test wire::tests::requete_resume_sans_tools_stream_faux ... ok
+test wire::tests::requete_tour_sans_tools_byte_identique_e06 ... ok
+test wire::tests::tool_calls_fusion_par_index ... ok
+test sse::tests::ligne_demesuree_sans_nl_est_jetee ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/corpus_fixtures.rs (target/debug/build/bmad-core/91b52a8c428ae0c5/out/corpus_fixtures-91b52a8c428ae0c5)
+
+running 2 tests
+test corpus_reel_premier_niveau_exactly_epingle ... ok
+test chaque_skill_a_un_skill_md_au_frontmatter_saine ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ledger_reel.rs (target/debug/build/bmad-core/7751ec79298da04f/out/ledger_reel-7751ec79298da04f)
+
+running 2 tests
+test resume_ledger_corrompu_isole ... ok
+test resumes_ledgers_reels_figes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/parse_skill_corpus.rs (target/debug/build/bmad-core/c8b3fd62f41dc1a0/out/parse_skill_corpus-c8b3fd62f41dc1a0)
+
+running 8 tests
+test variante_erreur_frontmatter_non_cloture ... ok
+test variante_erreur_ligne_malformee_porte_son_numero_de_ligne ... ok
+test variante_erreur_io_porte_le_chemin ... ok
+test resolution_happy_path_sous_ensemble_v721 ... ok
+test variante_erreur_champ_absent_ou_vide ... ok
+test variante_erreur_ouvreuse_absente ... ok
+test variante_erreur_scalaire_hors_contrat_porte_sa_cle ... ok
+test les_31_fixtures_parsent_en_direct_du_disque ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/parse_ticket_tree.rs (target/debug/build/bmad-core/fd83535853515b41/out/parse_ticket_tree-fd83535853515b41)
+
+running 5 tests
+test join_plans_donne_les_etats_deduits ... ok
+test parsing_fixture_complet_rend_l_arbre_typed ... ok
+test relecture_directe_depuis_le_disque ... ok
+test erreurs_typesees_localisees ... ok
+test arbre_de_tickets_reel_du_repo_parse_en_lecture_directe ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/read_real_project.rs (target/debug/build/bmad-core/400644dbcfb5b255/out/read_real_project-400644dbcfb5b255)
+
+running 1 test
+test skills_reels_du_repo_parsent_en_lecture_directe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scan_isolation.rs (target/debug/build/bmad-core/386a858496e14395/out/scan_isolation-386a858496e14395)
+
+running 3 tests
+test repertoire_de_scan_illisible_remonte_en_io_sans_panique ... ok
+test artefact_malforme_est_irole_les_autres_parsent_quand_meme ... ok
+test corpus_epingle_31_scane_en_premier_niveau_tout_ok ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/bmad-engine/35a1674fe3855094/out/bmad_engine-35a1674fe3855094)
+
+running 21 tests
+test mcp::tests::extraction_texte_seule_et_note_non_texte ... ok
+test mcp::tests::racine_vide_resolue_en_repertoire_courant ... ok
+test outils::tests::marche_double_etoile ... ok
+test outils::tests::match_segment_etoile ... ok
+test tests::knobs_assemblage_precedence_et_clamps ... ok
+test tests::delestage_paires_anciennes_echanges_intacts ... ok
+test tests::delestage_garde_partie_ancienne_pour_resume ... ok
+test mcp::tests::refs_session_protection ... ok
+test tests::estimation_tokens_ceil_sur_caracteres ... ok
+test mcp::tests::specs_selection_et_collision ... ok
+test mcp::tests::troncature_64_ko_marqueur_explicite ... ok
+test mcp::tests::trace_serveurs_enveloppe_ad4 ... ok
+test outils::tests::confinement_disque_et_lecture_bornee ... ok
+test tests::noyau_incompactable ... ok
+test tests::mesure_corrigee_et_calibration_bornes ... ok
+test tests::point_de_coupe_echanges_entiers ... ok
+test tests::ts_local_iso8601 ... ok
+test tests::session_id_format_et_unique ... ok
+test outils::tests::globber_motifs_profonds ... ok
+test tests::progression_monotone_delestage ... ok
+test mcp::tests::arreter_tue_sonde_en_cours_sans_double_stop ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/bin/gate-capacite.rs (target/debug/build/bmad-engine/723a4e9221b7d308/out/gate_capacite-723a4e9221b7d308)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/gate.rs (target/debug/build/bmad-engine/a7cef4080aa6fb32/out/gate-a7cef4080aa6fb32)
+
+running 22 tests
+test extraction_appel_deux_passes ... ok
+test idle_contractuel_gate ... ok
+test corpus_absent_ou_corrompu_erreur_honnete ... ok
+test corpus_regression_taille_et_profondeur ... ok
+test corpus_defaut_chargeable ... ok
+test lancer_evaluation_corpus_invalide_rien_ecrit ... ok
+test echec_transport_aucun_verdict_fichier_precedent_intact ... ok
+test lecteur_config_plate_format_e05 ... ok
+test lancer_evaluation_echec_transport_fichier_precedent_intact ... ok
+test erreur_milieu_de_flux_au_gate ... ok
+test coupe_sans_done_aucun_verdict ... ok
+test http_hors_200_au_gate ... ok
+test chemin_natif_verdict_conforme ... ok
+test re_run_ecrase_le_verdict_dernier_fait_foi ... ok
+test critere_long_contexte_needles_absents_echoue ... ok
+test critere_outil_dore_echoue_sans_mensonge ... ok
+test lancer_evaluation_succes_verdict_et_fichier ... ok
+test repli_json_deux_passes_trace_au_verdict ... ok
+test lancer_evaluation_ecriture_impossible_erreur_citable ... ok
+test lancer_evaluation_re_run_ecrase_le_verdict ... ok
+test inv1_zero_appel_sans_geste ... ok
+test timeout_par_frame_au_gate ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/integration.rs (target/debug/build/bmad-engine/bda4ecd0817c87a5/out/integration-bda4ecd0817c87a5)
+
+running 104 tests
+test annulation_avant_en_tetes_partiel_vide ... ok
+test annuler_sans_tour_pas_acquit_fantome ... ok
+test approbation_annulee_acquit_partiel_et_resultat_annule ... ok
+test approbation_refus_resulte_au_modele_boucle_reprend ... ok
+test approbation_write_artifact_existant_suspension_puis_approbation ... ok
+test approbation_resume_vide_ou_blanc_repli_synthese_honnete ... ok
+test arguments_non_objet_refus_sans_coercion ... ok
+test annule_en_plin_appel_kill_tracé ... ok
+test blocs_non_texte_notes_et_erreur_serveur_typee ... ok
+test boot_et_ouverture_ne_produisent_rien ... ok
+test annulation_en_plein_script_acquit_borne ... ok
+test borne_appels_arret_type_limite_outils ... ok
+test annulation_a_chaque_pas_flux_script_attente_concurrents ... ok
+test branche_budget_tour_echoue_type ... ok
+test branche_modele_non_choisi_tour_echoue_type ... ok
+test budget_depassement_arret_type ... ok
+test budget_echanges_en_vol_entiers_paires_anciennes_tronquees ... ok
+test borne_resultat_64_kio_troncature_marqueur ... ok
+test commande_ui_hors_tour_geste_zero_outil ... ok
+test config_disque_non_reecrite_au_boot ... ok
+test configurer_url_et_bearer_appliques_au_tour_suivant ... ok
+test coupe_milieu_de_flux ... ok
+test course_ec1_deux_tours_signal_non_perdu ... ok
+test collision_nommage_nom_reserve_tracé_sans_ombre ... ok
+test ajouter_coche_tout_puis_execution ... ok
+test cycle_de_vie_compteur_appels_tours_consutatifs_et_reessai ... ok
+test deux_sessions_tours_outils_concurrents_ledgers_distincts ... ok
+test bornes_arguments_256_kio_trop_gros_sans_spawn ... ok
+test e11_automatisme_desactive_pas_de_resume ... ok
+test deux_tours_meme_handle ... ok
+test e11_delestage_seul_incompactable_arret_type ... ok
+test e11_resume_echoue_durcissement_jamais_mort ... ok
+test e11_calibration_dans_bornes_jamais_en_deca_de_un ... ok
+test e11_resume_surdimensionnel_rejete_durcissement ... ok
+test e11_s2_knobs_configurer_effectifs_sans_redemarrage ... ok
+test e11_tour_au_dela_du_seuil_acheve_via_compactage ... ok
+test erreur_milieu_de_flux ... ok
+test defaut_miroite_override_memoire_seule ... ok
+test filtrage_selection_refus_outil_non_selectionne ... ok
+test flux_nominal_avec_usage ... ok
+test http_hors_200 ... ok
+test e11_compactage_a_chaque_appel_interne_au_dela_du_seuil ... ok
+test ledger_inaccessible_reessayer_rouvre_et_ecrit ... ok
+test ledger_inaccessible_retry_echec_repetable ... ok
+test explorer_sonde_chaque_serveur_et_pousse_les_etats ... ok
+test matrice_refus_bout_en_bout ... ok
+test non_destructeurs_sans_approbation ... ok
+test annulation_a_ne_declenche_aucun_appel_de_l_autre_session ... ok
+test annuler_avant_premier_poll_acquit_sans_signal_ecrase ... ok
+test annuler_session_vivante_sans_tour_puis_envoyer ... ok
+test annuler_l_une_l_autre_tour_intact ... ok
+test quitter_deux_sessions_tours_en_vol_acquit_serial_borne ... ok
+test reessayer_meme_tour_sans_duplication ... ok
+test plafond_glob_marqueur_explicite ... ok
+test plafond_lecture_marqueur_explicite ... ok
+test reprise_fichier_absent_repli_sans_panne ... ok
+test reprise_fichier_corrompu_repli_sans_panne ... ok
+test reprise_ledger_portant_lignes_outil_ignores ... ok
+test plafond_sortie_script_marqueur_explicite ... ok
+test reprise_sur_fichier_différent_relache_l_ancien ... ok
+test boot_deux_sessions_zero_appel_zero_ledger ... ok
+test nouveau_moteur_defauts_honores_zero_spawn ... ok
+test inventaire_pousse_apres_sondes_reussies ... ok
+test run_script_depassant_le_tube_tronque_pas_timeout ... ok
+test run_script_sortie_non_nulle_erreur_pas_faux_vert ... ok
+test arret_sigterm_ignore_repli_sigkill_tracé ... ok
+test annulation_en_plin_flux ... ok
+test serveur_eteint ... ok
+test run_script_uv_run_sain ... ok
+test e11_s2_knobs_relus_a_chaque_appel_interne_du_meme_tour ... ok
+test shutdown_apres_spawn_immediat_ecrire_session_end_sans_partiel ... ok
+test shutdown_deux_sessions_partiel_de_la_streamee_seul ... ok
+test shutdown_ecrire_session_end_avant_arret ... ok
+test shutdown_en_plin_stream_ecrire_partiel_avant_session_end ... ok
+test shutdown_serveur_muet_fermeture_bornee ... ok
+test sonde_commande_introuvable_injoignable_sans_ligne ... ok
+test retrait_apres_spawn_stop_tracee ... ok
+test selection_effective_executable_marquage_double_et_cycle_de_vie ... ok
+test sonde_echec_quitte_avant_initialize ... ok
+test repondre_approbation_id_inconnu_ignore ... ok
+test reprise_meme_fichier_historique_charge ... ok
+test sonde_geste_tracee_spawn_stop_et_cache ... ok
+test taint_du_tour_approbation_puis_execution ... ok
+test session_release_stop_tracee_avec_pid ... ok
+test taint_du_tour_refus_utilisateur ... ok
+test tool_call_sans_id_server_repli_deterministe ... ok
+test taint_mcp_vers_mcp_chainage_sous_approbation ... ok
+test tour_outil_nominal_read_file ... ok
+test second_envoyer_pendant_tour_pas_acquit_fantome ... ok
+test update_state_approuve_garde_argv_pas_de_faux_vert ... ok
+test vivacite_transitions_apres_session_creee ... ok
+test write_artifact_neuf_execite_sans_approbation ... ok
+test taint_reinitialise_a_chaque_tour_utilisateur ... ok
+test zero_spawn_au_boot_configurer_seule ... ok
+test update_state_approuve_sortie_non_nulle_erreur_pas_faux_vert ... ok
+test ouverture_sans_geste_zero_requete ... ok
+test update_state_approuve_argv_tickets_py_fixe ... ok
+test timeout_par_frame ... ok
+test annuler_a_signal_ne_fuit_pas_vers_b ... ok
+test sonde_muet_timeout_tracé_et_injoignable ... ok
+test timeout_appel_mcp_kill_tracé ... ok
+test run_script_dort_timeout_script_borne ... ok
+test serveur_muet_en_tetes_connexion_bornee_timeout ... ok
+test reprise_pendant_tour_vivant_annule_sans_contamination ... ok
+
+test result: ok. 104 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+
+     Running unittests src/main.rs (target/debug/build/bmad-ui/8b6056bdde87fa1c/out/bmad_ui-8b6056bdde87fa1c)
+
+running 190 tests
+test chat::tests::annulation_partiel_conserve ... ok
+test chat::tests::approbation_autre_session_ignores ... ok
+test chat::tests::approbation_incomplete_ligne_honnete_pas_de_boutons ... ok
+test chat::tests::arc_honnetete ... ok
+test chat::tests::arret_en_cours_jusqu_a_acquit ... ok
+test chat::tests::approbation_consommee_remplacee_jamais_empilee ... ok
+test chat::tests::barre_budget_gate_et_clamp ... ok
+test chat::tests::cartes_conditionnelles ... ok
+test chat::tests::compactage_suffixe_par_methode_et_note_par_tour ... ok
+test chat::tests::couleur_avatar_stable ... ok
+test chat::tests::correlation_session ... ok
+test chat::tests::delta_tardif_pendant_arret_en_cours ... ok
+test chat::tests::envoyer_efface_le_refus_de_lien ... ok
+test chat::tests::cycle_tour_nominal ... ok
+test chat::tests::estimation_tokens ... ok
+test chat::tests::evenements_outils_ignores_par_le_chat_v6 ... ok
+test chat::tests::fin_attente_retire_le_bandeau ... ok
+test chat::tests::erreur_puis_reessayer ... ok
+test chat::tests::geometrie_composer ... ok
+test chat::tests::inv2_aucun_residuel_sans_evenement ... ok
+test chat::tests::suffixe_retire_au_tour_suivant ... ok
+test chat::tests::relecture_porte_la_note_resume ... ok
+test chat::tests::tour_fini_vide_compteur_masque ... ok
+test chat::tests::placement_du_caret_assert ... ok
+test chat::tests::wordings_v8_figes_et_boutons_sensibles ... ok
+test chat::tests::wordings_figes ... ok
+test chat::tests::micro_caption_gate_pourcentage ... ok
+test chat::tests::une_note_par_tour_repetitions_au_ledger_seulement ... ok
+test chat::tests::wording_note_resume_fige ... ok
+test documents_view::tests::apercu_utf8_invalide_est_lossy_avec_avertissement ... ok
+test documents_view::tests::apercu_couche_ouvre_recharge_et_disparus ... ok
+test documents_view::tests::apercu_png_corrompu_est_nomment_illisible ... ok
+test documents_view::tests::clic_lien_bulle_resout_les_quatre_classes ... ok
+test documents_view::tests::clic_lien_apercu_navigue_en_place_ou_refuse ... ok
+test documents_view::tests::apercu_md_parse_a_l_ouverture_txt_brut ... ok
+test documents_view::tests::apercu_png_decod_avec_dimensions_reelles ... ok
+test documents_view::tests::defilement_borne_exacte ... ok
+test documents_view::tests::est_markdown_insensible_casse_et_extensions ... ok
+test documents_view::tests::apercu_texte_brut_et_note_de_troncature ... ok
+test documents_view::tests::geometrie_thumb_tient_dans_le_corps ... ok
+test documents_view::tests::introuvable_quand_chemin_disparu_du_listing ... ok
+test documents_view::tests::inv3_deux_prises_autour_d_une_edition ... ok
+test documents_view::tests::inv3_apercu_recharge_aux_versions_et_introuvable_honnete ... ok
+test documents_view::tests::page_courante_enfants_directs_compte_non_recursif ... ok
+test documents_view::tests::md_aux_octets_png_reste_image ... ok
+test documents_view::tests::listing_fidele_chemins_profondeur_et_ordre ... ok
+test documents_view::tests::racine_vide_est_liste_vide_honnete ... ok
+test documents_view::tests::segments_fil_racine_profondeur_et_fichier ... ok
+test documents_view::tests::trail_parent_absent_a_la_racine ... ok
+test markdown::tests::cible_externue_et_ancre ... ok
+test markdown::tests::cible_hors_projet_refusee ... ok
+test markdown::tests::cible_projet_relatif_et_absolu ... ok
+test documents_view::tests::refus_lien_efface_par_navigation_et_vn ... ok
+test documents_view::tests::teinte_survol_derive_de_l_accent ... ok
+test markdown::tests::citation_et_ligne_horizontale ... ok
+test markdown::tests::code_inline_et_bloc ... ok
+test markdown::tests::graisse_italique_et_imbrication ... ok
+test markdown::tests::liens_label_et_cible ... ok
+test markdown::tests::listes_puces_et_numberotees ... ok
+test markdown::tests::paragraphes_joints_lignes_continues ... ok
+test markdown::tests::queue_fence_non_fermee ... ok
+test markdown::tests::queue_inline_inacheve ... ok
+test markdown::tests::table_simple_cellules_et_brutes ... ok
+test markdown::tests::titre_h1_a_h6 ... ok
+test documents_view::tests::navigation_chemin_aller_retour_et_sens ... ok
+test documents_view::tests::racine_absente_est_erreur_typee_localisee ... ok
+test palette::tests::caption_explicative_word_for_word ... ok
+test palette::tests::dedup_skill_porte_par_agent ... ok
+test palette::tests::etat_saisie_et_bornage ... ok
+test palette::tests::fuzzy_faute_de_frappe_gelée ... ok
+test palette::tests::fuzzy_tiers_et_casse ... ok
+test palette::tests::machine_copie_fermeture ... ok
+test palette::tests::pied_copie_word_for_word ... ok
+test palette::tests::positions_et_hauteur ... ok
+test palette::tests::predicat_requalification_quatre_cas ... ok
+test palette::tests::query_sans_match_vide ... ok
+test palette::tests::slug_commande_canonique ... ok
+test palette::tests::wordings_etats_figes ... ok
+test palette::tests::ordre_tier_groupe_alpha ... ok
+test markdown::tests::troncature_au_plafond_degrade_en_brut ... ok
+test md_peinture::tests::externe_sans_gesture_et_queue_sans_marqueurs ... ok
+test md_peinture::tests::clic_de_lien_de_fichier_remonte_sa_cible ... ok
+test ping::tests::classification_sans_reseau ... ok
+test ping::tests::garde_second_clic_en_cours ... ok
+test ping::tests::lancer_pose_etat_en_cours ... ok
+test md_peinture::tests::liste_multigitre_texte_ancre_apres_le_marqueur ... ok
+test ping::tests::parse_modeles_defensif ... ok
+test ping::tests::reponse_depuis_status_matrice ... ok
+test ping::tests::url_ping_colle_models ... ok
+test ping::tests::wordings_figes_exacts ... ok
+test chat::tests::stream_file_brute_caret_en_bout_et_partiel_intact ... ok
+test pont::tests_pont::annuler_passe_arret_en_cours_puis_commande ... ok
+test pont::tests_pont::approbation_decide_commande_id_recu ... ok
+test pont::tests_pont::chat_ferme_zero_commande ... ok
+test pont::tests_pont::decision_sans_bandeau_zero_commande ... ok
+test pont::tests_pont::envoyer_pousse_une_bulle_moi_puis_commande ... ok
+test pont::tests_pont::commandes_a_la_cle_du_panneau ... ok
+test md_peinture::tests::table_trop_large_rejoue_le_brut_table_tenant_en_colonnes ... ok
+test pont::tests_pont::pompage_bras_mcp_verdicts_cache_et_garde_retrait ... ok
+test pont::tests_pont::pompage_aucun_evenement_croise_au_panneau ... ok
+test pont::tests_pont::pompage_deux_cles_vivantes_annulation_n_exteint_que_le_sien ... ok
+test pont::tests_pont::pompage_regle_or_delta_appends_sans_effacer ... ok
+test pont::tests_pont::pompage_tour_annule_ou_erreur_leve_rescan ... ok
+test pont::tests_pont::pompage_vivacite_sans_cle_tue_et_rescanne ... ok
+test pont::tests_pont::portee_moteur_sender_mort_ne_panic_pas ... ok
+test pont::tests_pont::refus_decision_fausse_ligne_fige ... ok
+test pont::tests_pont::reessayer_aucune_bulle_puis_envoyer_none ... ok
+test rail::tests_e10_apercu::couche_apercu_geometrie_panneau_et_pile_esc ... ok
+test rail::tests_glue_pures::decision_clic_ligne_chaque_ligne_porte_sa_cle ... ok
+test rail::tests_glue_pures::dot_de_chaque_ligne_lit_sa_propre_cle ... ok
+test rail::tests_glue_pures::lier_panneau_vivant_possession_creee_sur_preuve ... ok
+test chat::tests::composer_suite_le_wrapping_visuel ... ok
+test rail::tests_glue_pures::maj_vivantes_deux_cles_a_la_prouve ... ok
+test rail::tests_glue_pures::predicat_rescan_annulation_et_erreur ... ok
+test rail::tests_glue_pures::predicat_rescan_tour_fini_et_session_creee_toute_cle ... ok
+test documents_view::tests::drag_du_thumb_fait_defiler_la_liste ... ok
+test rail::tests_glue_pures::reprise_ligne_b_relit_le_ledger_de_b_a_vivante ... ok
+test chat::tests::bulle_assistante_rendue_utilisateur_brut_smoke ... ok
+test rail::tests_nav::astuce_sessions_honnete_a_n_dots_par_preuve ... ok
+test rail::tests_nav::dot_sessions_vocabulary_honnete ... ok
+test rail::tests_nav::composeur_engage_relache_le_focus_decision ... ok
+test rail::tests_nav::icone_rail_selection_et_placeholder_selon_matrice ... ok
+test rail::tests_nav::facteur_glissement_bornes_exactes ... ok
+test rail::tests_nav::ouvrir_palette_anti_doublon_et_focus ... ok
+test rail::tests_nav::ordre_focus_et_cycles_complets ... ok
+test palette::tests_peinture::clic_ligne_valide_comme_enter ... ok
+test rail::tests_glue_pures::rescanner_ledgers_comptes_frais_partiel_et_erreur ... ok
+test rail::tests_nav::pile_esc_referme_le_dessus_seule_et_noop_a_vide ... ok
+test rail::tests_nav::rail_structure_selon_comp ... ok
+test rail::tests_nav::reglages_empile_sous_palette_esc_dessus_seule ... ok
+test rail::tests_nav::sessions_etat_vide_contractuel ... ok
+test rail::tests_nav::statut_ligne_selon_vivacite_et_ledger ... ok
+test reglages::tests::aller_retour_persistance ... ok
+test rail::tests_nav::sous_titres_et_comptes_des_lignes ... ok
+test rail::tests_nav::stops_bandeau_approbation_cycle_et_fin_attente ... ok
+test rail::tests_nav::rescanner_ledgers_sur_temp ... ok
+test reglages::tests::appliquer_evt_mcp_variants_et_guards ... ok
+test reglages::tests::chemin_config_hors_repo ... ok
+test reglages::tests::budget_calibre_optionnel ... ok
+test reglages::tests::defauts_figés_contrat ... ok
+test reglages::tests::clamps_et_formats_compactage ... ok
+test reglages::tests::fichier_corrompu_repli_defauts ... ok
+test reglages::tests::etat_mcp_transitoire_non_serialise ... ok
+test reglages::tests::knobs_compactage_persistance_et_defauts ... ok
+test reglages::tests::lire_verdict_file_allee_retour ... ok
+test reglages::tests::mapping_carte_jamais_de_faux_vert ... ok
+test reglages::tests::serveur_mcp_corrompu_ligne_sautee ... ok
+test reglages::tests::parser_verdict_defensif ... ok
+test reglages::tests::rect_fermer_dans_l_entete_du_comp ... ok
+test reglages::tests::voir_mcp_non_serialise ... ok
+test reglages::tests::serveurs_mcp_persistance_aller_retour ... ok
+test reglages::tests::sublines_carte_factuelles ... ok
+test reglages::tests::valider_timeout_bornes_et_repli ... ok
+test reglages::tests::wording_echec_carte_figé ... ok
+test tests_cle_config::cle_config_mcp_pince_chaque_edition ... ok
+test tests_cle_config::traduire_gestes_mcp_chaque_geste ... ok
+test tests_decision_entree::reconciliation_anneau_composeur_avant_routage ... ok
+test tests_decision_entree::table_de_verite_decision_entree ... ok
+test tests_cle_config::cle_config_pince_chaque_knob_et_l_identite ... ok
+test palette::tests_peinture::enter_copie_puis_machine_pop_puis_reouverture_vivante ... ok
+test tests_ping_invalidation::bornes_de_la_regle ... ok
+test tests_ping_invalidation::reponse_puis_edition_invalide ... ok
+test tests_statut_barre::arme_donnees_saines_donne_statut_actif ... ok
+test tests_statut_barre::erreurs_isolees_sur_watcher_vivant_jamais_le_mot_inactif ... ok
+test tests_statut_barre::heure_locale_forme_hh_mm_ss ... ok
+test tests_statut_barre::root_err_live_est_projet_illisible_pas_inactif ... ok
+test tests_statut_barre::watcher_jamais_arme_donne_inactif_meme_sur_catalogue_sain ... ok
+test palette::tests_peinture::machine_enterrée_ne_pop_pas ... ok
+test rail::tests_couches::clic_hors_carte_referme_la_couche_reglages ... ok
+test chat::tests::peindre_chat_routage_des_gestes ... ok
+test tests_area_couche_clic::au_boot_sans_couche_les_panneaux_dessous_recoivent_le_clic ... ok
+test tickets_view::tests::charger_arbres_decouvre_ignore_le_bruit_et_porte_les_etats ... ok
+test tickets_view::tests::charger_arbres_erreur_typee_localisee ... ok
+test tickets_view::tests::charger_arbres_racine_absente_est_erreur_typee_localisee ... ok
+test rail::tests_couches::clic_x_referme_la_couche_reglages ... ok
+test tickets_view::tests::libelle_etat_vocabulaire_board_exact ... ok
+test tickets_view::tests::navigation_aller_retour_et_directions ... ok
+test tickets_view::tests::progression_bornes_exactes ... ok
+test tickets_view::tests::projections_compteurs_vide_et_introuvables ... ok
+test tickets_view::tests::inv3_deux_prises_autour_d_une_edition ... ok
+test tests_f7_premier_entree::premier_entree_declenche_apres_tab ... ok
+test palette::tests_peinture::drag_thumb_un_geste_descend_tout_en_bas ... ok
+test rail::tests_couches::clic_bouton_evaluer_remonte_le_geste ... ok
+test tests_f7_premier_entree::saisie_reelle_relache_l_anneau_aucune_decision ... ok
+test reglages::tests::peinture_onglet_mcp_gestes_synthetiques ... ok
+test tests_titlebar::mouvement_sous_pression_declenche_start_drag ... ok
+test tests_titlebar::pressage_sans_mouvement_aucune_commande ... ok
+test tests_titlebar::clic_zone_puis_drag_hors_zone_pas_de_start_drag ... ok
+test tests_area_couche_clic::couche_ouverte_le_backdrop_bloque_le_dessous_l_area_garde_ses_widgets ... ok
+test tests_titlebar::double_clic_zone_drag_bascule_maximize ... ok
+
+test result: ok. 190 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/debug/build/bmad-watch/9cca48e242fda46f/out/bmad_watch-9cca48e242fda46f)
+
+running 5 tests
+test tests::racine_absente_inerte_sans_panic ... ok
+test tests::bootstrap_snapshot_emis_au_spawn ... ok
+test tests::reparation_complete_apres_interruption_relanche ... ok
+test tests::rafale_un_seul_recompute_versions_croissantes_depuis_disque ... ok
+test tests::drain_tardif_remplace_par_le_dernier_vn_integral ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.75s
+
+   Doc-tests bmad_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bmad_engine
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bmad_watch
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

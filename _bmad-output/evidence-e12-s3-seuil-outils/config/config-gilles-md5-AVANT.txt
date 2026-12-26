@@ -1,0 +1,1 @@
+e0dd21e5d75c806cc1c9578bf0b8a2b9  /home/gilles/.config/bma-studio/config.toml

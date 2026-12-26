@@ -37,3 +37,28 @@ n'a pas d'outil de sous-agent » ni halter avec un prompt autonome destiné à u
 le garde-fou « accord explicite » du skill session-control est satisfait par un workflow BMad approuvé
 + cette règle. Règle complète et historique des occurrences : basic-memory
 `main/regle-revue-code-sous-agents-bionic` — la chercher avant tout halt de ce genre.
+
+## Input MCP computer-use-linux — recette définitive (preuve E12 S3, décision Gilles 2026-12-26)
+
+Gilles a tranché : le MCP fonctionne, c'est l'usage qui était faux. Recette prouvée bout en
+bout (captures 51→65 de `_bmad-output/evidence-e12-s3-seuil-outils/` ; détail : basic-memory
+`main/recette-input-mcp-computer-use-linux`) :
+
+1. **Via le pont Bionic** : captures **png → `screenshot_file_path`** uniquement (`click`,
+   `jpeg`, images inline renvoient « Invalid URL » — bug du pont, pas de l'outil).
+   Clavier `press_key`/`type_text`, `activate_window`, `list_windows`, `get_app_state` : OK via pont.
+2. **Souris** : helper stdio persistant `/tmp/cu-helper.py` + `/tmp/cu.sh <tool> '<json>'`
+   (serveur natif direct, pas le pont) ; clic = `click` avec `window_id`, `x`, `y`,
+   `relative:true` (pixels natifs de la capture fenêtre).
+3. **Consentement pointer** (1re session par processus serveur) : dialog « Bureau à distance »
+   opéré au clavier portail : `Space` (switch), `Tab`×3 (focus « Partager », vérifié par le
+   feedback « Focused element »), `Enter`. Jamais Enter avant « Partager » (Annuler referme).
+4. **Ne pas utiliser `ydotool mousemove -a`** : le device virtuel n'a pas d'axe ABS
+   (`EV=7` = SYN|KEY|REL) → no-op par conception, pas une panne.
+5. **ydotool `type` est ÉCartÉ pour le texte** : il interprète les keycodes selon le layout AZERTY
+   actif (`2`→`é`, `*`→`8`, probes captures 118/119 d'evidence E12 S3) — tout texte avec chiffres ou
+   symboles serait corrompu. Texte = `type_text` du helper (layout-indépendant), avec vérification
+   d'envoi au ledger (`message role=user`, tour, contenu exact) après chaque geste.
+6. **Échecs « clavier » antérieurs** : souvent fenêtre périmée (window_id mort → « No window
+   matched ») ou focus raté, pas une expiration de consentement ; le consentement pointer est par
+   processus serveur et durable. En cas de doute : re-`list_windows`, recibler, re-prober.

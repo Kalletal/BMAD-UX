@@ -1,0 +1,91 @@
+OK   N=0 initialize id correct
+OK   N=0 protocolVersion echo
+OK   N=0 capabilities.tools
+OK   N=0 serverInfo
+OK   N=0 tools/list au compte (0)
+OK   N=0 noms uniques
+OK   N=0 aucun nom reserve
+OK   N=0 aucun nom avec __
+OK   N=0 schemas object
+OK   N=0 outil inconnu -> isError
+OK   N=0 SIGTERM propre (exit 0)
+OK   N=5 initialize id correct
+OK   N=5 protocolVersion echo
+OK   N=5 capabilities.tools
+OK   N=5 serverInfo
+OK   N=5 tools/list au compte (5)
+OK   N=5 noms uniques
+OK   N=5 aucun nom reserve
+OK   N=5 aucun nom avec __
+OK   N=5 schemas object
+OK   N=5 premier outil = calculer
+OK   N=5 calculer 17*23 sans erreur
+OK   N=5 calculer 17*23 = 391
+OK   N=5 arguments echoes en premiere ligne
+OK   N=5 determinisme (memoire)
+OK   N=5 expression invalide -> isError
+OK   N=5 argument manquant -> isError
+OK   N=5 outil inconnu -> isError
+OK   N=5 SIGTERM propre (exit 0)
+OK   N=10 initialize id correct
+OK   N=10 protocolVersion echo
+OK   N=10 capabilities.tools
+OK   N=10 serverInfo
+OK   N=10 tools/list au compte (10)
+OK   N=10 noms uniques
+OK   N=10 aucun nom reserve
+OK   N=10 aucun nom avec __
+OK   N=10 schemas object
+OK   N=10 premier outil = calculer
+OK   N=10 echo present
+OK   N=10 calculer 17*23 sans erreur
+OK   N=10 calculer 17*23 = 391
+OK   N=10 arguments echoes en premiere ligne
+OK   N=10 determinisme (memoire)
+OK   N=10 expression invalide -> isError
+OK   N=10 argument manquant -> isError
+OK   N=10 outil inconnu -> isError
+OK   N=10 SIGTERM propre (exit 0)
+OK   N=15 initialize id correct
+OK   N=15 protocolVersion echo
+OK   N=15 capabilities.tools
+OK   N=15 serverInfo
+OK   N=15 tools/list au compte (15)
+OK   N=15 noms uniques
+OK   N=15 aucun nom reserve
+OK   N=15 aucun nom avec __
+OK   N=15 schemas object
+OK   N=15 premier outil = calculer
+OK   N=15 echo present
+OK   N=15 calculer 17*23 sans erreur
+OK   N=15 calculer 17*23 = 391
+OK   N=15 arguments echoes en premiere ligne
+OK   N=15 determinisme (memoire)
+OK   N=15 expression invalide -> isError
+OK   N=15 argument manquant -> isError
+OK   N=15 outil inconnu -> isError
+OK   N=15 SIGTERM propre (exit 0)
+OK   N=20 initialize id correct
+OK   N=20 protocolVersion echo
+OK   N=20 capabilities.tools
+OK   N=20 serverInfo
+OK   N=20 tools/list au compte (20)
+OK   N=20 noms uniques
+OK   N=20 aucun nom reserve
+OK   N=20 aucun nom avec __
+OK   N=20 schemas object
+OK   N=20 premier outil = calculer
+OK   N=20 echo present
+OK   N=20 calculer 17*23 sans erreur
+OK   N=20 calculer 17*23 = 391
+OK   N=20 arguments echoes en premiere ligne
+OK   N=20 determinisme (memoire)
+OK   N=20 expression invalide -> isError
+OK   N=20 argument manquant -> isError
+OK   N=20 outil inconnu -> isError
+OK   N=20 SIGTERM propre (exit 0)
+OK   priorite operateurs 2+2*3 = 8
+OK   parentheses (8+4)*3 = 36
+OK   division par zero refusee
+OK   meteo Lyon repond
+selftest fixture : 90/90 checks OK

@@ -3,15 +3,15 @@ title: 'Preuve hitl : serveur stdio réel, défaut survit au redémarrage, seuil
 type: feature
 ticket: '3'
 created: '2026-12-26'
-status: ready-for-dev
+status: built
 baseline_revision: 'a7eff41c329a00962e922cd8d0d1891c81b60d92'
 route: full
 route_source: auto
 risk: medium
 review: thorough
 review_source: pinned
-lenses_ran: []
-review_loop_iteration: 0
+lenses_ran: [critique-adversariale, cas-limites, lacunes-de-verification, structure-prose]
+review_loop_iteration: 1
 context:
   - _bmad-output/evidence-e11-s3-survie-compactage/README.md
   - bmad-engine/src/lib.rs
@@ -107,38 +107,40 @@ captures AGENTS.md + relecture ledger/`serveurs.jsonl` (INV-3), evidence datée 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/serveur_fixture.py` -- serveur MCP stdio
+- [x] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/serveur_fixture.py` -- serveur MCP stdio
       Python 3 zéro dépendance (JSON-RPC initialize/tools-list/tools-call sur stdio, SIGTERM propre),
       argument `--outils N` : 6 outils cœur (`calculer`, `traduire`, `meteo`, `rappel`, `convertir`,
       `echo`) + fillers plausibles (schémas/descriptions distincts) jusqu'à N ; résultats
       déterministes ; `isError` sur arguments invalides ; mode `--selftest` -- protocole AD-22 pt 6
       (« petit serveur stdio Python — zéro dépendance Rust neuve »).
-- [ ] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/batterie.json` -- batterie fixe 12 prompts
+- [x] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/batterie.json` -- batterie fixe 12 prompts
       `{id, categorie, texte, attendu{outil,args}}` : choix du bon outil parmi N (cibles = outils
       cœur, répondables à tout N>0), arguments corrects, refus quand aucun ne convient,
       enchaînements simples ; même batterie pour chaque N.
-- [ ] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/extraire.py` -- extracteur PUR : manifeste
+- [x] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/extraire.py` -- extracteur PUR : manifeste
       de run (points N → fichiers ledger démo) + ledgers → `donnees-brutes.jsonl` (une ligne
       protocole) + agrégats par N + courbes SVG métrique-vs-N horodatées (zéro dépendance, pas de
       matplotlib sur la machine) ; lecture défensive (lignes corrompues écartées).
-- [ ] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/runbook.md` -- runbook démo : recette
+- [x] `_bmad-output/evidence-e12-s3-seuil-outils/harnais/runbook.md` -- runbook démo : recette
       instance dédiée (XDG_CONFIG_HOME isolé, config semée url/modele/knobs AD-21 défaut), phases
       P0 harnais vert → P1 REQ-03 → P2 REQ-04 (redémarrage réel + diff config ; override au niveau
       moteur, constat daté) → P3 REQ-06
       → P4 mesure (5 points × 12 prompts, une session par point, 12 tours consécutifs) → P5
       relecture → P6 propreté ; discipline captures `NN-*.png`, snapshots config avant/après,
       chemins d'échec (repli npx, tour en échec, approbation refusée/exécutée).
-- [ ] P0 — gate harnais : `cargo build --workspace` + `cargo test --workspace` verts, fixture
+- [x] P0 — gate harnais : `cargo build --workspace` + `cargo test --workspace` verts, fixture
       selftest OK, LM Studio joignable (`curl /v1/models` → `tools:true`), logs dans harnais.
-- [ ] P1–P4 — démo hitl menée par l'agent (mandat : idiome E11, décision Gilles 2026-12-26) :
+- [x] P1–P4 — démo hitl menée par l'agent (mandat : idiome E11, décision Gilles 2026-12-26) —
+  N=5 partiellement consigné (11/12 tours, abort = geste agent, relance non re-jouée ; findings 3/8
+  du README) ; N=10/15/20 complets 12/12 ; suspensions AD-13 approuvées live et consignées :
       captures avant/pendant/après au
       dossier `captures/`, lignes `serveurs.jsonl` de la fenêtre archivée verbatim + sha256,
       snapshots config par phase.
-- [ ] P5 — relecture INV-3 (`cat`+jq) : couples tool_call/tool_result, `externe`/`source`, closures
+- [x] P5 — relecture INV-3 (`cat`+jq) : couples tool_call/tool_result, `externe`/`source`, closures
       complètes ; ledgers démo archivés verbatim + manifeste (idiome E11).
-- [ ] `_bmad-output/evidence-e12-s3-seuil-outils/README.md` — evidence E11-idiom : prouvé live avec
+- [x] `_bmad-output/evidence-e12-s3-seuil-outils/README.md` — evidence E11-idiom : prouvé live avec
       preuves, findings datés localisés, « rien de fabriqué », interprétation laissée à Gilles.
-- [ ] P6 — propreté : SIGTERM instance dédiée, `ps` vérifié, config re-diffée identique, md5 config
+- [x] P6 — propreté : SIGTERM instance dédiée, `ps` vérifié, config re-diffée identique, md5 config
       Gilles inchangé.
 
 **Acceptance Criteria:**
@@ -164,7 +166,21 @@ captures AGENTS.md + relecture ledger/`serveurs.jsonl` (INV-3), evidence datée 
 
 ## Plan Change Log
 
+- 2026-12-26 (session 3) — finalisation : P4 complété (N=10/15/20 12/12 ; N=5 partiel honnête),
+  P5 extraction + courbes, P6 propreté, recette input définitive (helper + type_text, ydotool écarté
+  AZERTY), revue step-04 thorough en 4 lentilles Bionic indépendantes, correctifs evidence (finding 7/8,
+  manifeste sha complets, logs pilotes archivés). Statut → built.
+
 ## Review Triage Log
+
+- 2026-12-26 — step-04 `thorough`, 4 lentilles en sessions Bionic indépendantes (AGENTS.md) :
+  critique adversariale, cas limites, lacunes de vérification, structure/prose. Verdict convergent :
+  rien de fabriqué dans les données ; un point majeur unique (B1/F1 : `config-P4-N0-apres.toml`
+  contaminé par la ligne N=5 contredisant le tableau README) → corrigé (cellule + finding 7 daté) ;
+  mineurs M1–M5/F2–F5 → corrigés (manifeste sha complets + fenêtres de run, logs pilotes archivés
+  `harnais/logs-pilote/`, pilote v1 archivé, fenêtre TENTATIVE1 N=15, artefact `ps` P6, relances
+  abandonnées consignées, ratification AD-13 notée finding 8, dérive runbook↔pilote documentée,
+  coquilles). Aucune lentille ne bloque ; interprétation du seuil laissée à Gilles.
 
 ## Design Notes
 

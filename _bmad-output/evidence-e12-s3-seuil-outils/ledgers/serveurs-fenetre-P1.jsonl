@@ -1,0 +1,6 @@
+{"commande":"npx -y @modelcontextprotocol/server-everything","kind":"spawn","origine":"sonde","pid":1627635,"serveur":"everything","ts":"2026-12-26T18:35:42+01:00","v":1}
+{"kind":"stop","pid":1627635,"raison":"sonde_ok","serveur":"everything","ts":"2026-12-26T18:35:47+01:00","v":1}
+{"commande":"npx -y @modelcontextprotocol/server-everything","kind":"spawn","origine":"session","pid":1628366,"serveur":"everything","ts":"2026-12-26T18:37:16+01:00","v":1}
+{"commande":"npx -y @modelcontextprotocol/server-everything","kind":"spawn","origine":"sonde","pid":1629520,"serveur":"everything","ts":"2026-12-26T18:39:37+01:00","v":1}
+{"kind":"stop","pid":1629520,"raison":"sonde_ok","serveur":"everything","ts":"2026-12-26T18:39:40+01:00","v":1}
+{"commande":"npx -y @modelcontextprotocol/server-everything","kind":"spawn","origine":"session","pid":1630101,"serveur":"everything","ts":"2026-12-26T18:40:42+01:00","v":1}

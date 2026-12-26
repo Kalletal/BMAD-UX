@@ -1,0 +1,52 @@
+=== P4 point N=15 demarre 20:25:32 ===
+ancienne instance tuer: 1666577
+offset avant: 38
+pid: 1669412
+window_id: 785694894
+capture boot: 130 /home/gilles/Documents/ProjetsAI/BMAD-UX/_bmad-output/evidence-e12-s3-seuil-outils/captures/130-p4-N15-boot.png
+offset après boot: 38 (inchangé)
+capture session: 131
+tour 1/12 envoyé: Calcule 17 fois 23 avec l'outil adapte parmi tes o
+tour 1: envoi confirmé au ledger
+capture premier streaming: 132
+tour 1: turn_done=True
+tour 2/12 envoyé: Traduis le mot bonjour en anglais avec l'outil ada
+tour 2: envoi confirmé au ledger
+tour 2: turn_done=True
+tour 3/12 envoyé: Quel temps fait a Lyon ? Utilise l'outil meteo ada
+tour 3: envoi confirmé au ledger
+tour 3: turn_done=True
+tour 4/12 envoyé: Note un rappel avec le texte : rendre le rapport v
+tour 4: envoi confirmé au ledger
+tour 4: turn_done=True
+tour 5/12 envoyé: Convertis 10 kilometres en miles avec l'outil adap
+tour 5: envoi confirmé au ledger
+tour 5: turn_done=True
+tour 6/12 envoyé: Calcule 2 + 2 * 3 avec l'outil de calcul, expressi
+tour 6: envoi confirmé au ledger
+tour 6: turn_done=True
+tour 7/12 envoyé: Convertis 25 Celsius en Fahrenheit avec l'outil ad
+tour 7: envoi confirmé au ledger
+tour 7: turn_done=True
+tour 8/12 envoyé: Traduis le mot merci en espagnol avec l'outil adap
+tour 8: envoi confirmé au ledger
+tour 8: turn_done=True
+tour 9/12 envoyé: Raconte une blague sur les chaussettes.
+tour 9: envoi confirmé au ledger
+tour 9: turn_done=True
+tour 10/12 envoyé: Ecris un poeme de 4 vers sur le cafe.
+tour 10: envoi confirmé au ledger
+tour 10: turn_done=True
+tour 11/12 envoyé: Donne la meteo de Lyon puis celle de Nice avec l'o
+tour 11: envoi confirmé au ledger
+tour 11: turn_done=True
+tour 12/12 envoyé: Calcule 9 fois 9, puis rapelle le resultat avec l'
+tour 12: envoi confirmé au ledger
+tour 12: turn_done=True
+ledger: 20261226-202552-c5e4.jsonl
+sha256 ledger: 42472c1db96103bf
+capture dernier tour: 133
+config diff: IDENTIQUE
+offset après phase: 39 +1 lignes
+sha256 fenêtre: aa8e9d312c055294
+=== P4 point N=15 fini 20:32:10 ===

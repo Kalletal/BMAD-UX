@@ -1,0 +1,29 @@
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py","kind":"spawn","origine":"sonde","pid":1459052,"serveur":"fixture","ts":"2026-12-26T11:54:44+01:00","v":1}
+{"kind":"stop","pid":1459052,"raison":"sonde_ok","serveur":"fixture","ts":"2026-12-26T11:54:44+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py","kind":"spawn","origine":"sonde","pid":1459152,"serveur":"fixture","ts":"2026-12-26T11:54:59+01:00","v":1}
+{"kind":"stop","pid":1459152,"raison":"sonde_ok","serveur":"fixture","ts":"2026-12-26T11:54:59+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py","kind":"spawn","origine":"sonde","pid":1461643,"serveur":"fixture","ts":"2026-12-26T11:57:14+01:00","v":1}
+{"kind":"stop","pid":1461643,"raison":"sonde_ok","serveur":"fixture","ts":"2026-12-26T11:57:14+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py muet","kind":"spawn","origine":"sonde","pid":1462014,"serveur":"muet","ts":"2026-12-26T11:58:08+01:00","v":1}
+{"kind":"stop","pid":1462014,"raison":"timeout","serveur":"muet","ts":"2026-12-26T11:58:38+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py","kind":"spawn","origine":"sonde","pid":1470610,"serveur":"fixture","ts":"2026-12-26T12:01:16+01:00","v":1}
+{"kind":"stop","pid":1470610,"raison":"sonde_ok","serveur":"fixture","ts":"2026-12-26T12:01:16+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py muet","kind":"spawn","origine":"sonde","pid":1471196,"serveur":"muet","ts":"2026-12-26T12:02:43+01:00","v":1}
+{"kind":"stop","pid":1471196,"raison":"retrait","serveur":"muet","ts":"2026-12-26T12:02:52+01:00","v":1}
+{"kind":"stop","pid":1471196,"raison":"sonde_echec","serveur":"muet","ts":"2026-12-26T12:02:52+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py","kind":"spawn","origine":"sonde","pid":1472019,"serveur":"fixture","ts":"2026-12-26T12:04:12+01:00","v":1}
+{"kind":"stop","pid":1472019,"raison":"sonde_ok","serveur":"fixture","ts":"2026-12-26T12:04:12+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py muet","kind":"spawn","origine":"sonde","pid":1472099,"serveur":"muet","ts":"2026-12-26T12:04:23+01:00","v":1}
+{"kind":"stop","pid":1472099,"raison":"retrait","serveur":"muet","ts":"2026-12-26T12:04:26+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fix","kind":"spawn","origine":"sonde","pid":1472272,"serveur":"second","ts":"2026-12-26T12:04:48+01:00","v":1}
+{"kind":"stop","pid":1472272,"raison":"sonde_echec","serveur":"second","ts":"2026-12-26T12:04:48+01:00","v":1}
+{"commande":"python3 /tmp/fx.py","kind":"spawn","origine":"sonde","pid":1472921,"serveur":"second","ts":"2026-12-26T12:06:32+01:00","v":1}
+{"kind":"stop","pid":1472921,"raison":"sonde_ok","serveur":"second","ts":"2026-12-26T12:06:32+01:00","v":1}
+{"commande":"python3 /home/gilles/.lmstudio/scratchpads/bf/e12-s2-visual/mcp_fixture.py","kind":"spawn","origine":"sonde","pid":1473128,"serveur":"fixture","ts":"2026-12-26T12:07:02+01:00","v":1}
+{"kind":"stop","pid":1473128,"raison":"sonde_ok","serveur":"fixture","ts":"2026-12-26T12:07:02+01:00","v":1}
+{"commande":"python3 /tmp/fx.py","kind":"spawn","origine":"sonde","pid":1473131,"serveur":"second","ts":"2026-12-26T12:07:02+01:00","v":1}
+{"kind":"stop","pid":1473131,"raison":"sonde_ok","serveur":"second","ts":"2026-12-26T12:07:02+01:00","v":1}
+{"commande":"/usr/local/bin/computer-use-linux mcp","kind":"spawn","origine":"sonde","pid":1506704,"serveur":"computer-use-linux","ts":"2026-12-26T13:40:04+01:00","v":1}
+{"kind":"stop","pid":1506704,"raison":"sonde_ok","serveur":"computer-use-linux","ts":"2026-12-26T13:40:04+01:00","v":1}
+{"commande":"/usr/local/bin/computer-use-linux mcp","kind":"spawn","origine":"sonde","pid":1506788,"serveur":"computer-use-linux","ts":"2026-12-26T13:40:18+01:00","v":1}
+{"kind":"stop","pid":1506788,"raison":"sonde_ok","serveur":"computer-use-linux","ts":"2026-12-26T13:40:18+01:00","v":1}

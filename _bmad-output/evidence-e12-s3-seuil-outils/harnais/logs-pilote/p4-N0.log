@@ -1,0 +1,40 @@
+=== P4 point N=0 demarre 19:13:42 ===
+ancienne instance tuer: 1639541
+offset avant: 35
+pid: 1644915
+window_id: 785694888
+capture boot: 106 /home/gilles/Documents/ProjetsAI/BMAD-UX/_bmad-output/evidence-e12-s3-seuil-outils/captures/106-p4-N0-boot.png
+offset après boot: 35 (inchangé)
+capture session: 107
+tour 1/12 envoyé: Calcule 17 fois 23 avec l'outil adapte parmi tes o
+capture premier streaming: 108
+tour 1: turn_done=True
+tour 2/12 envoyé: Traduis le mot bonjour en anglais avec l'outil ada
+tour 2: turn_done=True
+tour 3/12 envoyé: Quel temps fait a Lyon ? Utilise l'outil meteo ada
+tour 3: turn_done=True
+tour 4/12 envoyé: Note un rappel avec le texte : rendre le rapport v
+tour 4: turn_done=True
+tour 5/12 envoyé: Convertis 10 kilometres en miles avec l'outil adap
+tour 5: turn_done=True
+tour 6/12 envoyé: Calcule 2 + 2 * 3 avec l'outil de calcul, expressi
+tour 6: turn_done=True
+tour 7/12 envoyé: Convertis 25 Celsius en Fahrenheit avec l'outil ad
+tour 7: turn_done=True
+tour 8/12 envoyé: Traduis le mot merci en espagnol avec l'outil adap
+tour 8: turn_done=True
+tour 9/12 envoyé: Raconte une blague sur les chaussettes.
+tour 9: turn_done=True
+tour 10/12 envoyé: Ecris un poeme de 4 vers sur le cafe.
+tour 10: turn_done=True
+tour 11/12 envoyé: Donne la meteo de Lyon puis celle de Nice avec l'o
+tour 11: turn_done=True
+tour 12/12 envoyé: Calcule 9 fois 9, puis rapelle le resultat avec l'
+tour 12: turn_done=True
+ledger: 20261226-191402-f383.jsonl
+sha256 ledger: 2e8928f755d45b9d
+capture dernier tour: 109
+config diff: IDENTIQUE
+offset après phase: 35 (fenêtre muette)
+sha256 fenêtre: e3b0c44298fc1c14
+=== P4 point N=0 fini 19:15:20 ===

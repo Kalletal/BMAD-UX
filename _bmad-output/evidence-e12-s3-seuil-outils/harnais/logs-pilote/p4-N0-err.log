@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/tmp/p4-driver.py", line 94, in <module>
+    wins = json.loads(m["result"]["content"][0]["text"]).get("windows")
+    ^^
+IndexError: list index out of range

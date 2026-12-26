@@ -1,0 +1,10 @@
+# Config DEDIÉE E12 S3 — instance isolée (XDG_CONFIG_HOME). La config de Gilles (~/.config/bma-studio/config.toml) n'est jamais écrite par ce germe.
+url = http://100.122.213.77:1234/v1
+cle_api = 
+timeout_s = 30
+modele = qwen4-35b-a3b
+seuil_compactage = 93.75
+methode_compactage = hybride
+compactage_automatique = 1
+budget_calibre = 16384
+url_searxng = 

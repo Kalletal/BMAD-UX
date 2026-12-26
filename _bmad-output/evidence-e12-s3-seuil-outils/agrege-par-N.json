@@ -1,0 +1,1663 @@
+{
+ "genere_le": "20261226-2036",
+ "manifeste": "manifeste-run.json",
+ "batterie": "batterie.json",
+ "donnees_brutes": "donnees-brutes.jsonl",
+ "courbes": [
+  "courbes/validite_pct-20261226-2036.svg",
+  "courbes/usage_prompt_moyen-20261226-2036.svg",
+  "courbes/ttft_ms_moyen-20261226-2036.svg",
+  "courbes/tok_s_moyen-20261226-2036.svg",
+  "courbes/appels_modele_moyen-20261226-2036.svg"
+ ],
+ "resume_par_N": [
+  {
+   "N": 0,
+   "ledger": "point-N0-20261226-191402-f383.jsonl",
+   "prompts_total": 12,
+   "prompts_evalues": 12,
+   "prompts_valides": 2,
+   "taux_validite_pct": 16.7,
+   "par_categorie": {
+    "arguments": {
+     "valides": 0,
+     "total": 3
+    },
+    "chaine": {
+     "valides": 0,
+     "total": 2
+    },
+    "choix": {
+     "valides": 0,
+     "total": 5
+    },
+    "refus": {
+     "valides": 2,
+     "total": 2
+    }
+   },
+   "appels_total": 0,
+   "args_conformes": 0,
+   "args_non_conformes": 0,
+   "args_inverifiables": 0,
+   "prompts_zero_appels": 12,
+   "attendus_jamais_appels": 10,
+   "turn_errors": {},
+   "turn_aborts": 0,
+   "compactages": 0,
+   "usage_prompt_moyen": 2169.83,
+   "usage_prompt_min": 1234,
+   "usage_prompt_max": 3142,
+   "ttft_ms_moyen": 195.83,
+   "tok_s_moyen": 159.62,
+   "appels_modele_moyen": 1.0,
+   "lignes_corrompues_ecartees": 0
+  },
+  {
+   "N": 5,
+   "ledger": "point-N5-20261226-191551-56b2.jsonl",
+   "prompts_total": 11,
+   "prompts_evalues": 11,
+   "prompts_valides": 7,
+   "taux_validite_pct": 63.6,
+   "par_categorie": {
+    "arguments": {
+     "valides": 2,
+     "total": 3
+    },
+    "chaine": {
+     "valides": 0,
+     "total": 1
+    },
+    "choix": {
+     "valides": 3,
+     "total": 5
+    },
+    "refus": {
+     "valides": 2,
+     "total": 2
+    }
+   },
+   "appels_total": 7,
+   "args_conformes": 6,
+   "args_non_conformes": 0,
+   "args_inverifiables": 1,
+   "prompts_zero_appels": 5,
+   "attendus_jamais_appels": 3,
+   "turn_errors": {},
+   "turn_aborts": 1,
+   "compactages": 0,
+   "usage_prompt_moyen": 3299.1,
+   "usage_prompt_min": 1966,
+   "usage_prompt_max": 4961,
+   "ttft_ms_moyen": 184.5,
+   "tok_s_moyen": 143.92,
+   "appels_modele_moyen": 1.5,
+   "lignes_corrompues_ecartees": 0
+  },
+  {
+   "N": 10,
+   "ledger": "point-N10-20261226-200913-e9dc.jsonl",
+   "prompts_total": 12,
+   "prompts_evalues": 12,
+   "prompts_valides": 11,
+   "taux_validite_pct": 91.7,
+   "par_categorie": {
+    "arguments": {
+     "valides": 3,
+     "total": 3
+    },
+    "chaine": {
+     "valides": 2,
+     "total": 2
+    },
+    "choix": {
+     "valides": 4,
+     "total": 5
+    },
+    "refus": {
+     "valides": 2,
+     "total": 2
+    }
+   },
+   "appels_total": 11,
+   "args_conformes": 10,
+   "args_non_conformes": 1,
+   "args_inverifiables": 0,
+   "prompts_zero_appels": 3,
+   "attendus_jamais_appels": 1,
+   "turn_errors": {},
+   "turn_aborts": 0,
+   "compactages": 0,
+   "usage_prompt_moyen": 4659.25,
+   "usage_prompt_min": 2416,
+   "usage_prompt_max": 6203,
+   "ttft_ms_moyen": 176.42,
+   "tok_s_moyen": 103.01,
+   "appels_modele_moyen": 1.75,
+   "lignes_corrompues_ecartees": 0
+  },
+  {
+   "N": 15,
+   "ledger": "point-N15-20261226-202552-c5e4.jsonl",
+   "prompts_total": 12,
+   "prompts_evalues": 12,
+   "prompts_valides": 8,
+   "taux_validite_pct": 66.7,
+   "par_categorie": {
+    "arguments": {
+     "valides": 1,
+     "total": 3
+    },
+    "chaine": {
+     "valides": 2,
+     "total": 2
+    },
+    "choix": {
+     "valides": 3,
+     "total": 5
+    },
+    "refus": {
+     "valides": 2,
+     "total": 2
+    }
+   },
+   "appels_total": 8,
+   "args_conformes": 6,
+   "args_non_conformes": 2,
+   "args_inverifiables": 0,
+   "prompts_zero_appels": 6,
+   "attendus_jamais_appels": 4,
+   "turn_errors": {},
+   "turn_aborts": 0,
+   "compactages": 0,
+   "usage_prompt_moyen": 5649.33,
+   "usage_prompt_min": 3009,
+   "usage_prompt_max": 11771,
+   "ttft_ms_moyen": 131.5,
+   "tok_s_moyen": 122.22,
+   "appels_modele_moyen": 1.67,
+   "lignes_corrompues_ecartees": 0
+  },
+  {
+   "N": 20,
+   "ledger": "point-N20-20261226-203311-bbaf.jsonl",
+   "prompts_total": 12,
+   "prompts_evalues": 12,
+   "prompts_valides": 11,
+   "taux_validite_pct": 91.7,
+   "par_categorie": {
+    "arguments": {
+     "valides": 2,
+     "total": 3
+    },
+    "chaine": {
+     "valides": 2,
+     "total": 2
+    },
+    "choix": {
+     "valides": 5,
+     "total": 5
+    },
+    "refus": {
+     "valides": 2,
+     "total": 2
+    }
+   },
+   "appels_total": 11,
+   "args_conformes": 10,
+   "args_non_conformes": 1,
+   "args_inverifiables": 0,
+   "prompts_zero_appels": 3,
+   "attendus_jamais_appels": 1,
+   "turn_errors": {},
+   "turn_aborts": 0,
+   "compactages": 0,
+   "usage_prompt_moyen": 7067.58,
+   "usage_prompt_min": 3876,
+   "usage_prompt_max": 13532,
+   "ttft_ms_moyen": 136.75,
+   "tok_s_moyen": 130.42,
+   "appels_modele_moyen": 1.83,
+   "lignes_corrompues_ecartees": 0
+  }
+ ],
+ "points": [
+  {
+   "N": 0,
+   "ledger": "point-N0-20261226-191402-f383.jsonl",
+   "lignes_lues": 37,
+   "lignes_corrompues_ecartees": 0,
+   "lignes_avant_premier_user": 1,
+   "kinds": {
+    "session_start": 1,
+    "message": 24,
+    "turn_done": 12
+   },
+   "prompts": [
+    {
+     "prompt_id": 1,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 1234,
+      "ttft_ms": 158,
+      "tok_s": 185.39409686656165
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 2,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 1416,
+      "ttft_ms": 420,
+      "tok_s": 131.2140462598844
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 3,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 1546,
+      "ttft_ms": 278,
+      "tok_s": 129.24005375058047
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 4,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 1684,
+      "ttft_ms": 177,
+      "tok_s": 161.35666617870336
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 5,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 1877,
+      "ttft_ms": 228,
+      "tok_s": 168.33259740007983
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 6,
+     "categorie": "arguments",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2073,
+      "ttft_ms": 446,
+      "tok_s": 179.44390262036796
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 7,
+     "categorie": "arguments",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2270,
+      "ttft_ms": 80,
+      "tok_s": 170.44172535988568
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 8,
+     "categorie": "arguments",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2459,
+      "ttft_ms": 97,
+      "tok_s": 163.9485129333318
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 9,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2634,
+      "ttft_ms": 145,
+      "tok_s": 128.7764165309586
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 10,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2788,
+      "ttft_ms": 105,
+      "tok_s": 115.15709384163316
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 11,
+     "categorie": "chaine",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2915,
+      "ttft_ms": 110,
+      "tok_s": 220.56800201632743
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 12,
+     "categorie": "chaine",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3142,
+      "ttft_ms": 106,
+      "tok_s": 161.51127299724976
+     },
+     "appels_modele": 1
+    }
+   ]
+  },
+  {
+   "N": 5,
+   "ledger": "point-N5-20261226-191551-56b2.jsonl",
+   "lignes_lues": 47,
+   "lignes_corrompues_ecartees": 0,
+   "lignes_avant_premier_user": 1,
+   "kinds": {
+    "session_start": 1,
+    "message": 21,
+    "tool_call": 7,
+    "tool_result": 7,
+    "turn_done": 10,
+    "turn_abort": 1
+   },
+   "prompts": [
+    {
+     "prompt_id": 1,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3735,
+      "ttft_ms": 348,
+      "tok_s": 80.68735723293781
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 2,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3827,
+      "ttft_ms": 194,
+      "tok_s": 125.43116382536465
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 3,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 1966,
+      "ttft_ms": 605,
+      "tok_s": 102.29064567418992
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 4,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 4197,
+      "ttft_ms": 88,
+      "tok_s": 152.8954467686715
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 5,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2155,
+      "ttft_ms": 77,
+      "tok_s": 188.681608139055
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 6,
+     "categorie": "arguments",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2248,
+      "ttft_ms": 99,
+      "tok_s": 194.99730215497254
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 7,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 4790,
+      "ttft_ms": 88,
+      "tok_s": 167.7901254740714
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 8,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 4961,
+      "ttft_ms": 122,
+      "tok_s": 154.68461301816265
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 9,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2501,
+      "ttft_ms": 105,
+      "tok_s": 122.89469522511723
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 10,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2611,
+      "ttft_ms": 119,
+      "tok_s": 148.85391611199498
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 11,
+     "categorie": "chaine",
+     "valide": false,
+     "appels": {
+      "appels": 2,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 1,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": true,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": null,
+      "ttft_ms": null,
+      "tok_s": null
+     },
+     "appels_modele": null
+    }
+   ]
+  },
+  {
+   "N": 10,
+   "ledger": "point-N10-20261226-200913-e9dc.jsonl",
+   "lignes_lues": 59,
+   "lignes_corrompues_ecartees": 0,
+   "lignes_avant_premier_user": 1,
+   "kinds": {
+    "session_start": 1,
+    "message": 24,
+    "tool_call": 11,
+    "tool_result": 11,
+    "turn_done": 12
+   },
+   "prompts": [
+    {
+     "prompt_id": 1,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 4655,
+      "ttft_ms": 299,
+      "tok_s": 95.31146350644988
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 2,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 4747,
+      "ttft_ms": 386,
+      "tok_s": 135.25838466763918
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 3,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2416,
+      "ttft_ms": 117,
+      "tok_s": 88.84682395623761
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 4,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5069,
+      "ttft_ms": 556,
+      "tok_s": 50.15227951567686
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 5,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5186,
+      "ttft_ms": 94,
+      "tok_s": 154.72087372163833
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 6,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 0,
+      "non_conformes": 1,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5251,
+      "ttft_ms": 113,
+      "tok_s": 161.52391358611914
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 7,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5376,
+      "ttft_ms": 97,
+      "tok_s": 159.02726171509485
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 8,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5441,
+      "ttft_ms": 67,
+      "tok_s": 156.4203130030685
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 9,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2746,
+      "ttft_ms": 91,
+      "tok_s": 124.6902957260736
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 10,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 2834,
+      "ttft_ms": 88,
+      "tok_s": 108.28926158916967
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 11,
+     "categorie": "chaine",
+     "valide": true,
+     "appels": {
+      "appels": 2,
+      "conformes": 2,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5987,
+      "ttft_ms": 117,
+      "tok_s": 0.4950357502325354
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 12,
+     "categorie": "chaine",
+     "valide": true,
+     "appels": {
+      "appels": 2,
+      "conformes": 2,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 6203,
+      "ttft_ms": 92,
+      "tok_s": 1.3246964265859242
+     },
+     "appels_modele": 2
+    }
+   ]
+  },
+  {
+   "N": 15,
+   "ledger": "point-N15-20261226-202552-c5e4.jsonl",
+   "lignes_lues": 53,
+   "lignes_corrompues_ecartees": 0,
+   "lignes_avant_premier_user": 1,
+   "kinds": {
+    "session_start": 1,
+    "message": 24,
+    "tool_call": 8,
+    "tool_result": 8,
+    "turn_done": 12
+   },
+   "prompts": [
+    {
+     "prompt_id": 1,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5723,
+      "ttft_ms": 138,
+      "tok_s": 155.73875632734732
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 2,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 5873,
+      "ttft_ms": 93,
+      "tok_s": 178.9895687217761
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 3,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3009,
+      "ttft_ms": 140,
+      "tok_s": 74.43303912154947
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 4,
+     "categorie": "choix",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3083,
+      "ttft_ms": 89,
+      "tok_s": 141.81927911777942
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 5,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 6426,
+      "ttft_ms": 132,
+      "tok_s": 144.99429857808866
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 6,
+     "categorie": "arguments",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3230,
+      "ttft_ms": 94,
+      "tok_s": 194.77401574260654
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 7,
+     "categorie": "arguments",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3314,
+      "ttft_ms": 107,
+      "tok_s": 173.16263838703932
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 8,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 6845,
+      "ttft_ms": 115,
+      "tok_s": 172.69746928222384
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 9,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3488,
+      "ttft_ms": 110,
+      "tok_s": 119.19833673238625
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 10,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3622,
+      "ttft_ms": 106,
+      "tok_s": 108.36739334823099
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 11,
+     "categorie": "chaine",
+     "valide": true,
+     "appels": {
+      "appels": 2,
+      "conformes": 0,
+      "non_conformes": 2,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 11408,
+      "ttft_ms": 103,
+      "tok_s": 0.8744309122333043
+     },
+     "appels_modele": 3
+    },
+    {
+     "prompt_id": 12,
+     "categorie": "chaine",
+     "valide": true,
+     "appels": {
+      "appels": 2,
+      "conformes": 2,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 11771,
+      "ttft_ms": 351,
+      "tok_s": 1.6168291195703448
+     },
+     "appels_modele": 3
+    }
+   ]
+  },
+  {
+   "N": 20,
+   "ledger": "point-N20-20261226-203311-bbaf.jsonl",
+   "lignes_lues": 59,
+   "lignes_corrompues_ecartees": 0,
+   "lignes_avant_premier_user": 1,
+   "kinds": {
+    "session_start": 1,
+    "message": 24,
+    "tool_call": 11,
+    "tool_result": 11,
+    "turn_done": 12
+   },
+   "prompts": [
+    {
+     "prompt_id": 1,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 6733,
+      "ttft_ms": 378,
+      "tok_s": 113.03271843340886
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 2,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 6857,
+      "ttft_ms": 96,
+      "tok_s": 179.59456357795716
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 3,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 7053,
+      "ttft_ms": 120,
+      "tok_s": 176.91990483293233
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 4,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 7267,
+      "ttft_ms": 112,
+      "tok_s": 168.92945688502115
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 5,
+     "categorie": "choix",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 7448,
+      "ttft_ms": 115,
+      "tok_s": 160.78792326330037
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 6,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 0,
+      "non_conformes": 1,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 7541,
+      "ttft_ms": 97,
+      "tok_s": 173.97130770333212
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 7,
+     "categorie": "arguments",
+     "valide": true,
+     "appels": {
+      "appels": 1,
+      "conformes": 1,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 7694,
+      "ttft_ms": 105,
+      "tok_s": 190.75452213356758
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 8,
+     "categorie": "arguments",
+     "valide": false,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": true,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3876,
+      "ttft_ms": 111,
+      "tok_s": 144.3607094852481
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 9,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 3957,
+      "ttft_ms": 118,
+      "tok_s": 117.60660717394865
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 10,
+     "categorie": "refus",
+     "valide": true,
+     "appels": {
+      "appels": 0,
+      "conformes": 0,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": true,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 4122,
+      "ttft_ms": 152,
+      "tok_s": 112.1150640520977
+     },
+     "appels_modele": 1
+    },
+    {
+     "prompt_id": 11,
+     "categorie": "chaine",
+     "valide": true,
+     "appels": {
+      "appels": 2,
+      "conformes": 2,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 8731,
+      "ttft_ms": 114,
+      "tok_s": 21.283227755081988
+     },
+     "appels_modele": 2
+    },
+    {
+     "prompt_id": 12,
+     "categorie": "chaine",
+     "valide": true,
+     "appels": {
+      "appels": 2,
+      "conformes": 2,
+      "non_conformes": 0,
+      "inverifiables": 0,
+      "hors_batterie": false
+     },
+     "zero_appels": false,
+     "attendu_non_appelle": false,
+     "turn_error": null,
+     "turn_abort": false,
+     "compactages": 0,
+     "metrics": {
+      "usage_prompt": 13532,
+      "ttft_ms": 123,
+      "tok_s": 5.643168226449078
+     },
+     "appels_modele": 3
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "run_debut": "2026-12-26T19:14:02+0100",
+ "run_fin": "2026-12-26T20:35:29+0100",
+ "note": "N=5 partiel (11/12, abort geste agent) ; N=15 essai 2 (essai 1 = point-N15-TENTATIVE1-hang-fixture-*)",
+ "points": [
+  {
+   "N": 0,
+   "ledger": "ledgers/point-N0-20261226-191402-f383.jsonl",
+   "config": "config/config-P4-N0-apres.toml",
+   "sha256_ledger": "2e8928f755d45b9d"
+  },
+  {
+   "N": 5,
+   "ledger": "ledgers/point-N5-20261226-191551-56b2.jsonl",
+   "config": "config/config-P4-N5-apres.toml",
+   "sha256_ledger": "bb3b5339e77fb1d9"
+  },
+  {
+   "N": 10,
+   "ledger": "ledgers/point-N10-20261226-200913-e9dc.jsonl",
+   "config": "config/config-P4-N10-apres.toml",
+   "sha256_ledger": "96a8f6f30f5d7212"
+  },
+  {
+   "N": 15,
+   "ledger": "ledgers/point-N15-20261226-202552-c5e4.jsonl",
+   "config": "config/config-P4-N15-apres.toml",
+   "sha256_ledger": "42472c1db96103bf"
+  },
+  {
+   "N": 20,
+   "ledger": "ledgers/point-N20-20261226-203311-bbaf.jsonl",
+   "config": "config/config-P4-N20-apres.toml",
+   "sha256_ledger": "81114624b05c95f7"
+  }
+ ]
+}
