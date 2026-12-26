@@ -3,7 +3,7 @@ title: 'Preuve hitl : serveur stdio réel, défaut survit au redémarrage, seuil
 type: feature
 ticket: '3'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: 'a7eff41c329a00962e922cd8d0d1891c81b60d92'
 route: full
 route_source: auto
