@@ -302,8 +302,8 @@ pub fn angle_siege(i: usize, n: usize) -> f32 {
 pub struct EtatDashboard {
     pub roster: Vec<bmad_core::Membre>,
     pub lignes: Vec<LigneSession>,
-    /// Survol du dock épics (languette OU panneau) — le panneau reste ouvert tant que la souris
-    /// y vit (contrat v1 : sortie de souris → refermeture).
+    /// Survol OU clic du dock épics (languette OU panneau) — le panneau reste ouvert tant que la
+    /// souris y vit, état vide compris (contrat v1 : sortie de souris → refermeture ; backlog 15).
     pub dock_survol: bool,
     /// Dernier copie « Copier la commande » : `(commande, instant)` — pied de confirmation
     /// affiché ~1,5 s puis retiré (même idiome que la palette).
@@ -931,7 +931,9 @@ fn peindre_dock(
         pos2(rect.right() - w_tab, rect.center().y - h_tab / 2.0),
         pos2(rect.right(), rect.center().y + h_tab / 2.0),
     );
-    let resp_tab = ui.interact(rect_tab, Id::new("dash_dock_tab"), Sense::hover());
+    // Backlog 15 (REQ-01) : le clic ouvre le panneau — la languette était hover-only ;
+    // `clicked()` amorce `dock_survol` plus bas pour que le clic suffise seul.
+    let resp_tab = ui.interact(rect_tab, Id::new("dash_dock_tab"), Sense::click());
     let r_tab = CornerRadius {
         nw: (12.0 * p).round() as u8,
         ne: CornerRadius::ZERO.ne,
@@ -948,7 +950,12 @@ fn peindre_dock(
         y += pas_ligne;
     }
 
-    // Panel ouvert ⇔ languette survolée OU souris déjà dans le panneau (pas de flicker au bord).
+    // Backlog 15 (REQ-01) : un clic amorce le maintien — le cycle de vie reste celui du contrat v1
+    // (refermeture à la sortie de souris, état vide compris).
+    if resp_tab.clicked() {
+        etat.dock_survol = true;
+    }
+    // Panel ouvert ⇔ languette survolée OU cliquée OU souris déjà dans le panneau (pas de flicker au bord).
     let panel_ouvert = resp_tab.hovered() || etat.dock_survol;
     if !panel_ouvert {
         etat.dock_survol = false;
@@ -966,6 +973,10 @@ fn peindre_dock(
     painter.rect_filled(rect_panel, r_panel, super::PANEL);
     painter.rect_stroke(rect_panel, r_panel, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
 
+    // Souris dans le panneau OU sur la languette ⇒ le dock reste ouvert (contrat v1 ;
+    // backlog 15 REQ-03/06 : uniformément, y compris en état vide).
+    let dans_panel = ui.input(|i| i.pointer.latest_pos()).is_some_and(|pt| rect_panel.contains(pt));
+
     let g_micro = galley(ui, "ÉPICS · PROCHAINE ACTION", 10.0, super::FAINT);
     painter.galley(pos2(rect_panel.left() + pad, rect_panel.top() + 14.0 * p), g_micro, super::FAINT);
 
@@ -976,7 +987,13 @@ fn peindre_dock(
             g_vide,
             super::FAINT,
         );
-        etat.dock_survol = false; // ce retour saute la mise à jour finale : reset sinon le panneau reste bloqué ouvert.
+        // Backlog 15 (REQ-03/06) : même maintien que le cas non vide — l'early return précédent
+        // reset `dock_survol`, si bien qu'en état vide le panneau se refermait dès que la souris
+        // quitte la languette (asymétrie avec le cas non vide).
+        etat.dock_survol = resp_tab.hovered() || dans_panel;
+        if etat.dock_survol {
+            ui.ctx().request_repaint();
+        }
         return;
     }
 
@@ -1033,8 +1050,6 @@ fn peindre_dock(
         y += h_carte + 8.0 * p;
     }
 
-    // Souris dans le panneau OU sur la languette ⇒ le dock reste ouvert (contrat v1).
-    let dans_panel = ui.input(|i| i.pointer.latest_pos()).is_some_and(|pt| rect_panel.contains(pt));
     etat.dock_survol = resp_tab.hovered() || dans_panel;
     if etat.dock_survol {
         ui.ctx().request_repaint(); // hover en cours : le panel suit le pointeur sans event disque.
