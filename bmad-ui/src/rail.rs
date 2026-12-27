@@ -623,8 +623,11 @@ pub fn astuce_sessions(n: usize) -> String {
 /// Wording FIGÉ de l'état vide P3 (E06-REQ-03, décision Q2 Gilles 2026-12-22) : REMPLACE le
 /// placeholder E04-REQ-04 (« — hors ligne — pas de moteur », faux depuis S1) ; principe
 /// d'honnêteté respecté — aucun chiffre ni état inventé.
+// « + » ASCII : le « ＋ » pleine chasse (U+FF0B) est un tofu carré dans la police egui (constaté
+// Gilles 2026-12-27 sur ce bouton et le champ de création) — décision : « + » sans dépendance
+// de glyphe, même signe (le wording FIGÉ Q2 cède pour ce glyphe seulement).
 pub const W_SESSIONS_VIDE: &str =
-    "Aucune session pour l'instant — ouvre-en une avec « ＋ Nouvelle conversation ».";
+    "Aucune session pour l'instant — ouvre-en une avec « + Nouvelle conversation ».";
 
 /// Géométrie des lignes du panneau (mockup `sessions.png`) : 50 px + 4 px d'espace, pad 12 px.
 pub const LIGNE_SESSIONS_H: f32 = 50.0;
@@ -1156,10 +1159,12 @@ pub struct GestesPile {
 /// Wording FIGÉ du roster vide (EXPERIENCE § sélecteur, mot pour mot) — pas d'impasse rouge.
 pub const W_ROSTER_VIDE: &str =
     "Aucun agent trouvé sur le disque — rien à choisir pour l'instant ; le roster réel arrive avec les profils.";
-/// Retour « ← Sessions » (contrat E06-REQ-01).
+/// Retour « ← Sessions » (contrat E06-REQ-01). Le rendu natif dessine la flèche AU TRAIT :
+/// le « ← » U+2190 est un tofu de la police embarquée Ubuntu-Light (carré signalé Gilles
+/// 2026-12-27 sur le sélecteur) — le wording du comp survit mot pour mot.
 pub const W_RETOUR_SESSIONS: &str = "← Sessions";
 /// Bouton d'entrée du flux (contrat E06-REQ-01).
-pub const W_NOUVELLE_CONVERSATION: &str = "＋ Nouvelle conversation";
+pub const W_NOUVELLE_CONVERSATION: &str = "+ Nouvelle conversation";
 
 fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect, etat: &mut EtatSessions, actif: bool) -> GestesSessions {
     let mut gestes = GestesSessions::default();
@@ -1338,11 +1343,19 @@ fn peindre_selecteur(ui: &egui::Ui, corps: Rect, etat: &mut EtatSessions, actif:
     let p = ui.pixels_per_point();
     let pad = 20.0 * p;
 
-    // « ← Sessions » revient (même idiome que l'arborescence du panneau projet).
+    // « ← Sessions » revient (même idiome que l'arborescence du panneau projet) — flèche
+    // VECTORIELLE au trait (le « ← » U+2190 est un tofu Ubuntu-Light ; décision 2026-12-27,
+    // même lignée que le « + » ASCII du champ de création), galley « Sessions » à droite.
+    let texte_retour = W_RETOUR_SESSIONS.trim_start_matches('←').trim().to_owned();
     let g_retour = ui.ctx().fonts(|f| {
-        f.layout_no_wrap(W_RETOUR_SESSIONS.to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::MUTED)
+        f.layout_no_wrap(texte_retour, egui::FontId::new(11.5, egui::FontFamily::Proportional), super::MUTED)
     });
-    let rect_retour = Rect::from_min_size(pos2(corps.left() + pad, corps.top() + 8.0 * p), egui::vec2(g_retour.size().x + 12.0 * p, 24.0 * p));
+    let fl = 9.0 * p;    // corps horizontal de la flèche
+    let tete = 4.0 * p;  // demi-longueur des barbes
+    let rect_retour = Rect::from_min_size(
+        pos2(corps.left() + pad, corps.top() + 8.0 * p),
+        egui::vec2(6.0 * p + fl + 5.0 * p + g_retour.size().x + 12.0 * p, 24.0 * p),
+    );
     if actif {
         let resp = ui.interact(rect_retour, Id::new("sessions_retour"), Sense::click());
         if resp.hovered() {
@@ -1356,11 +1369,13 @@ fn peindre_selecteur(ui: &egui::Ui, corps: Rect, etat: &mut EtatSessions, actif:
             gestes.retour = true;
         }
     }
-    ui.painter().galley(
-        pos2(rect_retour.center().x - g_retour.size().x * 0.5, rect_retour.center().y - g_retour.size().y * 0.5),
-        g_retour,
-        super::MUTED,
-    );
+    let cy = rect_retour.center().y;
+    let x0 = rect_retour.left() + 6.0 * p;
+    let st = Stroke::new(1.4 * p, super::MUTED);
+    ui.painter().line_segment([pos2(x0, cy), pos2(x0 + fl, cy)], st);
+    ui.painter().line_segment([pos2(x0, cy), pos2(x0 + tete, cy - tete)], st);
+    ui.painter().line_segment([pos2(x0, cy), pos2(x0 + tete, cy + tete)], st);
+    ui.painter().galley(pos2(x0 + fl + 5.0 * p, cy - g_retour.size().y * 0.5), g_retour, super::MUTED);
 
     let liste_haut = corps.top() + 40.0 * p;
 
@@ -2179,8 +2194,8 @@ mod tests_nav {
     fn sessions_etat_vide_contractuel() {
         assert_eq!(
             W_SESSIONS_VIDE,
-            "Aucune session pour l'instant — ouvre-en une avec « ＋ Nouvelle conversation »."
-        );
+            "Aucune session pour l'instant — ouvre-en une avec « + Nouvelle conversation »."
+        ); // glyphe « + » ASCII (décision 2026-12-27 — le « ＋ » U+FF0B est un tofu egui).
         assert!(!W_SESSIONS_VIDE.chars().any(|c| c.is_ascii_digit()), "aucun chiffre inventé");
     }
 

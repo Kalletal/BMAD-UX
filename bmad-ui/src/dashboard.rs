@@ -901,7 +901,7 @@ fn peindre_table(
     let txt_inv = if complete {
         format!("— Table complète · {n}/{MAX_SEATS}")
     } else {
-        format!("＋ Inviter un agent · {n}/{MAX_SEATS}")
+        format!("+ Inviter un agent · {n}/{MAX_SEATS}") // « + » ASCII — le « ＋ » U+FF0B est un tofu egui (décision 2026-12-27).
     };
     let g_inv = galley(ui, &txt_inv, 11.9, super::ACCENT);
     let size_inv = vec2(g_inv.size().x + 34.0 * p, 36.0 * p);

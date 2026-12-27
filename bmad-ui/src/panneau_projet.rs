@@ -89,8 +89,10 @@ pub const W_VIDE: &str = "(vide)";
 /// Tag dossier illisible — trou tracé : le comp ne couvre pas EACCES à la lecture ; INV-2 exige
 /// l'honnêteté, le tag tient le même emplacement visuel que « (vide) » (Design Notes du plan).
 pub const W_ILLISIBLE: &str = "(illisible)";
-/// Nom pré-rempli du champ de création (comp `value="nouveau-dossier"`).
-pub const W_NOM_DEFAUT: &str = "nouveau-dossier";
+/// Nom pré-rempli du champ de création — le comp portait `value="nouveau-dossier"`, mais
+/// décision Gilles 2026-12-27 : AUCUN tiré entre « nouveau » et « dossier » (la valeur du comp
+/// cède pour ce wording).
+pub const W_NOM_DEFAUT: &str = "nouveau dossier";
 /// Indice du champ de création (comp `.new-input .ok`).
 pub const W_INDICE_CREATION: &str = "Entrée : créer · Échap : annuler";
 /// Erreur typée — nom vide (comp `errLine='Nom de dossier vide.'`).
@@ -778,7 +780,10 @@ fn peindre_toolbar(
         f.layout_no_wrap("Nouveau dossier".to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::TEXT)
     });
     let galley_plus = ui.ctx().fonts(|f| {
-        f.layout_no_wrap("＋".to_owned(), egui::FontId::new(13.0, egui::FontFamily::Proportional), super::ACCENT)
+        // « + » ASCII : le « ＋ » pleine chasse du comp (U+FF0B) est un tofu carré dans la police
+        // embarquée egui (carré constaté Gilles 2026-12-27 — même glyphe sur les boutons Sessions
+        // et dashboard) ; « + » rend le même signe sans dépendance de glyphe.
+        f.layout_no_wrap("+".to_owned(), egui::FontId::new(13.0, egui::FontFamily::Proportional), super::ACCENT)
     });
     let (plus_x, plus_y) = (galley_plus.size().x, galley_plus.size().y);
     let texte_y = galley_texte.size().y; // tailles capturées AVANT les moves dans `galley`.
@@ -889,7 +894,12 @@ fn peindre_liste(
     if etat.creation.is_some() {
         let y_champ = contenu.top() + prefixe + k.map_or(0.0, |kk| kk as f32 * pas) - etat.scroll;
         let rect_saisie = Rect::from_min_size(pos2(contenu.left() + 8.0 * p, y_champ), egui::vec2(contenu.width() - 16.0 * p, H_SAISIE * p));
-        peindre_champ_creation(ui, peinture.clone(), rect_saisie, etat, actif, p, profondeur);
+        // Indentation comme ligne enfant (décision Gilles 2026-12-27) : le champ en place s'aligne
+        // sur la colonne enfant (guides + twisty) du dossier sélectionné ; 0 en tête de liste.
+        let indent = k
+            .and_then(|kk| lignes.get(kk.wrapping_sub(1)).map(|l| (l.profondeur as f32 + 1.0) * LARGEUR_GUIDE * p))
+            .unwrap_or(0.0);
+        peindre_champ_creation(ui, peinture.clone(), rect_saisie, etat, actif, p, indent);
     }
 
     // Fenêtrage REQ-06 : seules les lignes intersectant la vue sont peintes.
@@ -1111,22 +1121,27 @@ fn peindre_champ_creation(
     etat: &mut EtatPanneauProjet,
     _actif: bool,
     p: f32,
-    _profondeur: usize,
+    indent: f32,
 ) {
+    // Indentation comme ligne enfant (décision Gilles 2026-12-27) : en place, le champ s'aligne
+    // sur la colonne enfant du dossier choisi ; 0 en tête de liste.
+    let content_x = rect.left() + 6.0 * p + indent;
     peinture.rect_filled(rect, CornerRadius::ZERO, super::P2);
     peinture.line_segment(
-        [rect.min, pos2(rect.min.x, rect.max.y)],
+        [pos2(content_x, rect.min.y), pos2(content_x, rect.max.y)],
         Stroke::new(2.0 * p, super::ACCENT), // comp `border-left:2px solid var(--accent)`.
     );
     let g_plus = ui.ctx().fonts(|f| {
-        f.layout_no_wrap("＋".to_owned(), egui::FontId::new(13.0, egui::FontFamily::Proportional), super::ACCENT)
+        // « + » ASCII — le « ＋ » du comp (U+FF0B) est un tofu carré dans la police egui (constaté
+        // 2026-12-27) ; « + » rend le même signe sans dépendance de glyphe.
+        f.layout_no_wrap("+".to_owned(), egui::FontId::new(13.0, egui::FontFamily::Proportional), super::ACCENT)
     });
     let g_indice = ui.ctx().fonts(|f| {
         f.layout_no_wrap(W_INDICE_CREATION.to_owned(), egui::FontId::new(10.0, egui::FontFamily::Proportional), super::FAINT)
     });
-    let (plus_x, plus_y) = (g_plus.size().x, g_plus.size().y);
+    let (_plus_x, plus_y) = (g_plus.size().x, g_plus.size().y);
     let (indice_x, indice_y) = (g_indice.size().x, g_indice.size().y); // tailles AVANT les moves.
-    peinture.galley(pos2(rect.left() + 10.0 * p, rect.center().y - plus_y * 0.5), g_plus, super::ACCENT);
+    peinture.galley(pos2(content_x + 5.0 * p, rect.center().y - plus_y * 0.5), g_plus, super::ACCENT);
     peinture.galley(
         pos2(rect.right() - 8.0 * p - indice_x, rect.center().y - indice_y * 0.5),
         g_indice,
@@ -1136,7 +1151,7 @@ fn peindre_champ_creation(
     // Le TextEdit vit dans une sous-ui allouée entre le « ＋ » et l'indice. Le focus est demandé
     // UNE fois à l'ouverture : `focus_pris` est LU avant la closure (qui capture `nom`, emprunt
     // mutuel de `etat.creation`) et POSÉ après — pas de double emprunt.
-    let x_saisie = rect.left() + 10.0 * p + plus_x + 8.0 * p;
+    let x_saisie = content_x + (LARGEUR_TWISTY + 13.0 + 8.0) * p; // colonne NOM de la ligne enfant (twist 20 + icône 13 + jour 8) — le texte s'aligne sur les noms des enfants.
     let largeur_saisie = (rect.right() - 8.0 * p - indice_x - 8.0 * p - x_saisie).max(40.0 * p);
     let inner = Rect::from_min_size(pos2(x_saisie, rect.top()), egui::vec2(largeur_saisie, rect.height()));
     let focus_pris = etat.creation.as_ref().is_some_and(|c| c.focus_pris);
@@ -1148,7 +1163,7 @@ fn peindre_champ_creation(
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
         let edit = egui::TextEdit::singleline(nom)
             .id(Id::new("projet_champ_creation"))
-            .font(egui::FontId::new(12.5, egui::FontFamily::Proportional))
+            .font(egui::FontId::new(13.0, egui::FontFamily::Proportional)) // police du nom de ligne (comp `.row{font-size:.8rem}`)
             .text_color(super::TEXT)
             .frame(false)
             .desired_width(f32::INFINITY)

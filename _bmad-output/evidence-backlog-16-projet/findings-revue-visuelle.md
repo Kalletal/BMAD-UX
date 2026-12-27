@@ -233,3 +233,53 @@ vivante (**22** `22-echap-1-champ-ferme-app-vivante.png`) ; Esc#2 → le PROCESS
 
 Nettoyage : fixture supprimée ; l'instance de vérification s'est terminée par le geste lui-même
 (pas de kill) ; instances debug de Gilles intactes.
+
+## Addendum — polish visuel du champ de création + glyphes « + » / « ← » (demande Gilles 2026-12-27)
+
+Gilles : « problème d'indentation et de police de "nouveau-dossier". Il ne devrait pas y avoir
+de tiré, non plus entre "nouveau" et "dossier". Il y a également un carré, à gauche de
+"nouveau-dossier"… le carré apparaît également quand on veut créer une nouvelle conversation
+avec un agent. »
+
+**Décisions (Gilles 2026-12-27, reportées)** : nom par défaut « nouveau dossier » SANS tiré
+(le comp `value="nouveau-dossier"` cède pour ce wording) ; le carré est indésirable.
+
+**Correctifs** (`panneau_projet.rs`, `rail.rs`, `dashboard.rs`) :
+
+- **Indentation champ = colonne ENFANT** : `content_x = rect.left+6p+indent` avec
+  `indent=(profondeur_parent+1)*LARGEUR_GUIDE*p`, `x_saisie = content_x+(LARGEUR_TWISTY+13+8)*p`
+  (twist 20 + icône 13 + jour 8) → le texte s'aligne sur la colonne NOM des enfants du dossier
+  sélectionné. Vérifié contre les enfants de profondeur 2 (~408-412 px), PAS contre les lignes
+  profondeur 1 (Codex/bmad-build à 392) ; la tête de liste du comp ne reste que pour
+  `$HOME`/sans sélection.
+- **Police du champ 13.0** (les noms d'arbre rendent à 13 ; le comp `.row{font-size:.8rem}`).
+- **« ＋ » U+FF0B → « + » ASCII** à tous les sites de rendu : champ de création, bouton
+  Sessions + état vide contractuel (`W_SESSIONS_VIDE`), pill dashboard. Preuve fc-scan : la
+  police proportionnelle embarquée (`Ubuntu-Light.ttf`, défaut egui 0.31) ne couvre PAS U+FF0B →
+  carré ; aucun fallback ne le résout (constaté visuellement).
+- **Nouveau finding même classe (sélecteur Sessions)** : le bouton retour « ← Sessions »
+  (U+2190, absent d'Ubuntu-Light) rendait un carré — visible sur le chemin « créer une nouvelle
+  conversation ». Correctif : flèche VECTORIELLE au trait (corps + deux barbes, MUTED 1.4p) +
+  galley « Sessions » ; le wording contractuel survit mot pour mot (flèche dessinée, non typée).
+  Geste retour re-vérifié (état identique à celui d'avant l'entrée dans le sélecteur).
+
+**Re-vérification visuelle** (HOME fixture) :
+
+- **23** `23-champ-en-place-indentation-plus.png`, **24** `24-champ-en-place-aligne-noms.png` —
+  champ indenté dans la colonne enfant, « + » sans carré, nom aligné sur les enfants.
+- **25** `25-sessions-plus-ascii.png` — panneau Sessions via rail : bouton d'en-tête
+  « + Nouvelle conversation » ASCII ; état vide contractuel « … avec « + Nouvelle conversation ». ».
+- **26** `26-selecteur-fleche-vectorielle.png` — sélecteur : flèche vectorielle « ← Sessions »,
+  aucun carré ; roster vide = microcopy contractuelle.
+
+**Findings latents (NON corrigés ce tour, tracés)** : même classe de tofu sur les surfaces chat
+et hub dashboard — ▶ (cartes suggestion `chat.rs`), ■ (Arrêter), ▍ (caret streaming), →
+(`W_BLOC_VIDE`), ✕ (en-tête chat), ● (`hub_stat`, visible seulement si session existe). La
+surface chat n'est pas dans cette chaîne de bugs (pas re-vérifiée ce tour) ; tranche dédiée ou
+décision produit sur une police embarquée plus complète → tracer au ticket.
+
+Workspace : **503 tests verts, 0 warning** (`cargo test --workspace` après le dernier ajustement
+de rendu).
+
+Nettoyage : instance de vérification 2191335 tuée ; fixture `verify-home4` supprimée ;
+instances debug de Gilles intactes.
