@@ -373,14 +373,20 @@ pub fn parser(brut: &str) -> EtatReglages {
     etat
 }
 
+/// Base de config utilisateur (`$XDG_CONFIG_HOME` ou `~/.config`) ; `None` si aucune base
+/// résoluble. RÉUTOIRE partagé : la mémoire projet (`memoire_projet`, backlog 16) vit à côté
+/// de `config.toml` — jamais dans le repo du projet ouvert (décision Gilles 2026-12-19).
+pub fn base_config() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))
+}
+
 /// Chemin du fichier documenté sous la base de config utilisateur ; `None` si aucune base
 /// résoluble (ni XDG_CONFIG_HOME ni HOME) — l'app continue alors sans persistance, log explicite.
 pub fn chemin_config() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
-    Some(chemin_sous(&base))
+    Some(chemin_sous(&base_config()?))
 }
 
 fn chemin_sous(base: &Path) -> PathBuf {

@@ -32,6 +32,18 @@ mod documents_view;
 // documentée hors `_bmad/` — décision Gilles 2026-12-20). La sémantique testable vit dans le module.
 mod reglages;
 
+// Backlog 16 — mémoire du root projet hors repo (`~/.config/bma-studio/projet.toml`) : cœur pur
+// testé + disque à chemin injecté (REQ-01/17/23). La sémantique vit dans le module, le shell
+// ne fait que booter/réécrire/effacer la mémoire et router le panneau projet.
+mod memoire_projet;
+
+// Backlog 16 — panneau projet : ouvrir / créer / clôturer (REQ-04..19, REQ-25). Navigateur
+// d'arborescence maison au comp validé `mockups/modal-ouverture-projet.html` (breadcrumb sans
+// titre, lignes 32 px, chevrons pivotants, création en ligne, pied chemin + deux gestes). La
+// sémantique (arbre, navigation, validation) vit dans le module testé ; le shell ne fait que
+// peindre et router les gestes.
+mod panneau_projet;
+
 // Slice S2 (E05-REQ-03/04/05) : ping `GET /v1/models` — SEUL appel réseau du P2 (INV-1 zéro
 // token). Le module porte la sémantique testable (classification des cas figés, parse défensif
 // `data[].id`, thread std + canal mpsc typé) ; le shell ne fait que câbler clic → ping → pompage.
@@ -256,14 +268,101 @@ fn tab_cycle_anneau(ctx: &egui::Context, nav: &mut rail::NavState) {
     ctx.request_repaint(); // le ring suit immédiatement, sans event souris pour redessiner.
 }
 
-fn main() -> eframe::Result {
-    // E02-REQ-05 : racine du « projet ouvert » — premier argument CLI optionnel avec repli sur
-    // le cwd (OQ1, tranché Gilles 2026-12-19) ; `PathBuf` vide résout en répertoire courant.
-    // Premier scan en lecture directe du disque (INV-3 — jamais de store interne) pour un paint
-    // immédiat ; depuis E03-REQ-01 le watcher tenu par bmad-watch reprend la main en live.
-    // L'échec IO racine vit dans l'état de l'app ; aucune panic sur un projet ouvert illisible.
-    let root = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_default());
-    let skills_dir = root.join(".agents").join("skills");
+/// Backlog 16 — thread de réveil générique : pompe UN `Receiver` vers la file `pending_*` en
+/// armant un repaint IMMÉDIAT à chaque prise reçue (idiome E03-REQ-01 — la latence disque→écran
+/// ne dépend que du polling + debounce, jamais d'un event souris). Le drapeau d'arrêt
+/// (`arret_reveil`, génération de la racine) permet au thread de sortir proprement en ≤ 250 ms
+/// sur un changement de racine : son `Receiver` est dropé là, et le producteur (thread
+/// bmad-watch / moteur) meurt au prochain envoi — aucun changement bmad-watch (plan). Jamais
+/// d'async : thread std bloquant ; egui::Context Clone+Send, mécanisme officiel de wake-up
+/// inter-threads.
+fn armer_reveil<T: Send + 'static>(
+    ctx: &egui::Context,
+    recepteur: std::sync::mpsc::Receiver<T>,
+    file: std::sync::Arc<std::sync::Mutex<Vec<T>>>,
+    arret: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    let ctx_wake = ctx.clone();
+    std::thread::spawn(move || loop {
+        if arret.load(std::sync::atomic::Ordering::Relaxed) {
+            return; // changement de racine — sortie propre (le Receiver meurt ici → producteur au prochain envoi).
+        }
+        match recepteur.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(item) => {
+                file.lock().unwrap_or_else(|e| e.into_inner()).push(item);
+                ctx_wake.request_repaint();
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return, // producteur mort.
+        }
+    });
+}
+
+/// Backlog 16 — liaison d'une racine : TOUT ce que l'app tient d'un root (scan catalogue,
+/// trois watchers, moteur, files pending) naît ici. Le MÊME code sert au boot (main) et au
+/// changement de racine (REQ-02/03 + tâche 2 du plan — « factoriser la liaison racine en
+/// fonction réutilisable »).
+struct LiaisonRacine {
+    racine: std::path::PathBuf,
+    catalog: Catalog,
+    watcher_armed: bool,
+    boot_taken_at: std::time::SystemTime,
+    pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>>,
+    watch_rx: Option<std::sync::mpsc::Receiver<bmad_watch::Snapshot<Catalog>>>,
+    arbres: tickets_view::ArbresDisque,
+    pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>>,
+    watch_tree_rx: Option<std::sync::mpsc::Receiver<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>,
+    docs: documents_view::DocsDisque,
+    pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>>,
+    watch_docs_rx: Option<std::sync::mpsc::Receiver<bmad_watch::Snapshot<documents_view::DocsDisque>>>,
+    engine_tx: std::sync::mpsc::Sender<EngineCommand>,
+    evenements: Option<std::sync::mpsc::Receiver<EngineEvent>>,
+    engine_fini: std::sync::mpsc::Receiver<()>,
+    pending_events: std::sync::Arc<std::sync::Mutex<Vec<EngineEvent>>>,
+}
+
+/// Lie une racine à l'app : premier scan direct (paint immédiat, INV-3), trois watchers
+/// (skills + `_bmad-output` tickets + documents — compteurs de version INDÉPENDANTS, E03/E04),
+/// moteur (`demarrer` — AUCUN appel réseau au boot, INV-1). Une racine vide (mémoire absente)
+/// lie un état dégénéré : catalogue RootErr, watchers non armés, moteur inerte — le tout reste
+/// derrière le panneau bloquant.
+fn ligaturer_racine(racine: std::path::PathBuf) -> LiaisonRacine {
+    // Backlog 16 (REQ-03/D2 + revue step-04) — racine vide (premier lancement sans mémoire) :
+    // état DÉGÉNÉRÉ réellement inerte. Les `join` d'une racine vide seraient des chemins RELATIFS
+    // résolus contre le cwd du processus — un lancement depuis un repo armerait watchers et
+    // catalogue sur le cwd derrière le panneau bloquant. On lit donc des sentinelles ABSOLUES
+    // inexistantes (dégradations typées honnêtes, INV-3), sans watcher ni moteur ; `fini` est
+    // pré-satisfait pour qu'aucun acquit moteur ne soit attendu depuis cet état.
+    if racine.as_os_str().is_empty() {
+        let absent = std::path::Path::new("/");
+        let catalog = match bmad_core::scan_skills_dir(absent.join(".agents").join("skills")) {
+            Ok(entries) => Catalog::Entries(entries),
+            Err(err) => Catalog::RootErr(err),
+        };
+        let (engine_tx, commandes_non_lues) = std::sync::mpsc::channel();
+        drop(commandes_non_lues); // aucun moteur : tout `send` échoue silencieusement (callers ignorent)
+        let (fin_tx, engine_fini) = std::sync::mpsc::channel();
+        fin_tx.send(()).ok(); // fini pré-satisfait : le switch depuis l'état dégénéré n'attend rien.
+        return LiaisonRacine {
+            racine,
+            catalog,
+            watcher_armed: false,
+            boot_taken_at: std::time::SystemTime::now(),
+            pending_snapshots: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            watch_rx: None,
+            arbres: tickets_view::charger_arbres(absent),
+            pending_arbres: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            watch_tree_rx: None,
+            docs: documents_view::lister_documents(absent),
+            pending_docs: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            watch_docs_rx: None,
+            engine_tx,
+            evenements: None,
+            engine_fini,
+            pending_events: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        };
+    }
+    let skills_dir = racine.join(".agents").join("skills");
     // Slice E03-REQ-03 : l'instant de CE scan est la fraîcheur des données affichées tant
     // qu'aucun snapshot n'a été appliqué — et CELLE du cas watcher jamais armé (la chaîne
     // littérale « Watcher inactif — données du {t} » porte alors cet horodatage).
@@ -274,75 +373,93 @@ fn main() -> eframe::Result {
     };
 
     // E03-REQ-01 : chaîne vivante — le MÊME scan est recomputé en entier à chaque rafale
-    // consolidée (notify + quiétude DEBOUNCE 300 ms) et livré en snapshot vN par channel
-    // mpsc interne. Lecture directe du disque à chaque prise, jamais de diffs ni d'état
-    // recopié (INV-3). Le scan ci-dessus ne sert plus qu'au premier paint immédiat ; la
-    // dégradation visible (barre de statut) est livrée par le slice E03-REQ-03 ci-dessous :
-    // `watcher_armed` porte ici l'inactivité à l'écran.
+    // consolidée (notify + quiétude DEBOUNCE 300 ms) et livré en snapshot vN par channel mpsc
+    // interne. Lecture directe du disque à chaque prise, jamais de diffs ni d'état recopié
+    // (INV-3).
     let watch_rx = bmad_watch::spawn(skills_dir.clone(), bmad_watch::DEBOUNCE, move || {
         match bmad_core::scan_skills_dir(&skills_dir) {
             Ok(entries) => Catalog::Entries(entries),
             Err(err) => Catalog::RootErr(err),
         }
     });
-
-    // Slice E03-REQ-03 : la surveillance a-t-elle pu être armée ? `None` = racine absente
-    // ou illisible au spawn — la barre de statut bascule en ambre honnête (INV-2).
+    // Slice E03-REQ-03 : la surveillance a-t-elle pu être armée ? `None` = racine absente ou
+    // illisible au spawn — la barre de statut bascule en ambre honnête (INV-2).
     let watcher_armed = watch_rx.is_some();
+    // File des snapshots reçus — remplie par le thread de réveil (`armer_reveil`), vidée par
+    // update(). Le channel mpsc n'est pas un event egui : sans pompage, aucune frame ne
+    // suivrait un event disque en veille.
+    let pending_snapshots = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
-    // File des snapshots reçus, remplie par le thread de réveil (ci-dessous dans la closure
-    // run_native, où le egui::Context existe) et vidée par update(). Le channel mpsc n'est pas
-    // un event egui : sans ce pompage, aucune frame ne suivrait un event disque en veille.
-    let pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-
-    // Slice E04-REQ-02 (D3) : MÊME contrat de fraîcheur pour l'arbre de tickets — premier scan
-    // direct au boot (premier paint immédiat), puis second watcher sur `<root>/_bmad-output`
-    // qui RECOMPUTE le chargement complet des programmes `program-*` à chaque rafale consolidée
-    // et le livre en snapshot vN. Lecture directe du disque à chaque prise, jamais de cache
-    // (INV-3) ; les deux watchers gardent leurs compteurs de version INDÉPENDANTS (Design Notes).
-    let arbres_boot = tickets_view::charger_arbres(&root);
+    // Slice E04-REQ-02 (D3) : MÊME contrat de fraîcheur pour l'arbre de tickets — second
+    // watcher sur `<root>/_bmad-output` (recompute complet, INV-3, compteurs indépendants).
+    let arbres_boot = tickets_view::charger_arbres(&racine);
     let watch_tree_rx = {
-        let root_watch = root.clone();
-        bmad_watch::spawn(root.join("_bmad-output"), bmad_watch::DEBOUNCE, move || {
+        let root_watch = racine.clone();
+        bmad_watch::spawn(racine.join("_bmad-output"), bmad_watch::DEBOUNCE, move || {
             tickets_view::charger_arbres(&root_watch)
         })
     };
-    // File des snapshots arbres — même mécanique que ci-dessus, consommée par update().
-    let pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let pending_arbres = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
-    // Slice S2 (E04-REQ-03) : MÊME contrat de fraîcheur pour la vue Documents — premier scan
-    // direct au boot, puis troisième watcher sur `<root>/_bmad-output` qui RECOMPUTE le listing
-    // complet à chaque rafale consolidée (INV-3). Même racine que le watcher arbres : les trois
-    // watchers gardent leurs compteurs de version INDÉPENDANTS (un état idempotent par vN).
-    let docs_boot = documents_view::lister_documents(&root);
+    // Slice S2 (E04-REQ-03) : MÊME contrat pour la vue Documents — troisième watcher.
+    let docs_boot = documents_view::lister_documents(&racine);
     let watch_docs_rx = {
-        let root_watch_docs = root.clone();
-        bmad_watch::spawn(root.join("_bmad-output"), bmad_watch::DEBOUNCE, move || {
+        let root_watch_docs = racine.clone();
+        bmad_watch::spawn(racine.join("_bmad-output"), bmad_watch::DEBOUNCE, move || {
             documents_view::lister_documents(&root_watch_docs)
         })
     };
-    // File des snapshots Documents — même mécanique, consommée par update().
-    let pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let pending_docs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
+    // E06 — moteur v1 : AUCUN appel réseau au boot (INV-1 par construction — le moteur n'ouvre
+    // rien tant qu'aucune commande Envoyer n'arrive).
+    let bmad_engine::Moteur {
+        commandes: engine_tx,
+        evenements: engine_rx,
+        fini: engine_fini,
+    } = bmad_engine::demarrer(racine.clone());
+    let pending_events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
+    LiaisonRacine {
+        racine,
+        catalog,
+        watcher_armed,
+        boot_taken_at,
+        pending_snapshots,
+        watch_rx,
+        arbres: arbres_boot,
+        pending_arbres,
+        watch_tree_rx,
+        docs: docs_boot,
+        pending_docs,
+        watch_docs_rx,
+        engine_tx,
+        evenements: Some(engine_rx),
+        engine_fini,
+        pending_events,
+    }
+}
+
+fn main() -> eframe::Result {
+    // Backlog 16 (REQ-02/03 + décision Gilles 2026-12-27) — la mémoire gagne toujours :
+    // `argv[1]` et le repli cwd disparaissent de la résolution racine (l'argument en ligne de
+    // commande n'existait que pendant le dev ; le produit final se lance par double-clic ou au
+    // terminal). Root mémorisé ET trouvable → ouverture directe (REQ-02) ; sinon panneau
+    // strictement bloquant (REQ-03). D1 : mémoire présente mais root introuvable → également
+    // panneau — le boot ne teste jamais l'ouverture d'un root avant de l'afficher comme candidat.
+    let memoire = memoire_projet::charger_valide();
+    let projet_memorise = memoire.is_some();
+    let root = memoire.map(|m| m.racine).unwrap_or_default();
+
+    // Liaison racine (catalogue + 3 watchers + moteur) — le MÊME code sert au changement de
+    // racine (backlog 16, tâche 2 du plan).
+    let mut liaison = ligaturer_racine(root);
+    let arret_reveil = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // Slice S2 (E05-REQ-03/04) — canal mpsc typé du ping : thread std → UI, un résultat par clic.
     // Créé ici dans `main()` ; l'app tient les deux extrémités (Sender pour lancer, Receiver pour
     // pomper dans update()). Jamais d'async : reqwest::blocking vit dans le thread spawned par clic.
     let (ping_tx, ping_rx) = std::sync::mpsc::channel();
-
-    // E06 — moteur v1 spawné au boot : AUCUN appel réseau au boot (INV-1 par construction — le
-    // moteur n'ouvre rien tant qu'aucune commande Envoyer n'arrive). Les trois extrémités sont
-    // tenues par l'app : Sender (commandes), Receiver (événements, pompés par le thread de réveil
-    // ci-dessous), Receiver d'acquit de fin (shutdown vérifiable — Drop envoie `Quitter` et attend).
-    let bmad_engine::Moteur {
-        commandes: engine_tx,
-        evenements: engine_rx,
-        fini: engine_fini,
-    } = bmad_engine::demarrer(root.clone());
-    let pending_events: std::sync::Arc<std::sync::Mutex<Vec<EngineEvent>>> =
-        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
@@ -365,84 +482,26 @@ fn main() -> eframe::Result {
         // (vérifié sur captures — constat visuel E01-REQ-02). Géométrie réelle à la place.
         cc.egui_ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
 
-        // Thread de réveil (E03-REQ-01) : bloque sur le channel des snapshots ; chaque vN reçu
-        // est mis en file et armé un repaint IMMÉDIAT — la latence disque→écran ne dépend donc
-        // que du polling + debounce côté bmad-watch, jamais d'un event souris. egui::Context est
-        // Clone+Send : c'est le mécanisme officiel de wake-up inter-threads d'egui.
-        if let Some(rx) = watch_rx {
-            let ctx_wake = cc.egui_ctx.clone();
-            let pending_wake = std::sync::Arc::clone(&pending_snapshots);
-            std::thread::spawn(move || {
-                // Itération bloquante : se termine seule si le thread watcher meurt (sender mort).
-                for snapshot in rx.iter() {
-                    pending_wake
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(snapshot);
-                    ctx_wake.request_repaint();
-                }
-            });
+        // Backlog 16 — threads de réveil (E03-REQ-01 / E04-REQ-02 / S2 / E06) : chaque channel
+        // de la liaison est pompé vers sa file `pending_*` par [`armer_reveil`] — repaint
+        // IMMÉDIAT à chaque prise, la latence disque→écran ne dépend que du polling + debounce.
+        // Le drapeau `arret_reveil` (UNE génération par racine) les fait sortir ≤ 250 ms sur un
+        // changement de racine : leurs Receiver sont dropés là et les producteurs (bmad-watch /
+        // moteur) meurent au prochain envoi — aucun changement bmad-watch (plan).
+        if let Some(rx) = liaison.watch_rx.take() {
+            armer_reveil(&cc.egui_ctx, rx, std::sync::Arc::clone(&liaison.pending_snapshots), std::sync::Arc::clone(&arret_reveil));
+        }
+        if let Some(rx) = liaison.watch_tree_rx.take() {
+            armer_reveil(&cc.egui_ctx, rx, std::sync::Arc::clone(&liaison.pending_arbres), std::sync::Arc::clone(&arret_reveil));
+        }
+        if let Some(rx) = liaison.watch_docs_rx.take() {
+            armer_reveil(&cc.egui_ctx, rx, std::sync::Arc::clone(&liaison.pending_docs), std::sync::Arc::clone(&arret_reveil));
+        }
+        if let Some(rx) = liaison.evenements.take() {
+            armer_reveil(&cc.egui_ctx, rx, std::sync::Arc::clone(&liaison.pending_events), std::sync::Arc::clone(&arret_reveil));
         }
 
-        // Slice E04-REQ-02 (D3) : même thread de réveil pour les snapshots arbres.
-        if let Some(rx) = watch_tree_rx {
-            let ctx_wake = cc.egui_ctx.clone();
-            let pending_wake = std::sync::Arc::clone(&pending_arbres);
-            std::thread::spawn(move || {
-                for snapshot in rx.iter() {
-                    pending_wake
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(snapshot);
-                    ctx_wake.request_repaint();
-                }
-            });
-        }
-
-        // Slice S2 (E04-REQ-03) : même thread de réveil pour les snapshots Documents.
-        if let Some(rx) = watch_docs_rx {
-            let ctx_wake = cc.egui_ctx.clone();
-            let pending_wake = std::sync::Arc::clone(&pending_docs);
-            std::thread::spawn(move || {
-                for snapshot in rx.iter() {
-                    pending_wake
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(snapshot);
-                    ctx_wake.request_repaint();
-                }
-            });
-        }
-
-        // E06 — thread de réveil du moteur : chaque EngineEvent reçu est mis en file et arme un
-        // repaint IMMÉDIAT (Delta, TourFini, Vivacite… n'attendent jamais un event souris).
-        {
-            let ctx_wake = cc.egui_ctx.clone();
-            let pending_wake = std::sync::Arc::clone(&pending_events);
-            std::thread::spawn(move || {
-                for evenement in engine_rx.iter() {
-                    pending_wake.lock().unwrap_or_else(|e| e.into_inner()).push(evenement);
-                    ctx_wake.request_repaint();
-                }
-            });
-        }
-
-        Ok(Box::new(BmaStudioApp::new(
-            catalog,
-            pending_snapshots,
-            watcher_armed,
-            boot_taken_at,
-            arbres_boot,
-            pending_arbres,
-            root.clone(),
-            docs_boot,
-            pending_docs,
-            ping_tx,
-            ping_rx,
-            engine_tx,
-            engine_fini,
-            pending_events,
-        )))
+        Ok(Box::new(BmaStudioApp::new(liaison, ping_tx, ping_rx, arret_reveil, projet_memorise)))
     }))
 }
 
@@ -588,6 +647,23 @@ struct BmaStudioApp {
     /// E10-REQ-03 — la palette était-elle ouverte au frame précédent ? L'ouverture déclenche
     /// la requalification (même idiome que `sessions_ouverte_avant`).
     palette_ouverte_avant: bool,
+    /// Backlog 16 — état du panneau projet (ouvrir/créer/clôturer). `None` tant qu'aucun
+    /// panneau n'a été créé (projet mémorisé au boot, jamais rouvert en session) ; l'état
+    /// SURVIT au pop — la fermeture reverse 200 ms (E14-REQ-04) le peint non-interactif, il est
+    /// écrasé à la prochaine ouverture (le drain des gestes est un no-op quand il est fermé).
+    panneau_projet: Option<panneau_projet::EtatPanneauProjet>,
+    /// Backlog 16 — drapeau d'arrêt des threads de réveil : UNE génération par racine. Vrai au
+    /// moment du changement de racine — les pumps de l'ancienne génération sortent ≤ 250 ms et
+    /// dropent leurs Receiver (les producteurs bmad-watch/moteur meurent au prochain envoi —
+    /// AUCUN changement bmad-watch) ; une génération FRAÎCHE est posée à la re-liaison.
+    arret_reveil: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Backlog 16 — un projet est-il ouvert ? `false` = premier lancement (panneau bloquant,
+    /// légende D2 derrière le scrim, titlebar sans chip ni bouton — REQ-22) ; `true` dès qu'une
+    /// validation a convergé vers une ouverture (D1 : la validation converge toujours).
+    projet_ouvert: bool,
+    /// Backlog 16 (revue step-04) — override injecté du chemin mémoire (tests) ; `None` = chemin
+    /// produit `<config-dir>/bma-studio/projet.toml`. Jamais la mémoire réelle d'un test.
+    chemin_memoire_force: Option<std::path::PathBuf>,
 }
 
 impl BmaStudioApp {
@@ -623,54 +699,285 @@ fn requalifier_palette(
 }
 
 impl BmaStudioApp {
-    #[allow(clippy::too_many_arguments)]
+    /// Backlog 16 — construit l'app depuis une [`LiaisonRacine`] déjà ligaturée : le MÊME code
+    /// de liaison sert au boot et au changement de racine (tâche 2 du plan). `projet_memorise` :
+    /// la mémoire portait un root trouvable au boot → ouverture directe (REQ-02), pas de panneau ;
+    /// sinon panneau STRICTEMENT bloquant posé au sommet de pile (REQ-03).
     fn new(
-        catalog: Catalog,
-        pending_snapshots: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<Catalog>>>>,
-        watcher_armed: bool,
-        boot_taken_at: std::time::SystemTime,
-        arbres: tickets_view::ArbresDisque,
-        pending_arbres: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<tickets_view::ArbresDisque>>>>,
-        racine_projet: std::path::PathBuf,
-        docs: documents_view::DocsDisque,
-        pending_docs: std::sync::Arc<std::sync::Mutex<Vec<bmad_watch::Snapshot<documents_view::DocsDisque>>>>,
+        liaison: LiaisonRacine,
         ping_tx: std::sync::mpsc::Sender<ping::ResultatPing>,
         ping_rx: std::sync::mpsc::Receiver<ping::ResultatPing>,
-        engine_tx: std::sync::mpsc::Sender<EngineCommand>,
-        engine_fini: std::sync::mpsc::Receiver<()>,
-        pending_events: std::sync::Arc<std::sync::Mutex<Vec<EngineEvent>>>,
+        arret_reveil: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        projet_memorise: bool,
     ) -> Self {
+        let LiaisonRacine {
+            racine: racine_projet,
+            catalog,
+            watcher_armed,
+            boot_taken_at,
+            pending_snapshots,
+            arbres,
+            pending_arbres,
+            docs,
+            pending_docs,
+            engine_tx,
+            engine_fini,
+            pending_events,
+            // Les quatre channels ont déjà été pris par les threads de réveil armés dans `main()`
+            // (`armer_reveil`) — l'app ne tient que les files `pending_*`.
+            ..
+        } = liaison;
         // E05-REQ-07 — config chargée au boot (fichier absent/corrompu → défauts figés du contrat) ;
         // la référence « dernier écrit » est la sérialisation de CET état.
         let reglages = reglages::charger();
         let reglages_ref = reglages::serialiser(&reglages);
-        // E06 — config effectif envoyée AU BOOT au moteur (il ne lit JAMAIS la config app lui-même)
-        // + souscription unique au snapshot de vivacité. Aucun appel réseau ici (INV-1 : le handle
-        // et le POST ne naissent qu'au premier `Envoyer`).
-        let config_envoyee = cle_config(&reglages);
-        let _ = engine_tx.send(EngineCommand::Configurer {
-            url: reglages.url.clone(),
-            cle: reglages.cle.clone(),
-            timeout_s: reglages.timeout_s,
-            budget_calibre: reglages.budget_calibre,
-            seuil_compactage_pct: Some(reglages.seuil_compactage),
-            methode_compactage: Some(reglages.methode_compactage),
-            automatisme_compactage: Some(reglages.compactage_automatique),
-        });
-        let _ = engine_tx.send(EngineCommand::Souscrire);
-        // E12 S2 — miroir MCP AU BOOT (AD-18/C-2) : zéro spawn au lancement (INV-1 — le moteur
-        // ne fait que MIROITER la config ; le redémarrage ne fait que relire). Renvoyé à chaque
-        // édition via `cle_config_mcp` (bloc édition dans `update`).
-        let mcp_envoyee = cle_config_mcp(&reglages);
-        let _ = engine_tx.send(EngineCommand::ConfigurerMcp {
-            serveurs: reglages.serveurs.clone(),
-            recherche_web: reglages.searxng,
-            url_searxng: reglages.url_searxng.clone(),
-        });
+        // Backlog 16 — premier lancement : pas de mémoire trouvable → panneau strictement
+        // bloquant AU-DESSUS de pile (REQ-03) ; mémoire lisible → ouverture directe, pas de panneau.
+        let panneau_projet = if projet_memorise {
+            None
+        } else {
+            Some(panneau_projet::EtatPanneauProjet::nouveau(panneau_projet::Mode::Bloquant, None))
+        };
+        let mut nav = rail::NavState::default();
+        if panneau_projet.is_some() {
+            nav.pousser(rail::Couche::PanneauProjet); // push centralisé (E14-REQ-04 — horodatage).
+        }
         // E14 — premier rescan du dashboard au boot (INV-3 : lecture directe du disque).
         let mut dash = dashboard::EtatDashboard::default();
         dash.rescanner(&racine_projet);
-        Self { scroll_offset: 0.0, tip: TipState::default(), dash, catalog, pending_snapshots, catalog_version: 0, watcher_armed, data_taken_at: boot_taken_at, nav: rail::NavState::default(), arbres, pending_arbres, arbres_version: 0, sprint: tickets_view::EtatSprint::default(), racine_projet, docs, pending_docs, docs_version: 0, etat_docs: documents_view::EtatDocs::default(), reglages, reglages_ref, reglages_ecriture_bloquee: false, ping: ping::EtatPing::default(), ping_tx, ping_rx, ping_snapshot: None, gate: reglages::EtatCarteGate::default(), gate_rx: None, engine_tx, engine_fini, pending_events, chat: None, sessions: rail::EtatSessions::default(), sessions_ouverte_avant: false, sessions_a_rescanner: false, config_envoyee, mcp_envoyee, etat_apercu: documents_view::ApercuCouche::default(), palette: palette::EtatPalette::default(), palette_ouverte_avant: false }
+        let mut app = Self {
+            scroll_offset: 0.0,
+            tip: TipState::default(),
+            dash,
+            catalog,
+            pending_snapshots,
+            catalog_version: 0,
+            watcher_armed,
+            data_taken_at: boot_taken_at,
+            nav,
+            arbres,
+            pending_arbres,
+            arbres_version: 0,
+            sprint: tickets_view::EtatSprint::default(),
+            racine_projet,
+            docs,
+            pending_docs,
+            docs_version: 0,
+            etat_docs: documents_view::EtatDocs::default(),
+            reglages,
+            reglages_ref,
+            reglages_ecriture_bloquee: false,
+            ping: ping::EtatPing::default(),
+            ping_tx,
+            ping_rx,
+            ping_snapshot: None,
+            gate: reglages::EtatCarteGate::default(),
+            gate_rx: None,
+            engine_tx,
+            engine_fini,
+            pending_events,
+            chat: None,
+            sessions: rail::EtatSessions::default(),
+            sessions_ouverte_avant: false,
+            sessions_a_rescanner: false,
+            // Réarmés par `renvoyer_config` juste après (config boot + miroir MCP).
+            config_envoyee: String::new(),
+            mcp_envoyee: String::new(),
+            etat_apercu: documents_view::ApercuCouche::default(),
+            palette: palette::EtatPalette::default(),
+            palette_ouverte_avant: false,
+            panneau_projet,
+            arret_reveil,
+            projet_ouvert: projet_memorise,
+            chemin_memoire_force: None,
+        };
+        // E06 + E12 S2 (AD-18/C-2) — config effectif envoyée AU BOOT au moteur : `Configurer` +
+        // `Souscrire` + `ConfigurerMcp` (le moteur ne lit JAMAIS la config app lui-même). Aucun
+        // appel réseau ici (INV-1 : le handle et le POST ne naissent qu'au premier `Envoyer`).
+        // La MÉTHODE est réutilisée telle quelle au changement de racine (`valider_racine`).
+        app.renvoyer_config();
+        app
+    }
+
+    /// Backlog 16 — renvoie la config EFFECTIVE au moteur courant : `Configurer` (inférence) +
+    /// `Souscrire` (snapshot de vivacité) + `ConfigurerMcp` (miroir MCP COMPLET). Appelé au boot
+    /// et à CHAQUE changement de racine — le nouveau moteur ne lit JAMAIS la config app lui-même.
+    fn renvoyer_config(&mut self) {
+        let _ = self.engine_tx.send(EngineCommand::Configurer {
+            url: self.reglages.url.clone(),
+            cle: self.reglages.cle.clone(),
+            timeout_s: self.reglages.timeout_s,
+            budget_calibre: self.reglages.budget_calibre,
+            seuil_compactage_pct: Some(self.reglages.seuil_compactage),
+            methode_compactage: Some(self.reglages.methode_compactage),
+            automatisme_compactage: Some(self.reglages.compactage_automatique),
+        });
+        let _ = self.engine_tx.send(EngineCommand::Souscrire);
+        let _ = self.engine_tx.send(EngineCommand::ConfigurerMcp {
+            serveurs: self.reglages.serveurs.clone(),
+            recherche_web: self.reglages.searxng,
+            url_searxng: self.reglages.url_searxng.clone(),
+        });
+        self.config_envoyee = cle_config(&self.reglages);
+        self.mcp_envoyee = cle_config_mcp(&self.reglages);
+    }
+
+    /// Backlog 16 (revue step-04, matrice REQ-01) — chemin effectif de la mémoire : override
+    /// injecté (tests), sinon le chemin produit ; base config absente → chemin invalide qui
+    /// échoue typé (jamais de faux succès — INV-2).
+    fn chemin_memoire_effectif(&self) -> std::path::PathBuf {
+        self.chemin_memoire_force.clone().unwrap_or_else(|| {
+            memoire_projet::chemin_memoire().unwrap_or_else(|| {
+                std::path::PathBuf::from("/dev/null/bma-studio/projet.toml")
+            })
+        })
+    }
+
+    /// Backlog 16 (REQ-23/24 + EXPERIENCE « Clôturer ») — « Clôturer le projet » : la mémoire du
+    /// root est EFFACÉE immédiatement, puis le panneau rouvre en mode
+    /// [`panneau_projet::Mode::Cloturer`] sur le projet chargé. La session COURANTE survit —
+    /// ✕/Échap annule et préserve le projet chargé et son contexte (REQ-24) ; seule la mémoire du
+    /// prochain boot change (« clôturer = on n'y revient plus », EXPERIENCE.md).
+    fn cloturer_projet(&mut self) {
+        // Anti-doublon : panneau déjà AU-DESSUS de pile → rien à rouvrir (le scrim couvre la
+        // titlebar — le bouton n'y est pas atteignable ; garde défensive).
+        if self.nav.couches.last() == Some(&rail::Couche::PanneauProjet) {
+            return;
+        }
+        let mut erreur_memoire: Option<String> = None;
+        if let Err(e) = memoire_projet::effacer_de(&self.chemin_memoire_effectif()) {
+            // L'échec est VOYABLE (INV-2) : sans ligne typée, « clôturer » promettrait un
+            // prochain boot vierge que le disque contredirait.
+            erreur_memoire = Some(format!(
+                "Mémoire projet : effacement impossible ({e}) — le root restera mémorisé au prochain boot."
+            ));
+        }
+        self.panneau_projet = Some(panneau_projet::EtatPanneauProjet::nouveau(
+            panneau_projet::Mode::Cloturer,
+            Some(&self.racine_projet),
+        ));
+        if let (Some(p), Some(msg)) = (self.panneau_projet.as_mut(), erreur_memoire) {
+            p.erreur = Some(msg);
+        }
+        // `remonter` : retire toute instance puis repousse AU-DESSUS avec horodatage NEUF —
+        // jamais de doublon, signature rejouée (idiome Aperçu du shell).
+        self.nav.remonter(rail::Couche::PanneauProjet);
+    }
+
+    /// Backlog 16 — referme le panneau projet (✕/Échap en mode Cloturer, ou validation). Le pop
+    /// AMORCE la fermeture reverse 200 ms (E14-REQ-04) ; l'état SURVIT au pop — peint
+    /// non-interactif pendant le reverse puis écrasé à la prochaine ouverture.
+    fn fermer_panneau_projet(&mut self, ctx: &egui::Context) {
+        if self.nav.couches.last() == Some(&rail::Couche::PanneauProjet) {
+            self.nav.pop_couche();
+            ctx.request_repaint();
+        }
+    }
+
+    /// Backlog 16 (REQ-16/18 + tâches 2/6 du plan) — validation d'un root : la mémoire porte
+    /// d'abord l'intention (`projet_nouveau` — REQ-17), puis SWITCH COMPLET vers la nouvelle
+    /// racine : ancien moteur `Quitter` + acquit borné (idioome du Drop), génération de réveil
+    /// basculée (les pumps anciens sortent ≤ 250 ms et dropent leurs Receiver — les watchers
+    /// anciens meurent au prochain envoi, AUCUN changement bmad-watch), re-liaison par
+    /// [`ligaturer_racine`], renvoi config au nouveau moteur, remise à zéro de tout ce qui
+    /// appartient au ledger et aux panneaux de l'ANCIEN root. La validation converge TOUJOURS
+    /// vers une ouverture (D1) : le panneau se referme.
+    fn valider_racine(&mut self, ctx: &egui::Context, racine: std::path::PathBuf, nouveau_projet: bool) {
+        // 1. Mémoire D'ABORD (REQ-17/23) : l'intention est posée avant tout switch. Échec disque
+        //    → matrice gelée REQ-01 : PANNEAU INTACT + ligne d'erreur typée, aucun switch —
+        //    ouvrir quand même serait un faux vert pour la promesse de persistance (INV-2).
+        if let Err(e) = memoire_projet::enregistrer_de(&self.chemin_memoire_effectif(), &racine, nouveau_projet) {
+            match self.panneau_projet.as_mut() {
+                Some(p) => p.erreur = Some(format!(
+                    "Mémoire projet : écriture impossible ({e}) — panneau intact, le projet n'est pas ouvert."
+                )),
+                None => eprintln!("Mémoire projet : racine non mémorisée ({e})."),
+            }
+            return;
+        }
+        // 2. Ancien moteur : `Quitter` + acquit borné 3 s (idioome existant du Drop) ; puis la
+        //    génération de réveil est basculée — les pumps de l'ancienne racine sortent ≤ 250 ms
+        //    et dropent leurs Receiver (producteurs bmad-watch qui mourissent au prochain envoi).
+        let _ = self.engine_tx.send(EngineCommand::Quitter);
+        let _ = self.engine_fini.recv_timeout(std::time::Duration::from_secs(3));
+        self.arret_reveil.store(true, std::sync::atomic::Ordering::Relaxed);
+        // 3. Re-liaison — le MÊME code que le boot (tâche 2 du plan).
+        let liaison = ligaturer_racine(racine);
+        let LiaisonRacine {
+            racine: nouvelle_racine,
+            catalog,
+            watcher_armed,
+            boot_taken_at,
+            pending_snapshots,
+            watch_rx,
+            arbres,
+            pending_arbres,
+            watch_tree_rx,
+            docs,
+            pending_docs,
+            watch_docs_rx,
+            engine_tx,
+            evenements,
+            engine_fini,
+            pending_events,
+        } = liaison;
+        // 4. Assignation EN BLOC de tout ce que l'app tient d'un root (compteurs de version
+        //    remis à zéro — le premier snapshot vN de la nouvelle racine portera v1).
+        self.catalog = catalog;
+        self.catalog_version = 0;
+        self.watcher_armed = watcher_armed;
+        self.data_taken_at = boot_taken_at;
+        self.pending_snapshots = pending_snapshots;
+        self.arbres = arbres;
+        self.arbres_version = 0;
+        self.pending_arbres = pending_arbres;
+        self.docs = docs;
+        self.docs_version = 0;
+        self.pending_docs = pending_docs;
+        self.racine_projet = nouvelle_racine;
+        self.engine_tx = engine_tx;
+        self.engine_fini = engine_fini;
+        self.pending_events = pending_events;
+        // 5. NOUVELLE génération de réveil + pumps des quatre channels FRAIS. Les files
+        //    `pending_*` sont fraîches par génération : les pumps anciens tiennent les anciens
+        //    Arc — tout snapshot tardif de l'ancienne racine atterrit dans des fichiers
+        //    orphelins, jamais dans l'état affiché (la course est fermée sans stamp de génération).
+        self.arret_reveil = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Some(rx) = watch_rx {
+            armer_reveil(ctx, rx, std::sync::Arc::clone(&self.pending_snapshots), std::sync::Arc::clone(&self.arret_reveil));
+        }
+        if let Some(rx) = watch_tree_rx {
+            armer_reveil(ctx, rx, std::sync::Arc::clone(&self.pending_arbres), std::sync::Arc::clone(&self.arret_reveil));
+        }
+        if let Some(rx) = watch_docs_rx {
+            armer_reveil(ctx, rx, std::sync::Arc::clone(&self.pending_docs), std::sync::Arc::clone(&self.arret_reveil));
+        }
+        if let Some(rx) = evenements {
+            armer_reveil(ctx, rx, std::sync::Arc::clone(&self.pending_events), std::sync::Arc::clone(&self.arret_reveil));
+        }
+        // 6. Config renvoyée au NOUVEAU moteur (il ne lit JAMAIS la config app lui-même).
+        self.renvoyer_config();
+        // 7. Remise à zéro de tout ce qui appartient à l'ANCIEN root : chat/sessions (ledger de
+        //    l'ancien root), états de panneaux, palette, gate, ping, dashboard (rescan du NOUVEAU
+        //    root — INV-3). Les files pending de l'ancien moteur sont déjà orphelins (étape 5).
+        self.chat = None;
+        self.sessions = rail::EtatSessions::default();
+        self.sessions_ouverte_avant = false;
+        self.sessions_a_rescanner = false;
+        self.sprint = tickets_view::EtatSprint::default();
+        self.etat_docs = documents_view::EtatDocs::default();
+        self.etat_apercu = documents_view::ApercuCouche::default();
+        self.palette = palette::EtatPalette::default();
+        self.gate = reglages::EtatCarteGate::default();
+        self.gate_rx = None;
+        self.ping = ping::EtatPing::default();
+        self.ping_snapshot = None;
+        self.scroll_offset = 0.0;
+        self.dash = dashboard::EtatDashboard::default();
+        self.dash.rescanner(&self.racine_projet);
+        // 8. Le projet est ouvert ; le panneau se referme (convergence D1).
+        self.projet_ouvert = true;
+        self.fermer_panneau_projet(ctx);
     }
 }
 
@@ -957,6 +1264,23 @@ struct FacePopPose {
 
 impl eframe::App for BmaStudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Backlog 16 — drainage des gestes du panneau projet : stashiés par la peinture du
+        // frame PRÉCÉDENT (le shell déstructure `self` APRÈS la peinture — les gestes ne
+        // peuvent plus y être routés directement), consommés ici par `std::mem::take`
+        // (idiome `pending_*`). Latence d'une frame : imperceptible. No-op panneau fermé
+        // (sa file de gestes est vide — l'état survit au pop, jamais de double routage).
+        let gestes_projet = self
+            .panneau_projet
+            .as_mut()
+            .map(|p| std::mem::take(&mut p.gestes));
+        if let Some(gestes) = gestes_projet {
+            // REQ-16/17/18 — table geste → (racine, intention) pinée en test pur
+            // (`intention_du_geste`) : la couture shell↔mémoire sinon non exercée (revue step-04).
+            if let Some((racine, nouveau_projet)) = intention_du_geste(&gestes) {
+                self.valider_racine(ctx, racine, nouveau_projet);
+            }
+        }
+
         // E03-REQ-01 : chaque snapshot vN déposé en file par le thread de réveil remplace
         // l'état affiché en entier (remplacement idempotent par version plus récente — la
         // prochaine rafale répare tout event perdu). Le repaint est armé par le thread lui-même
@@ -1206,7 +1530,14 @@ impl eframe::App for BmaStudioApp {
         if self.nav.rail_en_mouvement(maintenant) {
             ctx.request_repaint(); // glissement .3 s D1 : redessiner chaque frame jusqu'au terme.
         }
-        {
+        // Backlog 16 — le panneau projet AU-DESSUS écarte le chrome global : ses stops clavier
+        // sont LOCAUX (décision Gilles 2026-12-27 — Tab Arbre → Ouvrir → Créer) et le panneau
+        // strictement bloquant (REQ-03) gèle tout raccourci de navigation global : la palette
+        // Ctrl+K s'empilerait AU-DESSUS du panneau (le panel enterré), Ctrl+B manipulerait le
+        // rail derrière le scrim. tracé : artefacts UX silencieux sur ces deux raccourcis —
+        // lecture conservatrice de « strictement bloquant ».
+        let panneau_projet_dessus = self.nav.couches.last() == Some(&rail::Couche::PanneauProjet);
+        if !panneau_projet_dessus {
             let mod_nav = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
             if mod_nav && ctx.input(|i| i.key_pressed(egui::Key::K)) {
                 self.nav.ouvrir_palette();
@@ -1223,7 +1554,7 @@ impl eframe::App for BmaStudioApp {
                 self.nav.basculer_rail(maintenant); // D1 — replie/déplie le rail (idiome comp).
             }
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
+        if ctx.input(|i| i.key_pressed(egui::Key::Tab)) && !panneau_projet_dessus {
             tab_cycle_anneau(ctx, &mut self.nav);
         }
         // E08 S4 (ligne clavier V8) — branchement nav↔approbation par frame : les deux stops de
@@ -1265,7 +1596,9 @@ impl eframe::App for BmaStudioApp {
         // `GestesChat` → pont → moteur) ; consommé après la peinture des couches, ci-dessous.
         // La sémantique de routage vit dans [`decision_entree`] (pure, table de vérité testée).
         let mut entree_decision: Option<bool> = None;
-        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        // Backlog 16 — panneau au-dessus : `Entrée` lui appartient (descend / active le bouton
+        // visé — REQ-10/25) ; jamais routé vers un focus rail périmé d'un Tab précédent.
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !panneau_projet_dessus {
             if let Some(rail::Stop::Rail(i)) = self.nav.focus {
                 self.nav.ouvrir_couche(i); // clic clavier : sélection + placeholder éventuel (D2).
             }
@@ -1278,19 +1611,44 @@ impl eframe::App for BmaStudioApp {
         // Pile Esc : Échap referme la couche du DESSUS ; pile vide → no-op silencieux, jamais
         // d'effet sur la vue de base (dashboard depuis E14).
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.nav.couches.is_empty() {
-            // E06 — cas spécial : Sessions avec le sélecteur inline affiché = « ← Sessions »
-            // (revient au corps placeholder) AVANT de popper la couche — pas de dialog OS, la
-            // pile reste peu profonde (contrat E06-REQ-01). Chat ouvert : pop du chat d'abord.
-            let selecteur_sessions =
-                matches!(self.nav.couches.last(), Some(rail::Couche::Attente(rail::SESSIONS))) && self.sessions.selecteur;
-            if selecteur_sessions {
-                self.sessions.retour();
+            // Backlog 16 — Échap appartient au panneau quand il est AU-DESSUS : BLOQUANT =
+            // inerte (REQ-03 « ni ✕ ni Échap interne ») ; Clôturer = annuler (REQ-24) — SAUF
+            // champ de création ouvert, où Échap annule le champ d'abord (priorité du comp :
+            // « Esc ferme seulement en mode cloturer && !renaming » — le champ gère son propre
+            // Échap, REQ-12 ; le shell ne pop alors RIEN).
+            if panneau_projet_dessus {
+                let cloturer_sans_creation = self.panneau_projet.as_ref().is_some_and(
+                    |p| p.mode == panneau_projet::Mode::Cloturer && p.creation.is_none(),
+                );
+                if cloturer_sans_creation {
+                    self.fermer_panneau_projet(ctx);
+                }
             } else {
-                self.nav.pop_couche();
+                // E06 — cas spécial : Sessions avec le sélecteur inline affiché = « ← Sessions »
+                // (revient au corps placeholder) AVANT de popper la couche — pas de dialog OS, la
+                // pile reste peu profonde (contrat E06-REQ-01). Chat ouvert : pop du chat d'abord.
+                let selecteur_sessions =
+                    matches!(self.nav.couches.last(), Some(rail::Couche::Attente(rail::SESSIONS))) && self.sessions.selecteur;
+                if selecteur_sessions {
+                    self.sessions.retour();
+                } else {
+                    self.nav.pop_couche();
+                }
             }
         }
 
-        draw_titlebar(ctx);
+        // Backlog 16 — la chip titlebar porte le NOM du projet ouvert (REQ-20) : `file_name`
+        // de la racine ; `None` sans projet ouvert (premier lancement — chip ET bouton absents,
+        // REQ-22). Le clic « Clôturer le projet » (REQ-21) efface la mémoire et rouvre le
+        // panneau en mode Clôturer — la session courante survit (REQ-24).
+        let nom_projet = if self.projet_ouvert {
+            self.racine_projet.file_name().map(|n| n.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        if draw_titlebar(ctx, nom_projet.as_deref()) {
+            self.cloturer_projet();
+        }
 
         // Slice E03-REQ-03 — barre de statut basse 26 px : dot watcher + fraîcheur à gauche,
         // chips raccourcis à droite (toujours visibles ; câblés depuis ce slice).
@@ -1313,7 +1671,7 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, catalog, catalog_version, nav, arbres, sprint, dash, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, gate, gate_rx, etat_apercu, palette, .. } = self;
+        let Self { scroll_offset, tip, catalog, catalog_version, nav, arbres, sprint, dash, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, gate, gate_rx, etat_apercu, palette, panneau_projet, projet_ouvert, .. } = self;
         // E14-REQ-01 — la vue de base est le dashboard au comp : peinture sur données réelles
         // (arbres vN, roster + lignes rescannés, sessions vivantes). Le catalogue skills réel a
         // quitté cette surface pour la couche `SKILLS` du rail (E14-REQ-03).
@@ -1322,7 +1680,16 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
-                gestes_dash = dashboard::peindre(ui, rect, arbres, dash, &sessions.vivantes, racine_projet);
+                if *projet_ouvert {
+                    // E14-REQ-01 — la vue de base est le dashboard au comp : peinture sur
+                    // données réelles (arbres vN, roster + lignes rescannés, sessions vivantes).
+                    // Le catalogue skills réel a quitté cette surface pour la couche `SKILLS`.
+                    gestes_dash = dashboard::peindre(ui, rect, arbres, dash, &sessions.vivantes, racine_projet);
+                } else {
+                    // Backlog 16 (D2) — derrière le panneau bloquant : AUCUN autre chrome neuf,
+                    // seulement la légende neutre validée (microcopy Gilles 2026-12-27).
+                    draw_legende_aucun_projet(ui, screen, rect);
+                }
             });
         // Primitive overlay (E03-REQ-05 + placeholders D2 / palette Ctrl+K) : Area plein écran
         // AU-DESSUS de tous les panneaux (Order::Middle > Background) — la carte Réglages de la
@@ -1400,6 +1767,10 @@ impl eframe::App for BmaStudioApp {
                             offset: scroll_offset,
                             tip,
                         }),
+                        // Backlog 16 — panneau projet : état porté par l'app (modes
+                        // Bloquant/Cloturer) ; les gestes sont stashiés dans l'état et drainés
+                        // en tête du frame suivant (idiome `pending_*`).
+                        panneau_projet.as_mut(),
                     )
                 })
                 .inner;
@@ -2289,7 +2660,12 @@ fn draw_key_chip(ui: &mut egui::Ui, label: &str) {
 /// close à droite ; chaque bouton accomplit son action OS réelle via ViewportCommand,
 /// et la zone centrale déplace la fenêtre via StartDrag (premier mouvement sous
 /// pression) ou bascule maximize/restore au double-clic.
-fn draw_titlebar(ctx: &egui::Context) {
+/// Backlog 16 — `projet` : nom du projet ouvert pour la chip-info (REQ-20) ; `None`
+/// (premier lancement) → chip ET bouton « Clôturer le projet » absents (REQ-22).
+/// Renvoie vrai si « Clôturer le projet » a été cliqué ce frame : le shell efface la
+/// mémoire et rouvre le panneau en mode Clôturer (REQ-21/23 — session préservée).
+fn draw_titlebar(ctx: &egui::Context, projet: Option<&str>) -> bool {
+    let mut clic_cloturer = false;
     egui::TopBottomPanel::top("titlebar")
         .exact_height(TITLEBAR_HEIGHT)
         .show_separator_line(false) // bordure basse tracée à la main en token --line
@@ -2407,6 +2783,17 @@ fn draw_titlebar(ctx: &egui::Context) {
                         .size(12.0),
                 );
 
+                // Backlog 16 (REQ-20/21) — chip-info muette du projet ouvert + bouton « Clôturer
+                // le projet ». Absents sans projet ouvert (premier lancement — REQ-22).
+                if let Some(nom) = projet {
+                    ui.add_space(12.0 * p);
+                    draw_puce_projet(ui, nom);
+                    ui.add_space(10.0 * p);
+                    if draw_bouton_cloturer(ui) {
+                        clic_cloturer = true;
+                    }
+                }
+
                 // Boutons fenêtre à droite ; ordre de push inversé car layout RTL.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Le comp n'a que `.wctl{gap:2px}` ; sans ce zero, l'item_spacing
@@ -2451,6 +2838,7 @@ fn draw_titlebar(ctx: &egui::Context) {
                 Stroke::new(p, LINE),
             );
         });
+    clic_cloturer
 }
 
 /// Pastille accent du mark (comp `.logo-mark`) : gradient deep→glow approximé par un
@@ -2470,6 +2858,146 @@ fn draw_logo_mark(ui: &mut egui::Ui) {
     painter.circle_filled(center, size / 2.0 + 3.0 * p, halo);
     // Core : teinte médiane deep→glow (#4FA0F0).
     painter.circle_filled(center, size / 2.0, Color32::from_rgb(0x4f, 0xa0, 0xf0));
+}
+
+/// Backlog 16 (REQ-20/21) — chip-info du projet ouvert dans la titlebar : pastille `.key`
+/// (fond P2, liseré LINE, radius 6 — idioome [`draw_key_chip`]) portant l'icône dossier
+/// (même famille que la chip titlebar — handoff Sally 2026-12-18) + le NOM en TEXT.
+/// STRICTEMENT muette : allocation `Sense::hover` seule, jamais un contrôle (revue comp
+/// Gilles 2026-12-18 — info, pas interaction).
+fn draw_puce_projet(ui: &mut egui::Ui, nom: &str) {
+    let p = ui.pixels_per_point();
+    let galley_brut = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            nom.to_owned(),
+            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+            TEXT,
+        )
+    });
+    // Troncature honnête au caractère près (même idiome que le pied du panneau, `panneau_projet`) :
+    // un nom de dossier long ne doit jamais pousser les boutons fenêtre hors titlebar
+    // (revue step-04, finding F-F).
+    const LARGEUR_NOM_MAX: f32 = 220.0; // px à p=1 — chip ~244 px dans une titlebar de 1280 px.
+    let largeur_max = LARGEUR_NOM_MAX * p;
+    let galley = if galley_brut.size().x > largeur_max {
+        let mut tete: String = nom.chars().take((largeur_max / (6.2 * p)).max(4.0) as usize).collect();
+        tete.push('…');
+        ui.ctx().fonts(|f| f.layout_no_wrap(tete, egui::FontId::new(12.0, egui::FontFamily::Proportional), TEXT))
+    } else {
+        galley_brut
+    };
+    let taille_icone = 12.0 * p; // famille « chip titlebar » (handoff Sally 2026-12-18).
+    // comp `.key{padding:2.5px 7px}` — rayon 6 ; l'icône ajoute sa largeur + un écart de 6.
+    let size = egui::vec2(
+        galley.size().x + taille_icone + 6.0 * p + 14.0 * p,
+        galley.size().y.max(taille_icone) + 5.0 * p,
+    );
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let radius = CornerRadius::same((6.0 * p).round() as u8);
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, P2);
+    painter.rect_stroke(rect, radius, Stroke::new(p, LINE), egui::StrokeKind::Middle);
+    // Icône dossier à gauche (centre vertical), nom à droite de l'icône.
+    let x_icone = rect.left() + 7.0 * p + taille_icone / 2.0;
+    panneau_projet::peindre_icone_dossier(
+        painter,
+        egui::pos2(x_icone, rect.center().y),
+        taille_icone,
+        TEXT,
+        p,
+    );
+    painter.galley(
+        egui::pos2(rect.left() + 7.0 * p + taille_icone + 6.0 * p, rect.center().y - galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+}
+
+/// Backlog 16 (REQ-21/22) — bouton « Clôturer le projet » : pill P2 + liseré FAINT + texte
+/// TEXT + icône sortie (famille `IconKind::Close`). Hover : fond `CLOSE_HOVER_BG`, texte et
+/// icône `CLOSE_HOVER_TEXT` (mêmes tokens que le bouton fenêtre close). Le semibold du comp
+/// est simulé par un second tracé à +0,35 px (idioome du repo — la police embarquée n'a
+/// qu'une graisse). Renvoie vrai si cliqué ce frame.
+fn draw_bouton_cloturer(ui: &mut egui::Ui) -> bool {
+    let p = ui.pixels_per_point();
+    let galley = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            panneau_projet::W_CLOTURER_LE_PROJET.to_owned(),
+            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+            TEXT,
+        )
+    });
+    let taille_icone = 10.0 * p; // boîte d'icône 10 px (échelle 10/12 du viewBox comp).
+    // Padding 10 px, écart texte→icône 6 px (gabarit libre — le comp ne donne que les tokens).
+    let size = egui::vec2(
+        galley.size().x + taille_icone + 6.0 * p + 20.0 * p,
+        galley.size().y.max(taille_icone) + 7.0 * p,
+    );
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let response = ui.interact(rect, egui::Id::new("titlebar_bouton_cloturer"), egui::Sense::click());
+    let radius = CornerRadius::same((6.0 * p).round() as u8);
+    let painter = ui.painter();
+    // Repos : fond P2 + liseré FAINT (comp — bouton EXPLICITE et labellisé, handoff Sally
+    // 2026-12-18). Hover : fond/texte/icône err (tokens close existants).
+    let survole = response.hovered();
+    let fond = if survole { CLOSE_HOVER_BG } else { P2 };
+    let liseré = if survole { CLOSE_HOVER_TEXT } else { FAINT };
+    let texte = if survole { CLOSE_HOVER_TEXT } else { TEXT };
+    painter.rect_filled(rect, radius, fond);
+    painter.rect_stroke(rect, radius, Stroke::new(p, liseré), egui::StrokeKind::Middle);
+    // Texte — semibold simulé (second tracé à +0,35 px, idioome reglages 0.5 px).
+    let pos_texte = egui::pos2(rect.left() + 10.0 * p, rect.center().y - galley.size().y * 0.5);
+    painter.galley(pos_texte, galley.clone(), texte);
+    painter.galley(pos_texte + egui::vec2(0.35 * p, 0.0), galley, texte);
+    // Icône sortie à droite — famille `IconKind::Close`, échelle 10/12 du viewBox 12 px.
+    let centre_icone = egui::pos2(rect.right() - 10.0 * p - taille_icone / 2.0, rect.center().y);
+    draw_window_icon(painter, centre_icone, IconKind::Close, texte, p * 10.0 / 12.0);
+    response.clicked()
+}
+
+/// Backlog 16 (REQ-16/17/18 + revue step-04) — table geste → (racine, intention « nouveau »).
+/// Pure pour être pinée en test : la couture shell↔mémoire (`créer` → `projet_nouveau = true`,
+/// `ouvrir` → `false`) sinon non exercée par aucun test (revue thorough, lens verification-gap).
+fn intention_du_geste(gestes: &panneau_projet::GestesPanneauProjet) -> Option<(std::path::PathBuf, bool)> {
+    if let Some(racine) = gestes.ouvrir.clone() {
+        Some((racine, false)) // REQ-18 — reprise telle quelle, intention « nouveau » effacée.
+    } else if let Some(racine) = gestes.creer.clone() {
+        Some((racine, true)) // REQ-16/17 — root d'un NOUVEAU projet, marque hors repo.
+    } else {
+        None
+    }
+}
+
+/// Backlog 16 (D2) — légende neutre dédiée derrière le panneau bloquant : « Aucun projet
+/// ouvert — choisissez un dossier » (microcopy validée Gilles 2026-12-27 — seul wording neuf
+/// de la story). Centrée horizontalement dans la zone contenu, à mi-chemin entre le bas du
+/// panneau (centre à 46 % de la hauteur écran, comp `.modal{top:46%}`) et le bas de la zone
+/// contenu. TRACÉ : le comp est silencieux sur ce placement — décision consignée dans les
+/// Design Notes du plan (jamais devinée en silence, règle 2026-12-28).
+fn draw_legende_aucun_projet(ui: &mut egui::Ui, screen: egui::Rect, contenu: egui::Rect) {
+    let p = ui.pixels_per_point();
+    let galley = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            panneau_projet::W_AUCUN_PROJET_OUVERT.to_owned(),
+            egui::FontId::new(13.0, egui::FontFamily::Proportional),
+            MUTED,
+        )
+    });
+    let size = galley.size();
+    // Bas du panneau — MÊME clamp que `rail::geom_couche` (hauteur 90 vh max) pour que la
+    // légende s'accolle au vrai bas du panneau, écran petit compris.
+    let hauteur_panneau = (panneau_projet::HAUTEUR * p).min(screen.height() * 0.90);
+    let y_panel = screen.top() + screen.height() * 0.46 + hauteur_panneau * 0.5;
+    // Milieu entre le bas du panneau et le bas de la zone contenu, clampé dans la zone
+    // (min ≤ max garanti par `.max()` — jamais de panic clamp).
+    let y_haut = contenu.top() + size.y;
+    let y_bas = (contenu.bottom() - size.y).max(y_haut);
+    let y = ((y_panel + contenu.bottom()) * 0.5).clamp(y_haut, y_bas);
+    ui.painter().galley(
+        egui::pos2(contenu.center().x - size.x * 0.5, y - size.y * 0.5),
+        galley,
+        MUTED,
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -2608,7 +3136,7 @@ mod tests_titlebar {
             let _ = ctx.run(
                 egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
                 |ctx| {
-                    draw_titlebar(ctx);
+                    draw_titlebar(ctx, None);
                     cmds.extend(ctx.viewport(|v| v.commands.clone()));
                 },
             );
@@ -3282,5 +3810,176 @@ mod tests_area_couche_clic {
             dans_area,
             "couche ouverte : les widgets peints dans l'Area (✕, switch…) doivent rester cliquables"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests_backlog16 {
+    use super::*;
+
+    fn bouton(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        }
+    }
+
+    /// Répertoire temporaire unique zéro-dépendance (idiome `documents_view`).
+    fn chemin_temp(nom: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CPT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "bmad-ui-backlog16-{}-{}-{}",
+            std::process::id(),
+            CPT.fetch_add(1, Ordering::Relaxed),
+            nom
+        ));
+        std::fs::create_dir_all(&dir).expect("répertoire temporaire de test");
+        dir
+    }
+
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>, projet: Option<&str>) -> bool {
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut clique = false;
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+            |ctx| clique = draw_titlebar(ctx, projet),
+        );
+        clique
+    }
+
+    /// Backlog 16 (REQ-20/21/22 + revue step-04, lens verification-gap) : en session la chip et
+    /// le bouton « Clôturer le projet » sont peints et le bouton est CLIQUABLE — le `clicked()`
+    /// qui remonte `true` au shell (déclenche `cloturer_projet`, REQ-23). Sans projet, aucun
+    /// widget cliquable ne porte cet id (REQ-22).
+    #[test]
+    fn puce_et_bouton_cloturer_peints_et_cliquables_en_session() {
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            frame(&ctx, vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))], Some("demo-projet"));
+        }
+        let resp = ctx
+            .read_response(egui::Id::new("titlebar_bouton_cloturer"))
+            .expect("REQ-21 : bouton « Clôturer le projet » présent quand un projet est ouvert");
+        let centre = resp.rect.center();
+        let mut clique = false;
+        for events in vec![
+            vec![egui::Event::PointerMoved(centre)],
+            vec![bouton(centre, true)],
+            vec![bouton(centre, false)],
+        ] {
+            clique = frame(&ctx, events, Some("demo-projet"));
+        }
+        assert!(clique, "REQ-21/23 : le clic sur le bouton remonte `true` au shell");
+        let ctx_vierge = egui::Context::default();
+        frame(&ctx_vierge, vec![], None);
+        assert!(
+            ctx_vierge.read_response(egui::Id::new("titlebar_bouton_cloturer")).is_none(),
+            "REQ-22 : rien à clôturer sans projet ouvert"
+        );
+    }
+
+    /// REQ-19 au niveau module : un root SANS `.agents/skills/` donne `Catalog::RootErr` —
+    /// l'erreur E02-REQ-05 que la cockpit porte (pas de double garde dans le panneau).
+    #[test]
+    fn ligaturer_root_sans_skills_catalog_rooterr() {
+        let tmp = chemin_temp("root-sans-skills");
+        let liaison = ligaturer_racine(tmp.clone());
+        assert!(matches!(liaison.catalog, Catalog::RootErr(_)), "REQ-19 : RootErr attendu");
+        assert!(!liaison.watcher_armed, "racine sans skills : watcher non armé (ambre honnête)");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// Revue step-04 (finding F-D) : la racine vide (premier lancement sans mémoire) lie un état
+    /// DÉGÉNÉRÉ réellement inerte — aucun watcher, aucun moteur lié au cwd du processus ; `fini`
+    /// pré-satisfait (le switch depuis cet état n'attend aucun acquit moteur).
+    #[test]
+    fn ligaturer_racine_vide_etat_degenere_inerte() {
+        let liaison = ligaturer_racine(std::path::PathBuf::default());
+        assert!(!liaison.watcher_armed, "aucun watcher armé sans projet");
+        assert!(liaison.watch_rx.is_none() && liaison.watch_tree_rx.is_none() && liaison.watch_docs_rx.is_none());
+        assert!(matches!(liaison.catalog, Catalog::RootErr(_)), "catalogue dégradé typé");
+        assert!(matches!(liaison.arbres, tickets_view::ArbresDisque::Erreur(_)));
+        assert!(matches!(liaison.docs, documents_view::DocsDisque::Erreur(_)));
+        assert!(
+            liaison.engine_fini.recv_timeout(std::time::Duration::from_millis(50)).is_ok(),
+            "fini pré-satisfait : aucun acquit attendu depuis l'état dégénéré"
+        );
+    }
+
+    /// Revue step-04 (lens verification-gap 2, REQ-16/17/18) : la table geste → intention est
+    /// pinée — « Créer le projet ici » → `projet_nouveau = true`, « Ouvrir ce dossier » → `false`.
+    #[test]
+    fn intention_du_geste_table_req16_17_18() {
+        let r = std::path::PathBuf::from("/tmp/quoi-que-se-soit");
+        let ouvrir = panneau_projet::GestesPanneauProjet { ouvrir: Some(r.clone()), creer: None, annuler: false };
+        assert_eq!(intention_du_geste(&ouvrir), Some((r.clone(), false)), "REQ-18 : reprise sans intention");
+        let creer = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: Some(r.clone()), annuler: false };
+        assert_eq!(intention_du_geste(&creer), Some((r, true)), "REQ-16/17 : root d'un NOUVEAU projet");
+        let vide = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: None, annuler: true };
+        assert_eq!(intention_du_geste(&vide), None, "✕/Échap : aucun geste de validation");
+    }
+
+    /// Matrice gelée REQ-01 + revue step-04 (F-A) : écriture mémoire impossible → PANNEAU INTACT
+    /// avec ligne d'erreur typée, aucun switch, mémoire non écrite. Chemin injecté : jamais la
+    /// mémoire réelle de l'utilisateur.
+    #[test]
+    fn valider_racine_ecriture_memoire_refusee_panneau_intact() {
+        use std::os::unix::fs::PermissionsExt;
+        let ctx = egui::Context::default();
+        let root = chemin_temp("root-valider");
+        let config_ro = chemin_temp("config-ro-valider");
+        std::fs::set_permissions(&config_ro, std::fs::Permissions::from_mode(0o555)).expect("chmod 555");
+        let app_chemin = config_ro.join("bma-studio").join("projet.toml");
+
+        let liaison = ligaturer_racine(root.clone());
+        let (ping_tx, ping_rx) = std::sync::mpsc::channel();
+        let arret = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut app = BmaStudioApp::new(liaison, ping_tx, ping_rx, arret, false);
+        app.chemin_memoire_force = Some(app_chemin.clone());
+        app.panneau_projet = Some(panneau_projet::EtatPanneauProjet::nouveau(panneau_projet::Mode::Bloquant, None));
+        app.nav.pousser(rail::Couche::PanneauProjet);
+
+        app.valider_racine(&ctx, root.clone(), true);
+
+        std::fs::set_permissions(&config_ro, std::fs::Permissions::from_mode(0o755)).expect("chmod restore");
+        let p = app.panneau_projet.as_ref().expect("panneau intact (REQ-01)");
+        assert!(p.erreur.is_some(), "ligne d'erreur typée visible (matrice REQ-01)");
+        assert_eq!(app.nav.couches.last(), Some(&rail::Couche::PanneauProjet), "panneau au-dessus de pile");
+        assert!(!app_chemin.exists(), "mémoire non écrite");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config_ro).ok();
+    }
+
+    /// Matrice gelée REQ-23 + revue step-04 (F-B) : effacement impossible → le message voyage
+    /// dans le panneau Cloturer (jamais une promesse contrite par le disque).
+    #[test]
+    fn cloturer_effacer_impossible_message_voyable() {
+        use std::os::unix::fs::PermissionsExt;
+        let config_ro = chemin_temp("config-ro-effacer");
+        let parent = config_ro.join("bma-studio");
+        std::fs::create_dir_all(&parent).expect("sous-répertoire");
+        let chemin = parent.join("projet.toml");
+        std::fs::write(&chemin, "racine = /tmp/quoi-que-se-soit\n").expect("mémoire posée");
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).expect("chmod 555");
+
+        let liaison = ligaturer_racine(std::path::PathBuf::default());
+        let (ping_tx, ping_rx) = std::sync::mpsc::channel();
+        let arret = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut app = BmaStudioApp::new(liaison, ping_tx, ping_rx, arret, true);
+        app.chemin_memoire_force = Some(chemin.clone());
+
+        app.cloturer_projet();
+
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).expect("chmod restore");
+        let p = app.panneau_projet.as_ref().expect("panneau Cloturer rouvert");
+        assert!(
+            p.erreur.as_deref().is_some_and(|m| m.contains("effacement impossible")),
+            "message voyage dans le panneau : {:?}",
+            p.erreur
+        );
+        std::fs::remove_dir_all(&config_ro).ok();
     }
 }

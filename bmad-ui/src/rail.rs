@@ -144,6 +144,12 @@ pub enum Couche {
     /// fichier du projet (contrat V2 [ADOPTED]) : géométrie panneau partagé 680×540
     /// (`PANNEAU_W/H`) ; `Esc` referme d'abord l'aperçu et rend le chat avec son fil intact.
     Apercu,
+    /// Backlog 16 — panneau projet « ouvrir / créer / clôturer » (story 16) : premier lancement
+    /// strictement BLOQUANT (ni ✕ ni Échap interne — seule sortie le bouton fenêtre, REQ-03),
+    /// en session ré-ouvrable via « Clôturer le projet » (✕/Échap annulent, REQ-24). Géométrie
+    /// comp `.modal` : ~640 px centrés à 46 % de la hauteur ; ne se pop JAMAIS au backdrop ni
+    /// au clic hors carte (le scrim absorbe sans fermer — contrat comp).
+    PanneauProjet,
 }
 
 /// Élément-focus de la navigation clavier — le focus ring 2 px accent l'entoure.
@@ -1015,6 +1021,17 @@ fn geom_couche(screen: Rect, profondeur: usize, p: f32, couche: Couche) -> Rect 
                 (super::tickets_view::PANNEAU_H * p).min(screen.height() * 0.86),
             ),
         ),
+        // Backlog 16 — panneau projet : comp `.modal` (`left:50%;top:46%;translate(-50%,-50%);
+        // width:640px;max-width:calc(100% - 80px)`) — centré en X, centré en Y à 46 % de la
+        // hauteur d'écran, largeur 640 clampée écran−80 (jamais hors écran). PAS de cascade :
+        // le panneau projet est UNIQUE (un empilement casserait le contrat modal).
+        Couche::PanneauProjet => Rect::from_center_size(
+            pos2(screen.center().x, screen.top() + screen.height() * 0.46),
+            egui::vec2(
+                (super::panneau_projet::LARGEUR * p).min((screen.width() - 80.0 * p).max(320.0 * p)),
+                (super::panneau_projet::HAUTEUR * p).min(screen.height() * 0.90),
+            ),
+        ),
         _ => carte_geom(screen, profondeur, p),
     }
 }
@@ -1474,6 +1491,10 @@ pub fn dessiner_couches(
     // panneau flottant ; le scroll et le tooltip vivent dans l'app (même idiome que la surface
     // d'origine) ; `None` = couche non câblée (impossible via le shell).
     mut catalogue: Option<super::CataloguePanneau>,
+    // Backlog 16 — panneau projet : état porté par l'app (modes Bloquant/Cloturer) ; les gestes
+    // sont STASHÉS dans l'état (idiom `pending_*` — le shell les draine en tête du frame
+    // suivant, après sa déstructuration) ; `None` = couche non câblée.
+    mut panneau_projet: Option<&mut super::panneau_projet::EtatPanneauProjet>,
 ) -> GestesPile {
     // E14-REQ-04 — purge des fermetures terminées AVANT tout : une couche poppée vit encore
     // 200 ms dans `fermetures` (reverse depuis sa pose snapshot), pas dans la pile réelle.
@@ -1693,6 +1714,17 @@ pub fn dessiner_couches(
                     }
                     dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
                 }
+                // Backlog 16 — panneau projet (ouvrir/créer/clôturer) : la peinture entière est
+                // déléguée au module dédié (contrat comp `modal-ouverture-projet.html`). SEULE la
+                // couche du DESSUS est interactive ; les gestes sont stashiés dans l'état du
+                // panneau (le shell les draine en tête du frame suivant — idiom `pending_*`).
+                Couche::PanneauProjet => {
+                    if let Some(etat) = panneau_projet.as_deref_mut() {
+                        etat.gestes = super::panneau_projet::peindre_panneau_projet(ui, rect, etat, actif, d);
+                        return;
+                    }
+                    dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
+                }
                 // E05-REQ-01 (slice S1 réglages) : la couche Réglages délègue sa peinture entière
                 // au module dédié (contrat figé + persistance). SEULE la couche du DESSUS est
                 // interactive — mêmes bornes que Sprint/Documents.
@@ -1782,14 +1814,19 @@ pub fn dessiner_couches(
     // Garde `n > 0` : pile vide + fermetures seules (reverse en cours) = plus de haut de pile
     // à refermer — le backdrop de transition ne doit rien popper.
     if clic_backdrop && n > 0 {
-        let top_rect = geom_couche(screen, n - 1, p, couches[n - 1]);
-        let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
-            Some(pt) => !top_rect.contains(pt),
-            None => false,
-        };
-        if outside {
-            nav.pop_couche();
-            ui.ctx().request_repaint();
+        // Backlog 16 — le panneau projet ne se pop JAMAIS au backdrop : le scrim du comp absorbe
+        // les clics sans fermer (premier lancement = aucune sortie interne, REQ-03 ; Clôturer =
+        // ✕/Échap seulement, REQ-24).
+        if couches[n - 1] != Couche::PanneauProjet {
+            let top_rect = geom_couche(screen, n - 1, p, couches[n - 1]);
+            let outside = match ui.ctx().input(|i| i.pointer.latest_pos()) {
+                Some(pt) => !top_rect.contains(pt),
+                None => false,
+            };
+            if outside {
+                nav.pop_couche();
+                ui.ctx().request_repaint();
+            }
         }
     }
     gestes
@@ -1857,6 +1894,10 @@ fn dessiner_carte(
         // E06 — repli uniquement si l'état chat n'est pas câblé (impossible via le shell, qui le
         // passe toujours) : la vraie peinture vit dans `chat::peindre_chat`.
         Couche::Chat => ("Conversation", "Le panneau chat natif s'ouvre au-dessus de Sessions."),
+        // Backlog 16 — repli uniquement si l'état du panneau projet n'est pas câblé (impossible
+        // via le shell, qui le passe toujours) : la vraie peinture vit dans
+        // `panneau_projet::peindre_panneau_projet`.
+        Couche::PanneauProjet => ("Projet", "Ouvrir ou créer un projet depuis le panneau de démarrage."),
     };
 
     let pad = 26.0 * p;
@@ -2420,6 +2461,7 @@ mod tests_couches {
                             None,
                             None,
                             None,
+                            None, // Backlog 16 — panneau projet non câblé dans ce test de couche.
                         );
                     });
                 },
@@ -2475,6 +2517,7 @@ mod tests_couches {
                         None,
                         None,
                         None,
+                        None, // Backlog 16 — panneau projet non câblé dans ce test de couche.
                     );
                 });
             },
@@ -2545,6 +2588,7 @@ mod tests_couches {
                         None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         None, // E14 — catalogue non câblé dans ce test de couche.
+                        None, // Backlog 16 — panneau projet non câblé dans ce test de couche.
                     );
                 });
             },
@@ -2579,11 +2623,92 @@ mod tests_couches {
                         None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         None, // E14 — catalogue non câblé dans ce test de couche.
+                        None, // Backlog 16 — panneau projet non câblé dans ce test de couche.
                     );
                 });
             },
         );
         assert!(nav.couches.is_empty(), "clic hors de la carte → la couche du dessus se referme");
+    }
+
+    /// Backlog 16 (REQ-03) — le panneau projet ne se pop JAMAIS au backdrop : le scrim du comp
+    /// absorbe les clics sans fermer (premier lancement = aucune sortie interne). Géométrie du
+    /// gabarit `.modal` pincée en même temps (~640 px, centre à 46 % de la hauteur écran,
+    /// clamp écran−80 / 90 vh).
+    #[test]
+    fn panneau_projet_ne_se_pop_jamais_au_backdrop() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+
+        // Géométrie (pincée dans `geom_couche`) : centre (640, 368) = 46 % de 800 ; 640×403.
+        let rect_pj = geom_couche(screen, 0, 1.0, Couche::PanneauProjet);
+        assert!((rect_pj.center().x - 640.0).abs() < 0.01 && (rect_pj.center().y - 368.0).abs() < 0.01);
+        assert_eq!(rect_pj.size(), egui::vec2(640.0, 403.0), "gabarit comp : 640×403 à p=1");
+        // Écran petit : largeur clampée écran−80 (700−80 = 620 < 640), hauteur 90 vh non bloquée.
+        let screen_petit = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(700.0, 600.0));
+        let rect_petit = geom_couche(screen_petit, 0, 1.0, Couche::PanneauProjet);
+        assert_eq!(rect_petit.size(), egui::vec2(620.0, 403.0), "clamp largeur écran−80");
+
+        // Fixture disque factice (jamais le vrai $HOME — INV-3 propre, lecture bornée).
+        let base = std::env::temp_dir().join(format!("bmad-rail-backdrop-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("dossier")).expect("fixture backdrop");
+        let mut etat_pj = super::super::panneau_projet::EtatPanneauProjet {
+            mode: super::super::panneau_projet::Mode::Bloquant,
+            home: base.clone(),
+            selection: None,
+            deploies: std::collections::HashSet::new(),
+            cache: std::collections::HashMap::new(),
+            anims: std::collections::HashMap::new(),
+            creation: None,
+            erreur: None,
+            focus: super::super::panneau_projet::ZoneFocus::default(),
+            scroll: 0.0,
+            gestes: super::super::panneau_projet::GestesPanneauProjet::default(),
+        };
+        let mut nav = NavState::default();
+        nav.pousser(Couche::PanneauProjet);
+        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let mut paint = |events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut sessions = EtatSessions::default();
+                        dessiner_couches(
+                            ui,
+                            screen,
+                            &mut nav,
+                            None,
+                            None,
+                            &docs,
+                            0,
+                            std::path::Path::new("."),
+                            None,
+                            None,
+                            None,
+                            None,
+                            &mut sessions,
+                            None, // E10 — aperçu non câblé dans ce test de couche.
+                            None, // E10-REQ-03 — palette non câblée dans ce test de couche.
+                            None, // E14 — catalogue non câblé dans ce test de couche.
+                            Some(&mut etat_pj), // Backlog 16 — panneau projet câblé.
+                        );
+                    });
+                },
+            );
+        };
+        // Chauffe (rects du pass précédent) puis clic hors carte (coin haut-gauche) : le scrim
+        // absorbe — la pile est INTACTE (REQ-03 : aucune sortie interne au premier lancement).
+        paint(vec![]);
+        paint(vec![clic(pos2(24.0, 24.0), true), clic(pos2(24.0, 24.0), false)]);
+        assert_eq!(nav.couches, vec![Couche::PanneauProjet], "clic backdrop : jamais de pop (REQ-03)");
+        std::fs::remove_dir_all(&base).ok();
     }
 
     /// E05-REQ-08 CLOSE_X — le ✕ de l'en-tête du comp remonte `fermer` (le shell pop la pile,
@@ -2645,6 +2770,7 @@ mod tests_couches {
                             None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                             None, // E14 — catalogue non câblé dans ce test de couche.
+                            None, // Backlog 16 — panneau projet non câblé dans ce test de couche.
                         );
                     });
                 },
@@ -2738,6 +2864,7 @@ mod tests_couches {
                             None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                             None, // E14 — catalogue non câblé dans ce test de couche.
+                            None, // Backlog 16 — panneau projet non câblé dans ce test de couche.
                         );
                     });
                 },

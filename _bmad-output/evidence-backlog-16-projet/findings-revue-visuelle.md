@@ -1,0 +1,80 @@
+# Revue visuelle backlog 16 — « Ouvrir / créer / clôturer un projet » (2026-12-27)
+
+Règle du dépôt (AGENTS.md, décision Gilles 2026-12-17) : revue visuelle et fonctionnelle du
+rendu réel via le MCP computer-use-linux, captures avant/après comme preuve.
+
+**Contexte d'exécution.** Build debug `./target/debug/bmad-ui` (pid 2142401, window_id
+785695049) lancé depuis le workspace racine ; l'instance release préexistante (pid 2065522,
+window:922) tourne sur du code pré-story et est laissée intacte. Input : helper persistant
+`/tmp/cu.sh` (recette E12 S3 — clics `relative:true`, captures `screenshot_file_path` png).
+Méthode : chaque geste est suivi d'une capture de la fenêtre cible ; l'état disque est revérifié
+entre les phases (`find ~/demo-projet`, `ls ~/.config/bma-studio/`).
+
+## Index des captures
+
+| # | Fichier | Exigence vérifiée | Constat |
+|---|---------|-------------------|---------|
+| 01 | `01-premier-lancement-bloquant.png` | REQ-03, REQ-22, D2 | Panneau strictement bloquant sans ✕ ; titlebar sans chip ni bouton ; légende « Aucun projet ouvert — choisissez un dossier » dans la zone contenu |
+| 02 | `02-navigation-clavier.png` | REQ-10 (edge) | ↓ sélectionne `.agents` ; Entrée sur un dossier sans sous-dossier = dépliage seul, la sélection ne bouge pas (`~/.agents` ne contient qu'AGENTS.md) |
+| 03 | `03-tab-focus-pied.png` | REQ-25 | Tab déplace le focus vers « Ouvrir ce dossier » (anneau de focus visible) |
+| 04 | `04-champ-creation-demo-projet.png` | REQ-12, REQ-13 | Champ de création exactement « demo-projet » |
+| 05 | `05-creation-validee-selection.png` | REQ-13, REQ-15 | `~/demo-projet` créé sur disque et sélectionné pour les actions du pied |
+| 06 | `06-creer-le-projet-ici-cockpit.png` | REQ-16, REQ-17, REQ-20, REQ-21 | Cockpit sur demo-projet : chip + « Clôturer le projet ✕ » en titlebar ; watcher ambre « Watcher inactif — données du … » (INV-2 honnête : root dégénéré sans ledger) |
+| 07 | `07-catalogue-indisponible-ctrl-k.png` | REQ-19 | Palette : « Catalogue indisponible — lecture impossible de /home/gilles/demo-projet/.agents/skills : No such file or directory (os error 2) » — erreur E02-REQ-05 portée par la cockpit, pas de double garde |
+| 08 | `08-relance-ouverture-directe.png` | REQ-02 | Relance avec mémoire lisible : réouverture directe sans panneau |
+| 09 | `09-mode-cloturer-panneau.png` | REQ-23 | Panneau mode Cloturer au-dessus du projet chargé : miettes « gilles › demo-projet », ✕ en haut à droite, pied « ~/demo-projet (root) » ; `projet.toml` absent du disque |
+| 10 | `10-session-preservee-apres-x.png` | REQ-24 | Clic ✕ → panneau fermé, session préservée : cockpit + chip + bouton « Clôturer le projet » restent en titlebar |
+
+## Cycle disque (REQ-01, REQ-15 + critère d'acceptation)
+
+- `~/demo-projet` reste **vide** pendant tout le cycle (seule écriture demandée : le mkdir du
+  dossier créé lui-même) ; supprimé après revue (artefact de test).
+- `~/.config/bma-studio/config.toml` **inchangé** (mtime 26 déc. 13:40, antérieur au test).
+- Seule la mémoire change : `projet.toml` présent pendant la session (`racine =
+  /home/gilles/demo-projet`, `projet_nouveau = true`), absent après « Clôturer » — état initial
+  de Gilles restauré, rien à remettre en place.
+
+## Findings datés et localisés
+
+- **F1 — 2026-12-27 — `bmad-ui/src/panneau_projet.rs`, `gerer_clavier` (branche création)** —
+  bug capté par la revue visuelle : sur le build réel, Entrée/Échap ne répondent pas dans le
+  champ de création. Cause racine mesurée headless : le garde `has_focus(Id::new(
+  "projet_champ_creation"))` vaut vrai en fin de frame d'échauffement mais **faux pendant la
+  frame Entrée** (cycle de focus egui) → la branche ne se déclenche jamais. Correctif : garde
+  structurelle `creation.is_some()` seule — l'indice « Entrée : créer · Échap : annuler » s'affiche
+  tant que le champ est ouvert, les touches appartiennent donc au champ ouvert ; la saisie passe
+  toujours par le TextEdit focalisé. Régression pinée par le test
+  `creation_champ_focus_egui_et_touches`. Re-vérifié visuellement : captures 04 → 05.
+- **F2 — 2026-12-27 — `bmad-ui/src/main.rs`, `update()` (gardes clavier)** — trou tracé : Ctrl+K
+  et Ctrl+B sont bloqués globalement tant que le panneau est au-dessus (lecture conservative du
+  « strictement bloquant » de REQ-03). Les artefacts UX sont silencieux sur ces deux raccourcis ;
+  la décision est tracée en commentaire de code et reprise dans les Design Notes du plan.
+- **F3 — 2026-12-27 — captures 02/03** — la bande faint sur la ligne `.cargo` est un hover pointeur
+  honnête (état hover de l'arborescence, pastille accent translucide du comp), pas un défaut de
+  rendu.
+- **F4 — 2026-12-27 — outillage de revue** — le pont Bionic `screenshot` renvoie « Invalid URL »
+  même en png + `screenshot_file_path` ; les captures passent par le helper persistant
+  `/tmp/cu.sh screenshot` (recette prouvée AGENTS.md, exception « helpers réutilisés tels quels »).
+
+## Nettoyage
+
+`~/demo-projet` supprimé (vérifié vide avant) ; instance debug 2142401 tuée ; instance release
+2065522 laissée intacte. Mémoire hors repo revenue à son état initial (absente).
+## Addendum — re-vérification visuelle post-patch (revue step-04, 2026-12-27)
+
+Les correctifs de triage touchent des chemins d'erreur et d'animation : re-vérification
+visuelle des deux comportements neufs, build debug reconstruit, instance lancée avec
+`XDG_CONFIG_HOME` **en lecture seule** depuis le cwd du repo (pire cas pour F-D) :
+
+- **11** `11-premier-lancement-xdg-refuse.png` — premier lancement (mémoire absente, chemin
+  config illisible) : panneau bloquant, titlebar sans chip ni bouton (REQ-22), légende D2 — et
+  barre de statut « Watcher inactif » alors que le cwd du repo contient `.agents/skills` :
+  l'état dégénéré est réellement inerte (correctif F-D — l'ancien code liait watchers et
+  catalogue au cwd par chemins relatifs).
+- **12** `12-ecriture-memoire-refusee-panneau-intact.png` — clic « Créer le projet ici » avec
+  écriture mémoire impossible : ligne d'erreur typée en tête de liste (« Mémoire projet :
+  écriture impossible (Permission denied (os error 13)) — panneau intact, le projet n'est pas
+  ouvert. »), panneau intact, aucun root ouvert — matrice gelée REQ-01 délivrée (F-A).
+
+Instance de test tuée après captures ; répertoire XDG factice supprimé ; mémoire réelle
+(`~/.config/bma-studio/`) intacte (seul `config.toml` présent, comme avant la story).
