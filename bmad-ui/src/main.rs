@@ -37,6 +37,11 @@ mod reglages;
 // ne fait que booter/réécrire/effacer la mémoire et router le panneau projet.
 mod memoire_projet;
 
+// E15 S1 — bootstrap BMAD à la création : cœur pur (taxonomie d'erreurs, mapping payload AD-30,
+// vérification de charge AD-29, verrou AD-32, date ISO locale, prévol AD-36) + seam `SourceAmont`
+// injectable et `installer` à hook d'interruption par étape (AD-27…AD-36, arch-epic).
+mod bootstrap;
+
 // Backlog 16 — panneau projet : ouvrir / créer / clôturer (REQ-04..19, REQ-25). Navigateur
 // d'arborescence maison au comp validé `mockups/modal-ouverture-projet.html` (breadcrumb sans
 // titre, lignes 32 px, chevrons pivotants, création en ligne, pied chemin + deux gestes). La
@@ -664,6 +669,12 @@ struct BmaStudioApp {
     /// Backlog 16 (revue step-04) — override injecté du chemin mémoire (tests) ; `None` = chemin
     /// produit `<config-dir>/bma-studio/projet.toml`. Jamais la mémoire réelle d'un test.
     chemin_memoire_force: Option<std::path::PathBuf>,
+    /// E15 S1 — canal de résultat du worker d'installation (thread std → UI, AD-35) ; `None` =
+    /// aucune installation en vol. Pompé chaque frame par [`BmaStudioApp::pomper_installation`].
+    installation_rx: Option<std::sync::mpsc::Receiver<Result<bootstrap::VerrouPose, bootstrap::ErreurInstallation>>>,
+    /// E15 S1 — root visé par l'installation en vol (consommé au succès : consommation mémoire
+    /// AD-33 + switch existant).
+    installation_courante: Option<std::path::PathBuf>,
 }
 
 impl BmaStudioApp {
@@ -790,6 +801,8 @@ impl BmaStudioApp {
             arret_reveil,
             projet_ouvert: projet_memorise,
             chemin_memoire_force: None,
+            installation_rx: None,
+            installation_courante: None,
         };
         // E06 + E12 S2 (AD-18/C-2) — config effectif envoyée AU BOOT au moteur : `Configurer` +
         // `Souscrire` + `ConfigurerMcp` (le moteur ne lit JAMAIS la config app lui-même). Aucun
@@ -895,6 +908,15 @@ impl BmaStudioApp {
             }
             return;
         }
+        self.basculer_vers_racine(ctx, racine);
+    }
+
+    /// E15 S1 — étapes 2-8 de [`BmaStudioApp::valider_racine`], extraites TELLES QUELLES
+    /// (Design Notes du plan : « extraire les étapes 2-8 … en méthode réutilisée AS-IS ») : le
+    /// succès d'installation les rejoue (E15-REQ-04) — le scan catalogue du nouveau root voit
+    /// l'arbre déjà posé, le catalogue s'illumine via le mécanisme watcher EXISTANT (zéro code
+    /// bmad-watch). L'étape mémoire RESTE dans `valider_racine` — matrice gelée REQ-01 intouchée.
+    fn basculer_vers_racine(&mut self, ctx: &egui::Context, racine: std::path::PathBuf) {
         // 2. Ancien moteur : `Quitter` + acquit borné 3 s (idioome existant du Drop) ; puis la
         //    génération de réveil est basculée — les pumps de l'ancienne racine sortent ≤ 250 ms
         //    et dropent leurs Receiver (producteurs bmad-watch qui mourissent au prochain envoi).
@@ -975,9 +997,160 @@ impl BmaStudioApp {
         self.scroll_offset = 0.0;
         self.dash = dashboard::EtatDashboard::default();
         self.dash.rescanner(&self.racine_projet);
+        // E15 S1 — plus d'installation en vol après un switch (le worker éventuel enverrait sur
+        // un canal déjà dropé — silencieux ; le root visé est consumed par `pomper_installation`).
+        self.installation_rx = None;
+        self.installation_courante = None;
         // 8. Le projet est ouvert ; le panneau se referme (convergence D1).
         self.projet_ouvert = true;
         self.fermer_panneau_projet(ctx);
+    }
+
+    /// E15 S1 (AD-36) — PRÉVOL au clic « Créer le projet ici » : cas A (projet BMAD déjà présent)
+    /// → refus typé `EmplacementOccupe` dans le panneau (ni mémoire ni réseau) ; cas B (non vide
+    /// sans projet) → fenêtre de confirmation (copy figée du comp, rien d'écrit avant le OK) ;
+    /// cas C (vide) → flux direct. La sémantique vit dans [`bootstrap::classer_prevol`] (pur).
+    fn prevol_creation(&mut self, ctx: &egui::Context, racine: std::path::PathBuf) {
+        // Garde structurelle anti double-thread (AD-35) : clic pendant le vol = no-op.
+        if self
+            .panneau_projet
+            .as_ref()
+            .is_some_and(|p| p.installation == panneau_projet::EtatInstallation::Occupe)
+        {
+            return;
+        }
+        match bootstrap::classer_prevol(&racine) {
+            bootstrap::Prevol::Occupe => {
+                let message = bootstrap::ErreurInstallation::EmplacementOccupe { chemin: racine.clone() }.message();
+                match self.panneau_projet.as_mut() {
+                    Some(p) => {
+                        p.erreur = Some(message);
+                        p.confirmation = None;
+                    }
+                    None => eprintln!("bootstrap : {message}"),
+                }
+            }
+            bootstrap::Prevol::Confirmation { payloads } => {
+                if let Some(p) = self.panneau_projet.as_mut() {
+                    p.confirmation = Some(panneau_projet::Confirmation { payloads });
+                    p.erreur = None;
+                }
+            }
+            bootstrap::Prevol::Vide => {
+                self.demarrer_installation(ctx, racine, false, None);
+            }
+        }
+    }
+
+    /// E15 S1 — démarre l'installation : mémoire D'ABORD (matrice gelée REQ-01 : échec disque →
+    /// ligne typée, aucun switch, aucune installation), puis état Occupe + thread worker std
+    /// (AD-35, idiome `ping.rs`). `source` : seam injectable des tests ; `None` = source réelle
+    /// (GitHub — AD-27/AD-28, INV-1 : zéro requête modèle, zéro token).
+    fn demarrer_installation(
+        &mut self,
+        ctx: &egui::Context,
+        racine: std::path::PathBuf,
+        remplacer_payloads: bool,
+        source: Option<Box<dyn bootstrap::SourceAmont + Send + Sync + 'static>>,
+    ) {
+        // Garde structurelle anti double-thread (AD-35) : un 2e clic ne relance JAMAIS.
+        if self
+            .panneau_projet
+            .as_ref()
+            .is_some_and(|p| p.installation == panneau_projet::EtatInstallation::Occupe)
+        {
+            return;
+        }
+        // 1. Mémoire D'ABORD (REQ-17) — matrice gelée : échec → panneau intact + ligne typée.
+        if let Err(e) = memoire_projet::enregistrer_de(&self.chemin_memoire_effectif(), &racine, true) {
+            match self.panneau_projet.as_mut() {
+                Some(p) => p.erreur = Some(format!(
+                    "Mémoire projet : écriture impossible ({e}) — panneau intact, le projet n'est pas ouvert."
+                )),
+                None => eprintln!("Mémoire projet : racine non mémorisée ({e})."),
+            }
+            return;
+        }
+        // 2. État Occupe (E15-REQ-03) + confirmation refermée.
+        if let Some(p) = self.panneau_projet.as_mut() {
+            p.installation = panneau_projet::EtatInstallation::Occupe;
+            p.confirmation = None;
+            p.erreur = None;
+        }
+        self.installation_courante = Some(racine.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.installation_rx = Some(rx);
+        let source: Box<dyn bootstrap::SourceAmont + Send + Sync + 'static> =
+            source.unwrap_or_else(|| Box::new(bootstrap::SourceGitHub::neuf()));
+        let ctx_thread = ctx.clone(); // egui::Context est Clone + Send + Sync (idiome ping).
+        std::thread::spawn(move || {
+            let mut hook_neutre = |_etape: &str| Ok(());
+            let resultat = bootstrap::installer(
+                &racine,
+                source.as_ref(),
+                bootstrap::OptionsInstallation { remplacer_payloads },
+                &mut hook_neutre,
+            );
+            let _ = tx.send(resultat); // canal fermé (fenêtre morte) : silencieux.
+            ctx_thread.request_repaint();
+        });
+    }
+
+    /// E15 S1 — pompage du canal d'installation chaque frame (idiome ping `main.rs`). Succès →
+    /// consommation de l'intention (AD-33 : échec de réécriture = log + poursuite du switch —
+    /// jamais de faux rouge après une pose réussie) puis switch existant ; échec → ligne typée
+    /// (REQ-14) + bouton au repos, re-clic = relance complète (S1 — le bouton « Réessayer »
+    /// dédié est le domaine S2).
+    fn pomper_installation(&mut self, ctx: &egui::Context) {
+        // `Empty` = worker vivant (no-op) ; `Disconnected` = worker mort SANS envoyer
+        // (panic/kill) : jamais de « Installation… » suspendu éternellement — remise au Repos +
+        // ligne typée (REQ-14) : rien n'a été posé, re-clic = relance complète (revue 2026-12-27).
+        let resultat = match self.installation_rx.as_ref().map(|rx| rx.try_recv()) {
+            None | Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.installation_rx = None;
+                self.installation_courante = None;
+                match self.panneau_projet.as_mut() {
+                    Some(p) => {
+                        p.installation = panneau_projet::EtatInstallation::Repos;
+                        p.erreur = Some(
+                            "Installation interrompue — worker mort sans résultat, rien n'a été posé ; re-clic « Créer le projet ici » = relance complète."
+                                .to_owned(),
+                        );
+                    }
+                    None => eprintln!("bootstrap : worker mort sans résultat — rien n'a été posé."),
+                }
+                return;
+            }
+            Some(Ok(v)) => v,
+        };
+        self.installation_rx = None;
+        let racine = self.installation_courante.take().unwrap_or_default();
+        match resultat {
+            Ok(_verrou) => {
+                // AD-33 / E15-REQ-09 — consommation : réécriture `projet_nouveau = false`
+                // (`racine` conservée, fichier NON supprimé — supprimer = sémantique Clôturer).
+                if let Err(e) = memoire_projet::enregistrer_de(&self.chemin_memoire_effectif(), &racine, false) {
+                    eprintln!(
+                        "Mémoire projet : intention non consommée ({e}) — switch poursuivi (l'arbre sur disque est la vérité)."
+                    );
+                }
+                if let Some(p) = self.panneau_projet.as_mut() {
+                    p.installation = panneau_projet::EtatInstallation::Repos;
+                }
+                self.basculer_vers_racine(ctx, racine);
+            }
+            Err(cause) => {
+                let message = cause.message();
+                match self.panneau_projet.as_mut() {
+                    Some(p) => {
+                        p.installation = panneau_projet::EtatInstallation::Repos;
+                        p.erreur = Some(message);
+                    }
+                    None => eprintln!("bootstrap : {message}"),
+                }
+            }
+        }
     }
 }
 
@@ -1276,9 +1449,49 @@ impl eframe::App for BmaStudioApp {
         if let Some(gestes) = gestes_projet {
             // REQ-16/17/18 — table geste → (racine, intention) pinée en test pur
             // (`intention_du_geste`) : la couture shell↔mémoire sinon non exercée (revue step-04).
+            // E15 S1 — le geste `créer` route par le PRÉVOL (AD-36) avant toute mémoire ni
+            // réseau ; `ouvrir` garde le chemin gelé (REQ-18).
             if let Some((racine, nouveau_projet)) = intention_du_geste(&gestes) {
-                self.valider_racine(ctx, racine, nouveau_projet);
+                if nouveau_projet {
+                    self.prevol_creation(ctx, racine);
+                } else {
+                    self.valider_racine(ctx, racine, nouveau_projet);
+                }
             }
+            // E15 S1 (AD-36 cas B) — la confirmation consomme ses propres gestes :
+            // annuler = rien d'écrit, panneau intact (INV-2) ; OK = installation démarrée
+            // (payloads existants remplacés si la variante 2 les nommait).
+            if gestes.annuler_confirmation {
+                if let Some(p) = self.panneau_projet.as_mut() {
+                    p.confirmation = None;
+                }
+            }
+            if gestes.confirmer {
+                // Le geste ne consomme QUE si la confirmation est OUVERTE (annuler + clic dans
+                // le même frame = aucune installation — le consentement n'est jamais court-circuité,
+                // revue 2026-12-27) ; routage piné par le test de table `plan_confirmer`.
+                let plan = self
+                    .panneau_projet
+                    .as_ref()
+                    .and_then(|p| plan_confirmer(p.confirmation.as_ref(), p.cible_pied()));
+                if let Some((racine, remplacer)) = plan {
+                    if let Some(p) = self.panneau_projet.as_mut() {
+                        p.confirmation = None;
+                    }
+                    self.demarrer_installation(ctx, racine, remplacer, None);
+                }
+            }
+        }
+
+        // E15 S1 — pompage du canal d'installation + repaint continu tant qu'Occupe (la
+        // pulsation « Installation… » est échantillonnée au mur — idiome ping AD-35).
+        self.pomper_installation(ctx);
+        if self
+            .panneau_projet
+            .as_ref()
+            .is_some_and(|p| p.installation == panneau_projet::EtatInstallation::Occupe)
+        {
+            ctx.request_repaint();
         }
 
         // E03-REQ-01 : chaque snapshot vN déposé en file par le thread de réveil remplace
@@ -1622,6 +1835,10 @@ impl eframe::App for BmaStudioApp {
                 match decision_echap_panneau(
                     self.panneau_projet.as_ref().map(|p| p.mode),
                     self.panneau_projet.as_ref().is_some_and(|p| p.creation.is_some()),
+                    self.panneau_projet.as_ref().is_some_and(|p| p.confirmation.is_some()),
+                    self.panneau_projet
+                        .as_ref()
+                        .is_some_and(|p| matches!(p.installation, panneau_projet::EtatInstallation::Occupe)),
                 ) {
                     DecisionEchapPanneau::Annuler => self.fermer_panneau_projet(ctx),
                     DecisionEchapPanneau::Quitter => {
@@ -2972,8 +3189,20 @@ pub enum DecisionEchapPanneau {
     Quitter,
 }
 
-pub fn decision_echap_panneau(mode: Option<panneau_projet::Mode>, creation_ouverte: bool) -> DecisionEchapPanneau {
-    if creation_ouverte {
+pub fn decision_echap_panneau(
+    mode: Option<panneau_projet::Mode>,
+    creation_ouverte: bool,
+    confirmation_ouverte: bool,
+    installation_occupe: bool,
+) -> DecisionEchapPanneau {
+    // E15 S1 (revue 2026-12-27) — installation en vol : le worker appartient au shell ; Échap
+    // ne doit jamais fermer l'app en pleine installation (worker tué) ni « annuler ».
+    if installation_occupe {
+        return DecisionEchapPanneau::Rien;
+    }
+    // E15 S1 (AD-36 cas B) — la confirmation ouverte CONSOMME Échap (annuler : rien d'écrit,
+    // panneau intact) — jamais le Quitter du mode Bloquant ni l'Annuler du mode Clôturer.
+    if creation_ouverte || confirmation_ouverte {
         return DecisionEchapPanneau::Rien;
     }
     match mode {
@@ -2994,6 +3223,18 @@ fn intention_du_geste(gestes: &panneau_projet::GestesPanneauProjet) -> Option<(s
     } else {
         None
     }
+}
+
+/// E15 S1 — routage `confirmer` → (racine, remplacer), piné en test de table (idiome
+/// `intention_du_geste`, revue 2026-12-27) : confirmation ouverte = consentement d'installer sur
+/// `cible` (payloads nommés → remplacer, variante 2 du comp) ; confirmation `None` (annuler +
+/// clic dans le même frame) = AUCUNE installation — le consentement n'est jamais court-circuité.
+fn plan_confirmer(
+    confirmation: Option<&panneau_projet::Confirmation>,
+    cible: std::path::PathBuf,
+) -> Option<(std::path::PathBuf, bool)> {
+    let confirmation = confirmation?;
+    Some((cible, !confirmation.payloads.is_empty()))
 }
 
 /// Backlog 16 (D2) — légende neutre dédiée derrière le panneau bloquant : « Aucun projet
@@ -3942,11 +4183,11 @@ mod tests_backlog16 {
     #[test]
     fn intention_du_geste_table_req16_17_18() {
         let r = std::path::PathBuf::from("/tmp/quoi-que-se-soit");
-        let ouvrir = panneau_projet::GestesPanneauProjet { ouvrir: Some(r.clone()), creer: None, annuler: false };
+        let ouvrir = panneau_projet::GestesPanneauProjet { ouvrir: Some(r.clone()), creer: None, annuler: false, confirmer: false, annuler_confirmation: false };
         assert_eq!(intention_du_geste(&ouvrir), Some((r.clone(), false)), "REQ-18 : reprise sans intention");
-        let creer = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: Some(r.clone()), annuler: false };
+        let creer = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: Some(r.clone()), annuler: false, confirmer: false, annuler_confirmation: false };
         assert_eq!(intention_du_geste(&creer), Some((r, true)), "REQ-16/17 : root d'un NOUVEAU projet");
-        let vide = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: None, annuler: true };
+        let vide = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: None, annuler: true, confirmer: false, annuler_confirmation: false };
         assert_eq!(intention_du_geste(&vide), None, "✕/Échap : aucun geste de validation");
     }
 
@@ -3957,11 +4198,258 @@ mod tests_backlog16 {
     #[test]
     fn decision_echap_panneau_table_2026_12_27() {
         use panneau_projet::Mode;
-        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), false), DecisionEchapPanneau::Quitter, "bloquant + champ fermé : Échap quitte l'app");
-        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), false), DecisionEchapPanneau::Annuler, "clôturer : Échap annule (REQ-24)");
-        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), true), DecisionEchapPanneau::Rien, "champ ouvert : Échap appartient au champ (REQ-12)");
-        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), true), DecisionEchapPanneau::Rien, "clôturer + champ ouvert : le champ consomme");
-        assert_eq!(decision_echap_panneau(None, false), DecisionEchapPanneau::Rien, "pas de panneau : no-op");
+        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), false, false, false), DecisionEchapPanneau::Quitter, "bloquant + champ fermé : Échap quitte l'app");
+        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), false, false, false), DecisionEchapPanneau::Annuler, "clôturer : Échap annule (REQ-24)");
+        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), true, false, false), DecisionEchapPanneau::Rien, "champ ouvert : Échap appartient au champ (REQ-12)");
+        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), true, false, false), DecisionEchapPanneau::Rien, "clôturer + champ ouvert : le champ consomme");
+        assert_eq!(decision_echap_panneau(None, false, false, false), DecisionEchapPanneau::Rien, "pas de panneau : no-op");
+        // E15 S1 (AD-36 cas B) — la confirmation ouverte CONSOMME Échap (annuler), jamais le
+        // Quitter du mode Bloquant ni l'Annuler du mode Clôturer.
+        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), false, true, false), DecisionEchapPanneau::Rien, "confirmation ouverte : Échap annule la confirmation");
+        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), false, true, false), DecisionEchapPanneau::Rien, "clôturer + confirmation : la confirmation consomme");
+        // E15 S1 (revue 2026-12-27) — installation en vol : Échap est INERTE dans tous les modes
+        // (jamais de fermeture de l'app ni d'annulation pendant que le worker pose l'arbre).
+        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), false, false, true), DecisionEchapPanneau::Rien, "installation en vol bloquant : Échap inerte");
+        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), false, false, true), DecisionEchapPanneau::Rien, "installation en vol clôturer : Échap inerte");
+    }
+
+    /// E15 S1 (revue 2026-12-27) — table `plan_confirmer` pinée (idiome `intention_du_geste`) :
+    /// la couture geste confirmer → (racine, remplacer) sinon non exercée par aucun test.
+    #[test]
+    fn plan_confirmer_table_2026_12_27() {
+        let cible = std::path::PathBuf::from("/tmp/quoi-que-se-soit");
+        assert_eq!(
+            plan_confirmer(None, cible.clone()),
+            None,
+            "annuler + clic dans le même frame : aucune installation (consentement non court-circuité)"
+        );
+        let variante1 = panneau_projet::Confirmation { payloads: vec![] };
+        assert_eq!(
+            plan_confirmer(Some(&variante1), cible.clone()),
+            Some((cible.clone(), false)),
+            "variante 1 : installation à côté, rien de remplacé"
+        );
+        let variante2 = panneau_projet::Confirmation { payloads: vec![".agents/".to_owned(), "_bmad/".to_owned()] };
+        assert_eq!(
+            plan_confirmer(Some(&variante2), cible),
+            Some((std::path::PathBuf::from("/tmp/quoi-que-se-soit"), true)),
+            "payloads nommés → remplacer (variante 2)"
+        );
+    }
+
+    /// E15 S1 (revue 2026-12-27) — worker mort SANS envoyer (panic/kill → `Disconnected`) : le
+    /// panneau ne reste jamais suspendu à « Installation… » — Repos + ligne typée (REQ-14),
+    /// re-clic = relance complète. `Empty` reste un no-op (canal vide ≠ worker mort).
+    #[test]
+    fn worker_mort_sans_envoyer_repos_et_ligne_tipee() {
+        let ctx = egui::Context::default();
+        let config = chemin_temp("install-worker-mort");
+        let mut app = app_avec_panneau(&config);
+        let (tx, rx) = std::sync::mpsc::channel::<Result<bootstrap::VerrouPose, bootstrap::ErreurInstallation>>();
+        drop(tx); // worker mort : plus aucun émetteur.
+        app.installation_rx = Some(rx);
+        app.installation_courante = Some(std::path::PathBuf::from("/tmp/quoi-que-se-soit"));
+        if let Some(p) = app.panneau_projet.as_mut() {
+            p.installation = panneau_projet::EtatInstallation::Occupe;
+        }
+        app.pomper_installation(&ctx);
+        assert!(app.installation_rx.is_none(), "canal consommé");
+        let p = app.panneau_projet.as_ref().expect("panneau intact");
+        assert!(matches!(p.installation, panneau_projet::EtatInstallation::Repos), "retour au repos");
+        assert!(p.erreur.is_some(), "ligne typée (REQ-14) : rien n'a été posé, re-clic = relance");
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// E15 S1 / AD-33 (revue 2026-12-27) — consommation impossible au succès : réécriture mémoire
+    /// bloquée par chmod 555 (idiome existant de la matrice REQ-01) entre `demarrer_installation`
+    /// et le pompage → log + poursuite du switch (projet ouvert, catalogue vivant, AUCUNE ligne
+    /// d'erreur depuis ce chemin — le panneau se referme par le switch, pas par un échec),
+    /// mémoire toujours à l'intention. Permissions restaurées après le test.
+    #[test]
+    fn ad33_consommation_impossible_switch_poursuit() {
+        use std::os::unix::fs::PermissionsExt;
+        let ctx = egui::Context::default();
+        let root = chemin_temp("install-ad33");
+        let config = chemin_temp("install-ad33-config");
+        let mut app = app_avec_panneau(&config);
+        let archive = crate::bootstrap::tests::archive_factice_complet();
+        let source: Box<dyn bootstrap::SourceAmont + Send + Sync> =
+            Box::new(crate::bootstrap::tests::SourceFactice::neuf(archive));
+        app.demarrer_installation(&ctx, root.clone(), false, Some(source));
+        // Réécriture de la consommation rendue impossible entre demarrer et le pompage :
+        // `enregistrer_de` écrit le fichier EXISTANT par `fs::write` — c'est le fichier lui-même
+        // qu'on passe en 555 (idiome chmod 555 de la matrice REQ-01, côté fichier).
+        let chemin = app.chemin_memoire_effectif();
+        std::fs::set_permissions(&chemin, std::fs::Permissions::from_mode(0o555)).expect("chmod 555");
+        for _ in 0..500 {
+            app.pomper_installation(&ctx);
+            if app.installation_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::set_permissions(&chemin, std::fs::Permissions::from_mode(0o755)).expect("chmod restore");
+        assert!(app.installation_rx.is_none(), "résultat pompé");
+        // AD-33 — jamais de faux rouge : le switch continue.
+        assert!(app.projet_ouvert, "switch poursuivi (AD-33)");
+        assert!(matches!(app.catalog, Catalog::Entries(_)), "catalogue illuminé par la pose");
+        // L'état panneau survit au pop (idiome) : il porte NI ligne typée NI Occupe depuis ce
+        // chemin — la consommation impossible ne fabrique jamais de faux échec (AD-33).
+        let p = app.panneau_projet.as_ref().expect("état panneau (survit au pop)");
+        assert!(p.erreur.is_none(), "aucune ligne typée depuis la consommation impossible (AD-33)");
+        assert!(matches!(p.installation, panneau_projet::EtatInstallation::Repos), "bouton au repos");
+        let memoire = memoire_projet::charger_de(&chemin).expect("fichier non supprimé");
+        assert!(memoire.projet_nouveau, "intention non consommée (réécriture impossible) — log seul");
+        assert_eq!(memoire.racine, root, "racine intacte");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// Fixture app minimale pour les tests E15 (panneau Bloquant au-dessus de pile + mémoire
+    /// injectée — jamais la mémoire réelle de l'utilisateur).
+    fn app_avec_panneau(config: &std::path::Path) -> BmaStudioApp {
+        let liaison = ligaturer_racine(std::path::PathBuf::default());
+        let (ping_tx, ping_rx) = std::sync::mpsc::channel();
+        let arret = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut app = BmaStudioApp::new(liaison, ping_tx, ping_rx, arret, false);
+        app.chemin_memoire_force = Some(config.join("bma-studio").join("projet.toml"));
+        app.panneau_projet = Some(panneau_projet::EtatPanneauProjet::nouveau(panneau_projet::Mode::Bloquant, None));
+        app.nav.pousser(rail::Couche::PanneauProjet);
+        app
+    }
+
+    /// E15 S1 (AD-36) — prévol cas A : projet BMAD déjà présent → refus typé dans le panneau
+    /// (idiome REQ-14), mémoire NON écrite, aucune installation lancée.
+    #[test]
+    fn prevol_cas_a_refus_tipe_sans_memoire_ni_reseau() {
+        let ctx = egui::Context::default();
+        let root = chemin_temp("prevol-cas-a");
+        let config = chemin_temp("prevol-cas-a-config");
+        std::fs::create_dir_all(root.join(".agents").join("skills")).expect("fixture projet BMAD");
+        let mut app = app_avec_panneau(&config);
+        app.prevol_creation(&ctx, root.clone());
+        let p = app.panneau_projet.as_ref().expect("panneau intact");
+        assert!(
+            p.erreur.as_deref().is_some_and(|m| m.contains("déjà un projet BMAD")),
+            "refus typé EmplacementOccupe : {:?}",
+            p.erreur
+        );
+        assert!(p.confirmation.is_none(), "pas de fenêtre au cas A");
+        assert!(app.installation_rx.is_none(), "aucune installation lancée");
+        assert!(
+            !app.chemin_memoire_effectif().exists(),
+            "mémoire non écrite au cas A (ni réseau)"
+        );
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// E15 S1 (AD-36 cas B) — dossier non vide sans projet : la fenêtre de confirmation s'ouvre,
+    /// RIEN n'est écrit avant le OK (mémoire ni root), la copy porte la variante choisie.
+    #[test]
+    fn prevol_cas_b_confirmation_rien_ecrit_avant_ok() {
+        let ctx = egui::Context::default();
+        let root = chemin_temp("prevol-cas-b");
+        let config = chemin_temp("prevol-cas-b-config");
+        std::fs::write(root.join("notes.txt"), b"x").expect("contenu utilisateur");
+        let mut app = app_avec_panneau(&config);
+        app.prevol_creation(&ctx, root.clone());
+        let p = app.panneau_projet.as_ref().expect("panneau intact");
+        let confirmation = p.confirmation.as_ref().expect("fenêtre de confirmation ouverte (cas B)");
+        assert!(confirmation.payloads.is_empty(), "variante 1 : rien à remplacer");
+        assert_eq!(panneau_projet::texte_confirmation(&confirmation.payloads), panneau_projet::W_CONFIRMATION_V1);
+        assert!(!app.chemin_memoire_effectif().exists(), "rien d'écrit avant le OK");
+        assert!(app.installation_rx.is_none(), "aucune installation avant le OK");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// E15 S1 — installation RÉUSSIE avec source injectée (zéro réseau en test) : état Occupe
+    /// posé, mémoire écrite `true` D'ABORD (REQ-17), puis au pompage : consommation relue du
+    /// disque (`projet_nouveau = false`, `racine` intacte, fichier non supprimé — E15-REQ-09 /
+    /// AD-33), switch complet (E15-REQ-04 : projet ouvert, catalogue VIVANT via la ligature
+    /// existante — zéro code bmad-watch).
+    #[test]
+    fn installation_succes_memoire_consommee_et_switch() {
+        let ctx = egui::Context::default();
+        let root = chemin_temp("install-succes");
+        let config = chemin_temp("install-succes-config");
+        let mut app = app_avec_panneau(&config);
+
+        let archive = crate::bootstrap::tests::archive_factice_complet();
+        let source: Box<dyn bootstrap::SourceAmont + Send + Sync> =
+            Box::new(crate::bootstrap::tests::SourceFactice::neuf(archive));
+        app.demarrer_installation(&ctx, root.clone(), false, Some(source));
+
+        // E15-REQ-03 — état Occupe posé immédiatement ; mémoire D'ABORD avec l'intention.
+        let p = app.panneau_projet.as_ref().expect("panneau");
+        assert!(matches!(p.installation, panneau_projet::EtatInstallation::Occupe), "état Occupe");
+        let memoire = memoire_projet::charger_de(&app.chemin_memoire_effectif()).expect("mémoire écrite D'ABORD (REQ-17)");
+        assert!(memoire.projet_nouveau, "intention posée avant installation");
+
+        // Pompage jusqu'au retour du worker (source factice : instantanée).
+        for _ in 0..500 {
+            app.pomper_installation(&ctx);
+            if app.installation_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(app.installation_rx.is_none(), "le résultat du worker a été pompé");
+
+        // E15-REQ-09 — mémoire RELUE DU DISQUE : intention consommée, racine intacte, fichier
+        // NON supprimé (supprimer = sémantique Clôturer, REQ-23).
+        let chemin = app.chemin_memoire_effectif();
+        let memoire = memoire_projet::charger_de(&chemin).expect("fichier mémoire non supprimé (AD-33)");
+        assert!(!memoire.projet_nouveau, "intention consommée (E15-REQ-09)");
+        assert_eq!(memoire.racine, root, "racine intacte");
+
+        // E15-REQ-04 — switch : projet ouvert, panneau refermé, catalogue VIVANT (scan direct du
+        // root posé — le mécanisme watcher existant prend le relais, zéro code bmad-watch).
+        assert!(app.projet_ouvert, "projet ouvert après succès");
+        assert!(matches!(app.catalog, Catalog::Entries(_)), "catalogue illuminé par la pose");
+        assert!(
+            root.join(".agents").join("skills").join("bmad").join("SKILL.md").is_file(),
+            "arbre posé sur disque (INV-3)"
+        );
+        assert!(!root.join(bootstrap::NOM_STAGING).exists(), "staging purgé");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// E15 S1 — échec du worker (archive corrompue) : ligne typée dans le panneau (REQ-14),
+    /// bouton au repos (re-clic = relance complète), mémoire conservée avec l'intention, aucune
+    /// écriture dans les chemins finaux.
+    #[test]
+    fn installation_echec_ligne_tipee_bouton_au_repos() {
+        let ctx = egui::Context::default();
+        let root = chemin_temp("install-echec");
+        let config = chemin_temp("install-echec-config");
+        let mut app = app_avec_panneau(&config);
+
+        let source: Box<dyn bootstrap::SourceAmont + Send + Sync> =
+            Box::new(crate::bootstrap::tests::SourceFactice::neuf(b"pas-du-gzip".to_vec()));
+        app.demarrer_installation(&ctx, root.clone(), false, Some(source));
+        for _ in 0..500 {
+            app.pomper_installation(&ctx);
+            if app.installation_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let p = app.panneau_projet.as_ref().expect("panneau intact (INV-2)");
+        assert!(
+            matches!(p.installation, panneau_projet::EtatInstallation::Repos),
+            "bouton au repos après échec (S1 — Réessayer dédié = S2)"
+        );
+        assert!(
+            p.erreur.as_deref().is_some_and(|m| m.contains("corrompue")),
+            "ligne d'erreur typée : {:?}",
+            p.erreur
+        );
+        assert!(!root.join(".agents").exists() && !root.join("_bmad").exists(), "zéro écriture finale");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
     }
 
     /// Matrice gelée REQ-01 + revue step-04 (F-A) : écriture mémoire impossible → PANNEAU INTACT

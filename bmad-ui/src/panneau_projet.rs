@@ -197,6 +197,67 @@ pub struct Creation {
     pub focus_pris: bool,
 }
 
+/// E15 S1 (AD-36 cas B) — état de la fenêtre de confirmation « dossier non vide » : ouverte
+/// APRÈS un prévol cas B (dossier non vide sans projet BMAD). La variante de copy se déduit de
+/// `payloads` : vide = variante 1 (rien à remplacer), sinon variante 2 (payloads nommés — le
+/// comp `modal-confirmation-dossier-non-vide.html` fige les deux textes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmation {
+    /// Chemins payload déjà présents qui seront supprimés puis réinstallés (`.agents/`, `_bmad/`) —
+    /// triés (ordre déterministe de la copy).
+    pub payloads: Vec<String>,
+}
+
+/// E15 S1 (seam 4 arch-epic) — état d'installation du bouton « Créer le projet ici ».
+/// `Echec` est la seam de contrat S2 (bouton « Réessayer » dédié) — NON câblée en S1 : l'échec
+/// du worker retombe sur la ligne typée existante (REQ-14) + bouton au repos, re-clic = relance
+/// complète (décision Gilles — découpe approuvée, note epic « domaines de vérification séparés »).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum EtatInstallation {
+    #[default]
+    Repos,
+    /// Thread worker en vol (AD-35) : bouton désactivé pulsé « Installation… », pied désactivé.
+    Occupe,
+    /// Seam S2 — jamais posée en S1 (voir ci-dessus).
+    #[allow(dead_code)]
+    Echec(String),
+}
+
+/// Wording FIGÉ de l'état occupé (comp `.btn-primary.busy` + EXPERIENCE.md « Installation à la
+/// création ») — repris tels quels, contrat gagné.
+pub const W_INSTALLATION_EN_COURS: &str = "Installation…";
+/// Bouton unique de la confirmation (décision Gilles : « un bouton ok » — comp `.btn-ok`).
+pub const W_CONFIRMATION_OK: &str = "OK";
+/// Indice clavier de la confirmation (comp `.c-hint`).
+pub const W_CONFIRMATION_INDICE: &str = "Entrée : installer · Échap : annuler";
+
+/// Copy FIGÉE variante 1 du comp (rien à remplacer — `modal-confirmation-dossier-non-vide.html`).
+pub const W_CONFIRMATION_V1: &str =
+    "Ce dossier contient déjà des fichiers. BMAD sera installé à l'intérieur, à côté — rien d'existant ne sera touché.";
+
+/// Copy de la confirmation — variante 2 du comp quand des payloads existent (`.agents/` et
+/// `_bmad/` nommés, annoncés supprimés puis réinstallés proprement), variante 1 sinon.
+/// TROU TRACÉ : le comp ne couvre qu'un SEUL payload absent — l'adaptation grammaticale au singulier
+/// (« Il sera supprimé ») est la seule liberté prise, consignée en Design Notes du plan.
+pub fn texte_confirmation(payloads: &[String]) -> String {
+    if payloads.is_empty() {
+        return W_CONFIRMATION_V1.to_owned();
+    }
+    let noms: Vec<String> = payloads
+        .iter()
+        .map(|p| format!("`{p}`"))
+        .collect();
+    let listes = match noms.len() {
+        1 => noms[0].clone(),
+        _ => format!("{} et {}", noms[0], noms[noms.len() - 1]),
+    };
+    if payloads.len() == 1 {
+        format!("Ce dossier contient déjà {listes}, sans projet BMAD complet. Il sera supprimé puis réinstallé proprement.")
+    } else {
+        format!("Ce dossier contient déjà {listes}, sans projet BMAD complet. Ils seront supprimés puis réinstallés proprement.")
+    }
+}
+
 /// État complet du panneau — porté par l'app (idiome des états de couches : la sémantique vit
 /// ici, le shell ne fait que câbler).
 #[derive(Debug)]
@@ -216,6 +277,11 @@ pub struct EtatPanneauProjet {
     /// du chevron en immediate-mode (jamais de timer caché).
     pub anims: HashMap<PathBuf, std::time::Instant>,
     pub creation: Option<Creation>,
+    /// E15 S1 (AD-36 cas B) — fenêtre de confirmation « dossier non vide » ouverte ; `None` =
+    /// fermée. Posée par le shell APRÈS classification du prévol cas B (la sémantique vit ici).
+    pub confirmation: Option<Confirmation>,
+    /// E15 S1 — état d'installation (occupé = thread worker en vol, AD-35).
+    pub installation: EtatInstallation,
     /// Ligne d'erreur typée visible (REQ-14) — panneau intact, jamais de dialog OS.
     pub erreur: Option<String>,
     pub focus: ZoneFocus,
@@ -247,6 +313,8 @@ impl EtatPanneauProjet {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::default(),
             scroll: 0.0,
@@ -657,10 +725,16 @@ pub struct GestesPanneauProjet {
     /// « nouveau » effacée. Le chemin est celui visé par le pied (sélection ou dossier courant).
     pub ouvrir: Option<PathBuf>,
     /// « Créer le projet ici » (REQ-16/17) : ouvre le dossier comme root d'un NOUVEAU projet —
-    /// la mémoire porte l'intention (`projet_nouveau`).
+    /// la mémoire porte l'intention (`projet_nouveau`). E15 : le shell route ce geste par le
+    /// PRÉVOL (AD-36) avant toute mémoire ni réseau.
     pub creer: Option<PathBuf>,
     /// ✕ / Échap en mode [`Mode::Cloturer`] (REQ-24) : annuler préserve le projet chargé.
     pub annuler: bool,
+    /// E15 S1 (AD-36 cas B) — « OK » de la fenêtre de confirmation : l'installation démarre
+    /// (payloads existants remplacés si la variante 2 les nommait).
+    pub confirmer: bool,
+    /// E15 S1 (AD-36 cas B) — Échap/✕ de la confirmation : annuler (rien d'écrit, panneau intact).
+    pub annuler_confirmation: bool,
 }
 
 // --- Peinture --------------------------------------------------------------------------------------
@@ -677,6 +751,12 @@ pub fn peindre_panneau_projet(
     let mut gestes = GestesPanneauProjet::default();
     let p = ui.pixels_per_point();
 
+    // E15 S1 (AD-36 cas B) — confirmation ouverte : le panneau RESTE visible mais INERTE
+    // (comp `.scrim2` : la confirmation flotte AU-DESSUS, les clics du panneau dessous sont
+    // absorbés) ; le clavier lui appartient en priorité (Entrée/Échap).
+    let confirmation_ouverte = etat.confirmation.is_some();
+    let actif_panneau = actif && !confirmation_ouverte;
+
     // Cadre du panneau (comp `.modal` : fond --panel, bordure 1 px --line, radius 12). L'ombre
     // du comp (`0 24px 70px rgba(0,0,0,.55)`) est omise comme pour le tooltip et le mark :
     // egui n'a pas de flou — approximation actée (même arbitrage que `draw_tooltip_custom`).
@@ -690,25 +770,250 @@ pub fn peindre_panneau_projet(
     let y_pied = rect.bottom() - H_PIED * p;
     let zone_liste = Rect::from_min_max(pos2(rect.left(), y_toolbar), pos2(rect.right(), y_pied));
 
-    peindre_bascule(ui, rect, etat, actif, p, profondeur);
-    peindre_toolbar(ui, rect, zone_liste.top() - H_TOOLBAR * p, etat, actif, p, profondeur, &mut gestes);
+    peindre_bascule(ui, rect, etat, actif_panneau, p, profondeur);
+    peindre_toolbar(ui, rect, zone_liste.top() - H_TOOLBAR * p, etat, actif_panneau, p, profondeur, &mut gestes);
     let lignes = etat.lignes();
-    peindre_liste(ui, zone_liste, etat, actif, p, profondeur, &lignes, &mut gestes);
-    peindre_pied(ui, Rect::from_min_max(pos2(rect.left(), y_pied), pos2(rect.right(), rect.bottom())), etat, actif, p, profondeur, &mut gestes);
+    peindre_liste(ui, zone_liste, etat, actif_panneau, p, profondeur, &lignes, &mut gestes);
+    peindre_pied(ui, Rect::from_min_max(pos2(rect.left(), y_pied), pos2(rect.right(), rect.bottom())), etat, actif_panneau, p, profondeur, &mut gestes);
 
     // ✕ de sortie : SEULEMENT en mode Clôturer (comp `.m-x` ; premier lancement = bloquant,
     // aucune sortie interne — REQ-03/23).
     if etat.mode == Mode::Cloturer {
-        peindre_croix_sortie(ui, rect, actif, p, profondeur, &mut gestes);
+        peindre_croix_sortie(ui, rect, actif_panneau, p, profondeur, &mut gestes);
     }
 
     // Clavier du panneau — stops LOCAUX (le cycle Tab global est écarté par le shell tant que
-    // le panneau est au-dessus). La création ouverte capture saisie/Entrée/Échap en priorité.
+    // le panneau est au-dessus). La CONFIRMATION ouverte capture Entrée/Échap EN PRIORITÉ
+    // (AD-36 cas B), puis la création ouverte (saisie/Entrée/Échap).
     if actif {
         gerer_clavier(ui, rect, etat, actif, &lignes, p, &mut gestes);
     }
 
+    // E15 S1 — fenêtre de confirmation « dossier non vide » : second scrim + fenêtre 440 px
+    // (comp `modal-confirmation-dossier-non-vide.html`), peinte AU-DESSUS du panneau.
+    if confirmation_ouverte && actif {
+        peindre_confirmation(ui, etat, p, profondeur, &mut gestes);
+    }
+
     gestes
+}
+
+/// Facteur de luminosite de la pulsation « Installation… » (comp `@keyframes occupe{0%,100%{
+/// filter:brightness(1)}50%{filter:brightness(.7)}}` — période 1,6 s ease-in-out) : échantillonnée
+/// au mur (idiome `peindre_dot_busy` des Réglages — jamais de timer caché en immediate-mode).
+fn facteur_pulsation_occupe() -> f32 {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f32();
+    let phase = (t % 1.6) / 1.6;
+    0.85 + 0.15 * (phase * std::f32::consts::TAU).cos() // 1.0 au bornes, 0.7 à mi-période.
+}
+
+/// E15 S1 (AD-36 cas B) — fenêtre de confirmation « dossier non vide » au comp :
+/// second scrim rgba(5,7,10,.38) sur tout le viewport, fenêtre 440 px centrée en X et à 46 % de
+/// la hauteur (comp `.confirm{left:50%;top:46%;width:440px;max-width:calc(100% - 120px)}`),
+/// IDIOME PANNEAU : zéro titre — la ligne de contexte porte le chemin mono FAINT, copy figée des
+/// deux variantes, indice clavier, bouton OK accent (focus ring 2 px — focus initial comp), ✕
+/// discret hover err. Annuler (Échap/✕) : rien d'écrit, panneau intact.
+#[allow(clippy::too_many_arguments)]
+fn peindre_confirmation(
+    ui: &mut egui::Ui,
+    etat: &EtatPanneauProjet,
+    p: f32,
+    profondeur: usize,
+    gestes: &mut GestesPanneauProjet,
+) {
+    let screen = ui.ctx().screen_rect();
+    // Second scrim (comp `.scrim2`) — absorbe les clics du viewport sans les router.
+    let scrim = Color32::from_rgba_unmultiplied(5, 7, 10, 97); // rgba(5,7,10,.38)
+    ui.painter().rect_filled(screen, CornerRadius::ZERO, scrim);
+    let _ = ui.interact(screen, Id::new(("projet_scrim_confirmation", profondeur)), Sense::click());
+
+    let Some(confirmation) = &etat.confirmation else { return };
+    let payloads = confirmation.payloads.clone();
+
+    // Géométrie comp : largeur 440 clampée écran−120, centrée en X, centre à 46 % de la hauteur.
+    let largeur = (440.0 * p).min((screen.width() - 120.0 * p).max(280.0 * p));
+    let centre = pos2(screen.center().x, screen.top() + screen.height() * 0.46);
+
+    // Contenu : ligne chemin (mono FAINT .7rem→11 px), corps 13 px interligne 1.6, pied SOFT.
+    let chemin = chemin_confirme(etat);
+    let g_chemin = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(chemin, egui::FontId::new(11.0, egui::FontFamily::Monospace), super::FAINT)
+    });
+    let h_chemin = 33.0 * p; // padding 9+9 + ligne 13 + bordure 1 (comp `.c-path`).
+
+    // Corps : copy figée — les payloads nommés rendus en MONOSPACE (comp `.pm`) via les sections
+    // d'un LayoutJob ; repli sur la largeur intérieure (padding 18×2).
+    let texte = texte_confirmation(&payloads);
+    let largeur_texte = largeur - 36.0 * p;
+    let job = layout_corps_confirmation(ui, &texte, largeur_texte, p);
+    let g_corps = ui.ctx().fonts(|f| f.layout_job(job));
+    let h_corps = 16.0 * p + g_corps.size().y + 14.0 * p; // padding comp `.c-body`.
+    let h_pied = 50.0 * p; // padding 10+10 + bouton 29 + bordure 1 (comp `.c-foot`).
+
+    let hauteur = h_chemin + h_corps + h_pied;
+    let rect = Rect::from_center_size(centre, egui::vec2(largeur, hauteur));
+
+    // Cadre idiome panneau : fond PANEL, bordure 1 px LINE, radius 12.
+    let r = CornerRadius::same((12.0 * p).round() as u8);
+    ui.painter().rect_filled(rect, r, super::PANEL);
+    ui.painter().rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+
+    // Ligne de contexte (comp `.c-path`) : chemin mono FAINT + bordure basse ; padding droit 42
+    // (place du ✕).
+    ui.painter().galley(
+        pos2(rect.left() + 14.0 * p, rect.top() + (h_chemin - 1.0 * p) * 0.5 - g_chemin.size().y * 0.5),
+        g_chemin,
+        super::FAINT,
+    );
+    ui.painter().line_segment(
+        [pos2(rect.left(), rect.top() + h_chemin), pos2(rect.right(), rect.top() + h_chemin)],
+        Stroke::new(p, super::LINE),
+    );
+
+    // Corps (copy figée du comp).
+    ui.painter().galley(
+        pos2(rect.left() + 18.0 * p, rect.top() + h_chemin + 16.0 * p),
+        g_corps,
+        super::TEXT,
+    );
+
+    // Pied (comp `.c-foot`) : fond SOFT + bordure haute, indice FAINT à gauche, OK accent à droite.
+    let rect_pied = Rect::from_min_max(
+        pos2(rect.left(), rect.bottom() - h_pied),
+        pos2(rect.right(), rect.bottom()),
+    );
+    ui.painter().rect_filled(rect_pied, CornerRadius::ZERO, super::SOFT);
+    ui.painter().line_segment(
+        [pos2(rect_pied.left(), rect_pied.top()), pos2(rect_pied.right(), rect_pied.top())],
+        Stroke::new(p, super::LINE),
+    );
+    let g_indice = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            W_CONFIRMATION_INDICE.to_owned(),
+            egui::FontId::new(10.5, egui::FontFamily::Proportional),
+            super::FAINT,
+        )
+    });
+    let h_bouton = 29.0 * p;
+    let g_ok = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(W_CONFIRMATION_OK.to_owned(), egui::FontId::new(12.5, egui::FontFamily::Proportional), PRIMAIRE_TEXTE)
+    });
+    let l_ok = (72.0 * p).max(g_ok.size().x + 44.0 * p); // comp `.btn-ok{min-width:72px;padding:7px 22px}`.
+    let rect_ok = Rect::from_min_max(
+        pos2(rect_pied.right() - 14.0 * p - l_ok, rect_pied.center().y - h_bouton * 0.5),
+        pos2(rect_pied.right() - 14.0 * p, rect_pied.center().y + h_bouton * 0.5),
+    );
+    ui.painter().galley(
+        pos2(rect_pied.left() + 14.0 * p, rect_pied.center().y - g_indice.size().y * 0.5),
+        g_indice,
+        super::FAINT,
+    );
+
+    // Bouton OK accent — focus ring 2 px accent discret (comp `.btn-ok:focus` : focus initial OK).
+    ui.painter().rect_filled(rect_ok, CornerRadius::same((8.0 * p).round() as u8), super::ACCENT);
+    ui.painter().galley(rect_ok.center() - g_ok.size() * 0.5, g_ok.clone(), PRIMAIRE_TEXTE);
+    ui.painter().rect_stroke(
+        rect_ok.expand(2.0 * p),
+        CornerRadius::same((10.0 * p).round() as u8),
+        Stroke::new(2.0 * p, Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 128)),
+        egui::StrokeKind::Middle,
+    );
+
+    // ✕ discret (comp `.c-x` : top:6 right:8, padding 4×9, radius 6, hover err).
+    let zone_x = Rect::from_min_max(
+        pos2(rect.right() - 8.0 * p - 30.0 * p, rect.top() + 6.0 * p),
+        pos2(rect.right() - 8.0 * p, rect.top() + 6.0 * p + 24.0 * p),
+    );
+
+    // Interactions : OK et ✕ (le scrim a déjà absorbé le reste du viewport).
+    let resp_ok = ui.interact(rect_ok, Id::new(("projet_confirmation_ok", profondeur)), Sense::click());
+    if resp_ok.hovered() {
+        ui.painter().rect_filled(rect_ok, CornerRadius::same((8.0 * p).round() as u8), eclaircir(super::ACCENT, 1.08));
+        ui.painter().galley(rect_ok.center() - g_ok.size() * 0.5, g_ok.clone(), PRIMAIRE_TEXTE);
+    }
+    let resp_x = ui.interact(zone_x, Id::new(("projet_confirmation_x", profondeur)), Sense::click());
+    if resp_x.hovered() {
+        ui.painter().rect_filled(zone_x, CornerRadius::same((6.0 * p).round() as u8), super::CLOSE_HOVER_BG);
+    }
+    let couleur_x = if resp_x.hovered() { super::CLOSE_HOVER_TEXT } else { super::FAINT };
+    let g_x = ui.ctx().fonts(|f| f.layout_no_wrap("✕".to_owned(), egui::FontId::new(13.0, egui::FontFamily::Proportional), couleur_x));
+    ui.painter().galley(zone_x.center(), g_x, couleur_x);
+    if resp_ok.clicked() {
+        gestes.confirmer = true;
+        ui.ctx().request_repaint();
+    }
+    if resp_x.clicked() {
+        gestes.annuler_confirmation = true;
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Chemin mono de la ligne de contexte de la confirmation (comp `.c-path`) — même abrégé `~/`
+/// que le pied du panneau, SANS le suffixe « (root) » (la confirmation n'est pas le pied).
+fn chemin_confirme(etat: &EtatPanneauProjet) -> String {
+    let cible = etat.cible_pied();
+    match cible.strip_prefix(&etat.home) {
+        Ok(rel) if !rel.as_os_str().is_empty() => format!("~/{}", rel.display()),
+        _ => cible.to_string_lossy().into_owned(),
+    }
+}
+
+/// LayoutJob du corps de la confirmation : texte replié 13 px, les payloads entre backticks de
+/// [`texte_confirmation`] rendus en monospace (comp `.pm`). Pur de l'egui interactif.
+fn layout_corps_confirmation(_ui: &egui::Ui, texte: &str, largeur: f32, p: f32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutSection, TextFormat};
+    let fmt_texte = TextFormat {
+        font_id: egui::FontId::new(13.0, egui::FontFamily::Proportional),
+        color: super::TEXT,
+        ..Default::default()
+    };
+    let fmt_mono = TextFormat {
+        font_id: egui::FontId::new(11.5, egui::FontFamily::Monospace),
+        color: super::TEXT,
+        ..Default::default()
+    };
+    let mut sections = Vec::new();
+    let mut debut = 0;
+    let mut dans_mono = false;
+    for (i, c) in texte.char_indices() {
+        if c == '`' {
+            if dans_mono {
+                // Backticks EXCORIÉS de la section (comp `.pm` : le nom nu en monospace).
+                sections.push(LayoutSection {
+                    leading_space: 0.0,
+                    byte_range: debut..i,
+                    format: fmt_mono.clone(),
+                });
+            } else {
+                if i > debut {
+                    sections.push(LayoutSection {
+                        leading_space: 0.0,
+                        byte_range: debut..i,
+                        format: fmt_texte.clone(),
+                    });
+                }
+                debut = i + 1;
+            }
+            dans_mono = !dans_mono;
+        }
+    }
+    if debut < texte.len() {
+        sections.push(LayoutSection { leading_space: 0.0, byte_range: debut..texte.len(), format: fmt_texte.clone() });
+    }
+    if sections.is_empty() {
+        sections.push(LayoutSection { leading_space: 0.0, byte_range: 0..0, format: fmt_texte });
+    }
+    let _ = p;
+    egui::text::LayoutJob {
+        text: texte.to_owned(),
+        sections,
+        wrap: egui::text::TextWrapping { max_width: largeur, ..Default::default() },
+        break_on_newline: true,
+        ..Default::default()
+    }
 }
 
 /// Breadcrumb — PREMIER élément du panneau (décision Gilles : zéro titre, « Pourquoi mettre un
@@ -1254,6 +1559,14 @@ fn peindre_pied(
     let rect_creer = Rect::from_min_size(pos2(x_creer, y_bouton), egui::vec2(l_creer, h_bouton));
     let rect_ouvrir = Rect::from_min_size(pos2(x_ouvrir, y_bouton), egui::vec2(l_ouvrir, h_bouton));
 
+    // E15 S1 (AD-35) — état Occupe : boutons du pied DÉSACTIVÉS (comp `.btn-primary.busy` :
+    // accent pulsé 1,6 s + libellé « Installation… » ; `.btn-ghost:disabled` : opacité .45),
+    // arborescence intacte, clic pendant le vol = no-op (garde structurelle + shell).
+    if etat.installation == EtatInstallation::Occupe {
+        peindre_pied_occupe(ui, rect_creer, rect_ouvrir, p);
+        return;
+    }
+
     // Cible du pied capturée AVANT la peinture des boutons (REQ-11 : sélection, sinon le
     // dossier courant) — les deux boutons la portent dans leur geste.
     let cible = etat.cible_pied();
@@ -1279,6 +1592,40 @@ fn peindre_pied(
         gestes,
         etat.focus == ZoneFocus::BoutonCreer,
     );
+}
+
+/// Pied en état Occupe (E15 S1, AD-35) : « Créer le projet ici » prend l'état occupé de
+/// Réglages « Test en cours » — accent pulsé (phase-mur 1,6 s, comp `@keyframes occupe`), libellé
+/// FIGÉ « Installation… », AUCUNE interaction ; « Ouvrir ce dossier » désactivé (comp
+/// `.btn-ghost:disabled{opacity:.45}`).
+fn peindre_pied_occupe(ui: &egui::Ui, rect_creer: Rect, rect_ouvrir: Rect, p: f32) {
+    // « Ouvrir ce dossier » désactivé — mêmes tracés que le fantôme, opacité .45 (comp).
+    let galley_ouvrir = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(W_OUVRIR_CE_DOSSIER.to_owned(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::TEXT)
+    });
+    let r = CornerRadius::same((8.0 * p).round() as u8);
+    let couleur_desactivee = |c: Color32| {
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * 0.45) as u8)
+    };
+    ui.painter().rect_stroke(rect_ouvrir, r, Stroke::new(p, couleur_desactivee(super::LINE)), egui::StrokeKind::Middle);
+    ui.painter().galley(
+        rect_ouvrir.center() - galley_ouvrir.size() * 0.5,
+        galley_ouvrir,
+        couleur_desactivee(super::TEXT),
+    );
+
+    // « Installation… » — accent pulsé (luminosité 1.0 ↔ 0.7, période 1,6 s, phase au mur).
+    let galley_occupe = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(
+            W_INSTALLATION_EN_COURS.to_owned(),
+            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+            PRIMAIRE_TEXTE,
+        )
+    });
+    let fond = eclaircir(super::ACCENT, facteur_pulsation_occupe());
+    ui.painter().rect_filled(rect_creer, r, fond);
+    ui.painter().rect_stroke(rect_creer, r, Stroke::new(p, fond), egui::StrokeKind::Middle);
+    ui.painter().galley(rect_creer.center() - galley_occupe.size() * 0.5, galley_occupe, PRIMAIRE_TEXTE);
 }
 
 /// Bouton du pied — fantôme (bordure LINE, hover P2/bordure FAINT) ou accent (fond ACCENT,
@@ -1375,6 +1722,23 @@ fn gerer_clavier(
     p: f32,
     gestes: &mut GestesPanneauProjet,
 ) {
+    // --- E15 S1 : CONFIRMATION ouverte — Entrée/Échap lui appartiennent EN PRIORITÉ ------------
+    // (AD-36 cas B : « Entrée active / Échap annule » — idiome champ « Nouveau dossier »).
+    if etat.confirmation.is_some() {
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            gestes.confirmer = true;
+            ui.ctx().request_repaint();
+        } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            gestes.annuler_confirmation = true;
+            ui.ctx().request_repaint();
+        }
+        return;
+    }
+
+    // --- E15 S1 : état Occupe — aucun geste de pied (boutons désactivés, AD-35) -----------------
+    if etat.installation == EtatInstallation::Occupe {
+        return;
+    }
     // --- Création ouverte : la saisie lui appartient -------------------------------------------
     // Garde STRUCTURELLE `creation.is_some()` seule — PAS de garde « le TextEdit a le focus
     // egui » : le focus egui du champ ne tient pas d'un frame à l'autre (constaté sur build
@@ -1531,6 +1895,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::default(),
             scroll: 0.0,
@@ -1722,6 +2088,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::Arbre,
             scroll: 0.0,
@@ -1771,6 +2139,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::Arbre,
             scroll: 0.0,
@@ -1846,6 +2216,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::Arbre,
             scroll: 0.0,
@@ -2003,6 +2375,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::default(),
             scroll: 0.0,
@@ -2048,6 +2422,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::default(),
             scroll: 0.0,
@@ -2103,6 +2479,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::default(),
             scroll: 0.0,
@@ -2180,6 +2558,152 @@ mod tests {
         }
     }
 
+    /// E15 S1 (AD-36 cas B) — copy figée du comp : variante 1 (rien à remplacer) mot pour mot ;
+    /// variante 2 avec les payloads nommés (`.agents/` et `_bmad/`) — le comp ne couvre qu'un
+    /// seul payload : l'adaptation au singulier est tracée (Design Notes du plan).
+    #[test]
+    fn texte_confirmation_variantes_comp() {
+        assert_eq!(
+            texte_confirmation(&[]),
+            "Ce dossier contient déjà des fichiers. BMAD sera installé à l'intérieur, à côté — rien d'existant ne sera touché."
+        );
+        let deux = vec![".agents/".to_owned(), "_bmad/".to_owned()];
+        assert_eq!(
+            texte_confirmation(&deux),
+            "Ce dossier contient déjà `.agents/` et `_bmad/`, sans projet BMAD complet. Ils seront supprimés puis réinstallés proprement."
+        );
+        let un = vec!["_bmad/".to_owned()];
+        assert!(texte_confirmation(&un).contains("Il sera supprimé puis réinstallé proprement"), "singulier grammatical");
+    }
+
+    /// E15 S1 — la confirmation ouverte capture le clavier EN PRIORITÉ (AD-36 cas B : Entrée
+    /// installe, Échap annule — idiome champ « Nouveau dossier ») et le clavier du panneau est
+    /// écarté tant qu'elle est ouverte.
+    #[test]
+    fn confirmation_capture_entree_echap_en_priorite() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut etat = EtatPanneauProjet {
+            mode: Mode::Bloquant,
+            home: PathBuf::from("/non-fixture-lecture-seule"),
+            selection: None,
+            deploies: HashSet::new(),
+            cache: HashMap::new(),
+            anims: HashMap::new(),
+            creation: None,
+            confirmation: Some(Confirmation { payloads: vec![".agents/".to_owned()] }),
+            installation: EtatInstallation::Repos,
+            erreur: None,
+            focus: ZoneFocus::default(),
+            scroll: 0.0,
+            gestes: GestesPanneauProjet::default(),
+        };
+        let touche = |key: egui::Key, pressed: bool| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        let frame = |events: Vec<egui::Event>, etat: &mut EtatPanneauProjet, gestes_out: &mut GestesPanneauProjet| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::Area::new(Id::new("panneau_confirmation_probe"))
+                        .fixed_pos(pos2(0.0, 0.0))
+                        .movable(false)
+                        .interactable(false)
+                        .show(ctx, |ui| {
+                            ui.allocate_rect(screen, egui::Sense::empty());
+                            let rect = Rect::from_min_size(pos2(320.0, 180.0), egui::vec2(LARGEUR, HAUTEUR));
+                            *gestes_out = peindre_panneau_projet(ui, rect, etat, true, 0);
+                        });
+                },
+            );
+        };
+        let mut gestes = GestesPanneauProjet::default();
+        for _ in 0..2 {
+            frame(vec![], &mut etat, &mut gestes); // chauffe (rects du pass précédent).
+        }
+        // Entrée → geste confirmer (la confirmation reste posée : le shell décidera).
+        frame(vec![touche(egui::Key::Enter, true), touche(egui::Key::Enter, false)], &mut etat, &mut gestes);
+        assert!(gestes.confirmer, "Entrée sur la confirmation ouverte → geste confirmer");
+        assert!(!gestes.annuler_confirmation);
+        // Échap → geste annuler_confirmation (rien d'écrit, panneau intact — INV-2).
+        etat.confirmation = Some(Confirmation { payloads: vec![".agents/".to_owned()] });
+        frame(vec![touche(egui::Key::Escape, true), touche(egui::Key::Escape, false)], &mut etat, &mut gestes);
+        assert!(gestes.annuler_confirmation, "Échap sur la confirmation → geste annuler_confirmation");
+        assert!(!gestes.confirmer);
+        // Le clavier du panneau (Tab) est ÉCARTÉ tant que la confirmation est ouverte.
+        etat.confirmation = Some(Confirmation { payloads: vec![] });
+        frame(vec![touche(egui::Key::Tab, true), touche(egui::Key::Tab, false)], &mut etat, &mut gestes);
+        assert_eq!(etat.focus, ZoneFocus::Arbre, "Tab inertes tant que la confirmation est ouverte");
+    }
+
+    /// E15 S1 (E15-REQ-03) — état Occupe : aucune interaction de pied (clic pendant le vol =
+    /// no-op, clavier inerte), arborescence intacte.
+    #[test]
+    fn etat_occupe_bouton_installation_sans_interaction() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        static COMPTEUR_OCC: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = COMPTEUR_OCC.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home = std::env::temp_dir().join(format!("bmad-panneau-occupe-{}-{}", std::process::id(), n));
+        std::fs::create_dir_all(home.join("alpha")).expect("fixture occupe");
+        let mut etat = EtatPanneauProjet {
+            mode: Mode::Bloquant,
+            home: home.clone(),
+            selection: Some(home.join("alpha")),
+            deploies: HashSet::new(),
+            cache: HashMap::new(),
+            anims: HashMap::new(),
+            creation: None,
+            confirmation: None,
+            installation: EtatInstallation::Occupe,
+            erreur: None,
+            focus: ZoneFocus::BoutonCreer,
+            scroll: 0.0,
+            gestes: GestesPanneauProjet::default(),
+        };
+        let mut gestes = GestesPanneauProjet::default();
+        // Zone du bouton accent « Créer » dans le pied (p = 1) : droite du pied, 32 px de haut.
+        let y_pied = 180.0 + HAUTEUR - H_PIED;
+        let rect_creer = Rect::from_min_size(pos2(960.0 - 14.0 - 150.0, y_pied + 13.0), egui::vec2(150.0, 32.0));
+        let frame = |events: Vec<egui::Event>, etat: &mut EtatPanneauProjet, gestes_out: &mut GestesPanneauProjet| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::Area::new(Id::new("panneau_occupe_probe"))
+                        .fixed_pos(pos2(0.0, 0.0))
+                        .movable(false)
+                        .interactable(false)
+                        .show(ctx, |ui| {
+                            ui.allocate_rect(screen, egui::Sense::empty());
+                            let rect = Rect::from_min_size(pos2(320.0, 180.0), egui::vec2(LARGEUR, HAUTEUR));
+                            *gestes_out = peindre_panneau_projet(ui, rect, etat, true, 0);
+                        });
+                },
+            );
+        };
+        for _ in 0..2 {
+            frame(vec![], &mut etat, &mut gestes);
+        }
+        // Clic sur la zone du bouton « Créer » pendant le vol : AUCUN geste (no-op contractuel).
+        let clic = vec![
+            egui::Event::PointerButton { pos: rect_creer.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::default() },
+            egui::Event::PointerButton { pos: rect_creer.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::default() },
+        ];
+        frame(clic, &mut etat, &mut gestes);
+        assert!(gestes.creer.is_none() && gestes.ouvrir.is_none(), "clic pendant le vol = no-op (E15-REQ-03)");
+        // Clavier de pied inerte : Entrée sur « Créer » ne remonte aucun geste.
+        let entree = egui::Event::Key { key: egui::Key::Enter, physical_key: Some(egui::Key::Enter), pressed: true, repeat: false, modifiers: egui::Modifiers::default() };
+        frame(vec![entree], &mut etat, &mut gestes);
+        assert!(gestes.creer.is_none(), "clavier de pied inerte en état Occupe");
+        // Panneau intact : la sélection survit (arborescence visible).
+        assert_eq!(etat.selection, Some(home.join("alpha")), "arborescence intacte en état Occupe");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
     /// Décision Gilles 2026-12-27 — l'édition du nom du nouveau dossier se fait EN PLACE dans le
     /// sous-dossier choisi (plus à la racine) : le champ s'insère juste après la ligne du
     /// dossier sélectionné, l'ouverture amène la vue sur le champ, la validation crée DEDANS
@@ -2202,6 +2726,8 @@ mod tests {
             cache: HashMap::new(),
             anims: HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: EtatInstallation::default(),
             erreur: None,
             focus: ZoneFocus::default(),
             scroll: 0.0,

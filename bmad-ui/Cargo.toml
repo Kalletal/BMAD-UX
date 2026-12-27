@@ -30,11 +30,20 @@ libc = "0.2"
 # default-features désactivées : ni rayon, ni pile default-formats complète — png + jpeg seulement.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
-# Slice S2 (E05-REQ-03/04/05) — le SEUL appel réseau du P2 : ping GET /v1/models côté Rust.
-# reqwest nommé par le contrat figé ; features blocking + json seulement — pas de TLS au premier
-# jet (cibles http LAN : LM Studio local / LM Link, Design Notes du plan) ; pas d'async dans
-# bmad-ui : reqwest::blocking vit dans un thread std par clic (décision solution design).
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
+# Slice S2 (E05-REQ-03/04/05) — ping GET /v1/models côté Rust (cibles http LAN : LM Studio
+# local / LM Link). E15 S1 (AD-27) — feature `rustls-tls` ADDITIVE : HTTPS pur Rust pour le
+# tarball GitHub BMAD-METHOD, rien à imposer sur le PC (pas d'OpenSSL système) ; le ping http
+# LAN continue de fonctionner. Pas d'async dans bmad-ui : reqwest::blocking vit dans un thread
+# std par clic (décision solution design, AD-35).
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+# E15 S1 (AD-27/Stack) — décodage du tarball source GitHub : `tar` pur Rust (pas de binaire
+# système `tar`), `sha2` pour le sha256 de l'archive (verrou + diagnostic, AD-32), `flate2`
+# PROMU en dépendance directe (déjà 1.1.11 dans l'arbre verrouillé en transitif — idiom libc/
+# serde_json : promouvoir, n'ajouter rien de neuf). Aucune autre dépendance : parser SKILL.md
+# réutilisé depuis bmad-core, sérialisation verrou à la main (idiome memoire_projet).
+tar = "0.4"
+sha2 = "0.10"
+flate2 = "1"
 # Décodage défensif du corps de réponse `data[].id` (E05-REQ-05) — crate déjà dans l'arbre
 # verrouillé (tiré par serde/toml) ; on ne fait que le promouvoir en dépendance directe.
 serde_json = "1"

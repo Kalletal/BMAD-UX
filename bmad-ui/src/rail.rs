@@ -2675,6 +2675,8 @@ mod tests_couches {
             cache: std::collections::HashMap::new(),
             anims: std::collections::HashMap::new(),
             creation: None,
+            confirmation: None,
+            installation: super::super::panneau_projet::EtatInstallation::default(),
             erreur: None,
             focus: super::super::panneau_projet::ZoneFocus::default(),
             scroll: 0.0,
