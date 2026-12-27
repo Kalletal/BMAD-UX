@@ -1611,17 +1611,23 @@ impl eframe::App for BmaStudioApp {
         // Pile Esc : Échap referme la couche du DESSUS ; pile vide → no-op silencieux, jamais
         // d'effet sur la vue de base (dashboard depuis E14).
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.nav.couches.is_empty() {
-            // Backlog 16 — Échap appartient au panneau quand il est AU-DESSUS : BLOQUANT =
-            // inerte (REQ-03 « ni ✕ ni Échap interne ») ; Clôturer = annuler (REQ-24) — SAUF
-            // champ de création ouvert, où Échap annule le champ d'abord (priorité du comp :
-            // « Esc ferme seulement en mode cloturer && !renaming » — le champ gère son propre
-            // Échap, REQ-12 ; le shell ne pop alors RIEN).
+            // Backlog 16 — Échap appartient au panneau quand il est AU-DESSUS : champ de
+            // création ouvert → le champ le consomme d'abord (REQ-12) ; Clôturer = annuler
+            // (REQ-24) ; BLOQUANT = QUITTER l'app (décision Gilles 2026-12-27 : « il faut
+            // pouvoir sortir de l'application si l'on ne souhaite pas créer de projet » —
+            // remplace la lecture « inerte » de REQ-03 pour cette touche ; la sortie passe par
+            // ViewportCommand::Close, le Drop envoie EngineCommand::Quitter + acquit, idiom du
+            // ✕ titlebar).
             if panneau_projet_dessus {
-                let cloturer_sans_creation = self.panneau_projet.as_ref().is_some_and(
-                    |p| p.mode == panneau_projet::Mode::Cloturer && p.creation.is_none(),
-                );
-                if cloturer_sans_creation {
-                    self.fermer_panneau_projet(ctx);
+                match decision_echap_panneau(
+                    self.panneau_projet.as_ref().map(|p| p.mode),
+                    self.panneau_projet.as_ref().is_some_and(|p| p.creation.is_some()),
+                ) {
+                    DecisionEchapPanneau::Annuler => self.fermer_panneau_projet(ctx),
+                    DecisionEchapPanneau::Quitter => {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    DecisionEchapPanneau::Rien => {}
                 }
             } else {
                 // E06 — cas spécial : Sessions avec le sélecteur inline affiché = « ← Sessions »
@@ -2955,6 +2961,28 @@ fn draw_bouton_cloturer(ui: &mut egui::Ui) -> bool {
     response.clicked()
 }
 
+/// Backlog 16 — décision Échap quand le panneau projet est AU-DESSUS (PURE, pinnée en test).
+/// Champ de création ouvert → `Rien` ici (le champ consomme son Échap, REQ-12) ; Clôturer →
+/// `Annuler` (REQ-24) ; BLOQUANT → `Quitter` (décision Gilles 2026-12-27 — pouvoir sortir de
+/// l'app sans créer de projet).
+#[derive(Debug, PartialEq)]
+pub enum DecisionEchapPanneau {
+    Rien,
+    Annuler,
+    Quitter,
+}
+
+pub fn decision_echap_panneau(mode: Option<panneau_projet::Mode>, creation_ouverte: bool) -> DecisionEchapPanneau {
+    if creation_ouverte {
+        return DecisionEchapPanneau::Rien;
+    }
+    match mode {
+        Some(panneau_projet::Mode::Cloturer) => DecisionEchapPanneau::Annuler,
+        Some(panneau_projet::Mode::Bloquant) => DecisionEchapPanneau::Quitter,
+        None => DecisionEchapPanneau::Rien,
+    }
+}
+
 /// Backlog 16 (REQ-16/17/18 + revue step-04) — table geste → (racine, intention « nouveau »).
 /// Pure pour être pinée en test : la couture shell↔mémoire (`créer` → `projet_nouveau = true`,
 /// `ouvrir` → `false`) sinon non exercée par aucun test (revue thorough, lens verification-gap).
@@ -3920,6 +3948,20 @@ mod tests_backlog16 {
         assert_eq!(intention_du_geste(&creer), Some((r, true)), "REQ-16/17 : root d'un NOUVEAU projet");
         let vide = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: None, annuler: true };
         assert_eq!(intention_du_geste(&vide), None, "✕/Échap : aucun geste de validation");
+    }
+
+    /// Décision Gilles 2026-12-27 — Échap sur le panneau projet au-dessus : champ ouvert → le
+    /// champ le consomme (rien ici) ; Clôturer → annuler (REQ-24) ; BLOQUANT → QUITTER l'app
+    /// (pouvoir sortir sans créer de projet — la lecture « inerte » de REQ-03 cède pour cette
+    /// touche).
+    #[test]
+    fn decision_echap_panneau_table_2026_12_27() {
+        use panneau_projet::Mode;
+        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), false), DecisionEchapPanneau::Quitter, "bloquant + champ fermé : Échap quitte l'app");
+        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), false), DecisionEchapPanneau::Annuler, "clôturer : Échap annule (REQ-24)");
+        assert_eq!(decision_echap_panneau(Some(Mode::Bloquant), true), DecisionEchapPanneau::Rien, "champ ouvert : Échap appartient au champ (REQ-12)");
+        assert_eq!(decision_echap_panneau(Some(Mode::Cloturer), true), DecisionEchapPanneau::Rien, "clôturer + champ ouvert : le champ consomme");
+        assert_eq!(decision_echap_panneau(None, false), DecisionEchapPanneau::Rien, "pas de panneau : no-op");
     }
 
     /// Matrice gelée REQ-01 + revue step-04 (F-A) : écriture mémoire impossible → PANNEAU INTACT

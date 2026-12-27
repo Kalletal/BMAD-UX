@@ -209,3 +209,27 @@ uniforme 34 px (`Codex` → `ProjetsAI` → `bmad-build`), pied `~/Documents/Pro
 
 Nettoyage : instance de vérification 2175393 tuée ; fixture supprimée ; instances debug de
 Gilles intactes.
+
+## Addendum — Échap quitte l'application depuis le panneau bloquant (demande Gilles 2026-12-27)
+
+Gilles : « quand la fenêtre de création de projet est ouverte, on ne peut pas quitter
+l'application ; il faut pouvoir sortir si l'on ne souhaite pas créer de projet — la touche
+Échap devrait pouvoir fermer l'application ».
+
+**Décision (Gilles, 2026-12-27)** — la lecture « inerte » de REQ-03 cède pour cette touche :
+panneau bloquant au-dessus + champ fermé → Échap QUITTE l'app. Hiérarchie en deux crans :
+champ de création ouvert → Échap annule le champ (REQ-12, inchangé) ; champ fermé + bloquant →
+`ViewportCommand::Close` (la fenêtre drop → `Drop` envoie `EngineCommand::Quitter` + acquit
+moteur, idiom existant du ✕ titlebar) ; Clôturer → annuler (REQ-24, inchangé).
+
+**Correctif** (`main.rs`) : fonction pure `decision_echap_panneau(mode, creation_ouverte)` +
+branche du shell ; table pinnée `decision_echap_panneau_table_2026_12_27` (5 cas : bloquant+clos
+→ Quitter ; clôturer+clos → Annuler ; champ ouvert → Rien ×2 ; pas de panneau → Rien).
+Workspace : **503 tests verts, 0 warning**.
+
+**Re-vérification visuelle** (HOME fixture) : champ ouvert puis Esc#1 → champ fermé, app
+vivante (**22** `22-echap-1-champ-ferme-app-vivante.png`) ; Esc#2 → le PROCESSUS SORT
+(vérifié `ps`).
+
+Nettoyage : fixture supprimée ; l'instance de vérification s'est terminée par le geste lui-même
+(pas de kill) ; instances debug de Gilles intactes.
