@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio — comp : fenêtre de confirmation « dossier non vide » (E15 · AD-36 cas B)</title>
+<style>
+  :root{
+    --bg:#0f1115; --soft:#14171d; --line:#2a2f3b; --p2:#20242e;
+    --text:#e8ebf0; --faint:#5f6878; --accent:#5aa2ff; --panel:#1a1e26;
+    --err-bg:#5a2b2b; --err-tx:#ffd9d9; --warn:#e5c07b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#090b0e;color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:28px;display:flex;flex-direction:column;align-items:center;gap:18px}
+  .note{max-width:860px;font-size:.8rem;color:var(--faint)}
+  .note code{font-family:ui-monospace,"JetBrains Mono",monospace;font-size:.72rem}
+  .switch{display:flex;gap:8px}
+  .switch button{background:var(--p2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 14px;font-size:.8rem;cursor:pointer}
+  .switch button.on{border-color:var(--accent);color:var(--accent)}
+
+  /* ---- fenêtre (chrome app-drawn — même famille que modal-ouverture-projet.html) ---- */
+  .window{width:920px;height:600px;background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+  .titlebar{height:40px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 10px;flex:none}
+  .mark{width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#8fc1ff,var(--accent) 60%,#2c5e9e);box-shadow:0 0 10px rgba(90,162,255,.45)}
+  .tb-title{font-size:.78rem;font-weight:600;letter-spacing:.02em}
+  .tb-sub{color:var(--faint);margin-right:auto;font-size:.7rem}
+  .winbtns{display:flex;gap:4px;margin-left:auto}
+  .winbtns span{width:30px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:.75rem}
+  .winbtns span:hover{background:var(--p2)}
+  .winbtns .x:hover{background:var(--err-bg);color:var(--err-tx)}
+
+  /* ---- cockpit en fond (contexte atténué) ---- */
+  .cockpit{flex:1;position:relative;display:flex;align-items:center;justify-content:center}
+  .table-ronde{width:340px;height:220px;border:1.5px dashed var(--line);border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:.72rem;text-align:center;padding:20px}
+  .statusbar{height:26px;background:var(--soft);border-top:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font-size:.68rem;color:var(--faint);gap:14px;flex:none}
+
+  /* ---- panneau projet en fond — STATIQUE (comp de référence interactif : modal-ouverture-projet.html) ---- */
+  .scrim{position:absolute;inset:0;background:rgba(5,7,10,.55);z-index:1}
+  .modal{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:640px;max-width:calc(100% - 80px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 24px 70px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden;z-index:2}
+  .crumbs{border-bottom:1px solid var(--line);padding:9px 14px;font-size:.76rem;display:flex;gap:6px;flex-wrap:wrap;color:var(--faint)}
+  .crumbs a{color:var(--accent);text-decoration:none}
+  .nav-toolbar{display:flex;align-items:center;padding:9px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+  .btn-newdir{display:inline-flex;align-items:center;gap:7px;background:var(--p2);color:var(--text);border:1px solid var(--faint);border-radius:8px;padding:6px 13px;font-size:.74rem;font-weight:600;cursor:pointer}
+  .btn-newdir:hover{background:#2a303c;border-color:var(--accent)}
+  .btn-newdir .plus{color:var(--accent);font-size:.85rem;line-height:1}
+  .rows{height:256px;overflow-y:auto;padding:4px 0}
+  .row.t-row{height:32px;margin:1px 8px;border-radius:7px;gap:4px;display:flex;align-items:center;padding-left:6px;font-size:.8rem;cursor:pointer}
+  .row.t-row:hover{background:var(--p2)}
+  .row.t-row.sel,.row.t-row.sel:hover{background:rgba(90,162,255,.14)}
+  .t-twist{width:20px;height:30px;display:flex;align-items:center;justify-content:center;color:var(--faint);flex:none}
+  .t-twist.open svg{transform:rotate(90deg)}
+  .gd{width:16px;height:30px;position:relative;flex:none}
+  .gd::before{content:'';position:absolute;left:8px;top:-1px;bottom:-2px;width:1px;background:var(--line);opacity:.5}
+  .ico-dir{display:flex;align-items:center;flex:none;color:var(--faint)}
+  .row.t-row.sel .ico-dir{color:var(--accent)}
+  .tag-vide{margin-left:auto;font-size:.68rem;color:var(--faint);font-style:italic;padding-right:8px}
+  .m-foot{border-top:1px solid var(--line);background:var(--soft);padding:12px 14px;display:flex;align-items:center;gap:10px}
+  .path{font-family:ui-monospace,"JetBrains Mono",monospace;font-size:.7rem;color:var(--faint);margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:38%}
+  .btn-primary{background:var(--accent);color:#0c1524;border:none;border-radius:8px;padding:8px 16px;font-size:.78rem;font-weight:600;cursor:pointer}
+  .btn-primary:hover{filter:brightness(1.08)}
+  .btn-ghost{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 14px;font-size:.76rem;cursor:pointer}
+  .btn-ghost:hover{background:var(--p2);border-color:var(--faint)}
+  .btn-ghost:disabled{opacity:.45;cursor:default}
+  /* état Occupé contracté (EXPERIENCE.md « Installation à la création » — idiome Réglages « Test en cours » :
+     accent pulsé, bouton désactivé, libellé « Installation… » ; AD-35 : boutons du pied désactivés) */
+  @keyframes occupe{0%,100%{filter:brightness(1)}50%{filter:brightness(.7)}}
+  .btn-primary.busy{animation:occupe 1.6s ease-in-out infinite;pointer-events:none}
+
+  /* ---- second scrim : la confirmation flotte AU-DESSUS du panneau ---- */
+  .scrim2{position:absolute;inset:0;background:rgba(5,7,10,.38);opacity:0;pointer-events:none;transition:opacity .15s ease;z-index:3}
+  body.confirm-open .scrim2{opacity:1;pointer-events:auto}
+
+  /* ---- fenêtre de confirmation (AD-36 cas B) — idiome panneau, zéro titre ---- */
+  .confirm{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:440px;max-width:calc(100% - 120px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 24px 70px rgba(0,0,0,.55);display:none;flex-direction:column;overflow:hidden;z-index:4}
+  body.confirm-open .confirm{display:flex}
+  .c-x{position:absolute;top:6px;right:8px;background:none;border:none;color:var(--faint);font-size:.85rem;cursor:pointer;padding:4px 9px;border-radius:6px;z-index:2}
+  .c-x:hover{background:var(--err-bg);color:var(--err-tx)}
+  .c-path{border-bottom:1px solid var(--line);padding:9px 42px 9px 14px;font-family:ui-monospace,"JetBrains Mono",monospace;font-size:.7rem;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .c-body{padding:16px 18px 14px;font-size:.8rem;line-height:1.6}
+  .pm{font-family:ui-monospace,"JetBrains Mono",monospace;font-size:.72rem;background:var(--p2);border:1px solid var(--line);border-radius:5px;padding:1px 6px;white-space:nowrap}
+  .c-foot{border-top:1px solid var(--line);background:var(--soft);padding:10px 14px;display:flex;align-items:center;gap:10px}
+  .c-hint{font-size:.66rem;color:var(--faint);margin-right:auto}
+  .btn-ok{background:var(--accent);color:#0c1524;border:none;border-radius:8px;padding:7px 22px;font-size:.78rem;font-weight:600;cursor:pointer;min-width:72px}
+  .btn-ok:hover{filter:brightness(1.08)}
+  .btn-ok:focus{outline:none;box-shadow:0 0 0 2px rgba(90,162,255,.5)} /* focus ring accent discret 2 px (DESIGN.md) */
+
+  /* annotations de revue */
+  .annots{max-width:920px;width:100%;border:1px solid var(--line);border-radius:10px;padding:14px 18px;font-size:.76rem;color:var(--faint)}
+  .annots b{color:var(--text)}
+  .annots code{font-family:ui-monospace,"JetBrains Mono",monospace;font-size:.72rem}
+  .annots ul{margin:6px 0 0 18px}
+</style>
+</head>
+<body>
+
+<p class="note"><b>Comp Sally 2026-12-27 — E15 · AD-36 cas B : fenêtre de confirmation « dossier non vide ».</b>
+Décision Gilles : « une fenêtre simple de confirmation avec un bouton OK et le repo se pose à l'intérieur ». Le panneau projet en fond est
+<b>statique</b> (comp de référence interactif : <code>modal-ouverture-projet.html</code>) ; seule la confirmation est interactive.
+Essayer : <b>Échap</b> annule (panneau intact, rien d'écrit), <b>Entrée</b> ou <b>OK</b> lance — le bouton « Créer le projet ici »
+prend l'état Occupé contracté. Le clic sur « Créer le projet ici » rouvre la confirmation.</p>
+
+<div class="switch">
+  <button id="sw1" class="on" onclick="setVariant(1)">1 — Dossier non vide, rien à remplacer</button>
+  <button id="sw2" onclick="setVariant(2)">2 — Payload existant nommé (.agents/ + _bmad/)</button>
+</div>
+
+<div class="window">
+  <!-- titlebar app-drawn -->
+  <div class="titlebar">
+    <span class="mark"></span>
+    <span class="tb-title">BMAStudio</span>
+    <span class="tb-sub">BMad Method cockpit</span>
+    <div class="winbtns"><span>–</span><span>□</span><span class="x">✕</span></div>
+  </div>
+
+  <div class="cockpit">
+    <div class="table-ronde">cockpit — la table ronde reste le fond permanent,<br>le panneau flotte au-dessus, jamais une page qui remplace la vue</div>
+    <div class="scrim"></div>
+
+    <!-- panneau projet — statique, tel qu'au clic « Créer le projet ici » -->
+    <div class="modal">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="nav-toolbar">
+        <button class="btn-newdir"><span class="plus">＋</span>Nouveau dossier</button>
+      </div>
+      <div class="rows" id="rows"></div>
+      <div class="m-foot">
+        <span class="path" id="pathLbl"></span>
+        <button class="btn-ghost" id="btnOuvrir">Ouvrir ce dossier</button>
+        <button class="btn-primary" id="btnCreer" onclick="creer()">Créer le projet ici</button>
+      </div>
+    </div>
+
+    <!-- second scrim : la confirmation flotte au-dessus du panneau -->
+    <div class="scrim2"></div>
+
+    <!-- fenêtre de confirmation (AD-36 cas B) — zéro titre, la ligne de contexte porte le chemin -->
+    <div class="confirm" role="dialog" aria-modal="true" aria-labelledby="cPath">
+      <button class="c-x" onclick="annuler()" title="Annuler (Échap)">✕</button>
+      <div class="c-path" id="cPath"></div>
+      <div class="c-body" id="cBody"></div>
+      <div class="c-foot">
+        <span class="c-hint">Entrée : installer · Échap : annuler</span>
+        <button class="btn-ok" id="btnOk" onclick="confirmer()">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar"><span>projet : aucun — BMAD non installé dans ce root</span><span style="margin-left:auto">inférence : localhost:1234 — Qwen4 ✓</span></div>
+</div>
+
+<div class="annots">
+  <b>Contrats — AD-36 cas B (règle Gilles 2026-12-27 + opérationnalisation Winston) ; répliqués dans EXPERIENCE.md « Panneau projet » → prévol « dossier non vide » :</b>
+  <ul>
+    <li><b>Déclencheur</b> : clic « Créer le projet ici » sur un dossier <b>non vide sans projet BMAD</b> — ni <code>_bmad/bmad.lock.toml</code>, ni <code>.agents/skills/</code> (un <code>.agents/</code> nu n'est pas un projet). Dossier vide → flux direct, pas de fenêtre (cas C). Projet BMAD déjà présent → refus typé <code>EmplacementOccupe</code> dans le panneau (idiome REQ-14), pas de fenêtre (cas A).</li>
+    <li><b>Surface</b> : flottante au-dessus du panneau lui-même (second scrim translucide — une couche de plus en egui), idiome panneau : fond panel, liseré 1 px, radius 12 px, ombre popup ; <b>zéro titre</b>, la ligne de contexte est le chemin mono du dossier. C'est la <b>seule surface ajoutée</b> au-delà des quatre états « Installation à la création » (décision Gilles explicite).</li>
+    <li><b>Deux variantes de texte</b> (AD-36 : « texte court nommant les chemins payload déjà présents qui seront remplacés s'il y en a ») : (1) rien à remplacer — BMAD s'installe à côté des fichiers existants, rien d'autre n'est touché ; (2) payload existant — <code>.agents/</code> et <code>_bmad/</code> nommés, annoncés supprimés puis réinstallés proprement. <b>Copy = proposition Sally au comp — validation Gilles attendue.</b></li>
+    <li><b>Un seul bouton — OK (accent)</b> (décision Gilles : « un bouton ok »). Clavier : <b>Entrée active / Échap annule</b> — idiome champ « Nouveau dossier » ; le ✕ discret en haut à droite pareil. Focus initial sur OK (ring accent 2 px, DESIGN.md).</li>
+    <li><b>Annuler</b> (Échap/✕) : rien d'écrit, panneau intact, mémoire non touchée — pas d'impasse (INV-2).</li>
+    <li><b>Sur OK</b> : la confirmation se referme, les payloads existants sont supprimés après cet accord explicite, puis pose atomique AD-31 sur cibles propres ; le bouton « Créer le projet ici » prend l'état <b>Occupé</b> contracté (accent pulsé 1,6 s, « Installation… », boutons du pied désactivés — AD-35). Le mockup s'arrête là : dans l'app, téléchargement vérifié (AD-27/28/29) puis pose.</li>
+    <li><b>Bord</b> : résidu <code>_bmad/</code> d'un commit interrompu sans verrou → retombe ici en cas B (ré-installable, jamais d'impasse — bord AD-34).</li>
+  </ul>
+</div>
+
+<script>
+// icônes SVG en trait — même famille que modal-ouverture-projet.html
+const ICO_CHEV='<svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICO_DIR ='<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2.2 2.6H19A2 2 0 0 1 21 9.6V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="2"/></svg>';
+
+const V={
+ 1:{folder:'spec-kit-desktop',
+    body:"Ce dossier contient déjà des fichiers. BMAD sera installé à l'intérieur, à côté — rien d'existant ne sera touché."},
+ 2:{folder:'atelier-exp',
+    body:'Ce dossier contient déjà <span class="pm">.agents/</span> et <span class="pm">_bmad/</span>, sans projet BMAD complet. Ils seront supprimés puis réinstallés proprement.'}
+};
+
+const DOSSIERS=['BMAD-UX','spec-kit-desktop','atelier-exp','sandbox-vide'];
+const G1='<span class="gd"></span>', G2=G1+G1;
+
+let variant=1;
+let installing=false;
+
+function row(gds,name,opts){
+  opts=opts||{};
+  return '<div class="row t-row'+(opts.sel?' sel':'')+'">'+gds
+    +'<span class="t-twist'+(opts.open?' open':'')+'">'+(opts.chev?ICO_CHEV:'')+'</span>'
+    +'<span class="ico-dir">'+ICO_DIR+'</span>'+name
+    +(opts.vide?'<span class="tag-vide">(vide)</span>':'')+'</div>';
+}
+
+function render(){
+  const v=V[variant];
+  // breadcrumb — reflète la sélection (idiome panneau)
+  document.getElementById('crumbs').innerHTML=
+    ['gilles','Documents','ProjetsAI'].map(s=>'<a>'+s+'</a>').join('<span>›</span>')
+    +'<span>›</span><span>'+v.folder+'</span>';
+  // arborescence statique — dossiers seuls à l'écran (variante validée Gilles 2026-12-18)
+  let html='';
+  html+=row('','Documents',{open:true,chev:true});
+  html+=row(G1,'ProjetsAI',{open:true,chev:true});
+  for(const d of DOSSIERS){
+    html+=row(G2,d,{sel:d===v.folder,vide:d==='sandbox-vide'});
+  }
+  document.getElementById('rows').innerHTML=html;
+  document.getElementById('pathLbl').textContent='~/Documents/ProjetsAI/'+v.folder+'   (root)';
+  // contenu de la confirmation
+  document.getElementById('cPath').textContent='~/Documents/ProjetsAI/'+v.folder;
+  document.getElementById('cBody').innerHTML=v.body;
+  // états : confirm-open (dialogue visible) / installing (état Occupé contracté)
+  document.body.classList.toggle('confirm-open',!installing);
+  const b=document.getElementById('btnCreer');
+  b.classList.toggle('busy',installing);
+  b.textContent=installing?'Installation…':'Créer le projet ici';
+  document.getElementById('btnOuvrir').disabled=installing;
+  document.getElementById('sw1').classList.toggle('on',variant===1);
+  document.getElementById('sw2').classList.toggle('on',variant===2);
+  if(!installing){ document.getElementById('btnOk').focus(); }
+}
+
+function setVariant(v){ variant=v; installing=false; render(); }
+function creer(){ if(installing) return; render(); } // panneau intact → la confirmation se rouvre
+function confirmer(){ if(installing) return; installing=true; render(); } // dans l'app : téléchargement vérifié (AD-27/28/29) puis pose AD-31
+function annuler(){ document.body.classList.remove('confirm-open'); document.getElementById('btnCreer').focus(); } // rien d'écrit, panneau intact
+
+document.addEventListener('keydown',e=>{
+  if(!document.body.classList.contains('confirm-open')) return;
+  if(e.key==='Escape'){ e.preventDefault(); annuler(); }
+  else if(e.key==='Enter'){ e.preventDefault(); confirmer(); }
+});
+
+setVariant(1);
+</script>
+</body>
+</html>
