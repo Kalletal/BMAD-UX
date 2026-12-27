@@ -37,6 +37,12 @@ pub const HAUTEUR: f32 = H_BASCULE + H_TOOLBAR + H_LISTE + H_PIED;
 
 /// Ligne d'arborescence (comp `.row.t-row{height:32px}`).
 const H_LIGNE: f32 = 32.0;
+/// Marge verticale 1 px par côté (comp `.row.t-row{margin:1px 8px}`) — sépare les pastilles
+/// voisines : le bandeau hover d'une ligne ne doit jamais toucher ni chevaucher le bandeau de
+/// sélection ni son anneau de focus 2 px (chevauchement signalé par Gilles 2026-12-27).
+const MARGE_LIGNE: f32 = 1.0;
+/// Pas d'une ligne d'arborescence = bande 32 px + marges 2×1 px (comp).
+const PAS_LIGNE: f32 = H_LIGNE + 2.0 * MARGE_LIGNE;
 /// Ligne de création en ligne (comp `.new-input{height:36px}`) et ligne d'erreur (`.row{height:36px}`).
 const H_SAISIE: f32 = 36.0;
 /// Cellule de guide d'indentation (comp `.gd{width:16px}` — trait 1 px à left:8px).
@@ -516,14 +522,14 @@ impl EtatPanneauProjet {
 
     /// Défilement maximal (points) pour `n` lignes — clampé à chaque frame (idiome catalogue).
     pub fn defilement_max(&self, n_lignes: usize, p: f32, vue_h: f32) -> f32 {
-        (self.prefixe_h(p) + n_lignes as f32 * H_LIGNE * p - vue_h).max(0.0)
+        (self.prefixe_h(p) + n_lignes as f32 * PAS_LIGNE * p - vue_h).max(0.0)
     }
 
     /// Fenêtre de lignes visibles `[premier, dernier)` sur le rect rendu (REQ-06 — fenêtrage
     /// manuel sur l'offset × hauteur de ligne, Design Notes du plan). Pure, testée.
     pub fn fenetre_lignes(&self, p: f32, vue_h: f32, n_lignes: usize) -> (usize, usize) {
         let prefixe = self.prefixe_h(p);
-        let ligne_h = H_LIGNE * p;
+        let ligne_h = PAS_LIGNE * p;
         let premier = (((self.scroll - prefixe) / ligne_h).floor().max(0.0)) as usize;
         let dernier = ((((self.scroll + vue_h - prefixe) / ligne_h).ceil()).max(0.0)) as usize;
         (premier.min(n_lignes), dernier.min(n_lignes))
@@ -531,7 +537,7 @@ impl EtatPanneauProjet {
 
     /// Ramène une ligne dans la vue (↑↓ clavier + validation de création) — pur, testé.
     pub fn rendre_visible(&mut self, index: usize, p: f32, vue_h: f32) {
-        let ligne_h = H_LIGNE * p;
+        let ligne_h = PAS_LIGNE * p;
         let prefixe = self.prefixe_h(p);
         let y_haut = prefixe + index as f32 * ligne_h;
         let y_bas = y_haut + ligne_h;
@@ -790,7 +796,7 @@ fn peindre_liste(
     );
     let vue_h = contenu.height();
     let prefixe = etat.prefixe_h(p);
-    let ligne_h = H_LIGNE * p;
+    let pas = PAS_LIGNE * p;
     let overflow = etat.defilement_max(lignes.len(), p, vue_h);
     etat.scroll = etat.scroll.clamp(0.0, overflow);
 
@@ -830,8 +836,7 @@ fn peindre_liste(
     // Fenêtrage REQ-06 : seules les lignes intersectant la vue sont peintes.
     let (premier, dernier) = etat.fenetre_lignes(p, vue_h, lignes.len());
     for (i, ligne) in lignes.iter().enumerate().skip(premier).take(dernier - premier) {
-        let y = contenu.top() + prefixe + i as f32 * ligne_h - etat.scroll;
-        let rect_ligne = Rect::from_min_size(pos2(contenu.left() + 8.0 * p, y), egui::vec2(contenu.width() - 16.0 * p, ligne_h));
+        let rect_ligne = rect_ligne_arbre(contenu, i, prefixe, etat.scroll, p);
         peindre_ligne_arbre(ui, peinture.clone(), rect_ligne, etat, ligne, actif, p, profondeur, i);
     }
 
@@ -841,7 +846,7 @@ fn peindre_liste(
     // scrollbar était purement décorative — « la scrollbar ne fonctionne pas », signalé par
     // Gilles 2026-12-27 (même classe de bug que celle corrigée 2026-12-22 dans Documents).
     if overflow > 0.5 {
-        let (y_rel, longueur) = super::documents_view::geometrie_thumb(vue_h, prefixe + lignes.len() as f32 * ligne_h, etat.scroll, p);
+        let (y_rel, longueur) = super::documents_view::geometrie_thumb(vue_h, prefixe + lignes.len() as f32 * pas, etat.scroll, p);
         let travel = (vue_h - longueur).max(1.0);
         let thumb_rect = Rect::from_min_max(
             pos2(contenu.right(), contenu.top() + y_rel),
@@ -876,6 +881,17 @@ fn peindre_liste(
             }
         }
     }
+}
+
+/// Bande de la ligne d'arborescence `i` dans la zone liste (comp `.row.t-row{height:32px;
+/// margin:1px 8px}`) : PURE, testée — la marge 1 px par côté garde les bandes séparées des
+/// voisines (chevauchement hover/sélection signalé par Gilles 2026-12-27).
+fn rect_ligne_arbre(contenu: Rect, index: usize, prefixe: f32, scroll: f32, p: f32) -> Rect {
+    let y = contenu.top() + prefixe + index as f32 * PAS_LIGNE * p - scroll;
+    Rect::from_min_size(
+        pos2(contenu.left() + 8.0 * p, y + MARGE_LIGNE * p),
+        egui::vec2(contenu.width() - 16.0 * p, H_LIGNE * p),
+    )
 }
 
 /// Une ligne de l'arborescence au comp `.t-row` : guides 1 px par niveau, twisty 20×30 pivotant,
@@ -1725,11 +1741,11 @@ mod tests {
     fn fenetrage_lignes_visibles_seules() {
         let (mut etat, home) = fixture();
         let p = 1.0;
-        let vue_h = 128.0; // 4 lignes de 32 px.
+        let vue_h = 4.0 * PAS_LIGNE; // 4 lignes au pas du comp (34 px).
         // 100 lignes fictives : la fenêtre tient dans la vue.
         let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100);
         assert_eq!((premier, dernier), (0, 4), "4 lignes visibles au repos");
-        etat.scroll = 32.0 * 10.0;
+        etat.scroll = PAS_LIGNE * 10.0;
         let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100);
         assert_eq!((premier, dernier), (10, 14), "la fenêtre suit l'offset");
         // Prefixe création+erreur : la fenêtre décale du préfixe.
@@ -1981,7 +1997,7 @@ mod tests {
 
         // Drag du thumb : press au centre de la pilule, puis trajet +80 px sous pression —
         // le scroll suit le trajet proportionnellement (overflow / travel).
-        let (y_rel, longueur) = crate::documents_view::geometrie_thumb(vue_h, 14.0 * H_LIGNE, scroll_apres_molette, 1.0);
+        let (y_rel, longueur) = crate::documents_view::geometrie_thumb(vue_h, 14.0 * PAS_LIGNE, scroll_apres_molette, 1.0);
         let centre_thumb = pos2(
             contenu.right() + (crate::SB_SLOT * 0.5 - crate::SB_BORDER * 0.5),
             contenu.top() + y_rel + longueur * 0.5,
@@ -2004,5 +2020,32 @@ mod tests {
             scroll_apres_molette
         );
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// Revue 2026-12-27 (finding Gilles : « les deux camps se chevauchent ») — la marge 1 px par
+    /// côté du comp `.row.t-row{margin:1px 8px}` doit rester : jour de 2 px entre bandes
+    /// consécutives (hover/sélection jamais en contact), et l'anneau de focus 2 px (débord
+    /// extérieur 1 px, StrokeKind::Middle) loge dans la marge sans toucher la bande voisine.
+    #[test]
+    fn les_bandes_de_lignes_ne_se_chevauchent_pas() {
+        let contenu = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(624.0, 256.0));
+        let p = 1.0;
+        for i in 0..8 {
+            let a = rect_ligne_arbre(contenu, i, 0.0, 0.0, p);
+            let b = rect_ligne_arbre(contenu, i + 1, 0.0, 0.0, p);
+            assert_eq!(a.height(), H_LIGNE, "hauteur de bande = 32 px (comp `.t-row`)" );
+            let jour = b.top() - a.bottom();
+            assert!(
+                (jour - 2.0 * MARGE_LIGNE).abs() < 0.01,
+                "jour entre bandes consécutives = 2×1 px du comp (obtenu {jour})"
+            );
+            let anneau = a.expand(crate::rail::FOCUS_RING_W * p * 0.5);
+            assert!(
+                anneau.bottom() < b.top(),
+                "l'anneau de focus (débord 1 px) loge dans la marge : bas anneau {} < bande suivante {}",
+                anneau.bottom(),
+                b.top()
+            );
+        }
     }
 }

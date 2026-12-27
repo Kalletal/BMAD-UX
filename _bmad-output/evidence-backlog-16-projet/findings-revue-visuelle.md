@@ -115,3 +115,35 @@ thumb sur frames séparées → scroll augmente). Workspace : **500 tests verts,
 
 Nettoyage : instance debug 2161118 tuée après captures ; mémoire hors repo toujours absente
 (panneau bloquant au prochain lancement, comme constaté en capture 13).
+
+## Addendum — chevauchement hover/sélection des lignes voisines (signalé Gilles 2026-12-27)
+
+Finding Gilles : « quand un répertoire est sélectionné et que l'on survole l'élément du dessous —
+et sûrement celui du dessus aussi — les deux camps se chevauchent » (capture utilisateur).
+
+**Cause racine** — le comp `modal-ouverture-projet.html` fixe `.row.t-row{height:32px;
+margin:1px 8px}` : pas de 34 px, bande de 32 px, jour de 2 px entre bandes voisines. Le Rust
+peignait des tuiles contiguës de 32 px (pas sans marge) : les bandeaux hover/sélection se
+touchaient, et l'anneau de focus 2 px (`FOCUS_RING_W`, StrokeKind::Middle → débord extérieur
+1 px) de la ligne sélectionnée était avalé par le bandeau hover de la ligne suivante (peint
+après). Corrigé dans `panneau_projet.rs` : `MARGE_LIGNE = 1.0` / `PAS_LIGNE = 34.0`, helper pur
+`rect_ligne_arbre` (bande 32 px inset de la marge), et tous les consommateurs du pas alignés
+(`fenetre_lignes`, `rendre_visible`, `defilement_max`, `peindre_liste`, hauteur de contenu du
+thumb). Les lignes de création/erreur (`.new-input`/`.row{height:36px}`, sans marge au comp)
+gardent leur pas 36.
+
+**Régression pinée** : `panneau_projet::tests::les_bandes_de_lignes_ne_se_chevauchent_pas` —
+jour de 2×1 px entre bandes consécutives et anneau de focus logé dans la marge. `fenetrage_lignes_
+visibles_seules` réaligné sur le pas 34. Workspace : **501 tests verts, 0 warning**.
+
+**Re-vérification visuelle** (build debug, panneau bloquant sur `$HOME`, sélection `.cargo` par
+clic, focus `Arbre` par défaut donc anneau visible) :
+
+- **17** `17-survol-ligne-dessous-selection.png` — survol de la ligne du dessous (`.claude`) :
+  mesuré colonne droite : bande sélection 355–386, anneau bas 388 (logé dans la marge), bande
+  hover 389–420 — jour de 2 px, anneau complet, plus aucun contact.
+- **18** `18-survol-ligne-dessus-selection.png` — survol de la ligne du dessus (`.cache`) :
+  hover termine 351, anneau haut 352–353, sélection 355–386 — séparées également.
+
+Nettoyage : instance de vérification 2165719 tuée ; instance debug de Gilles (2162102, lancée
+pour reproduire le bug) laissée intacte ; mémoire hors repo toujours absente.
