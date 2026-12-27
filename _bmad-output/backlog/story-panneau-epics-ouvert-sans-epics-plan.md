@@ -34,8 +34,9 @@ deferred:
 ## Implementation Notes
 
 - 2026-12-28 (implémentation) : trois edits dans `peindre_dock` — (1) `ui.interact(rect_tab, …, Sense::click())` au lieu de `Sense::hover()` ; (2) `if resp_tab.clicked() { etat.dock_survol = true; }` juste avant le calcul de `panel_ouvert` ; (3) `let dans_panel = …` déplacé après le rect du panel, et la branche `epics.is_empty()` met maintenant à jour `dock_survol = hovered() || dans_panel` (+ `request_repaint`) au lieu de le resetter — c'était l'asymétrie : en état vide le panneau se refermait dès que la souris quittait la languette.
+- 2026-12-28 (suite, après remarque de Gilles + relecture du mockup Sally `dashboard-native.html` lignes 113-126/339-361/713-724) : clic sur la languette = **épingle** le panneau — état `.open` du mockup (`.dockwrap.open .epicpanel`, ligne 118) : ouvert SANS survol tant que l'épingle tient ; clic suivant = dé-épingle ; clic carte épics = dé-épingle (navigation). La première version (« clic amorce `dock_survol` ») était un demi-mesure de son `.open`. Zone hover/clic **élargie invisible** : languette peinte 30 px en bord de fenêtre + 26 px vers l'intérieur, ±60 px verticalement, bornée au rect du dashboard — la bande peinte n'était jamais atteinte par le pointeur réel de Gilles (« ni au clic ni au survol »). Dessin inchangé. Champ `EtatDashboard.dock_epingle` ajouté.
 - Sémantique egui 0.31.1 vérifiée dans la source du crate par le reviewer quick (indépendant) : `Flags::HOVERED` est posé depuis `interact_widgets.hovered` indépendamment du `Sense` (donc `Sense::click()` conserve le hover de la languette) ; `clicked()` fiable sur la frame de relâchement ; `PointerGone` vide `latest_pos` (le pinning fantôme signalé par la revue est donc mitigé par egui).
-- Vérification visuelle AGENTS.md (obligatoire) : build lancé, captures `_bmad-output/evidence-backlog-15-dock/` — 01 clic sur « ÉPICS · 0 » état vide → panneau ouvert « Aucun épic non terminé. » ; 02 souris dans le panneau (état vide) → reste ouvert ; 03 souris hors languette+panneau → refermé, languette MUTED.
+- Vérification visuelle AGENTS.md (obligatoire) : build lancé, captures `_bmad-output/evidence-backlog-15-dock/` — 01 clic sur « ÉPICS · 0 » état vide → panneau ouvert « Aucun épic non terminé. » ; 02 souris dans le panneau (état vide) → reste ouvert ; 03 souris hors languette+panneau → refermé, languette MUTED ; 04 après clic, souris LOIN du dock → panneau RESTE ouvert (épingle `.open`, tab ACCENT) ; 05 clic dé-épinglage + sortie → refermé, tab MUTED.
 
 ## Review Triage Log
 
@@ -55,14 +56,14 @@ deferred:
 - `cargo build --workspace` -- expected: SUCCESS. ✅
 
 **Manual checks (if no CLI):**
-- Revue visuelle AGENTS.md : clic + survol + maintien + fermeture en état vide — captures `_bmad-output/evidence-backlog-15-dock/` 01→03. ✅
+- Revue visuelle AGENTS.md : clic + survol + maintien + fermeture en état vide + épingle sans souris + dé-épinglage — captures `_bmad-output/evidence-backlog-15-dock/` 01→05. ✅
 
 ## Auto Run Result
 
 Status: built
 
-- Résumé : le panneau épics du dashboard s'ouvre au clic comme au survol et reste ouvert tant que la souris vit dans le panneau ou sur la languette — état vide (« Aucun épic non terminé. ») compris ; fermeture à la sortie conservée (contrat v1). L'asymétrie d'état vide (panneau qui se refermait dès la sortie de la languette) est corrigée.
-- Fichiers : `bmad-ui/src/dashboard.rs` (languette `Sense::click()` + amorce `clicked()`, `dans_panel` unifié, branche vide alignée, doc champ).
+- Résumé : le panneau épics du dashboard s'ouvre au survol (contrat v1, maintien dans le panneau état vide compris) et le clic **épingle** l'état `.open` du mockup Sally (ouvert sans survol ; clic suivant = dé-épingle ; clic carte = dé-épingle) ; zone hover/clic élargie invisible pour tolérer les frôlements du pointeur réel ; fermeture à la sortie conservée sans épingle. L'asymétrie d'état vide (panneau qui se refermait dès la sortie de la languette) est corrigée.
+- Fichiers : `bmad-ui/src/dashboard.rs` (languette `Sense::click()` sur zone élargie invisible, `dock_epingle` (mockup `.open`), `dans_panel` unifié, branche vide alignée, docs champs).
 - Revue quick (1 lente Bionic indépendante) : 7 findings — 0 high/0 medium, 2 faux rejetés avec preuve source egui, 5 low tracés/différés avec raison. Aucun patch nécessaire.
-- Vérification : 472 tests verts 0 warning, build SUCCESS ; revue visuelle AGENTS.md captures 01→03 (`_bmad-output/evidence-backlog-15-dock/`).
+- Vérification : 472 tests verts 0 warning, build SUCCESS ; revue visuelle AGENTS.md captures 01→05 (`_bmad-output/evidence-backlog-15-dock/`).
 - Risques résiduels : gap mort 8 px (flicker au passage, préexistant) ; boucle repaint sous hover (idiome préexistant) — tous deux différés au frontmatter.

@@ -302,9 +302,13 @@ pub fn angle_siege(i: usize, n: usize) -> f32 {
 pub struct EtatDashboard {
     pub roster: Vec<bmad_core::Membre>,
     pub lignes: Vec<LigneSession>,
-    /// Survol OU clic du dock épics (languette OU panneau) — le panneau reste ouvert tant que la
+    /// Survol du dock épics (languette OU panneau) — le panneau reste ouvert tant que la
     /// souris y vit, état vide compris (contrat v1 : sortie de souris → refermeture ; backlog 15).
     pub dock_survol: bool,
+    /// Panneau épics épinglé ouvert — état `.open` du mockup Sally `dashboard-native.html`
+    /// (`.dockwrap.open .epicpanel`) : ouvert sans survol tant que l'épingle tient ;
+    /// le clic sur la languette bascule l'épingle (backlog 15, REQ-01).
+    pub dock_epingle: bool,
     /// Dernier copie « Copier la commande » : `(commande, instant)` — pied de confirmation
     /// affiché ~1,5 s puis retiré (même idiome que la palette).
     pub copie: Option<(String, Instant)>,
@@ -931,9 +935,13 @@ fn peindre_dock(
         pos2(rect.right() - w_tab, rect.center().y - h_tab / 2.0),
         pos2(rect.right(), rect.center().y + h_tab / 2.0),
     );
-    // Backlog 15 (REQ-01) : le clic ouvre le panneau — la languette était hover-only ;
-    // `clicked()` amorce `dock_survol` plus bas pour que le clic suffise seul.
-    let resp_tab = ui.interact(rect_tab, Id::new("dash_dock_tab"), Sense::click());
+    // Backlog 15 (REQ-01/06) : zone interactive ÉLARGIE, invisible (dessin inchangé = `rect_tab`).
+    // La languette peinte fait 30 px en bord de fenêtre : un pointeur réel qui la frôle de
+    // quelques pixels ne l'atteignait jamais (« ni au clic ni au survol », plainte Gilles
+    // 2026-12-28). Zone = languette + 26 px vers l'intérieur, + 60 px au-dessus/en-dessous,
+    // bornée au rect du dashboard pour ne pas voler le chrome voisin.
+    let rect_zone = Rect::from_center_size(rect_tab.center(), vec2(w_tab + 26.0 * p, h_tab + 120.0 * p)).intersect(*rect);
+    let resp_tab = ui.interact(rect_zone, Id::new("dash_dock_tab"), Sense::click());
     let r_tab = CornerRadius {
         nw: (12.0 * p).round() as u8,
         ne: CornerRadius::ZERO.ne,
@@ -942,7 +950,11 @@ fn peindre_dock(
     };
     painter.rect_filled(rect_tab, r_tab, super::PANEL);
     painter.rect_stroke(rect_tab, r_tab, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
-    let couleur_tab = if resp_tab.hovered() || etat.dock_survol { super::ACCENT } else { super::MUTED };
+    let couleur_tab = if etat.dock_epingle || resp_tab.hovered() || etat.dock_survol {
+        super::ACCENT
+    } else {
+        super::MUTED
+    };
     let mut y = rect_tab.top() + 14.0 * p;
     for c in label.chars() {
         let g = galley(ui, &c.to_string(), 10.5, couleur_tab);
@@ -950,13 +962,15 @@ fn peindre_dock(
         y += pas_ligne;
     }
 
-    // Backlog 15 (REQ-01) : un clic amorce le maintien — le cycle de vie reste celui du contrat v1
-    // (refermeture à la sortie de souris, état vide compris).
+    // Backlog 15 (REQ-01) — clic = épingle le panneau : état `.open` du mockup Sally
+    // `dashboard-native.html` (`.dockwrap.open .epicpanel`, ligne 118) — ouvert SANS survol tant
+    // que l'épingle tient ; clic suivant = dé-épingle. Sans épingle, cycle de vie du contrat v1
+    // (hover ouvre, sortie de souris referme). Un clic carte épics dé-épingle aussi (on navigue).
     if resp_tab.clicked() {
-        etat.dock_survol = true;
+        etat.dock_epingle = !etat.dock_epingle;
     }
-    // Panel ouvert ⇔ languette survolée OU cliquée OU souris déjà dans le panneau (pas de flicker au bord).
-    let panel_ouvert = resp_tab.hovered() || etat.dock_survol;
+    // Panel ouvert ⇔ épinglé OU languette survolée OU souris déjà dans le panneau (pas de flicker au bord).
+    let panel_ouvert = etat.dock_epingle || resp_tab.hovered() || etat.dock_survol;
     if !panel_ouvert {
         etat.dock_survol = false;
         return;
@@ -1045,6 +1059,7 @@ fn peindre_dock(
             );
         }
         if resp.clicked() {
+            etat.dock_epingle = false; // navigation vers la couche Sprint : l'épingle n'a plus d'objet.
             gestes.dock_carte = Some((epic.init_id, epic.epic_id));
         }
         y += h_carte + 8.0 * p;
