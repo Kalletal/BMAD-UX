@@ -1,5 +1,5 @@
 ---
-title: 'Le panneau épics s'ouvre et reste ouvert même sans épic ni projet en cours'
+title: "Le panneau épics s'ouvre et reste ouvert même sans épic ni projet en cours"
 type: story
 ticket: '15'
 created: '2026-12-28'
