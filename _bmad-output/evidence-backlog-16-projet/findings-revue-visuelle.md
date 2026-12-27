@@ -147,3 +147,46 @@ clic, focus `Arbre` par défaut donc anneau visible) :
 
 Nettoyage : instance de vérification 2165719 tuée ; instance debug de Gilles (2162102, lancée
 pour reproduire le bug) laissée intacte ; mémoire hors repo toujours absente.
+
+## Addendum — création en place dans le sous-dossier choisi (signalé Gilles 2026-12-27)
+
+Finding Gilles : « quand on crée un nouveau répertoire dans un sous dossier, l'édition du nom
+se fait tout le temps à la racine de l'arborescence ; il faut que l'édition se fasse en place,
+dans le sous dossier choisi » (capture utilisateur : champ pinné en tête de liste alors que la
+miettes portaient sur un sous-dossier profond).
+
+**Décision (Gilles, 2026-12-27, message direct)** — l'édition du nom du nouveau dossier se fait
+EN PLACE dans le sous-dossier choisi. Le comp `modal-ouverture-projet.html` place le champ
+« en tête » mais crée déjà dans le dossier SÉLECTIONNÉ (`base = curKey`) ; la décision de
+Gilles va plus loin visuellement : le champ s'insère dans l'arborescence juste après la ligne
+du parent. La tête de liste du comp ne reste que pour une création à `$HOME` (sans sélection).
+
+**Correctif** (`panneau_projet.rs`) :
+
+- `index_creation(lignes)` — index du champ = position du dossier choisi + 1 ; `None` sans
+  sélection (tête de liste, comp).
+- `y_slot(i, k, …)` — les lignes `i ≥ k` se décalent de la hauteur du champ (36 px, créneau
+  propre) ; `rect_ligne_arbre`, `fenetre_lignes` (scan fenêtré), `rendre_visible`,
+  `defilement_max` et la hauteur de contenu du thumb alignés.
+- `prefixe_h` — plus que la ligne d'erreur (le champ n'est plus un préfixe).
+- Saut one-shot `saute_vers_champ` — à l'ouverture, la vue amène sur le champ en place.
+- `valider_creation` succès : `deplier(cible)` en plus de la chaîne d'ancêtres — la cible est
+  re-lue et dépliée, la nouvelle ligne apparaît en place sous le parent.
+
+**Régression pinée** : `creation_en_place_dans_le_sous_dossier_choisi` (champ après la ligne du
+parent ; saut de vue ; création DEDANS jamais à la racine ; cible dépliée ; neuf sélectionné et
+listé sous le parent). Fenêtrage réaligné. Workspace : **502 tests verts, 0 warning**.
+
+**Re-vérification visuelle** (build debug, HOME fixture hors repo — le `$HOME` réel n'est pas
+écrit) : sélection d'un dossier NESTÉ (`.cache › mesa_shader_cache`, créé au lancement par le
+shader cache de l'app, donc pire cas qu'un sous-dossier profond) puis « ＋ Nouveau dossier » :
+
+- **19** `19-creation-champ-en-place-sous-dossier-choisi.png` — le champ « nouveau-dossier » s'ouvre
+  EN PLACE juste sous la ligne du dossier choisi, indenté comme enfant — plus à la racine.
+- **20** `20-creation-validee-en-place.png` — Entrée : dossier créé DANS le sous-dossier choisi
+  (vérifié disque : présent dans `.cache/mesa_shader_cache/`, absent de la racine fixture),
+  cible dépliée, neuf sélectionné en place, miettes et pied qui suivent
+  (`~/.cache/mesa_shader_cache/nouveau-doss…`).
+
+Nettoyage : instance de vérification 2171658 tuée ; HOME fixture supprimé ; instances debug de
+Gilles laissées intactes.

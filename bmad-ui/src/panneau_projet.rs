@@ -184,12 +184,18 @@ pub enum TagLigne {
     Illisible,
 }
 
-/// Création en ligne (REQ-12) : la première position de la liste devient champ nommé.
+/// Création en ligne (REQ-12) : champ nommé ouvert sur la liste. Décision Gilles 2026-12-27 :
+/// l'édition se fait EN PLACE dans le sous-dossier choisi (juste après sa ligne), plus jamais
+/// pinnée à la racine — la tête de liste du comp `.new-input` ne reste que pour une création à
+/// `$HOME` (sans sélection).
 #[derive(Clone, Debug)]
 pub struct Creation {
     pub nom: String,
     /// Le focus egui du champ a été demandé (une fois, à l'ouverture — pas à chaque frame).
     pub focus_pris: bool,
+    /// One-shot : à l'ouverture, amène la vue sur la position du champ (en place) — consommé
+    /// au premier frame peint.
+    pub saute_vers_champ: bool,
 }
 
 /// État complet du panneau — porté par l'app (idiome des états de couches : la sémantique vit
@@ -460,13 +466,15 @@ impl EtatPanneauProjet {
         format!("{abbr}   (root)")
     }
 
-    /// « ＋ Nouveau dossier » (REQ-12) : champ nommé pré-rempli en première position de la
-    /// liste ; la vue remonte au champ. No-op si la création est déjà ouverte.
+    /// « ＋ Nouveau dossier » (REQ-12) : champ nommé pré-rempli ; la vue amène sur le champ.
+    /// En place dans le sous-dossier choisi (décision Gilles 2026-12-27) : le saut est différé
+    /// au premier frame peint (la position du champ dépend de l'index du parent dans les
+    /// lignes apladies). No-op si la création est déjà ouverte.
     pub fn lancer_creation(&mut self) {
         if self.creation.is_some() {
             return;
         }
-        self.creation = Some(Creation { nom: W_NOM_DEFAUT.to_owned(), focus_pris: false });
+        self.creation = Some(Creation { nom: W_NOM_DEFAUT.to_owned(), focus_pris: false, saute_vers_champ: true });
         self.erreur = None;
         self.scroll = 0.0;
     }
@@ -501,9 +509,10 @@ impl EtatPanneauProjet {
         let chemin = cible.join(&nom);
         match std::fs::create_dir(&chemin) {
             Ok(()) => {
-                // Fraîcheur : la cible est re-lue (le nouveau dossier y apparaît) et la chaîne
-                // d'ancêtres dépliée pour que la nouvelle ligne soit visible.
-                self.cache.remove(&cible);
+                // Fraîcheur : la cible est dépliée ET re-lue (le nouveau dossier apparaît en
+                // place sous elle) et la chaîne d'ancêtres dépliée pour que la nouvelle ligne
+                // soit visible.
+                self.deplier(&cible);
                 self.deplier_chaine(&cible);
                 self.selectionner(chemin);
             }
@@ -514,32 +523,56 @@ impl EtatPanneauProjet {
         }
     }
 
-    /// Hauteur du préfixe de liste (champ de création + ligne d'erreur — au-dessus des lignes
-    /// d'arbre, comp `.rows`). Pure, testée.
+    /// Hauteur du préfixe de liste — ligne d'erreur seule (au-dessus des lignes d'arbre, comp
+    /// `.rows`). Le champ de création n'est plus un préfixe : il s'insère EN PLACE dans
+    /// l'arborescence (`index_creation`, décision Gilles 2026-12-27). Pure, testée.
     pub fn prefixe_h(&self, p: f32) -> f32 {
-        (self.creation.is_some() as u8 as f32 + self.erreur.is_some() as u8 as f32) * H_SAISIE * p
+        (self.erreur.is_some() as u8 as f32) * H_SAISIE * p
+    }
+
+    /// Index (liste aplatie) de la ligne de création insérée en place : juste APRÈS le dossier
+    /// sélectionné (décision Gilles 2026-12-27 — l'édition du nom se fait dans le sous-dossier
+    /// choisi, plus à la racine). `None` sans sélection ou parent hors liste → tête de liste
+    /// (comp `.new-input`).
+    pub fn index_creation(&self, lignes: &[LigneArbre]) -> Option<usize> {
+        let cible = self.cible_pied();
+        if cible == self.home {
+            return None;
+        }
+        lignes.iter().position(|l| l.chemin == cible).map(|i| i + 1)
     }
 
     /// Défilement maximal (points) pour `n` lignes — clampé à chaque frame (idiome catalogue).
-    pub fn defilement_max(&self, n_lignes: usize, p: f32, vue_h: f32) -> f32 {
-        (self.prefixe_h(p) + n_lignes as f32 * PAS_LIGNE * p - vue_h).max(0.0)
+    pub fn defilement_max(&self, n_lignes: usize, p: f32, vue_h: f32, creation_en_place: bool) -> f32 {
+        let extra = if creation_en_place { H_SAISIE * p } else { 0.0 };
+        (self.prefixe_h(p) + n_lignes as f32 * PAS_LIGNE * p + extra - vue_h).max(0.0)
     }
 
     /// Fenêtre de lignes visibles `[premier, dernier)` sur le rect rendu (REQ-06 — fenêtrage
     /// manuel sur l'offset × hauteur de ligne, Design Notes du plan). Pure, testée.
-    pub fn fenetre_lignes(&self, p: f32, vue_h: f32, n_lignes: usize) -> (usize, usize) {
+    pub fn fenetre_lignes(&self, p: f32, vue_h: f32, n_lignes: usize, k: Option<usize>) -> (usize, usize) {
         let prefixe = self.prefixe_h(p);
-        let ligne_h = PAS_LIGNE * p;
-        let premier = (((self.scroll - prefixe) / ligne_h).floor().max(0.0)) as usize;
-        let dernier = ((((self.scroll + vue_h - prefixe) / ligne_h).ceil()).max(0.0)) as usize;
+        let haut = self.scroll;
+        let bas = self.scroll + vue_h;
+        let mut premier = usize::MAX;
+        let mut dernier = 0;
+        for i in 0..n_lignes {
+            let y = y_slot(i, k, prefixe, p);
+            if y + PAS_LIGNE * p > haut && y < bas {
+                if premier == usize::MAX {
+                    premier = i;
+                }
+                dernier = i + 1;
+            }
+        }
         (premier.min(n_lignes), dernier.min(n_lignes))
     }
 
     /// Ramène une ligne dans la vue (↑↓ clavier + validation de création) — pur, testé.
-    pub fn rendre_visible(&mut self, index: usize, p: f32, vue_h: f32) {
+    pub fn rendre_visible(&mut self, index: usize, p: f32, vue_h: f32, k: Option<usize>) {
         let ligne_h = PAS_LIGNE * p;
         let prefixe = self.prefixe_h(p);
-        let y_haut = prefixe + index as f32 * ligne_h;
+        let y_haut = y_slot(index, k, prefixe, p);
         let y_bas = y_haut + ligne_h;
         if y_haut < self.scroll {
             self.scroll = y_haut;
@@ -775,8 +808,9 @@ fn peindre_toolbar(
 }
 
 /// Corps — arborescence moderne au comp (REQ-05/06) : rendu paresseux (fenêtrage sur le rect
-/// rendu), guides 1 px, twistys pivotants, pastilles hover/sélection, tag « (vide) »/« (illisible) »,
-/// champ de création et ligne d'erreur en tête de liste.
+/// rendu), guides 1 px, twistys pivotants, pastilles hover/sélection, tag « (vide) »/« (illisible) ».
+/// Ligne d'erreur en tête de liste ; champ de création EN PLACE dans l'arborescence (décision
+/// Gilles 2026-12-27 — plus jamais pinné à la racine).
 #[allow(clippy::too_many_arguments)]
 fn peindre_liste(
     ui: &mut egui::Ui,
@@ -797,23 +831,35 @@ fn peindre_liste(
     let vue_h = contenu.height();
     let prefixe = etat.prefixe_h(p);
     let pas = PAS_LIGNE * p;
-    let overflow = etat.defilement_max(lignes.len(), p, vue_h);
+    // Champ de création EN PLACE (décision Gilles 2026-12-27) : juste après la ligne du dossier
+    // choisi ; None → tête de liste (comp `.new-input`, création à $HOME).
+    let k = etat.index_creation(lignes);
+    // One-shot : à l'ouverture, amène la vue sur la position du champ (en place).
+    if let Some(c) = etat.creation.as_mut() {
+        if c.saute_vers_champ {
+            c.saute_vers_champ = false;
+            if let Some(kk) = k {
+                let y_haut = prefixe + kk as f32 * pas;
+                let y_bas = y_haut + H_SAISIE * p;
+                if y_haut < etat.scroll {
+                    etat.scroll = y_haut;
+                } else if y_bas > etat.scroll + vue_h {
+                    etat.scroll = y_bas - vue_h;
+                }
+                etat.scroll = etat.scroll.max(0.0);
+            }
+        }
+    }
+    let overflow = etat.defilement_max(lignes.len(), p, vue_h, k.is_some());
     etat.scroll = etat.scroll.clamp(0.0, overflow);
 
     // Clip : rien ne se peint hors de la zone liste (les lignes défilent contre l'offset).
     let peinture = ui.painter().with_clip_rect(contenu);
 
-    // Champ de création en tête de liste (REQ-12 — comp `.new-input`), puis ligne d'erreur
-    // typée (REQ-14 — comp `.error-row` : icône « ! » + cause, panneau intact) : les deux
-    // occupent la tête de liste, les lignes d'arbre défilent dessous.
-    let y_champ = contenu.top() - etat.scroll;
-    if etat.creation.is_some() {
-        let rect_saisie = Rect::from_min_size(pos2(contenu.left() + 8.0 * p, y_champ), egui::vec2(contenu.width() - 16.0 * p, H_SAISIE * p));
-        peindre_champ_creation(ui, peinture.clone(), rect_saisie, etat, actif, p, profondeur);
-    }
-
+    // Ligne d'erreur typée en tête de liste (REQ-14 — comp `.error-row` : icône « ! » + cause,
+    // panneau intact).
     if let Some(erreur) = &etat.erreur {
-        let y_erreur = y_champ + if etat.creation.is_some() { H_SAISIE * p } else { 0.0 };
+        let y_erreur = contenu.top() - etat.scroll;
         let rect_erreur = Rect::from_min_size(pos2(contenu.left() + 8.0 * p, y_erreur), egui::vec2(contenu.width() - 16.0 * p, H_SAISIE * p));
         let g = ui.ctx().fonts(|f| {
             f.layout_no_wrap(erreur.clone(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::CLOSE_HOVER_TEXT)
@@ -833,10 +879,18 @@ fn peindre_liste(
         );
     }
 
+    // Champ de création en place (REQ-12 — comp `.new-input` peint à sa position dans
+    // l'arborescence) : entre la ligne du parent et les lignes suivantes.
+    if etat.creation.is_some() {
+        let y_champ = contenu.top() + prefixe + k.map_or(0.0, |kk| kk as f32 * pas) - etat.scroll;
+        let rect_saisie = Rect::from_min_size(pos2(contenu.left() + 8.0 * p, y_champ), egui::vec2(contenu.width() - 16.0 * p, H_SAISIE * p));
+        peindre_champ_creation(ui, peinture.clone(), rect_saisie, etat, actif, p, profondeur);
+    }
+
     // Fenêtrage REQ-06 : seules les lignes intersectant la vue sont peintes.
-    let (premier, dernier) = etat.fenetre_lignes(p, vue_h, lignes.len());
+    let (premier, dernier) = etat.fenetre_lignes(p, vue_h, lignes.len(), k);
     for (i, ligne) in lignes.iter().enumerate().skip(premier).take(dernier - premier) {
-        let rect_ligne = rect_ligne_arbre(contenu, i, prefixe, etat.scroll, p);
+        let rect_ligne = rect_ligne_arbre(contenu, i, prefixe, etat.scroll, p, k);
         peindre_ligne_arbre(ui, peinture.clone(), rect_ligne, etat, ligne, actif, p, profondeur, i);
     }
 
@@ -846,7 +900,8 @@ fn peindre_liste(
     // scrollbar était purement décorative — « la scrollbar ne fonctionne pas », signalé par
     // Gilles 2026-12-27 (même classe de bug que celle corrigée 2026-12-22 dans Documents).
     if overflow > 0.5 {
-        let (y_rel, longueur) = super::documents_view::geometrie_thumb(vue_h, prefixe + lignes.len() as f32 * pas, etat.scroll, p);
+        let contenu_h = prefixe + lignes.len() as f32 * pas + if k.is_some() { H_SAISIE * p } else { 0.0 };
+        let (y_rel, longueur) = super::documents_view::geometrie_thumb(vue_h, contenu_h, etat.scroll, p);
         let travel = (vue_h - longueur).max(1.0);
         let thumb_rect = Rect::from_min_max(
             pos2(contenu.right(), contenu.top() + y_rel),
@@ -883,11 +938,19 @@ fn peindre_liste(
     }
 }
 
+/// Y (espace liste, préfixe inclus) de la ligne d'arborescence `i` : pas 34 px (comp `.row.t-row`),
+/// et si le champ de création (36 px, comp `.new-input`) est inséré en `k`, les lignes `i ≥ k`
+/// se décalent de exactement la hauteur du champ (le champ occupe son propre créneau).
+fn y_slot(i: usize, k: Option<usize>, prefixe: f32, p: f32) -> f32 {
+    let decalage = if k.is_some_and(|kk| i >= kk) { H_SAISIE * p } else { 0.0 };
+    prefixe + i as f32 * PAS_LIGNE * p + decalage
+}
+
 /// Bande de la ligne d'arborescence `i` dans la zone liste (comp `.row.t-row{height:32px;
 /// margin:1px 8px}`) : PURE, testée — la marge 1 px par côté garde les bandes séparées des
 /// voisines (chevauchement hover/sélection signalé par Gilles 2026-12-27).
-fn rect_ligne_arbre(contenu: Rect, index: usize, prefixe: f32, scroll: f32, p: f32) -> Rect {
-    let y = contenu.top() + prefixe + index as f32 * PAS_LIGNE * p - scroll;
+fn rect_ligne_arbre(contenu: Rect, index: usize, prefixe: f32, scroll: f32, p: f32, k: Option<usize>) -> Rect {
+    let y = contenu.top() + y_slot(index, k, prefixe, p) - scroll;
     Rect::from_min_size(
         pos2(contenu.left() + 8.0 * p, y + MARGE_LIGNE * p),
         egui::vec2(contenu.width() - 16.0 * p, H_LIGNE * p),
@@ -1360,7 +1423,8 @@ fn rendre_selection_visible(ui: &egui::Ui, etat: &mut EtatPanneauProjet, lignes:
     let Some(sel) = &etat.selection else { return };
     let Some(index) = lignes.iter().position(|l| &l.chemin == sel) else { return };
     let zone_h = (H_LISTE - 8.0) * p; // zone liste moins le padding 4×2 (comp `.rows`).
-    etat.rendre_visible(index, p, zone_h);
+    let k = etat.index_creation(lignes);
+    etat.rendre_visible(index, p, zone_h, k);
     let _ = ui;
 }
 
@@ -1743,23 +1807,25 @@ mod tests {
         let p = 1.0;
         let vue_h = 4.0 * PAS_LIGNE; // 4 lignes au pas du comp (34 px).
         // 100 lignes fictives : la fenêtre tient dans la vue.
-        let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100);
+        let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100, None);
         assert_eq!((premier, dernier), (0, 4), "4 lignes visibles au repos");
         etat.scroll = PAS_LIGNE * 10.0;
-        let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100);
+        let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100, None);
         assert_eq!((premier, dernier), (10, 14), "la fenêtre suit l'offset");
-        // Prefixe création+erreur : la fenêtre décale du préfixe.
+        // Préfixe = ligne d'erreur seule (le champ de création s'insère en place, plus préfixe).
         etat.scroll = 0.0;
-        etat.creation = Some(Creation { nom: "x".into(), focus_pris: false });
         etat.erreur = Some("e".into());
-        let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100);
+        let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100, None);
         assert_eq!(premier, 0);
         assert!(dernier <= 4, "le préfixe consomme la vue : {}", dernier);
-        // rendre_visible : ligne 50 → scroll assez bas pour la voir.
-        etat.creation = None;
+        // Création EN PLACE en k=2 : les lignes ≥ k se décalent de H_SAISIE — la fenêtre les
+        // inclut toujours (le champ occupe un créneau entre elles).
         etat.erreur = None;
-        etat.rendre_visible(50, p, vue_h);
-        let (premier, _) = etat.fenetre_lignes(p, vue_h, 100);
+        let (premier, dernier) = etat.fenetre_lignes(p, vue_h, 100, Some(2));
+        assert!(premier <= 2 && dernier >= 3, "l'insertion en place reste fenêtrée (premier={premier}, dernier={dernier})");
+        // rendre_visible : ligne 50 → scroll assez bas pour la voir.
+        etat.rendre_visible(50, p, vue_h, None);
+        let (premier, _) = etat.fenetre_lignes(p, vue_h, 100, None);
         assert!(premier <= 50 && premier >= 47, "la ligne 50 est rendue visible (premier={premier})");
         std::fs::remove_dir_all(&home).ok();
     }
@@ -2031,8 +2097,8 @@ mod tests {
         let contenu = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(624.0, 256.0));
         let p = 1.0;
         for i in 0..8 {
-            let a = rect_ligne_arbre(contenu, i, 0.0, 0.0, p);
-            let b = rect_ligne_arbre(contenu, i + 1, 0.0, 0.0, p);
+            let a = rect_ligne_arbre(contenu, i, 0.0, 0.0, p, None);
+            let b = rect_ligne_arbre(contenu, i + 1, 0.0, 0.0, p, None);
             assert_eq!(a.height(), H_LIGNE, "hauteur de bande = 32 px (comp `.t-row`)" );
             let jour = b.top() - a.bottom();
             assert!(
@@ -2047,5 +2113,77 @@ mod tests {
                 b.top()
             );
         }
+    }
+
+    /// Décision Gilles 2026-12-27 — l'édition du nom du nouveau dossier se fait EN PLACE dans le
+    /// sous-dossier choisi (plus à la racine) : le champ s'insère juste après la ligne du
+    /// dossier sélectionné, l'ouverture amène la vue sur le champ, la validation crée DEDANS
+    /// (jamais à la racine) et la cible est dépliée (nouvelle ligne visible en place).
+    #[test]
+    fn creation_en_place_dans_le_sous_dossier_choisi() {
+        static COMPTEUR_PL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = COMPTEUR_PL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home = std::env::temp_dir().join(format!("bmad-panneau-enplace-{}-{}", std::process::id(), n));
+        std::fs::create_dir_all(home.join("alpha/a1")).expect("fixture alpha/a1");
+        std::fs::create_dir_all(home.join("beta")).expect("fixture beta");
+        for i in 0..16 {
+            std::fs::create_dir_all(home.join(format!("d{i:02}"))).expect("fixture dossier");
+        }
+        let mut etat = EtatPanneauProjet {
+            mode: Mode::Bloquant,
+            home: home.clone(),
+            selection: None,
+            deploies: HashSet::new(),
+            cache: HashMap::new(),
+            anims: HashMap::new(),
+            creation: None,
+            erreur: None,
+            focus: ZoneFocus::default(),
+            scroll: 0.0,
+            gestes: GestesPanneauProjet::default(),
+        };
+
+        // Sans sélection : tête de liste (comp `.new-input`, création à $HOME).
+        let lignes = etat.lignes();
+        assert_eq!(etat.index_creation(&lignes), None, "sans sélection : création à la racine (tête de liste)");
+
+        // Sélection d'un sous-dossier : le champ s'insère juste après sa ligne.
+        etat.selectionner(home.join("beta"));
+        let lignes = etat.lignes();
+        let idx_beta = lignes.iter().position(|l| l.chemin == home.join("beta")).expect("beta dans la liste");
+        assert_eq!(etat.index_creation(&lignes), Some(idx_beta + 1), "le champ suit la ligne du dossier choisi");
+
+        // Ouverture en place : la vue amène sur le champ (one-shot consommé au premier frame peint).
+        etat.scroll = 600.0; // bien plus bas que la position du champ.
+        etat.lancer_creation();
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events: vec![], ..Default::default() }, |ctx| {
+            let _ = egui::Area::new(Id::new("panneau_enplace_headless"))
+                .fixed_pos(pos2(0.0, 0.0))
+                .movable(false)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    ui.allocate_rect(screen, egui::Sense::empty());
+                    let rect = Rect::from_min_size(pos2(320.0, 180.0), egui::vec2(LARGEUR, HAUTEUR));
+                    let _ = peindre_panneau_projet(ui, rect, &mut etat, true, 0);
+                })
+                .inner;
+        });
+        assert!(etat.scroll < 600.0, "la vue amène sur le champ en place (scroll {})", etat.scroll);
+        assert!(etat.creation.is_some(), "le champ reste ouvert après le saut");
+
+        // Validation : créé DANS beta (jamais à la racine), cible dépliée, neuf sélectionné.
+        etat.creation.as_mut().unwrap().nom = "neuf".to_owned();
+        etat.valider_creation();
+        assert!(home.join("beta/neuf").is_dir(), "REQ-13 en place : créé dans le sous-dossier choisi");
+        assert!(!home.join("neuf").exists(), "jamais à la racine de l'arborescence");
+        assert!(etat.deploies.contains(&home.join("beta")), "cible dépliée : la nouvelle ligne apparaît en place");
+        assert_eq!(etat.selection, Some(home.join("beta/neuf")));
+        let lignes_apres = etat.lignes();
+        let idx_neuf = lignes_apres.iter().position(|l| l.chemin == home.join("beta/neuf")).expect("neuf listé en place sous beta");
+        let idx_beta2 = lignes_apres.iter().position(|l| l.chemin == home.join("beta")).expect("beta listé");
+        assert!(idx_neuf > idx_beta2, "le neuf suit son parent dans l'arborescence");
+        std::fs::remove_dir_all(&home).ok();
     }
 }
