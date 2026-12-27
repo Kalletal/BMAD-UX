@@ -307,3 +307,29 @@ et `.ssh` masqués (**27** `27-arborescence-sans-fichiers-caches.png`).
 
 Nettoyage : instance de vérification terminée ; fixture supprimée ; instances debug de Gilles
 intactes.
+
+## Addendum — « + » aligné au milieu de la cellule + majuscule « Nouveau dossier » (demande Gilles 2026-12-27)
+
+Gilles : « alignes horizontalement le "+" avec le texte "nouveau dossier". Qu'ils soient aligné au
+milieu de la cellule… et que tu mettes une majuscule à "nouveau" ».
+
+**Correctifs** (`panneau_projet.rs`) :
+
+- **Centrage cellule de saisie** : la cellule du TextEdit reçoit une hauteur = `row_height` de la
+  police 13 px, centrée sur `rect.center().y` (egui pose le widget EN HAUT de la ui — et
+  `vertical_centered` centre horizontalement, pas verticalement : piège documenté en commentaire).
+  Le « + » (déjà centré sur `rect.center().y`) et le texte partagent donc le milieu de la cellule.
+- **`W_NOM_DEFAUT` = « Nouveau dossier »** (majuscule — demande Gilles ; le comp cédait déjà pour
+  le tiré).
+- **Bug découvert en vérification** : cas TÊTE de liste (aucune sélection, création à $HOME) — le
+  champ se peignait CHEVAUCHANT la ligne 0 (`index_creation` = None → aucun créneau réservé).
+  Corrigé : `Some(0)` quand le champ est ouvert → le créneau pousse les lignes (comp `.new-input`),
+  jamais de chevauchement ; régression pinnée dans `creation_en_place_dans_le_sous_dossier_choisi`.
+
+**Re-vérification visuelle** (HOME fixture) : mesures pixel — tête : bande 252-287 (centre 269.5),
+texte 266-275 (centre 270.5) ; en place sous Documents sélectionné : bande 288-321 (centre 304.5),
+texte 300-309 (centre 304.5 — exact). « + » aligné sur le texte dans les deux cas.
+**28** `28-champ-tete-centre-sans-chevauchement.png`, **29** `29-champ-en-place-plus-aligne-texte.png`.
+
+Workspace : **504 tests verts, 0 warning**. Nettoyage : instance de vérification terminée ; fixture
+supprimée ; instances debug de Gilles intactes.

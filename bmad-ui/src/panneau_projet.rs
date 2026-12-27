@@ -91,8 +91,8 @@ pub const W_VIDE: &str = "(vide)";
 pub const W_ILLISIBLE: &str = "(illisible)";
 /// Nom pré-rempli du champ de création — le comp portait `value="nouveau-dossier"`, mais
 /// décision Gilles 2026-12-27 : AUCUN tiré entre « nouveau » et « dossier » (la valeur du comp
-/// cède pour ce wording).
-pub const W_NOM_DEFAUT: &str = "nouveau dossier";
+/// cède pour ce wording) ET majuscule à « Nouveau » (demande Gilles 2026-12-27).
+pub const W_NOM_DEFAUT: &str = "Nouveau dossier";
 /// Indice du champ de création (comp `.new-input .ok`).
 pub const W_INDICE_CREATION: &str = "Entrée : créer · Échap : annuler";
 /// Erreur typée — nom vide (comp `errLine='Nom de dossier vide.'`).
@@ -534,19 +534,17 @@ impl EtatPanneauProjet {
 
     /// Index (liste aplatie) de la ligne de création insérée en place : juste APRÈS le dossier
     /// sélectionné (décision Gilles 2026-12-27 — l'édition du nom se fait dans le sous-dossier
-    /// choisi, plus à la racine). `None` sans sélection ou parent hors liste → tête de liste
-    /// (comp `.new-input`). **Garde champ fermé** : sans `creation.is_some()`, aucune ligne
-    /// n'est insérée et les lignes restent contiguës (sinon un créneau vide de 36 px apparaissait
-    /// après la ligne sélectionnée — bug d'affichage signalé par Gilles 2026-12-27).
+    /// choisi, plus à la racine). `Some(0)` en tête de liste ($HOME sans sélection, ou parent
+    /// hors liste) : le champ réserve SON créneau et pousse les lignes (comp `.new-input`) —
+    /// jamais de chevauchement avec la ligne 0. **Garde champ fermé** : sans `creation.is_some()`,
+    /// aucune ligne n'est insérée et les lignes restent contiguës (sinon un créneau vide de
+    /// 36 px apparaissait après la ligne sélectionnée — bug d'affichage signalé Gilles 2026-12-27).
     pub fn index_creation(&self, lignes: &[LigneArbre]) -> Option<usize> {
         if self.creation.is_none() {
             return None;
         }
         let cible = self.cible_pied();
-        if cible == self.home {
-            return None;
-        }
-        lignes.iter().position(|l| l.chemin == cible).map(|i| i + 1)
+        Some(lignes.iter().position(|l| l.chemin == cible).map_or(0, |i| i + 1))
     }
 
     /// Défilement maximal (points) pour `n` lignes — clampé à chaque frame (idiome catalogue).
@@ -1160,7 +1158,13 @@ fn peindre_champ_creation(
     // mutuel de `etat.creation`) et POSÉ après — pas de double emprunt.
     let x_saisie = content_x + (LARGEUR_TWISTY + 13.0 + 8.0) * p; // colonne NOM de la ligne enfant (twist 20 + icône 13 + jour 8) — le texte s'aligne sur les noms des enfants.
     let largeur_saisie = (rect.right() - 8.0 * p - indice_x - 8.0 * p - x_saisie).max(40.0 * p);
-    let inner = Rect::from_min_size(pos2(x_saisie, rect.top()), egui::vec2(largeur_saisie, rect.height()));
+    // Cellule de saisie centrée au milieu du rang : la hauteur naturelle du TextEdit singleline
+    // est `row_height` de la police 13 (egui pose le widget EN HAUT de la ui, il ne le centre
+    // pas — `vertical_centered` centre horizontalement, pas verticalement). On lui alloue un rect
+    // de cette hauteur centré sur `rect.center().y` — le « + » et le texte partagent ainsi le
+    // milieu de la cellule (demande Gilles 2026-12-27).
+    let row_h = ui.ctx().fonts(|f| f.row_height(&egui::FontId::new(13.0, egui::FontFamily::Proportional)));
+    let inner = Rect::from_min_size(pos2(x_saisie, rect.center().y - row_h * 0.5), egui::vec2(largeur_saisie, row_h));
     let focus_pris = etat.creation.as_ref().is_some_and(|c| c.focus_pris);
     let mut nom = None;
     if let Some(c) = etat.creation.as_mut() {
@@ -2190,9 +2194,17 @@ mod tests {
             gestes: GestesPanneauProjet::default(),
         };
 
-        // Sans sélection : tête de liste (comp `.new-input`, création à $HOME).
+        // Champ FERMÉ : aucune insertion (lignes contiguës).
         let lignes = etat.lignes();
-        assert_eq!(etat.index_creation(&lignes), None, "sans sélection : création à la racine (tête de liste)");
+        assert_eq!(etat.index_creation(&lignes), None, "champ fermé : pas d'insertion");
+
+        // Sans sélection + champ OUVERT : tête de liste (comp `.new-input`, création à $HOME) —
+        // créneau réservé en index 0 : le champ pousse les lignes (jamais de chevauchement avec
+        // la ligne 0 — bug de chevauchement constaté en revue visuelle 2026-12-27).
+        etat.lancer_creation();
+        let lignes = etat.lignes();
+        assert_eq!(etat.index_creation(&lignes), Some(0), "sans sélection : tête de liste, créneau en index 0");
+        etat.annuler_creation();
 
         // Sélection d'un sous-dossier, champ FERMÉ : aucune ligne insérée (lignes contiguës —
         // bug d'affichage du créneau vide après la ligne sélectionnée, signalé Gilles 2026-12-27).
