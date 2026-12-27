@@ -624,7 +624,14 @@ fn lire_dossier(chemin: &Path) -> DossierLu {
             // Métadonnée impossible : traité comme contenu (honnête), jamais masqué.
             .unwrap_or(true);
         if est_dossier {
-            sous_dossiers.push(entree.file_name().to_string_lossy().into_owned());
+            let nom = entree.file_name().to_string_lossy().into_owned();
+            // Entrées cachées (préfixe « . ») MASQUÉES à l'arborescence — décision Gilles
+            // 2026-12-27 : sans intérêt à l'écran, améliore la visibilité. La vacuité `vide`
+            // reste la vérité DISQUE (toutes entrées comprises) : un dossier à contenu
+            // exclusivement caché ne porte ni twisty ni « (vide) » — idiom « fichiers seuls ».
+            if !nom.starts_with('.') {
+                sous_dossiers.push(nom);
+            }
         }
     }
     sous_dossiers.sort(); // déterminisme (idiome `scan_skills_dir`).
@@ -1558,6 +1565,26 @@ mod tests {
         assert_eq!(lignes[1].tag, Some(TagLigne::Vide));
         assert_eq!(lignes[2].tag, None, "dossier avec fichiers mais sans sous-dossier : PAS « vide »");
         assert!(!lignes[2].a_enfants, "fichiers seuls : rien à dérouler (dossiers seuls à l'écran)");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// Décision Gilles 2026-12-27 : les entrées cachées (préfixe « . ») n'apparaissent pas à
+    /// l'arborescence d'exploration de la création de projet ; `vide` reste la vérité disque.
+    #[test]
+    fn fichiers_caches_masques_a_l_arborescence() {
+        let home = std::env::temp_dir().join(format!("bmad-panneau-caches-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(home.join(".cache")).expect("fixture : .cache");
+        std::fs::create_dir_all(home.join(".ssh")).expect("fixture : .ssh");
+        std::fs::create_dir_all(home.join("visible")).expect("fixture : visible");
+        let lu = lire_dossier(&home);
+        assert_eq!(lu.sous_dossiers, vec!["visible".to_owned()], "cachés masqués, visibles montrés");
+        assert!(!lu.vide, "la vacuité reste la vérité DISQUE (toutes entrées comprises)");
+        // Contenu exclusivement caché : rien à dérouler, pas de faux « (vide) » non plus.
+        std::fs::write(home.join(".cache/secret"), b"x").expect("fixture : fichier caché");
+        let lu2 = lire_dossier(&home.join(".cache"));
+        assert!(lu2.sous_dossiers.is_empty(), "dossier caché : rien à dérouler");
+        assert!(!lu2.vide, "le fichier caché compte comme contenu (honnêteté disque)");
         std::fs::remove_dir_all(&home).ok();
     }
 

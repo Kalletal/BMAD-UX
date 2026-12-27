@@ -283,3 +283,27 @@ de rendu).
 
 Nettoyage : instance de vérification 2191335 tuée ; fixture `verify-home4` supprimée ;
 instances debug de Gilles intactes.
+
+## Addendum — entrées cachées masquées dans l'explorateur de création de projet (demande Gilles 2026-12-27)
+
+Gilles : « je voudrais que les fichiers cachés n'apparaissent pas dans la fenêtre d'exploration
+de fichier de la création de projet. il n'y a pas d'intérêt à ce qu'ils soient visible et cela
+améliorera la visibilité. »
+
+**Décision (Gilles, 2026-12-27)** — les comps sont silencieux sur le sujet (aucune mention des
+dotfiles) : le trou se comble par cette décision. Les entrées cachées (préfixe « . », dossiers
+comme fichiers) sont MASQUÉES à l'arborescence. La vacuité `vide` reste la vérité DISQUE (toutes
+entrées comprises) : un dossier à contenu exclusivement caché ne porte ni twisty ni « (vide) » —
+même idiom que « fichiers seuls ».
+
+**Correctif** (`panneau_projet.rs`) : filtre `nom.starts_with('.')` dans `lire_dossier` +
+régression pinnée `fichiers_caches_masques_a_l_arborescence` (cachés masqués / visibles montrés ;
+contenu exclusivement caché = contenu disque, rien à dérouler). Workspace : **504 tests verts,
+0 warning**.
+
+**Re-vérification visuelle** (HOME fixture `.cache`/`.ssh`/`Documents/ProjetsAI`) : l'arborescence
+ne montre que « Documents » — `.cache` (y compris `mesa_shader_cache` créé par l'app au lancement)
+et `.ssh` masqués (**27** `27-arborescence-sans-fichiers-caches.png`).
+
+Nettoyage : instance de vérification terminée ; fixture supprimée ; instances debug de Gilles
+intactes.
