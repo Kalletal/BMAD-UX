@@ -333,3 +333,33 @@ texte 300-309 (centre 304.5 — exact). « + » aligné sur le texte dans les de
 
 Workspace : **504 tests verts, 0 warning**. Nettoyage : instance de vérification terminée ; fixture
 supprimée ; instances debug de Gilles intactes.
+
+## Addendum — vue immobile à l'ouverture du champ + re-sélection annule la création (demande Gilles 2026-12-27)
+
+Gilles : « dès que je clique sur le bouton, l'affichage descend et "Nouveau dossier" s'affiche en
+bas de la fenêtre. Il ne faut pas qu'il bouge. » + « si je sélectionne un autre dossier [avec le
+champ ouvert], je voudrais que cette action annule tout simplement la création du répertoire. »
+
+**Décisions (Gilles, 2026-12-27)** :
+
+1. L'ouverture du champ de création ne bouge PAS la vue : plus de `scroll = 0` dans
+   `lancer_creation`, plus de saut one-shot vers le champ (`saute_vers_champ` supprimé de
+   `Creation`). Le champ s'insère en place ; si sa ligne est hors vue, l'utilisateur défile —
+   la vue reste où elle est.
+2. Changer la sélection avec le champ OUVERT annule la création (`selectionner`) — pas de
+   re-ciblage silencieux dans le nouveau dossier ; un clic sur la même ligne ne fait rien ;
+   `valider_creation` prend le champ AVANT de sélectionner → jamais d'auto-annulation après
+   création. Tous les chemins de sélection (clic, ↑↓, Entrée, miettes) passent par
+   `selectionner` → comportement cohérent.
+
+**Tests** : `reselection_annule_la_creation` (même ligne survit / autre dossier annule / valider
+après annulation = no-op) ; assertions scroll inchangé mises à jour dans les deux tests
+d'ouverture. Workspace : **505 tests verts, 0 warning**.
+
+**Re-vérification visuelle** (fixture 12 dossiers, vue scrollée en bas) : ouverture du champ —
+lignes du haut aux MÊMES y (252/281 avant et après), seul le créneau du champ s'insère après la
+ligne sélectionnée (**30** `30-champ-ouvert-vue-immobile.png`) ; re-sélection — champ disparu,
+lignes contiguës, nouvelle sélection active (**31** `31-reselection-annule-creation.png`).
+
+Nettoyage : instance de vérification terminée ; fixture supprimée ; instances debug de Gilles
+intactes.

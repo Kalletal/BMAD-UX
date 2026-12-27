@@ -195,9 +195,6 @@ pub struct Creation {
     pub nom: String,
     /// Le focus egui du champ a été demandé (une fois, à l'ouverture — pas à chaque frame).
     pub focus_pris: bool,
-    /// One-shot : à l'ouverture, amène la vue sur la position du champ (en place) — consommé
-    /// au premier frame peint.
-    pub saute_vers_champ: bool,
 }
 
 /// État complet du panneau — porté par l'app (idiome des états de couches : la sémantique vit
@@ -361,7 +358,16 @@ impl EtatPanneauProjet {
     }
 
     /// Sélection par clic sur un nom (REQ-07 : sélectionne comme root candidat, ne navigue pas).
+    ///
+    /// Un changement de sélection avec le champ de création OUVERT ANNULE la création
+    /// (décision Gilles 2026-12-27 : pas de re-ciblage silencieux dans le nouveau dossier —
+    /// « cette action annule tout simplement la création du répertoire » ; un clic sur la même
+    /// ligne ne fait rien). `valider_creation` prend le champ AVANT de sélectionner → jamais
+    /// d'auto-annulation après création.
     pub fn selectionner(&mut self, chemin: PathBuf) {
+        if self.creation.is_some() && self.selection.as_deref() != Some(chemin.as_path()) {
+            self.creation = None;
+        }
         self.selection = Some(chemin);
         self.erreur = None; // idiome comp : tout geste de sélection efface la ligne d'erreur.
     }
@@ -476,9 +482,10 @@ impl EtatPanneauProjet {
         if self.creation.is_some() {
             return;
         }
-        self.creation = Some(Creation { nom: W_NOM_DEFAUT.to_owned(), focus_pris: false, saute_vers_champ: true });
+        self.creation = Some(Creation { nom: W_NOM_DEFAUT.to_owned(), focus_pris: false });
         self.erreur = None;
-        self.scroll = 0.0;
+        // La vue NE BOUGE PAS à l'ouverture du champ (décision Gilles 2026-12-27 : « il ne faut
+        // pas qu'il bouge ») — ni reset en tête ni saut one-shot vers le champ.
     }
 
     /// Échap pendant la création : annule le champ (REQ-12), le panneau reste intact.
@@ -849,22 +856,8 @@ fn peindre_liste(
     // Champ de création EN PLACE (décision Gilles 2026-12-27) : juste après la ligne du dossier
     // choisi ; None → tête de liste (comp `.new-input`, création à $HOME).
     let k = etat.index_creation(lignes);
-    // One-shot : à l'ouverture, amène la vue sur la position du champ (en place).
-    if let Some(c) = etat.creation.as_mut() {
-        if c.saute_vers_champ {
-            c.saute_vers_champ = false;
-            if let Some(kk) = k {
-                let y_haut = prefixe + kk as f32 * pas;
-                let y_bas = y_haut + H_SAISIE * p;
-                if y_haut < etat.scroll {
-                    etat.scroll = y_haut;
-                } else if y_bas > etat.scroll + vue_h {
-                    etat.scroll = y_bas - vue_h;
-                }
-                etat.scroll = etat.scroll.max(0.0);
-            }
-        }
-    }
+    // Pas de saut de vue à l'ouverture du champ : la position de défilement est CONSERVÉE
+    // (décision Gilles 2026-12-27 — « il ne faut pas qu'il bouge »).
     let overflow = etat.defilement_max(lignes.len(), p, vue_h, k.is_some());
     etat.scroll = etat.scroll.clamp(0.0, overflow);
 
@@ -1674,8 +1667,8 @@ mod tests {
         std::fs::remove_dir_all(&home).ok();
     }
 
-    /// REQ-12 — « ＋ Nouveau dossier » : champ pré-rempli en tête, Échap annule le champ (le
-    /// panneau reste intact), la vue remonte au champ.
+    /// REQ-12 — « ＋ Nouveau dossier » : champ pré-rempli, Échap annule le champ (le panneau
+    /// reste intact) ; la vue NE BOUGE PAS à l'ouverture du champ (décision Gilles 2026-12-27).
     #[test]
     fn creation_champ_pre_rempli_et_annulation() {
         let (mut etat, home) = fixture();
@@ -1683,11 +1676,32 @@ mod tests {
         etat.lancer_creation();
         let creation = etat.creation.as_ref().expect("champ ouvert");
         assert_eq!(creation.nom, W_NOM_DEFAUT);
-        assert_eq!(etat.scroll, 0.0, "la vue remonte au champ");
+        assert_eq!(etat.scroll, 120.0, "la vue ne bouge pas à l'ouverture du champ");
         etat.lancer_creation(); // no-op : déjà ouvert.
         etat.annuler_creation();
         assert!(etat.creation.is_none());
         assert_eq!(etat.focus, ZoneFocus::Arbre);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// Décision Gilles 2026-12-27 : sélectionner un AUTRE dossier avec le champ de création
+    /// OUVERT annule la création (pas de re-ciblage silencieux) ; la même ligne ne fait rien ;
+    /// la validation prend le champ AVANT de sélectionner → jamais d'auto-annulation.
+    #[test]
+    fn reselection_annule_la_creation() {
+        let (mut etat, home) = fixture();
+        etat.selectionner(home.join("bata"));
+        etat.lancer_creation();
+        assert!(etat.creation.is_some(), "champ ouvert");
+        // Même ligne : la création survit.
+        etat.selectionner(home.join("bata"));
+        assert!(etat.creation.is_some(), "même ligne : la création survit");
+        // Autre dossier : la création est annulée.
+        etat.selectionner(home.join("video"));
+        assert!(etat.creation.is_none(), "re-sélection : la création est annulée");
+        // Valider après annulation : no-op (aucun dossier créé).
+        etat.valider_creation();
+        assert!(!home.join("video").join(W_NOM_DEFAUT).exists(), "no-op après annulation");
         std::fs::remove_dir_all(&home).ok();
     }
 
@@ -2214,9 +2228,10 @@ mod tests {
         assert_eq!(etat.index_creation(&lignes), None, "champ fermé : pas d'insertion, lignes contiguës");
 
         // Ouverture en place : le champ s'insère juste après la ligne du dossier choisi ; la vue
-        // l'amène (one-shot consommé au premier frame peint).
-        etat.scroll = 600.0; // bien plus bas que la position du champ.
+        // NE BOUGE PAS à l'ouverture (décision Gilles 2026-12-27).
+        etat.scroll = 600.0; // position conservée : l'ouverture ne la remet pas à zéro.
         etat.lancer_creation();
+        assert_eq!(etat.scroll, 600.0, "la vue ne bouge pas à l'ouverture du champ (décision Gilles 2026-12-27)");
         let lignes_ouvertes = etat.lignes();
         assert_eq!(etat.index_creation(&lignes_ouvertes), Some(idx_beta + 1), "le champ suit la ligne du dossier choisi");
         let ctx = egui::Context::default();
@@ -2233,8 +2248,7 @@ mod tests {
                 })
                 .inner;
         });
-        assert!(etat.scroll < 600.0, "la vue amène sur le champ en place (scroll {})", etat.scroll);
-        assert!(etat.creation.is_some(), "le champ reste ouvert après le saut");
+        assert!(etat.creation.is_some(), "le champ reste ouvert après rendu");
 
         // Validation : créé DANS beta (jamais à la racine), cible dépliée, neuf sélectionné.
         etat.creation.as_mut().unwrap().nom = "neuf".to_owned();
