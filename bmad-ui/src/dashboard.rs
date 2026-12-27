@@ -955,14 +955,14 @@ fn peindre_dock(
     let col_h = pas_ligne * label.chars().count() as f32;
     let w_tab = 30.0 * p;
     let w_panel = 316.0 * p;
-    // Backlog 15 (Gilles 2026-12-28) : hauteur du dock = 3× la hauteur actuelle (vide 62 → 186 px)
-    // et languette pleine hauteur du dock — la correspondance qui manquait (« la hauteur de la
-    // languette ne correspond pas à la hauteur du dock »). Comp : le flex `.dockwrap` étire
-    // `.epictab` à la hauteur du panel (dashboard-native.html ligne 114-115). Garde-fou :
-    // hauteur utile du dashboard (la formule brute débordait l'écran à 3 cartes).
-    // Comportement (hover/clic/épingle/glisse) inchangé.
-    let h_panel = ((46.0 + 82.0 * n as f32 + 16.0) * 3.0 * p).min(rect.height() - 60.0 * p);
-    let h_tab = h_panel;
+    // Backlog 15 (Gilles 2026-12-28) : hauteur du panel du dock = 3× la hauteur actuelle
+    // + 10 px en haut et 10 px en bas (vide 62 → 206 px). La languette garde sa hauteur
+    // d'origine (base contenu ≈ 163 px) : « n'augmente pas la taille de la languette » (Gilles) —
+    // le ×3 et les +10 px visent le dock, pas la languette (l'écart initial : la languette
+    // dépassait un dock trop petit). Garde-fou : hauteur utile du dashboard (la formule brute
+    // débordait l'écran à 3 cartes). Comportement (hover/clic/épingle/glisse) inchangé.
+    let h_panel = ((46.0 + 82.0 * n as f32 + 16.0) * 3.0 * p + 20.0 * p).min(rect.height() - 60.0 * p);
+    let h_tab = col_h + 28.0 * p; // languette : taille d'origine, intacte.
     // Languette à sa position de repos OUVERT : adjacente À GAUCHE du panel (correction Gilles
     // 2026-12-28 sur `captures/dock.png`). Caché (e=0), le décalage +largeur du panel la ramène
     // seule au bord droit de la fenêtre.
