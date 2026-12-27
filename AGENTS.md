@@ -62,6 +62,29 @@ bout (captures 51→65 de `_bmad-output/evidence-e12-s3-seuil-outils/` ; détail
 6. **Échecs « clavier » antérieurs** : souvent fenêtre périmée (window_id mort → « No window
    matched ») ou focus raté, pas une expiration de consentement ; le consentement pointer est par
    processus serveur et durable. En cas de doute : re-`list_windows`, recibler, re-prober.
+
+## Artefacts temporaires : hors `/tmp` système (règle anti-prompts, 2026-12-27)
+
+Constat : l'accord d'écriture demandé par Bionic est **par session** et ne vise que les
+chemins hors espace de travail — les fichiers `/tmp` déjà approuvés réapparaissent ensuite
+en **lecture seule** (`can-write: false`) dans les sessions suivantes, ce qui oblige à
+revalider à chaque build. Le contrôle vient de l'app Bionic, pas de Linux : `/tmp` est déjà
+accessible en écriture (`drwxrwxrwt`, fichiers `gilles:gilles`), changer propriétaire ou
+groupe n'y change rien, et aucun réglage global « toujours autoriser » n'existe dans
+`settings.json`.
+
+Règle pour tous les skills et workflows BMAD de ce repo :
+
+1. **Temporaires de session** (diffs de revue, sorties de tests, probes, captures
+   intermédiaires) : les écrire dans le **scratchpad de session** (`get_scratchpad_folder`),
+   jamais dans `/tmp` système.
+2. **Artefacts à conserver** (diffs de slice, preuves, rapports) : `_bmad-output/` du repo —
+   l'espace de travail est approuvé par définition ; transit éphémère dans
+   `_bmad-output/.tmp-build/` (ignoré par git) si nécessaire.
+3. Pour ramener un fichier du scratchpad vers le repo : `deliver_file_to_user`.
+4. Exception : les helpers persistants déjà posés (`/tmp/cu-helper.py`, `/tmp/cu.sh`) se
+   réutilisent tels quels ; ne les réécrire que si nécessaire — le prompt unique est alors
+   inévitable.
 ## Surfaces applicatives : mockups et descriptions de base = source de vérité (décision Gilles, 2026-12-28)
 
 Règle pour TOUT ticket traitant une surface de l'application (`bma-studio` / cockpit) — écriture,
