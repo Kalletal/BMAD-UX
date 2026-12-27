@@ -28,6 +28,21 @@ use crate::tickets_view::ArbresDisque;
 /// — hors périmètre v2 ; le dock/la pill reflètent ce plafond).
 pub const MAX_SEATS: usize = 12;
 
+/// motion.slide v1 — glisse du dock épics (.3s cubic-bezier(.4,0,.2,1)) : DESIGN.md ligne 53
+/// (`slide: '{ duration: .3s, curve: cubic-bezier(.4,0,.2,1) }'` — « sidebar, epics dock,
+/// table shift ») et mockup `dashboard-native.html` ligne 117 (`.epicpanel` :
+/// `transition:transform .3s cubic-bezier(.4,0,.2,1)`). Décision Gilles 2026-12-28 :
+/// le panel DOIT glisser au survol (« il ne glisse pas du tout »).
+const DOCK_SLIDE_S: f32 = 0.3;
+
+/// Décalage horizontal du dock pour la progression de glisse `e` (unité languette+panel
+/// attenante, correction Gilles 2026-12-28 sur `captures/dock.png`) : `e=0` caché = décalé à
+/// droite de sa largeur propre (panel hors écran, languette seule au bord) ; `e=1` repos = 0.
+/// Pur, pinné par test.
+pub fn dock_slide_offset(w_panel: f32, p: f32, e: f32) -> f32 {
+    (1.0 - e) * w_panel * p
+}
+
 /// Nom de l'utilisateur salué — constante commentée (décision tracée du plan) : l'app est
 /// mono-utilisateur (machine de Gilles) et aucune source de nom n'existe dans l'app.
 pub const UTILISATEUR: &str = "Gilles";
@@ -309,6 +324,14 @@ pub struct EtatDashboard {
     /// (`.dockwrap.open .epicpanel`) : ouvert sans survol tant que l'épingle tient ;
     /// le clic sur la languette bascule l'épingle (backlog 15, REQ-01).
     pub dock_epingle: bool,
+    /// Progression du glisse du panel épics : 0 = caché (décalé hors écran à droite, position
+    /// cachée du mockup), 1 = repos. motion.slide v1 (.3s cubic-bezier(.4,0,.2,1)).
+    pub dock_e: f32,
+    /// Cible du glisse (0/1) — un changement de cible lance une animation depuis la progression
+    /// courante (inversion douce à la CSS, comme le comp).
+    pub dock_target: f32,
+    /// Animation de glisse en cours : (instant de départ, e0, e1) ; `None` = au repos.
+    pub dock_anim: Option<(Instant, f32, f32)>,
     /// Dernier copie « Copier la commande » : `(commande, instant)` — pied de confirmation
     /// affiché ~1,5 s puis retiré (même idiome que la palette).
     pub copie: Option<(String, Instant)>,
@@ -931,17 +954,63 @@ fn peindre_dock(
     let pas_ligne = g_un_seul.size().y + 2.0 * p;
     let h_tab = pas_ligne * label.chars().count() as f32 + 28.0 * p;
     let w_tab = 30.0 * p;
-    let rect_tab = Rect::from_min_max(
-        pos2(rect.right() - w_tab, rect.center().y - h_tab / 2.0),
-        pos2(rect.right(), rect.center().y + h_tab / 2.0),
+    let w_panel = 316.0 * p;
+    // Languette à sa position de repos OUVERT : adjacente À GAUCHE du panel (correction Gilles
+    // 2026-12-28 sur `captures/dock.png`). Caché (e=0), le décalage +largeur du panel la ramène
+    // seule au bord droit de la fenêtre.
+    let rect_tab_cache = Rect::from_min_max(
+        pos2(rect.right() - w_panel - w_tab, rect.center().y - h_tab / 2.0),
+        pos2(rect.right() - w_panel, rect.center().y + h_tab / 2.0),
     );
-    // Backlog 15 (REQ-01/06) : zone interactive ÉLARGIE, invisible (dessin inchangé = `rect_tab`).
-    // La languette peinte fait 30 px en bord de fenêtre : un pointeur réel qui la frôle de
-    // quelques pixels ne l'atteignait jamais (« ni au clic ni au survol », plainte Gilles
-    // 2026-12-28). Zone = languette + 26 px vers l'intérieur, + 60 px au-dessus/en-dessous,
-    // bornée au rect du dashboard pour ne pas voler le chrome voisin.
-    let rect_zone = Rect::from_center_size(rect_tab.center(), vec2(w_tab + 26.0 * p, h_tab + 120.0 * p)).intersect(*rect);
+    // Zone interact sur la position visuelle de la languette (frame précédente : frame de
+    // retard pendant le glisse, imperceptible ; le maintien couvre le panel).
+    let dx_prev = dock_slide_offset(w_panel, p, etat.dock_e);
+    let rect_tab_prev = rect_tab_cache.translate(vec2(dx_prev, 0.0));
+    // Backlog 15 (REQ-01/06) : zone ÉLARGIE invisible — la bande peinte de 30 px en bord de
+    // fenêtre n'était jamais atteinte par le pointeur réel (« ni au clic ni au survol »,
+    // plainte Gilles 2026-12-28). Zone = languette + 26 px vers l'intérieur, ±60 px verticalement.
+    let rect_zone =
+        Rect::from_center_size(rect_tab_prev.center(), vec2(w_tab + 26.0 * p, h_tab + 120.0 * p)).intersect(*rect);
     let resp_tab = ui.interact(rect_zone, Id::new("dash_dock_tab"), Sense::click());
+    // Backlog 15 (REQ-01) — clic = épingle le panneau : état `.open` du mockup Sally
+    // `dashboard-native.html` (`.dockwrap.open .epicpanel`, ligne 118) — ouvert SANS survol tant
+    // que l'épingle tient ; clic suivant = dé-épingle. Sans épingle, cycle de vie du contrat v1
+    // (hover ouvre, sortie de souris referme). Un clic carte épics dé-épingle aussi (on navigue).
+    if resp_tab.clicked() {
+        etat.dock_epingle = !etat.dock_epingle;
+    }
+    // Panel ouvert ⇔ épinglé OU languette survolée OU souris déjà dans le panneau (pas de flicker au bord).
+    let ouvert = etat.dock_epingle || resp_tab.hovered() || etat.dock_survol;
+    // motion.slide v1 — le dock GLISSE hors écran/vers son repos au lieu d'apparaître en dur
+    // (DESIGN.md ligne 53 : `slide .3s cubic-bezier(.4,0,.2,1)`) ; un changement de cible lance
+    // une animation depuis la progression courante — inversion douce à la CSS en pleine fermeture.
+    let maintenant = Instant::now();
+    let cible = if ouvert { 1.0 } else { 0.0 };
+    if (etat.dock_target - cible).abs() > f32::EPSILON {
+        etat.dock_anim = Some((maintenant, etat.dock_e, cible));
+        etat.dock_target = cible;
+    }
+    let e = match etat.dock_anim {
+        Some((t0, e0, e1)) => {
+            let u = maintenant.duration_since(t0).as_secs_f32() / DOCK_SLIDE_S;
+            if u >= 1.0 {
+                etat.dock_anim = None;
+                e1
+            } else {
+                e0 + (e1 - e0) * super::css_bezier(u, 0.4, 0.0, 0.2, 1.0)
+            }
+        }
+        None => etat.dock_e,
+    };
+    etat.dock_e = e;
+    if etat.dock_anim.is_some() {
+        ui.ctx().request_repaint(); // glisse en cours : le tween suit sans event disque.
+    }
+    // Unité dock = languette + panel ATTENANTE, languette adjacente À GAUCHE du panel (correction
+    // Gilles 2026-12-28 sur `captures/dock.png` : le mockup HTML épinglait la languette au bord,
+    // panel à sa droite — écart relevé, surchargé par la spec). La languette GLISSE avec le dock.
+    let dx = dock_slide_offset(w_panel, p, e);
+    let rect_tab = rect_tab_cache.translate(vec2(dx, 0.0));
     let r_tab = CornerRadius {
         nw: (12.0 * p).round() as u8,
         ne: CornerRadius::ZERO.ne,
@@ -962,26 +1031,17 @@ fn peindre_dock(
         y += pas_ligne;
     }
 
-    // Backlog 15 (REQ-01) — clic = épingle le panneau : état `.open` du mockup Sally
-    // `dashboard-native.html` (`.dockwrap.open .epicpanel`, ligne 118) — ouvert SANS survol tant
-    // que l'épingle tient ; clic suivant = dé-épingle. Sans épingle, cycle de vie du contrat v1
-    // (hover ouvre, sortie de souris referme). Un clic carte épics dé-épingle aussi (on navigue).
-    if resp_tab.clicked() {
-        etat.dock_epingle = !etat.dock_epingle;
-    }
-    // Panel ouvert ⇔ épinglé OU languette survolée OU souris déjà dans le panneau (pas de flicker au bord).
-    let panel_ouvert = etat.dock_epingle || resp_tab.hovered() || etat.dock_survol;
-    if !panel_ouvert {
-        etat.dock_survol = false;
-        return;
-    }
-    let w_panel = 316.0 * p;
     let pad = 16.0 * p;
     // Hauteur : micro + cartes (chaque carte ≈ 74 px) + marge.
     let h_panel = (46.0 + 82.0 * n as f32 + 16.0) * p;
+    if e <= 0.003 {
+        etat.dock_survol = false; // entièrement caché : rien à maintenir ouvert.
+        return;
+    }
+    // Panel au repos : [right−316, right] ; décalé par le glisse (caché = hors écran à droite).
     let rect_panel = Rect::from_min_max(
-        pos2(rect_tab.left() - w_panel - 8.0 * p, rect.center().y - h_panel / 2.0),
-        pos2(rect_tab.left() - 8.0 * p, rect.center().y + h_panel / 2.0),
+        pos2(rect.right() - w_panel + dx, rect.center().y - h_panel / 2.0),
+        pos2(rect.right() + dx, rect.center().y + h_panel / 2.0),
     );
     let r_panel = CornerRadius::same((14.0 * p).round() as u8);
     painter.rect_filled(rect_panel, r_panel, super::PANEL);
@@ -1250,6 +1310,16 @@ mod tests {
         assert!(rx <= 44.0 && ry <= 41.0, "rayons bornés DESIGN.md");
         let (rx8, ry8) = ellipse_rayons(8);
         assert!(rx8 > ellipse_rayons(4).0 && ry8 > ellipse_rayons(4).1, "l'ellipse grandit avec les sièges");
+    }
+
+    /// Glisse motion.slide v1 (unité languette+panel attenante) : caché = décalage largeur panel ;
+    /// repos = 0 ; monotone entre les deux.
+    #[test]
+    fn dock_slide_offset_pins() {
+        assert_eq!(dock_slide_offset(316.0, 1.0, 1.0), 0.0);
+        assert_eq!(dock_slide_offset(316.0, 1.0, 0.0), 316.0);
+        let mid = dock_slide_offset(316.0, 1.0, 0.5);
+        assert!(mid > 0.0 && mid < 316.0, "monotone en progression");
     }
 
     /// Dock épics : N = épics NON done de l'initiative du hero ; sans hero ⇒ vide honnête ;
