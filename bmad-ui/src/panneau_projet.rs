@@ -533,8 +533,13 @@ impl EtatPanneauProjet {
     /// Index (liste aplatie) de la ligne de création insérée en place : juste APRÈS le dossier
     /// sélectionné (décision Gilles 2026-12-27 — l'édition du nom se fait dans le sous-dossier
     /// choisi, plus à la racine). `None` sans sélection ou parent hors liste → tête de liste
-    /// (comp `.new-input`).
+    /// (comp `.new-input`). **Garde champ fermé** : sans `creation.is_some()`, aucune ligne
+    /// n'est insérée et les lignes restent contiguës (sinon un créneau vide de 36 px apparaissait
+    /// après la ligne sélectionnée — bug d'affichage signalé par Gilles 2026-12-27).
     pub fn index_creation(&self, lignes: &[LigneArbre]) -> Option<usize> {
+        if self.creation.is_none() {
+            return None;
+        }
         let cible = self.cible_pied();
         if cible == self.home {
             return None;
@@ -2147,15 +2152,19 @@ mod tests {
         let lignes = etat.lignes();
         assert_eq!(etat.index_creation(&lignes), None, "sans sélection : création à la racine (tête de liste)");
 
-        // Sélection d'un sous-dossier : le champ s'insère juste après sa ligne.
+        // Sélection d'un sous-dossier, champ FERMÉ : aucune ligne insérée (lignes contiguës —
+        // bug d'affichage du créneau vide après la ligne sélectionnée, signalé Gilles 2026-12-27).
         etat.selectionner(home.join("beta"));
         let lignes = etat.lignes();
         let idx_beta = lignes.iter().position(|l| l.chemin == home.join("beta")).expect("beta dans la liste");
-        assert_eq!(etat.index_creation(&lignes), Some(idx_beta + 1), "le champ suit la ligne du dossier choisi");
+        assert_eq!(etat.index_creation(&lignes), None, "champ fermé : pas d'insertion, lignes contiguës");
 
-        // Ouverture en place : la vue amène sur le champ (one-shot consommé au premier frame peint).
+        // Ouverture en place : le champ s'insère juste après la ligne du dossier choisi ; la vue
+        // l'amène (one-shot consommé au premier frame peint).
         etat.scroll = 600.0; // bien plus bas que la position du champ.
         etat.lancer_creation();
+        let lignes_ouvertes = etat.lignes();
+        assert_eq!(etat.index_creation(&lignes_ouvertes), Some(idx_beta + 1), "le champ suit la ligne du dossier choisi");
         let ctx = egui::Context::default();
         let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
         let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events: vec![], ..Default::default() }, |ctx| {

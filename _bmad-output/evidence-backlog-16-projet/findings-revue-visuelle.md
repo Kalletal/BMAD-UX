@@ -190,3 +190,22 @@ shader cache de l'app, donc pire cas qu'un sous-dossier profond) puis « ＋ Nou
 
 Nettoyage : instance de vérification 2171658 tuée ; HOME fixture supprimé ; instances debug de
 Gilles laissées intactes.
+
+## Addendum — ligne vide après la ligne sélectionnée (bug d'affichage, signalé Gilles 2026-12-27)
+
+Régression introduite le même jour par le correctif « création en place » : `index_creation`
+renvoyait `Some(k)` même champ FERMÉ → toutes les lignes `≥ k` se décalaient de la hauteur du
+champ (36 px), laissant un créneau VIDE juste après la ligne sélectionnée (capture utilisateur :
+bande blanche entre `ProjetsAI` sélectionné et `SKD-review`).
+
+**Correctif** : garde `creation.is_none() → None` dans `index_creation` — champ fermé, aucune
+ligne insérée, lignes contiguës. Régression `creation_en_place_dans_le_sous_dossier_choisi`
+étendue : champ fermé → `None` ; ouvert → `Some(parent+1)`. Workspace : **502 tests verts,
+0 warning**.
+
+**Re-vérification visuelle** : **21** `21-selection-sous-dossier-sans-ligne-vide.png` — HOME
+fixture, `Documents` déplié, `ProjetsAI` sélectionné, champ fermé : aucune ligne vide, pas
+uniforme 34 px (`Codex` → `ProjetsAI` → `bmad-build`), pied `~/Documents/ProjetsAI (root)`.
+
+Nettoyage : instance de vérification 2175393 tuée ; fixture supprimée ; instances debug de
+Gilles intactes.
