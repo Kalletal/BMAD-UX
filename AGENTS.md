@@ -62,3 +62,17 @@ bout (captures 51→65 de `_bmad-output/evidence-e12-s3-seuil-outils/` ; détail
 6. **Échecs « clavier » antérieurs** : souvent fenêtre périmée (window_id mort → « No window
    matched ») ou focus raté, pas une expiration de consentement ; le consentement pointer est par
    processus serveur et durable. En cas de doute : re-`list_windows`, recibler, re-prober.
+## Surfaces applicatives : mockups et descriptions de base = source de vérité (décision Gilles, 2026-12-28)
+
+Règle pour TOUT ticket traitant une surface de l'application (`bma-studio` / cockpit) — écriture,
+raffinement, build, revue, correctif : **lire et citer les artefacts UX** avant de fixer un
+comportement, une géométrie ou un état — mockups comps interactifs
+(`_bmad-output/prototypes/bmad-studio-native/mockups/*.html`, ex. `dashboard-native.html`),
+`_bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md` (IA + contrats),
+`_bmad-output/prototypes/bmad-studio/DESIGN.md` (tokens/Shapes/Motion) — et **ne rien inventer** :
+si les artefacts sont silencieux sur un point (état vide, timing absent du comp), le trou se trace
+au ticket (`Decision:`/`Open question:`), jamais deviné en silence.
+
+Règle complète + historique des occurrences : basic-memory
+`main/regle-mockups-desc-reference-tous-tickets` — la chercher (bm_search « mockup », « comp »)
+avant tout fix de surface applicative.
