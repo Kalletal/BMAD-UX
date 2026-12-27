@@ -3,7 +3,7 @@ title: "La signature face-pop ouvre toutes les fenêtres de l'application"
 type: feature
 ticket: '2'
 created: '2026-12-28'
-status: in-review
+status: done
 baseline_revision: '55d1a0b3d9a6c821a363f21f1139ab8e6c9a5dab'
 route: full
 route_source: auto
@@ -75,11 +75,40 @@ deferred: []
 - Push directs hors NavState centralisés dans `main.rs` : Sprint/Inviter/Chat/Rouvrir/Relier/Reprendre → `pousser_si_absent`, Aperçu → `remonter`, Réglages → `pousser` ; champ app `chat_ouvert_at` et paramètre homonyme de `dessiner_couches` supprimés (l'horodatage vit dans NavState).
 - `chat.rs` : tween E06 « fade + montée 12 px SANS face-pop » remplacé par la signature — le paramètre `tween` ne porte plus que le canal d'opacité (fade interne + bandeau d'approbation), la montée 12 px supprimée (le translate de la pose la remplace) ; commentaire 815 recopié honnêtement.
 - Tests : `tests_facepop_purs` (main.rs — overshoot/repos exact, machine reverse monotone sans élasticité, rect transformé repos = original et agrandi mi-overshoot) ; `rail::tests_couches` (pile à deux horodatages + fermeture isolée, snapshot en pleine ouverture, pop sans signature palette, `remonter` synchronisé) ; helper `ageder_pile` pour les tests qui cliquent le CONTENU d'un panneau (géométrie pinnée au repos). Refactor borné B10/V4 : `chip_demo_absent_du_code` ne pinse plus que l'Id et le libellé du chip de démo (la signature réintroduit des noms proches légitimes dans main.rs).
-- Vérification : `cargo test --workspace` 468 verts 0 échec 0 warning ; `cargo build --workspace` SUCCESS ; revue visuelle AGENTS.md dans `_bmad-output/evidence-e14-s2-face-pop/` (README : limitation de latence portal tracée — le pic d'overshoot 100 ms est non capturable par le portal ≈ 450 ms ; les captures mi-ouverture saisissent la phase settle avec géométrie mesurablement ≠ repos ; le pic et le reverse sont pinnés par les tests purs).
+- 2026-12-27 (patch pass revue thorough S2 — G1–G6, BH1/E2) : **G1 (high)** — `appliquer_clic_lien_bulle` passe par `NavState::remonter` (plus de push direct sur `nav.couches` ; `ouvert_at` resynchronisé, égalité pinnée par le test VG-A/IA-08 via `nb_horodatages() == couches.len()`, observateur `#[cfg(test)]`). **G2** — `voile_fade` au rayon 14 (radius des panneaux ; le « radius 20 » de la note S2 ci-dessus est caduc). **G3** — alpha du backdrop en ease-out sur les 200 ms de la dernière fermeture quand la pile est vide (plus de snap purgé). **G4** — double fade du chat arbitré : le voile du rail porte le fade, l'alpha interne `teinte` reste à 1 pendant le tween (trace en commentaire rail.rs + chat.rs). **BH1/E2** — `CoucheFermeture.uid` (compteur `NavState.prochain_uid_fermeture`) + espace d'ids `d_fermeture` (`usize::MAX − uid`) : plus de collision possible entre ids de fermeture et profondeurs renumérotées ; test `ids_de_fermeture_uniques_sans_collision`. **G5** — tests ajoutés : `clic_contenu_immediat_apres_push_sans_ageder` (interactif dès le premier frame, cible recomptée après chauffe — egui route sur les rects du pass précédent), `fermeture_purgee_apres_200ms`, `constantes_signature_pinnees` (.58/.20).
+- Vérification : `cargo test --workspace` 472 verts 0 échec 0 warning (ré-execution après patch pass : baseline 468 + 4 tests ajoutés) ; `cargo build --workspace` SUCCESS 0 warning ; revue visuelle AGENTS.md dans `_bmad-output/evidence-e14-s2-face-pop/` (README : limitation de latence portal tracée — le pic d'overshoot 100 ms est non capturable par le portal ≈ 450 ms ; les captures mi-ouverture saisissent la phase settle avec géométrie mesurablement ≠ repos ; le pic et le reverse sont pinnés par les tests purs).
 
 ## Plan Change Log
 
+- 2026-12-27 (patch pass revue thorough S2, G6) : provenance B10/V4 ajoutée ici — le refactor borné de `chip_demo_absent_du_code` (différé au triage S1, repris à S2 comme prévu) est implémenté dans ce slice : le test ne pinse plus que l'Id et le libellé du chip de démo, la signature face-pop légitimant des noms proches dans main.rs. Hygiène : newline final de ce fichier ajouté ; indentation surementée des lignes `None,` des appels `dessiner_couches` dans les tests de `rail.rs` corrigée (artefact du retrait du paramètre `chat_ouvert_at`).
+
 ## Review Triage Log
+
+- 2026-12-27 (revue thorough S2 — 4 reviewers lentes Bionic indépendants, diffs `_bmad-output/.tmp-build/e14-s2-change.diff`) : **34 findings triés — high 1, medium 0, low 15, false 18, maybe-false 0**.
+
+### Findings patchés (low + high)
+
+- `[high]` **G1** `[patch]` — `documents_view::appliquer_clic_lien_bulle` (documents_view.rs:1036-1037, appelé main.rs:1503-1507) pousse encore `Couche::Aperçu` EN DIRECT sur `nav.couches` → `ouvert_at` d'une unité court en PRODUCTION (clic lien bulle) → `pose_ouverture` retombe sur le fallback `maintenant` chaque frame → aperçu invisible (voile alpha 0) + `en_mouvement` vrai éternellement (repaint infini) + désynchronisation propagée aux pops suivants. Fix : passer par `NavState` (`remonter`) + test d'adoption (longueurs `ouvert_at`/`couches` égales).
+- `[low]` **G2** `[patch]` — `voile_fade` radius 20 vs rayon panneaux 14 → artefacts d'angle ; voile au rayon 14.
+- `[low]` **G3** `[patch]` — backdrop constant 0.55 puis snap purgé → discontinuité visuelle ; alpha ease-out sur la dernière fermeture (200 ms).
+- `[low]` **G4** `[patch]` — double fade du chat (voile rail + alpha interne `teinte`) ; le voile porte le fade, alpha interne à 1 pendant le tween (arbitrage minimal tracé).
+- `[low]` **G5** `[patch]` — 3 tests manquants : clic contenu immédiatement après push sans `ageder_pile` ; cycle de vie fermeture (pop → age > 200 ms → `dessiner_couches` → `fermetures` vide) ; pin des constantes .58/.20.
+- `[low]` **G6** `[patch]` — hygiène plan : newline final, indentation surementée des lignes `None,`, provenance B10/V4 au Plan Change Log.
+- `[low]` **BH1/E2** `[patch]` — `CoucheFermeture.profondeur` figée au pop vs renumérotation de la pile → collision d'ids potentielle ; discriminer les ids de fermeture + test.
+
+### Findings rejetés (false positives — 18)
+
+- BH6/7/20/24/25/26/27/28 : self-dismissed ou sémantique E06 voulue (mouvement hors signature conservé par contrat).
+- BH22/IA4 : latence portail déjà documentée au README evidence ; courbe pinnée par tests purs.
+- BH29 : motions hors signature déjà pinnées.
+- BH30/edge#12 : boundary tracée.
+- IA1 : fermeture palette Esc = reverse REQ-04 ; 150 ms = machine post-copie, hors signature.
+- IA2/L3b : V2b respecté (rasterisation unique, pas de morphose de glyphes).
+- IA3/L1b : « CHAQUE » fenêtre = les couches de la pile rail (app mono-fenêtre egui).
+- BH4/BH21/edge#3 : fallback inoffensif une fois G1 corrigé.
+- edge#2 : `pub couches` requis pour les tests ; G1 ferme le chemin de production restant.
+- VG6/edge#7 : refactor dans le scope sanctionné B10/V4.
+- VG7 : pushs directs restants = tests uniquement.
 
 ## Design Notes
 
@@ -98,3 +127,14 @@ deferred: []
 - Revue visuelle AGENTS.md : capture mi-overshoot + capture settle pour au moins chat, Réglages, Sprint, palette ; fermeture reverse observée ; captures dans `_bmad-output/evidence-e14-s2-face-pop/`.
 
 Preuves (2026-12-27, `_bmad-output/evidence-e14-s2-face-pop/` + README) : 00 dashboard au comp, 01–04 Réglages settle (1255 px = contrat) et mi-pose (1258–1262 px ≠ repos — tween réel), 05–06 Sprint mi-pose/repos (682/680 px), 07–08 palette empilée sur Sprint, 10 palette seule au repos (560 px), 11–12 Sessions + sélecteur roster live, 13–14 chat au-dessus de Sessions (cascade d=1 exacte 310→1030, haut 126), 15 fermeture : chat retiré, Sessions intacte. Écart tracé au README : le pic d'overshoot 1.075 (~100 ms) est NON capturable via le portal (latence ≈ 450 ms mesurée) — les captures mi-ouverture saisissent la phase settle ; le pic complet et le reverse 200 ms sont pinnés par les tests purs (`tests_facepop_purs`, `rail::tests_couches`).
+
+## Auto Run Result
+
+Status: built
+
+- Résumé : la signature face-pop s'applique désormais à l'ouverture de CHAQUE fenêtre de la pile rail (Sprint, Documents, Sessions, Catalogue/SKILLS, Agents, Palette, Réglages, Chat, Aperçu) — pose dwPop .58 s overshoot+settle+fade, fermeture reverse 200 ms sans élasticité depuis la pose courante, hit-test sur la géométrie FINALE, horodatage par couche et pushes centralisés via `NavState` ; mouvements hors signature conservés (rail D1, tooltips, machine palette post-copie).
+- Fichiers : `bmad-ui/src/main.rs` (helpers purs `fp_open_at`/`fp_close_pose`/`rect_transforme`, consommation de la mécanique dormante, call sites centralisés) ; `bmad-ui/src/rail.rs` (`NavState.ouvert_at`/`fermetures`, `pousser`/`pousser_si_absent`/`remonter`, `pop_couche`/`pop_couche_sans_signature`, `voile_fade`, `dessiner_couches` en rect transformé) ; `bmad-ui/src/chat.rs` (tween E06 remplacé par la signature) ; `bmad-ui/src/documents_view.rs` (G1 : `remonter`) ; tests purs + pile + fermetures.
+- Revue thorough (4 lentes Bionic indépendantes, 2026-12-27) : 34 findings — 1 high, 0 medium, 15 low, 18 false. Patches (7 entrées) : G1 high (push direct Aperçu → `NavState::remonter` + test de synchro), G2 (voile radius 14), G3 (backdrop ease-out dernière fermeture), G4 (double fade chat arbitré), G5 (3 tests : clic immédiat, purge fermeture, pin .58/.20), G6 (hygiène plan), BH1/E2 (uids de fermeture discriminés + test). Rejetés avec raison au Review Triage Log.
+- followup_review_recommended: false (high patché, 0 medium).
+- Vérification post-patch (orchestrateur, 2026-12-28) : `cargo test --workspace` 472 verts 0 échec 0 warning ; `cargo build --workspace` SUCCESS 0 warning ; revue visuelle AGENTS.md captures 00→15 `_bmad-output/evidence-e14-s2-face-pop/` (README : limitation latence portal tracée — pic d'overshoot pinné par tests purs).
+- Risques résiduels : test G5a dépendant du timing réel (egui route les clics sur les rects du pass précédent ; marge ~10 px sur bouton 30 px) — stable 10/10 sur cette machine, sensible théoriquement sous forte charge CPU ; roster >12 sièges (miroir compteurs/dots) différé à P6.

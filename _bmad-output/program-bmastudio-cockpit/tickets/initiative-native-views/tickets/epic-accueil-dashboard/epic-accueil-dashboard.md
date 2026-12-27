@@ -12,7 +12,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/mockups/dashboard-native.html # comp interactif v2 du dashboard (+ captures/dash.png)
 companions: []
 after: []
-status: in-progress
+status: done
 refined: true
 risk: medium   # surface large mais repliée sur des primitives éprouvées (couches, palette, sprint, sessions vivantes) — risque visuel couvert par la revue visuelle AGENTS.md
 ---
@@ -44,13 +44,21 @@ signature face-pop validée au gate sensoriel.
 
 ## Done when
 
-- [ ] E14-REQ-01/02/03 (S1) : dashboard peint au comp sur données réelles ; catalogue en panneau
+- [x] E14-REQ-01/02/03 (S1) : dashboard peint au comp sur données réelles ; catalogue en panneau
       flottant depuis le rail (scan réel + erreur typée conservées) ; chip de démo retiré ; build
       vert 0 warning ; revue visuelle AGENTS.md avec captures avant/après.
-- [ ] E14-REQ-04 (S2) : signature face-pop (.58 s overshoot scale + settle + fade, fermeture
+      Passé : commit 55d1a0b, plan S1 (Auto Run Result built), captures 00→08
+      `_bmad-output/evidence-e14-s1-dashboard/`, revue thorough 35 findings triés (0 high).
+- [x] E14-REQ-04 (S2) : signature face-pop (.58 s overshoot scale + settle + fade, fermeture
       reverse 200 ms) appliquée à l'ouverture de CHAQUE fenêtre/panneau flottant ; build vert
       0 warning ; revue visuelle AGENTS.md avec captures.
-- [ ] Revues thorough (sessions Bionic indépendantes) sur S1 et S2, findings triés.
+      Passé : commit 3ce3721 + patch pass thorough (G1–G6, BH1/E2), plan S2 (Auto Run Result
+      built), captures 00→15 `_bmad-output/evidence-e14-s2-face-pop/` (README : limitation
+      latence portal tracée, pic pinné par tests purs), 472 tests verts 0 warning.
+- [x] Revues thorough (sessions Bionic indépendantes) sur S1 et S2, findings triés.
+      Passé : S1 = 4 lentes Bionic, 35 findings (0 high/3 med/24 low/8 false), 16 patchées ;
+      S2 = 4 lentes Bionic, 34 findings (1 high/0 med/15 low/18 false), 7 patchées — triages
+      complets aux Review Triage Log des deux plans.
 
 ## Invariants
 
@@ -76,3 +84,13 @@ signature face-pop validée au gate sensoriel.
 - Decision: 2026-12-28 — le catalogue skills quitte la vue de base (absent du comp) mais reste une
   surface réelle : panneau flottant ouvert depuis le rail « Skills & Workflows » (scan réel +
   erreur typée E02-REQ-05 conservés) ; recherche du dashboard = palette Ctrl+K existante.
+- Clôture (mandat autonome Gilles, 2026-12-28) : Done-when ci-dessus coché contre les preuves
+  d'implémentation — S1 commit 55d1a0b (revue thorough 35 findings, 16 patchées), S2 commit
+  3ce3721 + patch pass thorough (revue thorough 34 findings dont 1 high, 7 patchées), stories
+  S1/S2 plans `done`, revues visuelles AGENTS.md consignées (evidence-e14-s1-dashboard 00→08,
+  evidence-e14-s2-face-pop 00→15), `cargo test --workspace` 472 verts 0 warning, build SUCCESS.
+  Périmètre S2 tracé : les couches de la pile rail (app mono-fenêtre egui) ; le panneau projet
+  bloquant n'existe pas encore dans l'app Rust — hors périmètre, à reprendre avec la vue projet.
+  Différés tracés : roster >12 sièges (miroir compteurs/dots) et P6 (exécution parallèle N
+  sessions) — backlog différé du programme inchangé. Rétro de l'epic non lancée ; proposition
+  bmad-retrospective valable si Gilles le demande.

@@ -814,9 +814,11 @@ fn galley_avec_caret(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, 
 /// couche du dessus (seule elle est interactive). E14-REQ-04 — ouverture du chat = signature
 /// face-pop comme toute fenêtre de la pile : le transform géométrique (scale/rotateY/translate)
 /// et le voile de fade sont portés par le rail (`NavState` + `rect_transforme` + `voile_fade`).
-/// Le paramètre `tween` ne porte PLUS que le canal d'opacité (fade interne des couleurs et du
-/// bandeau d'approbation) — l'ancien tween E06 « fade + montée 12 px SANS face-pop » (le
-/// commentaire périmé du plan S2 est recopié ici) est remplacé par la signature.
+/// Le paramètre `tween` ne porte PLUS le canal d'opacité depuis le shell (E14 S2 G4 : le
+/// voile du rail porte le fade, l'alpha interne reste à 1 pendant le tween — arbitrage tracé
+/// au dispatch rail) ; il subsiste pour les tests du module et les fades internes futurs.
+/// L'ancien tween E06 « fade + montée 12 px SANS face-pop » (le commentaire périmé du plan S2
+/// est recopié ici) est remplacé par la signature.
 /// `budget` = `budget_calibre` des Réglages (Option, AD-6) : gate du « · X % du contexte ».
 pub fn peindre_chat(
     ui: &mut egui::Ui,

@@ -178,6 +178,10 @@ const RAIL_SLIDE_S: f32 = 0.3;
 struct CoucheFermeture {
     couche: Couche,
     profondeur: usize,
+    /// E14 S2 (BH1/E2) — compteur unique attribué au pop : la pile est renumérotée après
+    /// chaque pop, une `profondeur` figée pourrait collisionner avec l'ids d'une couche
+    /// maintenant à cette profondeur. Cet uid discrimine l'espace d'ids (`d_fermeture`).
+    uid: u64,
     pose_depart: super::FacePopPose,
     debut: std::time::Instant,
 }
@@ -196,6 +200,8 @@ pub struct NavState {
     /// E14-REQ-04 — fermetures reverse en cours (snapshot au pop), purgées à terme par
     /// `dessiner_couches`.
     fermetures: Vec<CoucheFermeture>,
+    /// E14 S2 (BH1/E2) — compteur d'uids de fermeture (attribution stricte au pop).
+    prochain_uid_fermeture: u64,
     /// Focus clavier courant (None = aucune navigation clavier encore entamée).
     pub focus: Option<Stop>,
     /// Rail replié ? (Ctrl+B — décision D1 : idiome comp « hidden-side ».) Cible du tween.
@@ -309,6 +315,15 @@ impl NavState {
         })
     }
 
+    /// E14 S2 (G1) — observateur de l'invariant de sync `couches`/`ouvert_at` : nombre
+    /// d'horodatages tenus. Un push qui contourne `pousser` casse cette égalité (le test
+    /// VG-A/IA-08 de `documents_view` la pinne). Observateur DE TEST uniquement — `cfg(test)`
+    /// pour ne pas traîner de dead_code en build binaire.
+    #[cfg(test)]
+    pub fn nb_horodatages(&self) -> usize {
+        self.ouvert_at.len()
+    }
+
     /// La pile OU une fermeture reverse vit-elle encore ? Le shell n'enlève son Area overlay
     /// (backdrop + couches) que quand les DEUX sont tues — sinon la fermeture serait coupée
     /// au premier frame après le pop.
@@ -335,8 +350,10 @@ impl NavState {
         if let Some(couche) = self.couches.pop() {
             let profondeur = self.couches.len(); // position de cascade AVANT pop.
             let pose_depart = self.pose_ouverture(profondeur, maintenant);
+            let uid = self.prochain_uid_fermeture;
+            self.prochain_uid_fermeture += 1;
             self.ouvert_at.pop();
-            self.fermetures.push(CoucheFermeture { couche, profondeur, pose_depart, debut: maintenant });
+            self.fermetures.push(CoucheFermeture { couche, profondeur, uid, pose_depart, debut: maintenant });
         }
         if self.focus == Some(Stop::ChampPalette) && !self.couches.contains(&Couche::Palette) {
             self.focus = None;
@@ -1601,9 +1618,14 @@ pub fn dessiner_couches(
                     if let Some((etat_chat, modele, budget)) = chat.as_mut() {
                         // E14-REQ-04 — l'ouverture du chat suit la signature face-pop comme
                         // toute couche : le transform géométrique et le voile de fade sont
-                        // portés par le rail ; `tween` ne porte plus que le canal d'opacité
-                        // (fade interne du chat, bandeau d'approbation).
-                        let alpha = nav.pose_ouverture(d, maintenant).opacity;
+                        // portés par le rail.
+                        // E14 S2 (G4) — arbitrage du double fade, minimal et tracé : le voile
+                        // du rail (BG_DARK, alpha 1−opacity) PORTE le fade ; l'alpha interne
+                        // du chat (`teinte`) reste à 1 pendant le tween — fondu des deux
+                        // côtés assombrissait le milieu de tween au-delà du contrat. Le
+                        // paramètre `tween` subsiste pour le module (tests, fades internes
+                        // futurs) ; le shell passe 1.
+                        let alpha = 1.0;
                         let retours = super::chat::peindre_chat(
                             ui,
                             rect,
@@ -1712,10 +1734,23 @@ pub fn dessiner_couches(
             }
         };
         // Backdrop `.ovl` : rgba(8,10,14,.55) — même token que le face-pop E01 (précédent direct).
+        // E14 S2 (G3) — quand la pile est vide et que la dernière fermeture reverse tourne
+        // encore, l'alpha s'éteint en ease-out sur ses 200 ms : plus de snap pur du voile à
+        // zéro (discontinuité visuelle à la purge).
+        let alpha_backdrop = if nav.couches.is_empty() && !fermetures.is_empty() {
+            let elapsed_max = fermetures
+                .iter()
+                .map(|f| maintenant.duration_since(f.debut).as_secs_f32())
+                .fold(0.0f32, f32::max);
+            let u = (elapsed_max / super::FACEPOP_CLOSE_S).clamp(0.0, 1.0);
+            0.55 * (1.0 - super::css_bezier(u, 0.0, 0.0, 0.58, 1.0))
+        } else {
+            0.55
+        };
         painter.rect_filled(
             screen,
             CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(8, 10, 14, (0.55 * 255.0) as u8),
+            Color32::from_rgba_unmultiplied(8, 10, 14, (alpha_backdrop * 255.0).round() as u8),
         );
         // Couches OUVERTES en cascade — chaque couche échantillonne SA pose dwPop depuis SON
         // horodatage propre (E14-REQ-04 OPEN_ANY_WINDOW) ; plus récente dessinée en dernier
@@ -1734,7 +1769,9 @@ pub fn dessiner_couches(
                 (maintenant.duration_since(f.debut).as_secs_f32() / super::FACEPOP_CLOSE_S).clamp(0.0, 1.0);
             let pose = super::fp_close_pose(f.pose_depart, u);
             let rect_pose = super::rect_transforme(geom_couche(screen, f.profondeur, p, f.couche), &pose);
-            peindre_couche(ui, f.profondeur, f.couche, false, rect_pose, nav);
+            // E14 S2 (BH1/E2) — ids discriminés par l'uid de fermeture (espace réservé) :
+            // la `profondeur` figée au pop ne sert plus qu'à la GÉOMÉTRIE de cascade.
+            peindre_couche(ui, d_fermeture(f.uid), f.couche, false, rect_pose, nav);
             voile_fade(&painter, rect_pose, pose.opacity, p);
         }
     }
@@ -1758,10 +1795,19 @@ pub fn dessiner_couches(
     gestes
 }
 
+/// E14 S2 (BH1/E2) — espace d'ids d'INTERACTION réservé aux fermetures : la pile est
+/// renumérotée après chaque pop, donc une `profondeur` figée au pop pourrait collisionner
+/// avec l'ids d'une couche maintenant à cette profondeur. Le compteur high (`usize::MAX −
+/// uid`) ne collisionne jamais avec une profondeur de pile (bornée par la taille de pile).
+fn d_fermeture(uid: u64) -> usize {
+    usize::MAX - uid as usize
+}
+
 /// E14-REQ-04 — fade sur fond sombre : voile `BG_DARK` d'alpha (1−opacity) AU-DESSUS du rect
 /// transformé de la couche pendant son tween — approximation honnête documentée au plan (egui
 /// n'a pas d'opacité de groupe) : le cockpit dessous étant sombre, le rendu équivaut à un fade.
-/// Radius 20 (`rounded.xl`) — le radius modal du face-pop (DESIGN.md Shapes).
+/// Radius 14 (`rounded.lg`, E14 S2 G2) — le rayon des panneaux peints : un voile plus rond
+/// débordait des coins arrondis du contenu (artefacts d'angle).
 fn voile_fade(painter: &egui::Painter, rect: Rect, opacity: f32, p: f32) {
     if opacity >= 1.0 {
         return; // pose de repos : aucun voile — rendu au terme strictement identique au pré-tween.
@@ -1771,7 +1817,9 @@ fn voile_fade(painter: &egui::Painter, rect: Rect, opacity: f32, p: f32) {
     let voile = painter.clone();
     voile.rect_filled(
         rect,
-        CornerRadius::same((20.0 * p).round() as u8),
+        // E14 S2 (G2) — rayon 14 (`rounded.lg`) : le rayon des panneaux peints ; le voile
+        // à 20 débordait des coins arrondis du contenu (artefacts d'angle).
+        CornerRadius::same((14.0 * p).round() as u8),
         Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a),
     );
 }
@@ -2320,6 +2368,136 @@ mod tests_couches {
         assert_eq!(nav.ouvert_at.len(), 2, "vecteur parallèle intact");
     }
 
+    /// E14 S2 (G5a) — clic sur le CONTENU immédiatement après un push (SANS `ageder_pile`) :
+    /// la couche est interactive dès son premier frame, à sa position ANIMÉE
+    /// (INTERACT_DURING_OPEN) — le ✕ calculé depuis la pose courante remonte `fermer`.
+    /// Discipline : egui route un clic sur les rects du pass PRÉCÉDENT — la cible est donc
+    /// recomptée APRÈS la frame de chauffe (le premier frame est lourd : atlas + galleys,
+    /// la pose animée a bougé) ; deux frames de chauffe tiennent le résidu au µs.
+    #[test]
+    fn clic_contenu_immediat_apres_push_sans_ageder() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(REGLAGES); // push frais : u ≈ 0 — pose animée, pas de repos.
+        let mut etat = super::super::reglages::EtatReglages::default();
+        let mut ping = super::super::ping::EtatPing::default();
+        let mut carte_gate = super::super::reglages::EtatCarteGate::default();
+        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let run = |ctx: &egui::Context,
+                   nav: &mut NavState,
+                   etat: &mut super::super::reglages::EtatReglages,
+                   ping: &mut super::super::ping::EtatPing,
+                   carte_gate: &mut super::super::reglages::EtatCarteGate,
+                   docs: &super::super::documents_view::DocsDisque,
+                   events: Vec<egui::Event>,
+                   retours: &mut GestesPile| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut sessions = EtatSessions::default();
+                        *retours = dessiner_couches(
+                            ui,
+                            screen,
+                            nav,
+                            None,
+                            None,
+                            docs,
+                            0,
+                            std::path::Path::new("."),
+                            Some(etat),
+                            Some(ping),
+                            Some(carte_gate),
+                            None,
+                            &mut sessions,
+                            None,
+                            None,
+                            None,
+                        );
+                    });
+                },
+            );
+        };
+        let mut ret = GestesPile::default();
+        run(&ctx, &mut nav, &mut etat, &mut ping, &mut carte_gate, &docs, vec![], &mut ret); // frame de chauffe lourde (atlas + galleys).
+        run(&ctx, &mut nav, &mut etat, &mut ping, &mut carte_gate, &docs, vec![], &mut ret); // frame de chauffe légère : le pass tourne vite.
+        // egui route le clic sur les rects du pass PRÉCÉDENT : la pose animée ayant bougé entre
+        // T0 et la frame de chauffe (premier frame = atlas + galleys, des dizaines de ms), le ✕
+        // cliquable est CELUI ÉCHANTILLONNÉ PAR LA FRAME DE CHAUFFE — recompté ici, µs après.
+        let pose_chauffe = nav.pose_ouverture(0, std::time::Instant::now());
+        let rect_chauffe = super::super::rect_transforme(geom_couche(screen, 0, 1.0, Couche::Reglages), &pose_chauffe);
+        let xbtn_chauffe = super::super::reglages::rect_fermer(rect_chauffe, 1.0);
+        assert!(pose_chauffe.scale < 0.999, "toujours en tween : le test ne fait PAS ageder la pile");
+        run(&ctx, &mut nav, &mut etat, &mut ping, &mut carte_gate, &docs, vec![clic(xbtn_chauffe.center(), true), clic(xbtn_chauffe.center(), false)], &mut ret);
+        assert!(ret.fermer, "clic contenu immédiat après push : geste à la position animée");
+    }
+
+    /// E14 S2 (G5b) — cycle de vie fermeture : pop → elapsed > 200 ms → `dessiner_couches`
+    /// purge à l'entrée (`fermetures` vide) : le reverse ne survit jamais à ses 200 ms.
+    #[test]
+    fn fermeture_purgee_apres_200ms() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let mut nav = NavState::default();
+        nav.ouvrir_couche(REGLAGES);
+        nav.pop_couche();
+        assert_eq!(nav.fermetures.len(), 1, "le pop amorce le reverse");
+        for f in nav.fermetures.iter_mut() {
+            f.debut -= std::time::Duration::from_secs(1); // elapsed > 200 ms.
+        }
+        let docs = super::super::documents_view::DocsDisque::Ok(vec![]);
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(screen), ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut sessions = EtatSessions::default();
+                    dessiner_couches(
+                        ui,
+                        screen,
+                        &mut nav,
+                        None,
+                        None,
+                        &docs,
+                        0,
+                        std::path::Path::new("."),
+                        None,
+                        None,
+                        None,
+                        None,
+                        &mut sessions,
+                        None,
+                        None,
+                        None,
+                    );
+                });
+            },
+        );
+        assert!(nav.fermetures.is_empty(), "reverse purgé après 200 ms");
+    }
+
+    /// E14 S2 (BH1/E2) — ids de fermeture : compteur unique, jamais en collision avec les
+    /// profondeurs de couche (la pile est renumérotée après pop ; une `profondeur` figée au
+    /// pop aurait pu collisionner avec l'ids d'une couche maintenant à cette profondeur).
+    #[test]
+    fn ids_de_fermeture_uniques_sans_collision() {
+        let mut nav = NavState::default();
+        nav.pousser(Couche::Chat);
+        nav.pousser(Couche::Apercu);
+        nav.pop_couche();
+        nav.pop_couche();
+        let ids: Vec<usize> = nav.fermetures.iter().map(|f| d_fermeture(f.uid)).collect();
+        assert_eq!(ids.len(), 2, "deux fermetures en vol");
+        assert_ne!(ids[0], ids[1], "deux fermetures : ids distincts");
+        assert!(ids.iter().all(|&i| i > 1000), "espace d'ids réservé : jamais une profondeur");
+    }
+
     /// E05-REQ-01 EDGE_BACKDROP — fenêtre Réglages ouverte :
     /// - clic DANS la carte → la couche reste (le garde-fou `outside` fonctionne) ;
     /// - clic HORS de la carte → la couche du dessus se referme (idiome backdrop partagé E01/E03).
@@ -2364,7 +2542,7 @@ mod tests_couches {
                         None,
                         None,
                         &mut sessions,
-                                                None, // E10 — aperçu non câblé dans ce test de couche.
+                        None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         None, // E14 — catalogue non câblé dans ce test de couche.
                     );
@@ -2398,7 +2576,7 @@ mod tests_couches {
                         None,
                         None,
                         &mut sessions,
-                                                None, // E10 — aperçu non câblé dans ce test de couche.
+                        None, // E10 — aperçu non câblé dans ce test de couche.
                         None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                         None, // E14 — catalogue non câblé dans ce test de couche.
                     );
@@ -2464,7 +2642,7 @@ mod tests_couches {
                             Some(carte_gate),
                             None,
                             &mut sessions,
-                                                        None, // E10 — aperçu non câblé dans ce test de couche.
+                            None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                             None, // E14 — catalogue non câblé dans ce test de couche.
                         );
@@ -2557,7 +2735,7 @@ mod tests_couches {
                             Some(carte),
                             None,
                             &mut sessions,
-                                                        None, // E10 — aperçu non câblé dans ce test de couche.
+                            None, // E10 — aperçu non câblé dans ce test de couche.
                             None, // E10-REQ-03 — palette non câblée dans ce test de couche.
                             None, // E14 — catalogue non câblé dans ce test de couche.
                         );

@@ -1504,7 +1504,7 @@ impl eframe::App for BmaStudioApp {
                 // Reborrow explicite : `etat_apercu` vient de la déstructuration `let Self { … } = self`
                 // (mode de liaison `ref mut`) — on réemprunte le pointé, jamais le lien lui-même.
                 &mut *etat_apercu,
-                &mut nav.couches,
+                nav, // E14 S2 (G1) — push centralisé : `remonter` horodate l'aperçu repoussé.
                 chat.as_mut(),
                 &cible,
                 racine_projet,
@@ -3018,6 +3018,14 @@ mod tests_facepop_purs {
             prec_s = p.scale;
             prec_o = p.opacity;
         }
+    }
+
+    /// E14 S2 (G5c) — pin des constantes contractuelles : .58 s d'ouverture (DESIGN.md
+    /// motion.face-pop-open), .20 s de fermeture (reverse sans élasticité).
+    #[test]
+    fn constantes_signature_pinnees() {
+        assert_eq!(FACEPOP_OPEN_S, 0.58);
+        assert_eq!(FACEPOP_CLOSE_S, 0.20);
     }
 
     /// E14-REQ-04 — transform géométrique : pose de repos = rect D'ORIGINE strict (le

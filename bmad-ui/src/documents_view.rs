@@ -1019,7 +1019,7 @@ fn appliquer_clic_lien(
 /// refus périmé effacé (EC-03).
 pub fn appliquer_clic_lien_bulle(
     etat_apercu: &mut ApercuCouche,
-    couches: &mut Vec<super::rail::Couche>,
+    nav: &mut super::rail::NavState,
     etat_chat: Option<&mut super::chat::EtatChat>,
     cible: &str,
     racine_projet: &Path,
@@ -1032,9 +1032,11 @@ pub fn appliquer_clic_lien_bulle(
                 .map(|r| r.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|_| chemin.to_string_lossy().into_owned());
             etat_apercu.ouvrir_absolu(&chemin, &rel, version_vn);
-            // Une seule preview empilée à la fois : l'ancienne est remplacée en place.
-            couches.retain(|c| *c != super::rail::Couche::Apercu);
-            couches.push(super::rail::Couche::Apercu);
+            // Une seule preview empilée à la fois : l'ancienne est remplacée en place. E14 S2 (G1) :
+            // passe OBLIGATOIRE par `NavState::remonter` — un `couches.push` direct ici désynchronisait
+            // `ouvert_at` en production (aperçu invisible au voile alpha 0 + repaint infini via le
+            // fallback de pose « maintenant » à chaque frame).
+            nav.remonter(super::rail::Couche::Apercu);
         }
         markdown::CibleLien::HorsProjet => {
             if let Some(etat_chat) = etat_chat {
@@ -2118,12 +2120,15 @@ mod tests {
         let racine = t.0.to_path_buf();
         let mut etat_apercu = ApercuCouche::default();
         let mut etat_chat = crate::chat::EtatChat::nouveau("w", "W", "", true, crate::chat::SESSION_CLE);
-        let mut couches: Vec<crate::rail::Couche> = vec![crate::rail::Couche::Chat];
+        // E14 S2 (G1) — la pile passe par `NavState` (plus de `Vec<Couche>` brut) : le test
+        // pinse l'adoption du push centralisé ET la sync `ouvert_at`/`couches`.
+        let mut nav = crate::rail::NavState::default();
+        nav.pousser(crate::rail::Couche::Chat);
 
         // Projet → preview empilée AU-DESSUS du chat, pile UNIQUE.
         appliquer_clic_lien_bulle(
             &mut etat_apercu,
-            &mut couches,
+            &mut nav,
             Some(&mut etat_chat),
             &format!("{}/_bmad-output/docs/x.md", racine.display()),
             &racine,
@@ -2131,16 +2136,21 @@ mod tests {
         );
         assert!(etat_apercu.ap.is_some(), "projet → aperçu ouvert");
         assert_eq!(
-            couches.iter().filter(|c| **c == crate::rail::Couche::Apercu).count(),
+            nav.couches.iter().filter(|c| **c == crate::rail::Couche::Apercu).count(),
             1,
             "pile UNIQUE de preview"
         );
-        assert!(matches!(couches.last(), Some(crate::rail::Couche::Apercu)), "preview au-dessus");
+        assert!(matches!(nav.couches.last(), Some(crate::rail::Couche::Apercu)), "preview au-dessus");
+        assert_eq!(
+            nav.nb_horodatages(),
+            nav.couches.len(),
+            "G1 : `ouvert_at` synchronisé avec `couches` après le push centralisé"
+        );
 
         // HorsProjet → refus FAINT au fil.
         appliquer_clic_lien_bulle(
             &mut etat_apercu,
-            &mut couches,
+            &mut nav,
             Some(&mut etat_chat),
             "/hors/projet/x.md",
             &racine,
@@ -2152,7 +2162,7 @@ mod tests {
         etat_chat.refus_lien = Some(W_HORS_PROJET.to_owned());
         appliquer_clic_lien_bulle(
             &mut etat_apercu,
-            &mut couches,
+            &mut nav,
             Some(&mut etat_chat),
             "https://exemple.fr",
             &racine,
@@ -2164,7 +2174,7 @@ mod tests {
         etat_chat.refus_lien = Some(W_HORS_PROJET.to_owned());
         appliquer_clic_lien_bulle(
             &mut etat_apercu,
-            &mut couches,
+            &mut nav,
             Some(&mut etat_chat),
             "#ancre",
             &racine,
