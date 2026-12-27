@@ -5,7 +5,7 @@ note: "v1 HTML/CSS supprimée le 2026-12-16 après validation de cette v2 (git 9
 sources:
   - ux-quick-bmastudio-rust-native.md      # spec du run (cette EXPERIENCE gagne sur elle en conflit)
   - ../../solution-design-bmastudio-cockpit/sally-brief-connexion-inference.md   # contrat technique figé
-updated: 2026-12-21
+updated: 2026-12-27
 ---
 
 # BMAStudio v2 — Experience Spine (rendu natif)
@@ -49,7 +49,7 @@ Comp de référence : [mockups/modal-ouverture-projet.html](mockups/modal-ouvert
 
 **Le panneau.** Flottant ~640 px au-dessus du cockpit atténué — jamais une page qui remplace la vue. **Zéro titre** (décision Gilles) : le breadcrumb est la première ligne ; fine barre d'outils portant un vrai bouton **« ＋ Nouveau dossier »** ; corps = arborescence moderne (variante retenue, liste-monter-into abandonnée) : chevrons SVG pivotants au dépliage (.16 s), guides d'indentation 1 px discrets, pastilles arrondies hover/sélection (fond accent translucide), icônes dossier en trait même famille que la chip, lignes compactes 32 px — dossiers seuls à l'écran. Pied : chemin mono FAINT + deux actions sur le dossier choisi — **« Créer le projet ici » en accent bleu** (geste principal) et « Ouvrir ce dossier » fantôme secondaire (charge la racine telle quelle).
 
-**Interaction.** Clic sur un nom = **sélectionne** le root sans naviguer ; triangles déplient/replient ; breadcrumb reflète et sélectionne les ancêtres ; clavier ↑↓ / Entrée valide / Échap annule. Dossier vide sélectionnable sans détour (tag discret « (vide) »). « Nouveau dossier » crée dans la sélection : champ en tête de liste, Entrée crée / Échap annule ; collision ou droits refusés = ligne d'erreur typée visible, panneau intact — jamais de dialog OS. Le mkdir est autorisé (décision Gilles 2026-12-19) : création de répertoire uniquement et à la demande explicite de l'utilisateur ; aucune autre écriture silencieuse.
+**Interaction.** Clic sur un nom = **sélectionne** le root sans naviguer ; triangles déplient/replient ; breadcrumb reflète et sélectionne les ancêtres. Clavier : ↑↓ déplace la sélection dans l'arborescence ; dans la partie navigation, Entrée descend dans les sous-répertoires du dossier sélectionné — elle ne déclenche pas une action du pied ; Tab amène le focus sur les boutons du pied « Ouvrir ce dossier » et « Créer le projet ici », Entrée active alors le bouton visé ; Échap annule l'édition d'un champ et referme le panneau « Clôturer » (décision Gilles 2026-12-27, story backlog 16). Dossier vide sélectionnable sans détour (tag discret « (vide) »). « Nouveau dossier » crée dans la sélection : champ en tête de liste, Entrée crée / Échap annule ; collision ou droits refusés = ligne d'erreur typée visible, panneau intact — jamais de dialog OS. Le mkdir est autorisé (décision Gilles 2026-12-19) : création de répertoire uniquement et à la demande explicite de l'utilisateur ; aucune autre écriture silencieuse.
 
 **Modes.** Premier lancement sans root mémorisé : **strictement bloquant** — pas de ✕ ni d'échapappement interne ; seule sortie le bouton fenêtre (quitte l'app) ; la validation converge toujours vers une ouverture puisque tout dossier vaut root. En session, « Clôturer le projet » ré-ouvre ce panneau et **efface immédiatement la mémoire du root** (« clôturer = on n'y revient plus », Gilles 2026-12-18) : au prochain lancement c'est de nouveau ce panneau ; dans la session courante, annuler (✕/Échap) laisse travailler sur le projet déjà chargé sans perte de contexte avant nouvelle confirmation.
 
