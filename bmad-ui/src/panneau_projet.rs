@@ -835,9 +835,25 @@ fn peindre_liste(
         peindre_ligne_arbre(ui, peinture.clone(), rect_ligne, etat, ligne, actif, p, profondeur, i);
     }
 
-    // Thumb overlay 8 px (idiome scrollbar contractuelle — géométrie réutilisée de Documents).
+    // Thumb overlay 8 px (idiome scrollbar contractuelle — géométrie réutilisée de Documents) +
+    // SON DRAG : même idiome que le scrollbar du catalogue et de Documents (`Sense::drag` +
+    // delta proportionnel au trajet, zone de préhension = le slot entier). Sans ce geste la
+    // scrollbar était purement décorative — « la scrollbar ne fonctionne pas », signalé par
+    // Gilles 2026-12-27 (même classe de bug que celle corrigée 2026-12-22 dans Documents).
     if overflow > 0.5 {
         let (y_rel, longueur) = super::documents_view::geometrie_thumb(vue_h, prefixe + lignes.len() as f32 * ligne_h, etat.scroll, p);
+        let travel = (vue_h - longueur).max(1.0);
+        let thumb_rect = Rect::from_min_max(
+            pos2(contenu.right(), contenu.top() + y_rel),
+            pos2(zone.right(), (contenu.top() + y_rel + longueur).min(contenu.bottom())),
+        );
+        if actif {
+            let resp = ui.interact(thumb_rect, Id::new(("projet_thumb", profondeur)), Sense::drag());
+            if resp.dragged() {
+                etat.scroll = (etat.scroll + resp.drag_delta().y * (overflow / travel)).clamp(0.0, overflow);
+                ui.ctx().request_repaint();
+            }
+        }
         let centre = pos2(contenu.right() + (super::SB_SLOT * 0.5 - super::SB_BORDER * 0.5) * p, contenu.top() + y_rel + longueur * 0.5);
         super::documents_view::peindre_thumb(&mut ui.painter().clone(), centre, longueur - 2.0 * p, (super::SB_SLOT - 2.0 * super::SB_BORDER) * p);
     }
@@ -851,7 +867,10 @@ fn peindre_liste(
             if !zoom {
                 let delta = ui.input(|i| i.raw_scroll_delta.y);
                 if delta != 0.0 {
-                    etat.scroll = (etat.scroll + delta).clamp(0.0, overflow);
+                    // Signe du catalogue (`cat_surface`) : `raw_scroll_delta` est négatif au
+                    // défilement vers le bas — on SOUSTRAIT pour que le contenu descende avec la
+                    // molette (le `+` initial inversait la direction — signalé 2026-12-27).
+                    etat.scroll = (etat.scroll - delta).clamp(0.0, overflow);
                     ui.ctx().request_repaint();
                 }
             }
@@ -1897,5 +1916,93 @@ mod tests {
         frame(&ctx2, clic(rect_croix), &mut etat2, &mut gestes2);
         assert!(gestes2.annuler, "✕ en mode Clôturer → geste annuler (REQ-24)");
         std::fs::remove_dir_all(&home2).ok();
+    }
+
+    /// Revue 2026-12-27 (finding Gilles : « la scrollbar ne fonctionne pas ») — la molette et le
+    /// DRAG du thumb défilent réellement l'arborescence : sens de la molette conforme au
+    /// catalogue (négatif vers le bas → scroll augmente) et drag proportionnel au trajet.
+    #[test]
+    fn molette_et_thumb_defilent_l_arborescence() {
+        use egui::{Event, MouseWheelUnit, PointerButton, RawInput};
+
+        fn frame(ctx: &egui::Context, events: Vec<Event>, etat: &mut EtatPanneauProjet) {
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+            let _ = ctx.run(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                let _ = egui::Area::new(Id::new("panneau_scroll_headless"))
+                    .fixed_pos(pos2(0.0, 0.0))
+                    .movable(false)
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        ui.allocate_rect(screen, egui::Sense::empty());
+                        let rect = Rect::from_min_size(pos2(320.0, 180.0), egui::vec2(LARGEUR, HAUTEUR));
+                        let _ = peindre_panneau_projet(ui, rect, etat, true, 0);
+                    })
+                    .inner;
+            });
+        }
+
+        static COMPTEUR_SCR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = COMPTEUR_SCR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home = std::env::temp_dir().join(format!("bmad-panneau-scroll-{}-{}", std::process::id(), n));
+        std::fs::create_dir_all(&home).expect("fixture scroll");
+        for i in 0..14 {
+            std::fs::create_dir_all(home.join(format!("d{i:02}"))).expect("fixture dossier");
+        }
+        let mut etat = EtatPanneauProjet {
+            mode: Mode::Bloquant,
+            home: home.clone(),
+            selection: None,
+            deploies: HashSet::new(),
+            cache: HashMap::new(),
+            anims: HashMap::new(),
+            creation: None,
+            erreur: None,
+            focus: ZoneFocus::default(),
+            scroll: 0.0,
+            gestes: GestesPanneauProjet::default(),
+        };
+        let ctx = egui::Context::default();
+        // Géométrie de la zone liste et du slot scrollbar (p = 1) — comme `peindre_liste` la calcule.
+        let contenu = Rect::from_min_max(
+            pos2(320.0, 180.0 + H_BASCULE + H_TOOLBAR + 4.0),
+            pos2(960.0 - crate::SB_SLOT, 180.0 + HAUTEUR - H_PIED - 4.0),
+        );
+        let vue_h = contenu.height();
+
+        // Molette vers le bas : delta négatif (idiome catalogue) → scroll AUGMENTE.
+        frame(&ctx, vec![Event::PointerMoved(contenu.center())], &mut etat);
+        frame(
+            &ctx,
+            vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta: egui::vec2(0.0, -100.0), modifiers: egui::Modifiers::default() }],
+            &mut etat,
+        );
+        assert!(etat.scroll > 0.0, "molette vers le bas : le contenu descend (scroll {})", etat.scroll);
+        let scroll_apres_molette = etat.scroll;
+
+        // Drag du thumb : press au centre de la pilule, puis trajet +80 px sous pression —
+        // le scroll suit le trajet proportionnellement (overflow / travel).
+        let (y_rel, longueur) = crate::documents_view::geometrie_thumb(vue_h, 14.0 * H_LIGNE, scroll_apres_molette, 1.0);
+        let centre_thumb = pos2(
+            contenu.right() + (crate::SB_SLOT * 0.5 - crate::SB_BORDER * 0.5),
+            contenu.top() + y_rel + longueur * 0.5,
+        );
+        frame(&ctx, vec![Event::PointerMoved(centre_thumb)], &mut etat);
+        frame(
+            &ctx,
+            vec![Event::PointerButton { pos: centre_thumb, button: PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::default() }],
+            &mut etat,
+        );
+        frame(
+            &ctx,
+            vec![Event::PointerMoved(centre_thumb + egui::vec2(0.0, 80.0))],
+            &mut etat,
+        );
+        assert!(
+            etat.scroll > scroll_apres_molette,
+            "drag du thumb : le scroll suit le trajet ({} > {})",
+            etat.scroll,
+            scroll_apres_molette
+        );
+        std::fs::remove_dir_all(&home).ok();
     }
 }

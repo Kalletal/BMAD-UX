@@ -78,3 +78,40 @@ visuelle des deux comportements neufs, build debug reconstruit, instance lancée
 
 Instance de test tuée après captures ; répertoire XDG factice supprimé ; mémoire réelle
 (`~/.config/bma-studio/`) intacte (seul `config.toml` présent, comme avant la story).
+
+## Addendum — bug « la scrollbar ne fonctionne pas » (signalé Gilles 2026-12-27)
+
+Re-vérification visuelle du scrollbar de l'arborescence du panneau projet après correctif.
+Deux défauts constatés à l'inspection, corrigés dans `peindre_liste` (`panneau_projet.rs`) selon
+les idiomes éprouvés du dépôt (`documents_view.rs` thumb drag ~744-770 ; catalogue `main.rs`
+~2075-2085 + ~2205-2225) :
+
+1. **Drag du thumb absent** — le thumb était purement décoratif (`geometrie_thumb` + `peindre_thumb`,
+   sans `interact`) ; même classe de bug que celle corrigée 2026-12-22 dans Documents. Correctif :
+   `ui.interact(thumb_rect, Id, Sense::drag())` gated par `actif`, `scroll += drag_delta.y ×
+   (overflow / travel)` clampé, zone de préhension = le slot entier 8 px.
+2. **Signe molette inversé** — le panneau faisait `scroll + raw_scroll_delta.y` alors que l'idiome
+   catalogue soustrait (`offset -= raw_scroll_delta.y` ; egui : delta négatif au défilement vers le
+   bas). Correctif : `scroll - delta`.
+
+Captures (build debug reconstruit, 0 warning ; instance lancée sans mémoire → panneau bloquant sur
+`$HOME`, arborescence longue → overflow + thumb visibles) :
+
+- **13** `13-scrollbar-etat-initial.png` — état initial : thumb en haut du slot, entrées débutantes
+  (`.agents` → `.gemini`).
+- **14** `14-scrollbar-molette-down.png` — molette vers le bas (1 page, pointeur sur l'arborescence)
+  : entrées suivantes visibles (`.config` → `.opencode`) et thumb descendu — sens conforme au
+  catalogue (avant correctif, la molette remontait la liste).
+- **15** `15-scrollbar-drag-thumb-bas.png` — drag du thumb +80 px vers le bas : l'arborescence suit
+  (`.local` → `Applications`), thumb descendu. Le portail remote-desktop délivre un mouvement partiel
+  par geste (rapport mesuré cohérent avec `Δscroll = mouvement × overflow/travel`) ; le geste est
+  réel — avant correctif le thumb ne bougeait pas du tout.
+- **16** `16-scrollbar-drag-thumb-suite.png` — second drag +120 px : contenu plus bas encore
+  (`Backups` → `Téléchargements`), thumb près du bas du slot — le drag suit le pointeur proportionnellement.
+
+Régression headless pinée : `panneau_projet::tests::molette_et_thumb_defilent_l_arborescence`
+(molette `Event::MouseWheel { unit: Point, delta: (0,-100) }` → scroll > 0 ; press/move/release du
+thumb sur frames séparées → scroll augmente). Workspace : **500 tests verts, 0 warning**.
+
+Nettoyage : instance debug 2161118 tuée après captures ; mémoire hors repo toujours absente
+(panneau bloquant au prochain lancement, comme constaté en capture 13).
