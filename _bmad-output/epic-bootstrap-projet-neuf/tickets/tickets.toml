@@ -1,0 +1,43 @@
+# E15 epic-bootstrap-projet-neuf — stories convenues, en ordre de build.
+# Découpe approuvée par Gilles 2026-12-27 (draft de découpe : chemin heureux S1 / domaine d'échec S2).
+# tickets.py ignore les clés inconnues ; pas de status ici — le plan le porte.
+
+[[entry]]
+id = 1
+type = "story"
+title = "« Créer le projet ici » installe BMAD de bout en bout"
+description = "Clic sur « Créer le projet ici » dans un dossier vide : téléchargement de la dernière release stable de BMAD-METHOD, vérification, pose atomique (skills, `_bmad/`, verrou version + date), état occupé « Installation… » sur le bouton existant, puis panneau refermé → tableau de bord et catalogue illuminé par le watcher ; l'intention `projet_nouveau` est consommée. hitl : Gilles valide visuellement le projet naissant (règle visuelle AGENTS.md)."
+verify = "Dossier vide → clic → catalogue E02 vivant avec les skills installés ; verrou présent (version + date) ; captures avant/après consignées au plan (règle AGENTS.md) ; non-régression du chemin reprise."
+covers = ["E15-REQ-01", "E15-REQ-02", "E15-REQ-03", "E15-REQ-04", "E15-REQ-09"]
+okrs = []
+invariants = ["INV-1", "INV-2", "INV-3"]
+after = []
+hitl = true
+risk = "medium"
+refine = true
+context = ["bmad-ui/src/panneau_projet.rs", "bmad-ui/src/memoire_projet.rs", "bmad-core/src/lib.rs"]
+references = [
+  "decision — _bmad-output/program-bmastudio-cockpit/decision-record-bootstrap-projet-neuf/decision-record-bootstrap-projet-neuf.md (AD-26, sections Decision + Options)",
+  "design — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section « Panneau projet — ouvrir / clôturer » → « Installation à la création »",
+  "story — _bmad-output/backlog/story-ouvrir-creer-cloturer-un-projet.md (REQ-16/17 réécrites par cette story)"
+]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Échec typé et relance honnête"
+description = "Réseau coupé ou archive corrompue : ligne d'erreur typée dans le panneau (idiome REQ-14) + « Réessayer » (idiome Réglages), panneau intact (INV-2) ; réessayer relance l'installation. Relance de l'app après installation interrompue : garde honnête existante (root mémorisé sans skills → erreur E02-REQ-05). La reprise « Ouvrir ce dossier » n'installe rien ; la whitelist Annexe A reste inchangée. hitl : captures des états d'échec à la revue visuelle (règle AGENTS.md)."
+verify = "Réseau coupé + archive corrompue → erreur typée + « Réessayer », puis installation réussie au retry ; kill en pleine installation → redémarrage sur erreur honnête, jamais de faux vert ; non-régression REQ-18/19 verte ; revue visuelle AGENTS.md avec captures."
+covers = ["E15-REQ-05", "E15-REQ-06", "E15-REQ-07", "E15-REQ-08"]
+okrs = []
+invariants = ["INV-2", "INV-3"]
+after = [1]
+hitl = true
+risk = "medium"
+refine = true
+context = ["bmad-ui/src/panneau_projet.rs", "bmad-core/src/lib.rs"]
+references = [
+  "decision — _bmad-output/program-bmastudio-cockpit/decision-record-bootstrap-projet-neuf/decision-record-bootstrap-projet-neuf.md (AD-26, sections Decision + Consequences)",
+  "design — _bmad-output/prototypes/bmad-studio-native/EXPERIENCE.md, section « Installation à la création » (états Échec + Bord)",
+  "story — _bmad-output/backlog/story-ouvrir-creer-cloturer-un-projet.md (REQ-14 idiome erreur typée ; REQ-18/19 reprise inchangée)"
+]

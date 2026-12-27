@@ -39,11 +39,11 @@ Fenêtre desktop unique, UI dessinée par l'app Rust elle-même (egui/slint — 
 | Motion | Tween explicites 120–180 ms hors signature ; face-pop conservé (.58s overshoot scale 1.075 + settle .982/.1.012) ré-implémenté en tween natif — à valider sensoriellement sur le premier build |
 | Premier lancement | ~~Welcome surface « Aucun projet BMAD détecté ici »~~ **remplacée le 2026-12-18 par le panneau projet bloquant** (contrat ci-dessous) : tout dossier vaut root, aucune détection n'est faite — pas de welcome, pas de coquille vide |
 
-## Panneau projet — ouvrir / clôturer (contrat validé Gilles 2026-12-17→18)
+## Panneau projet — ouvrir / clôturer (contrat validé Gilles 2026-12-17→18 ; installation à la création AD-26, 2026-12-27)
 
 Comp de référence : [mockups/modal-ouverture-projet.html](mockups/modal-ouverture-projet.html). Décisions verrouillées consignées dans la note John [`handoff-sally-projet-ouvert.md`](handoff-sally-projet-ouvert.md) — elle amorce la future story n°2 de `epic-premier-skill-disque` (Sofia).
 
-**Modèle.** Projet unique à la fois ; root mémorisé persisté dans `~/.config/…` — **jamais dans le repo du projet ouvert** (décision Gilles 2026-12-19, en phase avec le non-goal programme « écriture hors racine projet »). **Tout dossier vaut root**, y compris vide — zéro validation « install BMad obligatoire » ; la création de l'arborescence par les agents est un chantier séparé (« Créer le projet ici » ne fait que marquer l'intention).
+**Modèle.** Projet unique à la fois ; root mémorisé persisté dans `~/.config/…` — **jamais dans le repo du projet ouvert** (décision Gilles 2026-12-19, en phase avec le non-goal programme « écriture hors racine projet »). **Tout dossier vaut root**, y compris vide — zéro validation bloquante. ~~la création de l'arborescence par les agents est un chantier séparé (« Créer le projet ici » ne fait que marquer l'intention)~~ **Remplacé le 2026-12-27 par AD-26 (décision Gilles)** : « Créer le projet ici » installe réellement la dernière release stable de BMAD-METHOD dans le root (flux complet sous « Installation à la création ») ; « Ouvrir ce dossier » reste la reprise telle quelle.
 
 **Chrome titlebar.** En session : chip-info muet du projet courant + **bouton explicite « Clôturer le projet »** présent au repos (fond P2 rempli, liseré renforcé, semibold, icône sortie ; hover teinte rouge-foncé destructif). Au premier lancement : ni chip ni bouton — rien à clôturer.
 
@@ -53,7 +53,16 @@ Comp de référence : [mockups/modal-ouverture-projet.html](mockups/modal-ouvert
 
 **Modes.** Premier lancement sans root mémorisé : **strictement bloquant** — pas de ✕ ni d'échapappement interne ; seule sortie le bouton fenêtre (quitte l'app) ; la validation converge toujours vers une ouverture puisque tout dossier vaut root. En session, « Clôturer le projet » ré-ouvre ce panneau et **efface immédiatement la mémoire du root** (« clôturer = on n'y revient plus », Gilles 2026-12-18) : au prochain lancement c'est de nouveau ce panneau ; dans la session courante, annuler (✕/Échap) laisse travailler sur le projet déjà chargé sans perte de contexte avant nouvelle confirmation.
 
-**Après validation d'un dossier.** Root sans `.agents/skills/` → le panneau se referme et c'est la cockpit qui affiche l'erreur déjà spécifiée en E02-REQ-05 (message visible, fenêtre intacte) — pas de double garde dans deux surfaces. Perf : rendu paresseux des lignes visibles uniquement, jamais l'arbre entier.
+**Après validation d'un dossier.** Chemin « Ouvrir ce dossier » (reprise) : Root sans `.agents/skills/` → le panneau se referme et c'est le cockpit qui affiche l'erreur déjà spécifiée en E02-REQ-05 (message visible, fenêtre intacte) — pas de double garde dans deux surfaces ; la reprise n'installe rien. Perf : rendu paresseux des lignes visibles uniquement, jamais l'arbre entier.
+
+**Installation à la création (AD-26 — décision Gilles 2026-12-27, flux synchrone minimal).** WHEN « Créer le projet ici » est cliqué, THEN le panneau reste ouvert et l'installation démarre : téléchargement de la dernière release stable de [BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) depuis GitHub, vérification d'intégrité, puis pose atomique du périmètre minimal — skills dans `.agents/skills/`, runtime `_bmad/` (scripts + config), fichier de verrou (version + date) — dans le root du projet. Quatre états, tous en idiomes déjà implémentés — rien de neuf à l'écran (validé Gilles 2026-12-27) :
+
+- **Occupé** : le bouton « Créer le projet ici » prend l'état occupé de Réglages « Test en cours » — accent pulsé, bouton désactivé, libellé « Installation… » ; panneau intact.
+- **Succès** : le panneau se referme, le tableau de bord s'affiche ; le catalogue s'illumine via le watcher existant (E02-REQ-05 satisfait, barre « Watcher actif »).
+- **Échec** (réseau coupé, archive corrompue) : ligne d'erreur typée dans le panneau — idiome REQ-14 — plus bouton « Réessayer » (idiome Réglages), panneau intact (INV-2) ; réessayer relance l'installation.
+- **Bord — relance après installation interrompue** : la garde existante s'applique (root mémorisé sans skills → erreur honnête E02-REQ-05) ; traitement exact au design d'epic (Winston).
+
+La whitelist Annexe A reste statique : installer BMAD n'étend aucun droit d'exécution du moteur (AD-12/13 inchangés). Référence : [AD-26 — Bootstrap BMad à la création](../../program-bmastudio-cockpit/decision-record-bootstrap-projet-neuf/decision-record-bootstrap-projet-neuf.md).
 
 ## Réglages → Serveur d'inférence (contrat figé, transporté de la v1/brief)
 
