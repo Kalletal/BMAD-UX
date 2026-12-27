@@ -952,9 +952,17 @@ fn peindre_dock(
     let label = format!("ÉPICS · {n}");
     let g_un_seul = galley(ui, "É", 10.5, super::MUTED);
     let pas_ligne = g_un_seul.size().y + 2.0 * p;
-    let h_tab = pas_ligne * label.chars().count() as f32 + 28.0 * p;
+    let col_h = pas_ligne * label.chars().count() as f32;
     let w_tab = 30.0 * p;
     let w_panel = 316.0 * p;
+    // Backlog 15 (Gilles 2026-12-28) : hauteur du dock = 3× la hauteur actuelle (vide 62 → 186 px)
+    // et languette pleine hauteur du dock — la correspondance qui manquait (« la hauteur de la
+    // languette ne correspond pas à la hauteur du dock »). Comp : le flex `.dockwrap` étire
+    // `.epictab` à la hauteur du panel (dashboard-native.html ligne 114-115). Garde-fou :
+    // hauteur utile du dashboard (la formule brute débordait l'écran à 3 cartes).
+    // Comportement (hover/clic/épingle/glisse) inchangé.
+    let h_panel = ((46.0 + 82.0 * n as f32 + 16.0) * 3.0 * p).min(rect.height() - 60.0 * p);
+    let h_tab = h_panel;
     // Languette à sa position de repos OUVERT : adjacente À GAUCHE du panel (correction Gilles
     // 2026-12-28 sur `captures/dock.png`). Caché (e=0), le décalage +largeur du panel la ramène
     // seule au bord droit de la fenêtre.
@@ -1024,7 +1032,7 @@ fn peindre_dock(
     } else {
         super::MUTED
     };
-    let mut y = rect_tab.top() + 14.0 * p;
+    let mut y = rect_tab.center().y - col_h / 2.0; // colonne recentrée (languette = hauteur du dock).
     for c in label.chars() {
         let g = galley(ui, &c.to_string(), 10.5, couleur_tab);
         painter.galley(pos2(rect_tab.center().x - g.size().x * 0.5, y), g, couleur_tab);
@@ -1032,8 +1040,6 @@ fn peindre_dock(
     }
 
     let pad = 16.0 * p;
-    // Hauteur : micro + cartes (chaque carte ≈ 74 px) + marge.
-    let h_panel = (46.0 + 82.0 * n as f32 + 16.0) * p;
     if e <= 0.003 {
         etat.dock_survol = false; // entièrement caché : rien à maintenir ouvert.
         return;
