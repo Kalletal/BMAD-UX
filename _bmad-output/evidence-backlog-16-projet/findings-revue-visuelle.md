@@ -363,3 +363,21 @@ lignes contiguës, nouvelle sélection active (**31** `31-reselection-annule-cre
 
 Nettoyage : instance de vérification terminée ; fixture supprimée ; instances debug de Gilles
 intactes.
+
+## Addendum — puce du hub en carré : cercle vectoriel (finding latent tracé, confirmé Gilles 2026-12-27)
+
+Gilles : « Un carré apparaît encore ici » (capture annotée de la ligne d'état du hub,
+« ● 0 travaillent · 0 à la table »). C'est le finding latent tracé à l'addendum « glyphes » :
+le « ● » U+25CF est absent d'Ubuntu-Light (police proportionnelle embarquée d'egui).
+
+**Correctif** (`dashboard.rs`) : `hub_stat` ne contient plus le glyphe (« N travaillent · M à la
+table » + « — complète ») ; la puce du comp `.hub .d` est PEINTE AU VECTOR (`circle_filled`,
+rayon 2.6 px) — même décision que la flèche « ← Sessions » et le « + » ASCII : le wording du comp
+survit sans dépendance de glyphe. Le miroir INV-2 est conservé : puce FAINT au repos, ACCENT ssi
+`en_cours > 0`. Le groupe [puce + jour + texte] reste centré sur le hub. Wording pinné mis à
+jour (`hub_stat_wording`). Workspace : **505 tests verts, 0 warning**.
+
+**Re-vérification visuelle** (HOME réel, cockpit) : rond gris net devant « 0 travaillent · 0 à la
+table », aucun carré (**32** `32-hub-puce-vectorielle.png`).
+
+Nettoyage : instance de vérification terminée ; instances debug de Gilles intactes.

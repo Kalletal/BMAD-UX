@@ -287,11 +287,12 @@ pub fn epics_dock(arbres: &ArbresDisque, hero: Option<&HeroStory>) -> Vec<CarteE
         .collect()
 }
 
-/// Ligne d'état du hub (comp `.hub .d`) : « ● N travaillent · M à la table » + « — complète »
-/// au plafond. Pure.
+/// Ligne d'état du hub (comp `.hub .d`) : « N travaillent · M à la table » + « — complète » au
+/// plafond. Pure. La puce « ● » du comp est PEINTE AU VECTOR (cercle) : U+25CF est un tofu de la
+/// police embarquée (carré signalé Gilles 2026-12-27) — le wording survit sans glyphe.
 pub fn hub_stat(travaille: usize, a_table: usize) -> String {
     let complete = if a_table >= MAX_SEATS { " — complète" } else { "" };
-    format!("● {travaille} travaillent · {a_table} à la table{complete}")
+    format!("{travaille} travaillent · {a_table} à la table{complete}")
 }
 
 /// Rayons de l'ellipse des sièges, en % du stage — formule du comp `ellipse(n)` (l'ellipse
@@ -856,10 +857,19 @@ fn peindre_table(
     let g_hub = galley(ui, "Table ronde", 21.0, super::TEXT);
     galley_gras(ui, pos2(centre.x - g_hub.size().x * 0.5, centre.y - 26.0 * p), "Table ronde", 21.0, super::TEXT);
     let stat = hub_stat(en_cours, n);
-    // Miroir INV-2 : « ● 0 travaillent » ne porte AUCUN accent — FAINT au repos, ACCENT ssi > 0.
+    // Miroir INV-2 : « 0 travaillent » ne porte AUCUN accent — FAINT au repos, ACCENT ssi > 0.
     let couleur_stat = if en_cours == 0 { super::FAINT } else { super::ACCENT };
+    // Puce VECTORIELLE au cercle (le « ● » U+25CF est un tofu de la police embarquée — carré
+    // signalé Gilles 2026-12-27 ; même décision que la flèche « ← Sessions » et le « + » ASCII).
+    // Le groupe [puce + jour + texte] reste centré sur le hub comme avant.
     let g_stat = galley(ui, &stat, 10.8, couleur_stat);
-    galley_gras(ui, pos2(centre.x - g_stat.size().x * 0.5, centre.y + 4.0 * p), &stat, 10.8, couleur_stat);
+    let r_puce = 2.6 * p;
+    let jour = 6.0 * p;
+    let total = r_puce * 2.0 + jour + g_stat.size().x;
+    let x0 = centre.x - total * 0.5;
+    let y_stat = centre.y + 4.0 * p;
+    painter.circle_filled(pos2(x0 + r_puce, y_stat + g_stat.size().y * 0.5), r_puce, couleur_stat);
+    galley_gras(ui, pos2(x0 + r_puce * 2.0 + jour, y_stat), &stat, 10.8, couleur_stat);
 
     // Cartes agents autour (comp `.tile` 182 px ; working = liseré accent).
     let w_tile = 182.0 * p;
@@ -1352,8 +1362,8 @@ mod tests {
     /// Hub : wording du comp + mention « complète » au plafond.
     #[test]
     fn hub_stat_wording() {
-        assert_eq!(hub_stat(3, 9), "● 3 travaillent · 9 à la table");
-        assert_eq!(hub_stat(0, 12), "● 0 travaillent · 12 à la table — complète");
+        assert_eq!(hub_stat(3, 9), "3 travaillent · 9 à la table");
+        assert_eq!(hub_stat(0, 12), "0 travaillent · 12 à la table — complète");
     }
 
     /// E14-REQ-03 — non-régression : le chip de DÉMO a disparu du code (Id + libellé pinnés).
