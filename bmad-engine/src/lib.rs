@@ -1086,6 +1086,58 @@ fn est_corrige(messages: &[MessageWire], specs_est: usize, facteur: f64) -> usiz
     (brut as f64 * facteur) as usize
 }
 
+/// Message de l'arrêt typé `budget` — DIAGNOSTIQUE et ACTIONNABLE (décision Gilles 2026-12-28,
+/// option D : le gate et AD-21 pt 4 sont inchangés, seule la cause devient compréhensible).
+/// Trois causes distinctes, toutes mesurées AU FACTEUR COURANT (même échelle que le gate) :
+/// les schémas seuls au-dessus du budget (fixes — aucun compactage ne peut sauver le tour),
+/// les messages seuls au-dessus du budget (cœur incompactable : system + échanges en vol +
+/// message courant), ou le CUMUL des deux (ni l'un ni l'autre seul ne dépasse). Le message
+/// nomme la cause réelle et le tip de déblocage correspondant — jamais un « cœur » par défaut.
+fn message_erreur_budget(
+    budget: usize,
+    specs_est: usize,
+    nb_specs: usize,
+    nb_mcp: usize,
+    nb_web: usize,
+    facteur: f64,
+    messages_est: usize,
+) -> String {
+    let specs_corrige = (specs_est as f64 * facteur) as usize;
+    let messages_corrige = (messages_est as f64 * facteur) as usize;
+    if specs_corrige > budget {
+        let mut parties: Vec<String> = Vec::new();
+        if nb_mcp > 0 {
+            parties.push(format!("{nb_mcp} MCP"));
+        }
+        if nb_web > 0 {
+            parties.push(format!("{nb_web} recherche web"));
+        }
+        let detail = if parties.is_empty() {
+            format!("les schémas des {nb_specs} outils publiés")
+        } else {
+            format!("les schémas des {nb_specs} outils publiés ({} en plus des outils cœur)", parties.join(", "))
+        };
+        let tip = if nb_mcp > 0 || nb_web > 0 {
+            "Débloque : décoche des outils dans Réglages > Serveurs MCP, ou relève le budget de contexte dans Réglages > Serveur d'inférence."
+        } else {
+            "Débloque : relève le budget de contexte dans Réglages > Serveur d'inférence."
+        };
+        return format!(
+            "{detail} pèsent ~{specs_corrige} tokens estimés (facteur de sécurité ×{facteur} sur {specs_est} estimés bruts) — plus que le budget de {budget} tokens. Le compactage ne peut rien retirer : les schémas sont fixes, seul l'historique se résume. {tip}"
+        );
+    }
+    if messages_corrige > budget {
+        return format!(
+            "le contexte dépasse le budget de {budget} tokens estimés (cœur incompactable : system, échanges en vol et message courant compris, ~{messages_corrige} tokens estimés de messages au facteur de sécurité ×{facteur}). Débloque : relève le budget de contexte dans Réglages > Serveur d'inférence, ou décoche des outils dans Réglages > Serveurs MCP."
+        );
+    }
+    // Cumul : ni les schémas ni les messages seuls ne dépassent — c'est leur somme (au facteur
+    // courant) qui dépasse le budget ; le dire tel quel, sans accuser le cœur.
+    format!(
+        "le contexte dépasse le budget de {budget} tokens estimés : schémas d'outils (~{specs_corrige} tokens estimés) + messages (~{messages_corrige} tokens estimés) au facteur de sécurité ×{facteur} — ni les schémas ni les messages seuls ne dépassent, c'est leur cumul. Débloque : décoche des outils dans Réglages > Serveurs MCP, ou relève le budget de contexte dans Réglages > Serveur d'inférence."
+    )
+}
+
 /// AD-21 point 4 — auto-calibration honnête depuis l'usage serveur : `usage.prompt` ÷ estimation
 /// d'avant-envoi DE CET appel (messages assemblés + specs — Constats b, pas le seul message
 /// utilisateur), clamp [1 ; 4] — jamais en dessous de 1. Estimation nulle → pas de recalage ;
@@ -1401,7 +1453,7 @@ async fn tour(
     if session.modele.is_empty() {
         let cause = CauseEchec::ErreurFlux {
             code: "modele_non_choisi".to_owned(),
-            message: "aucun modèle n'est encore choisi (Réglages → Serveur d'inférence)".to_owned(),
+            message: "aucun modèle n'est encore choisi (Réglages > Serveur d'inférence)".to_owned(),
         };
         echouer(&session, &cle, &evt_tx, tour, cause, String::new()).await;
         return;
@@ -1458,15 +1510,22 @@ async fn tour(
         // autres — leurs specs entrent dans la mesure corrigée ici.
         let selection_mcp = registre.mcp.selection_effective(session.selection_mcp.as_ref());
         let mut specs = specs_core.clone();
-        specs.extend(registre.mcp.specs_assemblees(&selection_mcp));
+        let specs_mcp = registre.mcp.specs_assemblees(&selection_mcp);
+        let nb_mcp = specs_mcp.len(); // compté à l'assemblage — jamais déduit par soustraction.
+        specs.extend(specs_mcp);
         // E13 S1 (AD-22 point 5) — NIVEAU 1 du zéro émission (E13-REQ-01) : les specs `web_search`
         // /`fetch_url` ne sont publiées QUE switch « Recherche web des agents » activé (miroité
         // par `ConfigurerMcp`) ; éteint (défaut), le corps du POST porte cœur + MCP seulement et
         // la détection du switch ne déclenche RIEN (INV-1 — zéro appel sortant). Les specs web
         // comptent au budget AD-20/21 : elles sont dans `specs` AVANT la mesure corrigée ici.
-        if registre.mcp.recherche_web().actif {
-            specs.extend(bmad_core::outils::specs_web());
-        }
+        let nb_web = if registre.mcp.recherche_web().actif {
+            let web = bmad_core::outils::specs_web();
+            let n = web.len();
+            specs.extend(web);
+            n
+        } else {
+            0
+        };
         let specs_est = est_tokens(&serde_json::to_string(&specs).unwrap_or_default());
         // AD-21 point 4 — mesure CORRIGÉE au gate : (messages assemblés + specs outils) × facteur.
         let corrige = est_corrige(&travail, specs_est, facteur);
@@ -1587,9 +1646,10 @@ async fn tour(
             // 5) Arrêt typé `budget` — réservé aux cœurs INCOMPACTABLES : même system + échanges
             // en vol + message courant au-dessus du budget (compte corrigé). Idiom E06 préservé.
             if final_corrige > budget {
+                let messages_est: usize = travail.iter().map(est_message).sum();
                 let cause = CauseEchec::ErreurFlux {
                     code: "budget".to_owned(),
-                    message: format!("le contexte dépasse le budget provisoire de {budget} tokens estimés (cœur incompactable : system, échanges en vol et message courant compris)"),
+                    message: message_erreur_budget(budget, specs_est, specs.len(), nb_mcp, nb_web, facteur, messages_est),
                 };
                 echouer(&session, &cle, &evt_tx, tour, cause, texte_tour).await;
                 return;
@@ -2133,6 +2193,36 @@ mod tests {
         assert_eq!(recalibrer_facteur(2.5, 5, 10), 1.0, "jamais en dessous de 1");
         assert_eq!(recalibrer_facteur(2.5, 20, 10), 2.0, "recalage nominal usage ÷ estimation");
         assert_eq!(recalibrer_facteur(3.0, 7, 0), 3.0, "estimation nulle → pas de recalage");
+    }
+
+    /// Décision Gilles 2026-12-28 (option D) — l'erreur `budget` nomme la cause réelle, au
+    /// facteur courant : schémas seuls (19 MCP + 2 web : 22 929 est. ×2,5 = 57 322) → schémas +
+    /// tip décocher/relever ; messages seuls → cœur ; cumul → cumul, jamais un faux « cœur ».
+    #[test]
+    fn message_erreur_budget_specs_fixes_et_coeur() {
+        let m = message_erreur_budget(16_384, 22_929, 26, 19, 2, 2.5, 12);
+        assert!(m.contains("26 outils publiés"), "{m}");
+        assert!(m.contains("19 MCP, 2 recherche web"), "comptage séparé MCP/web : {m}");
+        assert!(m.contains("57322"), "coût corrigé nommé : {m}");
+        assert!(m.contains("16384"), "budget nommé : {m}");
+        assert!(m.contains("Réglages > Serveurs MCP"), "tip décocher : {m}");
+        assert!(m.contains("Le compactage ne peut rien retirer"), "honnêteté sur le compactage : {m}");
+        // Schémas seuls, aucun MCP ni web (outils cœur uniquement) : tip budget seul.
+        let coeur_outils = message_erreur_budget(16_384, 20_000, 5, 0, 0, 1.0, 10);
+        assert!(coeur_outils.contains("20000"), "{coeur_outils}");
+        assert!(coeur_outils.contains("facteur de sécurité ×1"), "facteur non défaut rendu : {coeur_outils}");
+        assert!(!coeur_outils.contains("Serveurs MCP"), "pas de faux tip MCP : {coeur_outils}");
+        // Messages seuls au-dessus du budget : cœur, coût CORRIGÉ (20 000 × 2,5 = 50 000).
+        let coeur = message_erreur_budget(16_384, 1_000, 5, 0, 0, 2.5, 20_000);
+        assert!(coeur.contains("cœur incompactable"), "{coeur}");
+        assert!(coeur.contains("50000"), "coût corrigé des messages : {coeur}");
+        // Cumul : schémas 10 000 + messages 10 000 (×1) > 16 384, ni l'un ni l'autre seul.
+        let cumul = message_erreur_budget(16_384, 10_000, 5, 0, 0, 1.0, 10_000);
+        assert!(cumul.contains("c'est leur cumul"), "{cumul}");
+        assert!(!cumul.contains("cœur incompactable"), "pas de faux cœur sur un cumul : {cumul}");
+        // Borne : schémas exactement au budget → cumul, pas schémas seuls.
+        let borne = message_erreur_budget(16_384, 16_384, 5, 0, 0, 1.0, 10);
+        assert!(borne.contains("c'est leur cumul"), "égalité = cumul : {borne}");
     }
 
     /// AD-20/AD-21 — délestage : les paires textuelles les plus anciennes sautent d'abord (comptes

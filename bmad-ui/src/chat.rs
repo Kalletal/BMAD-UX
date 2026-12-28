@@ -61,10 +61,16 @@ pub const W_ENVOYER: &str = "Envoyer";
 pub const W_PIED: &str = "Échap referme · clic hors panneau";
 pub const W_HINT_COMPOSER: &str = "Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne";
 
-// --- Wordings de « ＋ Nouvelle conversation » (comp cockpit-flux-conversation.html, verbatim) -----
+// --- Wordings de « + Nouvelle conversation » (comp cockpit-flux-conversation.html, verbatim) ------
 
 /// Bouton d'en-tête — entre la micro-caption tokens et le ✕ (comp validé Gilles 2026-12-28).
-pub const W_NOUVELLE_CONVERSATION: &str = "＋ Nouvelle conversation";
+/// Libellé SEUL : le `+` est dessiné en deux traits par le painter (jamais un glyphe de police —
+/// le `＋` U+FF0B est un tofu dans la police embarquée d'egui, carré bleu constaté 2026-12-28).
+pub const W_NOUVELLE_CONVERSATION: &str = "Nouvelle conversation";
+/// Emprise du `+` dessiné (px à `p` = 1) — partagée par la peinture et la géométrie du bouton.
+const EMPRISE_PLUS: f32 = 11.0;
+/// Écart entre le `+` dessiné et le libellé (px à `p` = 1).
+const ECART_PLUS_TEXTE: f32 = 4.0;
 /// Bouton primaire du bandeau de confirmation (accent, idiome AD-36).
 pub const W_EFFACER_CONVERSATION: &str = "Effacer la conversation";
 /// Bouton fantôme du bandeau de confirmation.
@@ -1135,7 +1141,7 @@ fn peindre_entete(
         ui.painter().line_segment([pos2(rect_x.max.x - m, rect_x.min.y + m), pos2(rect_x.min.x + m, rect_x.max.y - m)], stroke);
     }
 
-    // Story 3.2 — « ＋ Nouvelle conversation » : inséré ENTRE la micro-caption tokens et le ✕
+    // Story 3.2 — « + Nouvelle conversation » : inséré ENTRE la micro-caption tokens et le ✕
     // (comp validé). La caption se décale à gauche du bouton ; le clic ne fait que remonter le
     // geste — le shell décide (bandeau / signal vierge, jamais d'effacement au clic nu).
     let rect_btn = rect_bouton_nouvelle_conversation(ui, rect, pad, entree_h, p);
@@ -1149,8 +1155,7 @@ fn peindre_entete(
         gestes.nouvelle_conversation = true;
     }
     let survol = resp.hovered();
-    let g_plus = galley(ui, &W_NOUVELLE_CONVERSATION[..3], 12.0, teinte(super::ACCENT, alpha)); // « ＋ » (3 octets UTF-8).
-    let g_texte = galley(ui, &W_NOUVELLE_CONVERSATION[3..], 11.5, teinte(if survol { super::TEXT } else { super::MUTED }, alpha));
+    let g_texte = galley(ui, W_NOUVELLE_CONVERSATION, 11.5, teinte(if survol { super::TEXT } else { super::MUTED }, alpha));
     ui.painter().rect_filled(rect_btn, r_btn, teinte(if survol { accent_soft() } else { super::P2 }, alpha));
     ui.painter().rect_stroke(
         rect_btn,
@@ -1158,10 +1163,22 @@ fn peindre_entete(
         Stroke::new(p, teinte(if survol { super::ACCENT } else { super::LINE }, alpha * if survol { 0.55 } else { 1.0 })),
         egui::StrokeKind::Inside,
     );
-    let (largeur_plus, hauteur_texte) = (g_plus.size().x, g_texte.size().y);
-    let x_texte = rect_btn.center().x - (largeur_plus + g_texte.size().x) * 0.5;
-    ui.painter().galley(pos2(x_texte, rect_btn.center().y - hauteur_texte * 0.5), g_plus, teinte(super::ACCENT, alpha));
-    ui.painter().galley(pos2(x_texte + largeur_plus, rect_btn.center().y - hauteur_texte * 0.5), g_texte, teinte(if survol { super::TEXT } else { super::MUTED }, alpha));
+    // `+` dessiné en deux traits (idiome du ✕ ci-dessus) : aucun glyphe de police, donc
+    // aucun tofu possible — le signe est géométrique, pas typographique.
+    let emprise = EMPRISE_PLUS * p;
+    let x_plus = rect_btn.center().x - (emprise + ECART_PLUS_TEXTE * p + g_texte.size().x) * 0.5;
+    let cy = rect_btn.center().y;
+    let stroke_plus = Stroke::new(1.6 * p, teinte(super::ACCENT, alpha));
+    ui.painter().line_segment([pos2(x_plus, cy), pos2(x_plus + emprise, cy)], stroke_plus);
+    ui.painter().line_segment(
+        [pos2(x_plus + emprise * 0.5, cy - emprise * 0.5), pos2(x_plus + emprise * 0.5, cy + emprise * 0.5)],
+        stroke_plus,
+    );
+    ui.painter().galley(
+        pos2(x_plus + emprise + ECART_PLUS_TEXTE * p, cy - g_texte.size().y * 0.5),
+        g_texte,
+        teinte(if survol { super::TEXT } else { super::MUTED }, alpha),
+    );
 
     // Micro-caption tokens (E06-REQ-04) : « N tok », masquée tant qu'aucun token n'est dépensé ;
     // le « · X % du contexte » suit le budget résolu que `chat_args` passe TOUJOURS (`Some`
@@ -1177,13 +1194,12 @@ fn peindre_entete(
     }
 }
 
-/// Géométrie du bouton « ＋ Nouvelle conversation » (en-tête, entre caption et ✕) : hauteur
-/// 28 px, largeur = « ＋ » accent + libellé + 26 px de padding horizontal, bord droit à
-/// 10 px du ✕. Pure — partagée par la peinture et les tests de routage.
+/// Géométrie du bouton « + Nouvelle conversation » (en-tête, entre caption et ✕) : hauteur
+/// 28 px, largeur = emprise du `+` dessiné + écart + libellé + 26 px de padding horizontal,
+/// bord droit à 10 px du ✕. Pure — partagée par la peinture et les tests de routage.
 pub fn rect_bouton_nouvelle_conversation(ui: &egui::Ui, rect: Rect, pad: f32, entree_h: f32, p: f32) -> Rect {
-    let g_plus = galley(ui, &W_NOUVELLE_CONVERSATION[..3], 12.0, Color32::WHITE);
-    let g_texte = galley(ui, &W_NOUVELLE_CONVERSATION[3..], 11.5, Color32::WHITE);
-    let largeur = g_plus.size().x + g_texte.size().x + 26.0 * p;
+    let g_texte = galley(ui, W_NOUVELLE_CONVERSATION, 11.5, Color32::WHITE);
+    let largeur = EMPRISE_PLUS * p + ECART_PLUS_TEXTE * p + g_texte.size().x + 26.0 * p;
     let hauteur = 28.0 * p;
     Rect::from_min_size(
         pos2(rect.right() - pad - 26.0 * p - 10.0 * p - largeur, rect.top() + (entree_h - hauteur) * 0.5),
@@ -2856,29 +2872,41 @@ mod tests {
             "Effacer cette conversation avec Winston ? Le fil est supprimé — les fichiers générés restent sur disque. Ton brouillon en cours sera aussi effacé."
         );
         assert_eq!(W_DEJA_VIERGE, "Conversation déjà vierge — rien à effacer. Le fichier ne naît qu'au premier envoi.");
-        assert_eq!(W_NOUVELLE_CONVERSATION, "＋ Nouvelle conversation");
+        assert_eq!(W_NOUVELLE_CONVERSATION, "Nouvelle conversation", "libellé seul : le `+` est dessiné, pas un glyphe");
+        assert!(!W_NOUVELLE_CONVERSATION.contains('＋'), "jamais le glyphe pleine chasse U+FF0B (tofu)");
         assert_eq!(W_EFFACER_CONVERSATION, "Effacer la conversation");
         assert_eq!(W_ANNULER, "Annuler");
     }
 
-    /// Géométrie en-tête : le bouton « ＋ Nouvelle conversation » est à droite du ✕-moins-10px,
+    /// Géométrie en-tête : le bouton « + Nouvelle conversation » est à droite du ✕-moins-10px,
     /// donc la caption tokens se place à SA gauche (tokens + ✕ restent visibles, REQ-04).
     #[test]
     fn geometrie_bouton_nouvelle_conversation() {
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
-        let mut rect_btn = egui::Rect::NOTHING;
-        let _ = ctx.run(
-            egui::RawInput { screen_rect: Some(rect), events: vec![], ..Default::default() },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    rect_btn = rect_bouton_nouvelle_conversation(ui, rect, 20.0, 62.0, 1.0);
-                });
-            },
-        );
-        assert_eq!(rect_btn.height(), 28.0);
-        assert!((rect_btn.max.x - (rect.right() - 20.0 - 26.0 - 10.0)).abs() < 0.01, "bord droit à 10 px du ✕");
-        assert!(rect_btn.width() > 120.0, "libellé complet, jamais tronqué");
+        // Largeur EXACTE : emprise du `+` dessiné + écart + libellé + padding 26 — la source
+        // unique partagée par la peinture ; à `p` = 1 puis à `p` = 2 (échelle).
+        for (p, hauteur) in [(1.0_f32, 28.0_f32), (2.0, 56.0)] {
+            let mut rect_btn = egui::Rect::NOTHING;
+            let mut largeur_libelle = 0.0_f32;
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(rect), events: vec![], ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        rect_btn = rect_bouton_nouvelle_conversation(ui, rect, 20.0 * p, 62.0 * p, p);
+                        largeur_libelle = galley(ui, W_NOUVELLE_CONVERSATION, 11.5, Color32::WHITE).size().x;
+                    });
+                },
+            );
+            assert_eq!(rect_btn.height(), hauteur);
+            assert!((rect_btn.max.x - (rect.right() - 20.0 * p - 26.0 * p - 10.0 * p)).abs() < 0.01, "bord droit à 10 px du ✕ (p = {p})");
+            assert!(
+                (rect_btn.width() - (EMPRISE_PLUS * p + ECART_PLUS_TEXTE * p + largeur_libelle + 26.0 * p)).abs() < 0.01,
+                "largeur = emprise `+` + écart + libellé + padding (p = {p}) : {} vs {}",
+                rect_btn.width(),
+                EMPRISE_PLUS * p + ECART_PLUS_TEXTE * p + largeur_libelle + 26.0 * p,
+            );
+        }
     }
 
     /// Routage headless : clic bouton en-tête → `nouvelle_conversation` ; avec le bandeau
