@@ -1,0 +1,4 @@
+# BMAStudio — mémoire du projet ouvert (hors du repo du projet, décision 2026-12-19).
+# Clôturer un projet efface ce fichier ; « Créer le projet ici » pose projet_nouveau.
+racine = /home/gilles/Documents/Test
+projet_nouveau = false

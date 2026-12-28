@@ -208,20 +208,25 @@ pub struct Confirmation {
     pub payloads: Vec<String>,
 }
 
-/// E15 S1 (seam 4 arch-epic) — état d'installation du bouton « Créer le projet ici ».
-/// `Echec` est la seam de contrat S2 (bouton « Réessayer » dédié) — NON câblée en S1 : l'échec
-/// du worker retombe sur la ligne typée existante (REQ-14) + bouton au repos, re-clic = relance
-/// complète (décision Gilles — découpe approuvée, note epic « domaines de vérification séparés »).
+/// E15 S1/S2 (seam 4 arch-epic) — état d'installation du bouton « Créer le projet ici ».
+/// Contrat S2 câblé : `Echec` est un état À PART ENTIÈRE des quatre d'EXPERIENCE.md (« Échec :
+/// ligne d'erreur typée … plus bouton « Réessayer » (idiome Réglages), panneau intact ») — le
+/// bouton n'est peint QUE là. L'échec du worker (`Err`) et sa mort (`Disconnected`) retombent
+/// tous deux ici : rien n'a été posé, relançable (INV-2 — jamais d'« Installation… » figé).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum EtatInstallation {
     #[default]
     Repos,
     /// Thread worker en vol (AD-35) : bouton désactivé pulsé « Installation… », pied désactivé.
     Occupe,
-    /// Seam S2 — jamais posée en S1 (voir ci-dessus).
-    #[allow(dead_code)]
+    /// E15 S2 (INV-2) — échec typé : ligne REQ-14 + bouton « Réessayer » (cycle COMPLET rejoué
+    /// sur le root pinné, REQ-05b). Tout geste de sélection efface l'état (→ Repos) : la cible
+    /// pinnée de la relance devient inatteignable (matrice INV-2).
     Echec(String),
 }
+
+/// E15 S2 (EXPERIENCE.md « Échec ») — bouton de relance dédié : copy FIGÉE,idiome Réglages.
+pub const W_REESSAYER: &str = "Réessayer";
 
 /// Wording FIGÉ de l'état occupé (comp `.btn-primary.busy` + EXPERIENCE.md « Installation à la
 /// création ») — repris tels quels, contrat gagné.
@@ -438,6 +443,17 @@ impl EtatPanneauProjet {
         }
         self.selection = Some(chemin);
         self.erreur = None; // idiome comp : tout geste de sélection efface la ligne d'erreur.
+        self.effacer_echec(); // E15 S2 (matrice INV-2) : idiom étendu à l'état `Echec`.
+    }
+
+    /// E15 S2 (matrice INV-2) — « tout geste de sélection efface la ligne typée » étendu à
+    /// l'état : un [`EtatInstallation::Echec`] redevient [`EtatInstallation::Repos`]. La cible
+    /// pinnée de la relance (`installation_courante` côté shell) devient alors inatteignable —
+    /// le routage [`plan_reessayer`](crate::plan_reessayer) exige l'état `Echec`.
+    fn effacer_echec(&mut self) {
+        if matches!(self.installation, EtatInstallation::Echec(_)) {
+            self.installation = EtatInstallation::Repos;
+        }
     }
 
     /// ↑↓ dans l'arborescence (REQ-10) — déplace la sélection sur les lignes aplatie ; sans
@@ -513,6 +529,7 @@ impl EtatPanneauProjet {
             return;
         }
         self.erreur = None;
+        self.effacer_echec(); // E15 S2 (matrice INV-2) : la miette 0 (« aucune sélection ») aussi.
         if index == 0 {
             self.selection = None;
             return;
@@ -552,6 +569,10 @@ impl EtatPanneauProjet {
         }
         self.creation = Some(Creation { nom: W_NOM_DEFAUT.to_owned(), focus_pris: false });
         self.erreur = None;
+        // E15 S2 (matrice INV-2) — ouvrir le champ nommé change d'intention : idiom « tout geste
+        // qui efface la ligne typée » étendu à l'état — sinon « Réessayer » se peindrait à côté
+        // d'une erreur de création non-installation et le message d'échec d'origine serait perdu.
+        self.effacer_echec();
         // La vue NE BOUGE PAS à l'ouverture du champ (décision Gilles 2026-12-27 : « il ne faut
         // pas qu'il bouge ») — ni reset en tête ni saut one-shot vers le champ.
     }
@@ -735,6 +756,11 @@ pub struct GestesPanneauProjet {
     pub confirmer: bool,
     /// E15 S1 (AD-36 cas B) — Échap/✕ de la confirmation : annuler (rien d'écrit, panneau intact).
     pub annuler_confirmation: bool,
+    /// E15 S2 (REQ-05b) — clic « Réessayer » (état [`EtatInstallation::Echec`], souris seule —
+    /// le cycle Tab clavier est gelé, le chemin clavier existant reste « Créer le projet ici »).
+    /// Le shell route par [`plan_reessayer`](crate::plan_reessayer) : root pinné + options
+    /// mémorisées, cycle COMPLET rejoué (jamais de reprise partielle — seam 2).
+    pub reessayer: bool,
 }
 
 // --- Peinture --------------------------------------------------------------------------------------
@@ -1149,7 +1175,6 @@ fn peindre_liste(
     lignes: &[LigneArbre],
     gestes: &mut GestesPanneauProjet,
 ) {
-    let _ = gestes;
     // Chrome de la zone liste : padding 4 px haut/bas (comp `.rows{padding:4px 0}`).
     let contenu = Rect::from_min_max(
         pos2(zone.left(), zone.top() + 4.0 * p),
@@ -1170,15 +1195,49 @@ fn peindre_liste(
     let peinture = ui.painter().with_clip_rect(contenu);
 
     // Ligne d'erreur typée en tête de liste (REQ-14 — comp `.error-row` : icône « ! » + cause,
-    // panneau intact).
+    // panneau intact). E15 S2 : en état [`EtatInstallation::Echec`], le message se replie à la
+    // largeur restante et le bouton outline « Réessayer » (idiome Réglages) tient la droite —
+    // le SEUL widget neuf des quatre états EXPERIENCE.md, visible en état Échec seulement.
     if let Some(erreur) = &etat.erreur {
         let y_erreur = contenu.top() - etat.scroll;
         let rect_erreur = Rect::from_min_size(pos2(contenu.left() + 8.0 * p, y_erreur), egui::vec2(contenu.width() - 16.0 * p, H_SAISIE * p));
-        let g = ui.ctx().fonts(|f| {
-            f.layout_no_wrap(erreur.clone(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::CLOSE_HOVER_TEXT)
+        let en_echec = matches!(etat.installation, EtatInstallation::Echec(_));
+        let g_reessayer = ui.ctx().fonts(|f| {
+            f.layout_no_wrap(W_REESSAYER.to_owned(), egui::FontId::new(11.0, egui::FontFamily::Proportional), super::TEXT)
         });
+        // Largeur RÉSERVÉE du bouton (mesure réelle + padding 11×2 du comp + gap) : 0 hors Échec.
+        let reserve = if en_echec {
+            g_reessayer.size().x + REESSAYER_PAD_X * 2.0 * p + GAP_REESSAYER * p
+        } else {
+            0.0
+        };
+        let x_texte = rect_erreur.left() + 22.0 * p;
+        let largeur_texte = (rect_erreur.right() - reserve - 8.0 * p - x_texte).max(40.0 * p);
+        let g = if en_echec {
+            // Message replié à la largeur restante (causes `reqwest` longues — Design Notes du
+            // plan) ; la ligne garde sa hauteur 36 px, le clip liste est inchangé.
+            let job = egui::text::LayoutJob {
+                text: erreur.clone(),
+                sections: vec![egui::text::LayoutSection {
+                    leading_space: 0.0,
+                    byte_range: 0..erreur.len(),
+                    format: egui::text::TextFormat {
+                        font_id: egui::FontId::new(11.5, egui::FontFamily::Proportional),
+                        color: super::CLOSE_HOVER_TEXT,
+                        ..Default::default()
+                    },
+                }],
+                wrap: egui::text::TextWrapping { max_width: largeur_texte, ..Default::default() },
+                ..Default::default()
+            };
+            ui.ctx().fonts(|f| f.layout_job(job))
+        } else {
+            ui.ctx().fonts(|f| {
+                f.layout_no_wrap(erreur.clone(), egui::FontId::new(11.5, egui::FontFamily::Proportional), super::CLOSE_HOVER_TEXT)
+            })
+        };
         peinture.galley(
-            pos2(rect_erreur.left() + 22.0 * p, rect_erreur.center().y - g.size().y * 0.5),
+            pos2(x_texte, rect_erreur.center().y - g.size().y * 0.5),
             g,
             super::CLOSE_HOVER_TEXT,
         );
@@ -1190,6 +1249,9 @@ fn peindre_liste(
             g_ponct,
             ERREUR_ICONE,
         );
+        if en_echec {
+            peindre_bouton_reessayer(ui, &peinture, rect_erreur, g_reessayer.size().x, actif, p, profondeur, gestes);
+        }
     }
 
     // Champ de création en place (REQ-12 — comp `.new-input` peint à sa position dans
@@ -1253,6 +1315,63 @@ fn peindre_liste(
                 }
             }
         }
+    }
+}
+
+/// E15 S2 — padding horizontal du bouton « Réessayer » (idiome outline Réglages `+ 22 px`) et
+/// gap entre le message replié et le bouton (gabarit libre — placement pixel délégué au builder).
+const REESSAYER_PAD_X: f32 = 11.0;
+/// Gap message↔bouton de la ligne d'échec.
+const GAP_REESSAYER: f32 = 10.0;
+
+/// Géométrie PURE du bouton « Réessayer » sur la ligne REQ-14 (état `Echec`) : droite de la
+/// ligne, hauteur 26 px (idiome Réglages), centré verticalement sur la ligne de 36 px. Pinée en
+/// test glue (clic) — la peinture ne fait que consommer ce rect.
+fn rect_bouton_reessayer(rect_ligne: Rect, largeur_bouton: f32, p: f32) -> Rect {
+    let hauteur = H_SAISIE_REESSAYER * p;
+    Rect::from_min_max(
+        pos2(rect_ligne.right() - largeur_bouton, rect_ligne.center().y - hauteur * 0.5),
+        pos2(rect_ligne.right(), rect_ligne.center().y + hauteur * 0.5),
+    )
+}
+
+/// Hauteur du bouton « Réessayer » (idiome Réglages outline : 26 px).
+const H_SAISIE_REESSAYER: f32 = 26.0;
+
+/// Bouton outline « Réessayer » (E15 S2, EXPERIENCE.md « Échec ») — idiome `peindre_bouton_outline`
+/// des Réglages : contour LINE, rayon 7 px, hauteur 26 px, hover = teinte dérivée du token texte
+/// (`gamma_multiply(0.10)` — jamais de RGB en dur). Clic → geste [`GestesPanneauProjet::reessayer`]
+/// (souris seule — le cycle Tab clavier est gelé, décision Gilles 2026-12-27).
+#[allow(clippy::too_many_arguments)]
+fn peindre_bouton_reessayer(
+    ui: &mut egui::Ui,
+    peinture: &egui::Painter,
+    rect_ligne: Rect,
+    largeur_texte: f32,
+    actif: bool,
+    p: f32,
+    profondeur: usize,
+    gestes: &mut GestesPanneauProjet,
+) {
+    let largeur_bouton = largeur_texte + REESSAYER_PAD_X * 2.0 * p;
+    let rect = rect_bouton_reessayer(rect_ligne, largeur_bouton, p);
+    let r = CornerRadius::same((7.0 * p).round() as u8);
+    let mut clic = false;
+    if actif {
+        let resp = ui.interact(rect, Id::new(("projet_bouton_reessayer", profondeur)), Sense::click());
+        if resp.hovered() {
+            peinture.rect_filled(rect, r, super::TEXT.gamma_multiply(0.10));
+        }
+        clic = resp.clicked();
+    }
+    peinture.rect_stroke(rect, r, Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
+    let g = ui.ctx().fonts(|f| {
+        f.layout_no_wrap(W_REESSAYER.to_owned(), egui::FontId::new(11.0, egui::FontFamily::Proportional), super::TEXT)
+    });
+    peinture.galley(rect.center() - g.size() * 0.5, g, super::TEXT);
+    if clic {
+        gestes.reessayer = true; // E15 S2 (REQ-05b) : le shell rejoue le cycle COMPLET sur le root pinné.
+        ui.ctx().request_repaint();
     }
 }
 
@@ -2702,6 +2821,122 @@ mod tests {
         // Panneau intact : la sélection survit (arborescence visible).
         assert_eq!(etat.selection, Some(home.join("alpha")), "arborescence intacte en état Occupe");
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// E15 S2 (matrice INV-2) — tout geste de sélection efface l'état `Echec` (→ Repos) :
+    /// la cible pinnée de la relance n'est plus atteignable. Sélection, ↓↑ (via `selectionner`),
+    /// miette 0 (« aucune sélection ») et « ＋ Nouveau dossier » (`lancer_creation` — changement
+    /// d'intention) passent tous par le même effacement ; hors `Echec`, les états Repos/Occupe
+    /// ne sont jamais touchés.
+    #[test]
+    fn selection_efface_etat_echec() {
+        let (mut etat, home) = fixture();
+        etat.installation = EtatInstallation::Echec("Réseau : coupure".to_owned());
+        etat.erreur = Some("Réseau : coupure".to_owned());
+        // Sélection d'un autre dossier : l'état Echec redevient Repos (ligne effacée aussi).
+        etat.selectionner(home.join("alpha"));
+        assert!(matches!(etat.installation, EtatInstallation::Repos), "sélection → Repos");
+        assert!(etat.erreur.is_none(), "idiome : la ligne typée est effacée");
+        // Occupe n'est JAMAIS effacé par un geste de sélection (worker en vol — AD-35).
+        etat.installation = EtatInstallation::Occupe;
+        etat.selectionner(home.join("bata"));
+        assert!(matches!(etat.installation, EtatInstallation::Occupe), "Occupe intact");
+        // Miette 0 (« aucune sélection ») : aussi un geste de sélection → efface Echec.
+        etat.installation = EtatInstallation::Echec("x".to_owned());
+        etat.clic_miette(0);
+        assert!(matches!(etat.installation, EtatInstallation::Repos), "miette 0 → Repos");
+        // ↓↑ clavier passe par `selectionner` : même effacement.
+        etat.installation = EtatInstallation::Echec("x".to_owned());
+        let lignes = etat.lignes();
+        etat.deplacer_selection(&lignes, 1);
+        assert!(matches!(etat.installation, EtatInstallation::Repos), "↑↓ → Repos");
+        // « ＋ Nouveau dossier » change d'intention : Echec → Repos — sinon le bouton
+        // « Réessayer » se peindrait à côté d'une erreur de création non-installation.
+        etat.installation = EtatInstallation::Echec("Réseau : coupure".to_owned());
+        etat.erreur = Some("Réseau : coupure".to_owned());
+        etat.lancer_creation();
+        assert!(matches!(etat.installation, EtatInstallation::Repos), "lancer_creation → Repos");
+        assert!(etat.creation.is_some(), "le champ nommé s'ouvre");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// E15 S2 (glue EXPERIENCE.md « Échec ») — le bouton « Réessayer » n'existe QU'EN état
+    /// `Echec` : son clic lève le geste `reessayer` ; hors `Echec` (Repos + même ligne typée),
+    /// le même clic ne lève RIEN (bouton absent — pas de zone fantôme).
+    #[test]
+    fn bouton_reessayer_echec_seulement_et_clic() {
+        use egui::{Event, PointerButton, RawInput};
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        static COMPTEUR_REC: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = COMPTEUR_REC.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home = std::env::temp_dir().join(format!("bmad-panneau-reessayer-{}-{}", std::process::id(), n));
+        std::fs::create_dir_all(home.join("alpha")).expect("fixture reessayer");
+        let message = "Réseau : coupure simulée — installation annulée, rien n'a été posé.".to_owned();
+        let mut etat = EtatPanneauProjet {
+            mode: Mode::Bloquant,
+            home: home.clone(),
+            selection: None,
+            deploies: HashSet::new(),
+            cache: HashMap::new(),
+            anims: HashMap::new(),
+            creation: None,
+            confirmation: None,
+            installation: EtatInstallation::Echec(message.clone()),
+            erreur: Some(message.clone()),
+            focus: ZoneFocus::default(),
+            scroll: 0.0,
+            gestes: GestesPanneauProjet::default(),
+        };
+        let frame = |events: Vec<Event>, etat: &mut EtatPanneauProjet, gestes_out: &mut GestesPanneauProjet| {
+            let _ = ctx.run(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                egui::Area::new(Id::new("panneau_reessayer_probe"))
+                    .fixed_pos(pos2(0.0, 0.0))
+                    .movable(false)
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        ui.allocate_rect(screen, egui::Sense::empty());
+                        let rect = Rect::from_min_size(pos2(320.0, 180.0), egui::vec2(LARGEUR, HAUTEUR));
+                        *gestes_out = peindre_panneau_projet(ui, rect, etat, true, 0);
+                    });
+            });
+        };
+        // Géométrie du bouton (p = 1) — MÊME calcul que `peindre_liste`/`rect_bouton_reessayer`.
+        let contenu = Rect::from_min_max(
+            pos2(320.0, 180.0 + H_BASCULE + H_TOOLBAR + 4.0),
+            pos2(960.0 - crate::SB_SLOT, 180.0 + HAUTEUR - H_PIED - 4.0),
+        );
+        let rect_erreur = Rect::from_min_size(pos2(contenu.left() + 8.0, contenu.top()), egui::vec2(contenu.width() - 16.0, H_SAISIE));
+        let mut gestes = GestesPanneauProjet::default();
+        for _ in 0..2 {
+            frame(vec![], &mut etat, &mut gestes); // chauffe : rects + polices du pass précédent.
+        }
+        // Mesure APRÈS la chauffe (les polices n'existent qu'après un premier `Context::run`).
+        let largeur_texte = ui_largeur_reessayer(&ctx);
+        let rect_bouton = rect_bouton_reessayer(rect_erreur, largeur_texte + 2.0 * REESSAYER_PAD_X, 1.0);
+        let clic = vec![
+            Event::PointerButton { pos: rect_bouton.center(), button: PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::default() },
+            Event::PointerButton { pos: rect_bouton.center(), button: PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::default() },
+        ];
+        frame(clic.clone(), &mut etat, &mut gestes);
+        assert!(gestes.reessayer, "clic « Réessayer » en état Echec → geste reessayer (REQ-05b)");
+        assert!(gestes.creer.is_none() && gestes.ouvrir.is_none(), "un seul geste par frame");
+        // Hors Echec (même ligne typée, bouton au repos S1) : le même clic ne lève RIEN.
+        etat.installation = EtatInstallation::Repos;
+        frame(vec![], &mut etat, &mut gestes);
+        frame(clic, &mut etat, &mut gestes);
+        assert!(!gestes.reessayer, "bouton absent hors Echec : pas de zone fantôme");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// Largeur mesurée du texte « Réessayer » (11 px) dans le contexte de test — même mesure que
+    /// la peinture (`ctx.fonts`), pour pinner le rect cliquable du test glue.
+    fn ui_largeur_reessayer(ctx: &egui::Context) -> f32 {
+        ctx.fonts(|f| {
+            f.layout_no_wrap(W_REESSAYER.to_owned(), egui::FontId::new(11.0, egui::FontFamily::Proportional), Color32::WHITE)
+                .size()
+                .x
+        })
     }
 
     /// Décision Gilles 2026-12-27 — l'édition du nom du nouveau dossier se fait EN PLACE dans le

@@ -673,8 +673,15 @@ struct BmaStudioApp {
     /// aucune installation en vol. Pompé chaque frame par [`BmaStudioApp::pomper_installation`].
     installation_rx: Option<std::sync::mpsc::Receiver<Result<bootstrap::VerrouPose, bootstrap::ErreurInstallation>>>,
     /// E15 S1 — root visé par l'installation en vol (consommé au succès : consommation mémoire
-    /// AD-33 + switch existant).
+    /// AD-33 + switch existant). E15 S2 : CONSERVÉ à l'échec (cible pinnée de la relance —
+    /// lu uniquement via [`plan_reessayer`], qui exige l'état `Echec` ; une sélection changeante
+    /// efface l'état → Repos et la valeur résiduelle devient inatteignable).
     installation_courante: Option<std::path::PathBuf>,
+    /// E15 S2 (REQ-05b) — options mémorisées de la tentative courante : « Réessayer » rejoue le
+    /// cycle COMPLET avec les MÊMES root + options que la tentative échouée (consentement déjà
+    /// donné — pas de re-prévol ni de re-confirmation ; le prévol INTERNE de `installer` garde
+    /// le cas A). Réécrites à chaque `demarrer_installation`.
+    installation_options: Option<bootstrap::OptionsInstallation>,
 }
 
 impl BmaStudioApp {
@@ -803,6 +810,7 @@ impl BmaStudioApp {
             chemin_memoire_force: None,
             installation_rx: None,
             installation_courante: None,
+            installation_options: None,
         };
         // E06 + E12 S2 (AD-18/C-2) — config effectif envoyée AU BOOT au moteur : `Configurer` +
         // `Souscrire` + `ConfigurerMcp` (le moteur ne lit JAMAIS la config app lui-même). Aucun
@@ -1001,6 +1009,7 @@ impl BmaStudioApp {
         // un canal déjà dropé — silencieux ; le root visé est consumed par `pomper_installation`).
         self.installation_rx = None;
         self.installation_courante = None;
+        self.installation_options = None; // E15 S2 — les options meurent avec la cible pinnée.
         // 8. Le projet est ouvert ; le panneau se referme (convergence D1).
         self.projet_ouvert = true;
         self.fermer_panneau_projet(ctx);
@@ -1046,6 +1055,9 @@ impl BmaStudioApp {
     /// ligne typée, aucun switch, aucune installation), puis état Occupe + thread worker std
     /// (AD-35, idiome `ping.rs`). `source` : seam injectable des tests ; `None` = source réelle
     /// (GitHub — AD-27/AD-28, INV-1 : zéro requête modèle, zéro token).
+    /// E15 S2 — les options sont MÉMORISÉES (`installation_options`) : « Réessayer » rejoue le
+    /// cycle COMPLET avec les mêmes root + options (le cas B — payloads non supprimés faute de
+    /// commit — les retrouve tels quels au commit).
     fn demarrer_installation(
         &mut self,
         ctx: &egui::Context,
@@ -1078,6 +1090,7 @@ impl BmaStudioApp {
             p.erreur = None;
         }
         self.installation_courante = Some(racine.clone());
+        self.installation_options = Some(bootstrap::OptionsInstallation { remplacer_payloads });
         let (tx, rx) = std::sync::mpsc::channel();
         self.installation_rx = Some(rx);
         let source: Box<dyn bootstrap::SourceAmont + Send + Sync + 'static> =
@@ -1096,38 +1109,31 @@ impl BmaStudioApp {
         });
     }
 
-    /// E15 S1 — pompage du canal d'installation chaque frame (idiome ping `main.rs`). Succès →
+    /// E15 S1/S2 — pompage du canal d'installation chaque frame (idiome ping `main.rs`). Succès →
     /// consommation de l'intention (AD-33 : échec de réécriture = log + poursuite du switch —
-    /// jamais de faux rouge après une pose réussie) puis switch existant ; échec → ligne typée
-    /// (REQ-14) + bouton au repos, re-clic = relance complète (S1 — le bouton « Réessayer »
-    /// dédié est le domaine S2).
+    /// jamais de faux rouge après une pose réussie) puis switch existant ; échec (`Err`) ET mort
+    /// du worker (`Disconnected`) → état [`panneau_projet::EtatInstallation::Echec`] + ligne
+    /// typée (REQ-14) + « Réessayer » : `installation_courante` CONSERVÉE (cible pinnée de la
+    /// relance — plan E15 S2), `scroll = 0` (unité d'échec visible, risque d'impasse INV-2).
     fn pomper_installation(&mut self, ctx: &egui::Context) {
         // `Empty` = worker vivant (no-op) ; `Disconnected` = worker mort SANS envoyer
-        // (panic/kill) : jamais de « Installation… » suspendu éternellement — remise au Repos +
-        // ligne typée (REQ-14) : rien n'a été posé, re-clic = relance complète (revue 2026-12-27).
+        // (panic/kill) : jamais de « Installation… » suspendu éternellement — même état qu'un
+        // `Err` : rien n'a été posé, relançable par « Réessayer » (INV-2, matrice E15 S2).
         let resultat = match self.installation_rx.as_ref().map(|rx| rx.try_recv()) {
             None | Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.installation_rx = None;
-                self.installation_courante = None;
-                match self.panneau_projet.as_mut() {
-                    Some(p) => {
-                        p.installation = panneau_projet::EtatInstallation::Repos;
-                        p.erreur = Some(
-                            "Installation interrompue — worker mort sans résultat, rien n'a été posé ; re-clic « Créer le projet ici » = relance complète."
-                                .to_owned(),
-                        );
-                    }
-                    None => eprintln!("bootstrap : worker mort sans résultat — rien n'a été posé."),
-                }
+                self.entree_echec(
+                    "Installation interrompue — worker mort sans résultat, rien n'a été posé ; « Réessayer » rejoue le cycle complet.",
+                );
                 return;
             }
             Some(Ok(v)) => v,
         };
         self.installation_rx = None;
-        let racine = self.installation_courante.take().unwrap_or_default();
         match resultat {
             Ok(_verrou) => {
+                let racine = self.installation_courante.take().unwrap_or_default();
                 // AD-33 / E15-REQ-09 — consommation : réécriture `projet_nouveau = false`
                 // (`racine` conservée, fichier NON supprimé — supprimer = sémantique Clôturer).
                 if let Err(e) = memoire_projet::enregistrer_de(&self.chemin_memoire_effectif(), &racine, false) {
@@ -1142,14 +1148,24 @@ impl BmaStudioApp {
             }
             Err(cause) => {
                 let message = cause.message();
-                match self.panneau_projet.as_mut() {
-                    Some(p) => {
-                        p.installation = panneau_projet::EtatInstallation::Repos;
-                        p.erreur = Some(message);
-                    }
-                    None => eprintln!("bootstrap : {message}"),
-                }
+                self.entree_echec(&message); // `installation_courante` CONSERVÉE (cible pinnée).
             }
+        }
+    }
+
+    /// E15 S2 — entrée en état [`panneau_projet::EtatInstallation::Echec`] : ligne typée REQ-14
+    /// et bouton « Réessayer » (peint par `peindre_liste`), `scroll = 0` pour que l'unité
+    /// d'échec soit VOYABLE sur un arbre défilé (Design Notes du plan — sinon ni ligne ni
+    /// bouton visibles, risque d'impasse INV-2). La cible pinnée (`installation_courante`) n'est
+    /// PAS consommée : « Réessayer » la relit via [`plan_reessayer`].
+    fn entree_echec(&mut self, message: &str) {
+        match self.panneau_projet.as_mut() {
+            Some(p) => {
+                p.installation = panneau_projet::EtatInstallation::Echec(message.to_owned());
+                p.erreur = Some(message.to_owned());
+                p.scroll = 0.0;
+            }
+            None => eprintln!("bootstrap : {message}"),
         }
     }
 }
@@ -1479,6 +1495,19 @@ impl eframe::App for BmaStudioApp {
                         p.confirmation = None;
                     }
                     self.demarrer_installation(ctx, racine, remplacer, None);
+                }
+            }
+            // E15 S2 (REQ-05b) — « Réessayer » : cycle COMPLET rejoué sur le root pinné avec les
+            // options mémorisées (consentement déjà donné — pas de re-prévol ni de re-confirmation ;
+            // le prévol INTERNE de `installer` garde le cas A). Routage piné par `plan_reessayer`
+            // (état `Echec` + cible pinnée présents) ; la mémoire réécrite est idempotente.
+            if gestes.reessayer {
+                let plan = self.panneau_projet.as_ref().and_then(|p| {
+                    plan_reessayer(&p.installation, self.installation_courante.as_deref())
+                });
+                if let Some(racine) = plan {
+                    let options = self.installation_options.unwrap_or_default();
+                    self.demarrer_installation(ctx, racine, options.remplacer_payloads, None);
                 }
             }
         }
@@ -3225,6 +3254,21 @@ fn intention_du_geste(gestes: &panneau_projet::GestesPanneauProjet) -> Option<(s
     }
 }
 
+/// E15 S2 (REQ-05b) — routage `reessayer` → root pinné, piné en test de table (idiome
+/// `plan_confirmer`) : SEUL l'état [`panneau_projet::EtatInstallation::Echec`] avec une cible
+/// pinnée encore présente autorise la relance. Une sélection changeante efface l'état (→ Repos,
+/// matrice INV-2) : la valeur résiduelle devient inatteignable — jamais de relance sur le mauvais
+/// root. Options relues séparément (`installation_options`, mémorisées au démarrage).
+fn plan_reessayer(
+    installation: &panneau_projet::EtatInstallation,
+    courante: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    if !matches!(installation, panneau_projet::EtatInstallation::Echec(_)) {
+        return None;
+    }
+    courante.map(std::path::Path::to_path_buf)
+}
+
 /// E15 S1 — routage `confirmer` → (racine, remplacer), piné en test de table (idiome
 /// `intention_du_geste`, revue 2026-12-27) : confirmation ouverte = consentement d'installer sur
 /// `cible` (payloads nommés → remplacer, variante 2 du comp) ; confirmation `None` (annuler +
@@ -4183,12 +4227,29 @@ mod tests_backlog16 {
     #[test]
     fn intention_du_geste_table_req16_17_18() {
         let r = std::path::PathBuf::from("/tmp/quoi-que-se-soit");
-        let ouvrir = panneau_projet::GestesPanneauProjet { ouvrir: Some(r.clone()), creer: None, annuler: false, confirmer: false, annuler_confirmation: false };
+        let ouvrir = panneau_projet::GestesPanneauProjet { ouvrir: Some(r.clone()), creer: None, annuler: false, confirmer: false, annuler_confirmation: false, reessayer: false };
         assert_eq!(intention_du_geste(&ouvrir), Some((r.clone(), false)), "REQ-18 : reprise sans intention");
-        let creer = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: Some(r.clone()), annuler: false, confirmer: false, annuler_confirmation: false };
+        let creer = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: Some(r.clone()), annuler: false, confirmer: false, annuler_confirmation: false, reessayer: false };
         assert_eq!(intention_du_geste(&creer), Some((r, true)), "REQ-16/17 : root d'un NOUVEAU projet");
-        let vide = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: None, annuler: true, confirmer: false, annuler_confirmation: false };
+        let vide = panneau_projet::GestesPanneauProjet { ouvrir: None, creer: None, annuler: true, confirmer: false, annuler_confirmation: false, reessayer: false };
         assert_eq!(intention_du_geste(&vide), None, "✕/Échap : aucun geste de validation");
+    }
+
+    /// E15 S2 (REQ-05b) — table `plan_reessayer` pinée (idiome `plan_confirmer`) : seul l'état
+    /// `Echec` avec une cible pinnée encore présente autorise la relance ; une sélection
+    /// changeante efface l'état (matrice INV-2) → la valeur résiduelle devient inatteignable.
+    #[test]
+    fn plan_reessayer_table_2026_12_28() {
+        use panneau_projet::EtatInstallation;
+        let r = std::path::PathBuf::from("/tmp/quoi-que-se-soit");
+        assert_eq!(plan_reessayer(&EtatInstallation::Repos, Some(&r)), None, "relance hors Echec : no-op");
+        assert_eq!(plan_reessayer(&EtatInstallation::Occupe, Some(&r)), None, "vol en cours : no-op (garde structurelle)");
+        assert_eq!(plan_reessayer(&EtatInstallation::Echec("x".to_owned()), None), None, "cible pinnée absente : no-op");
+        assert_eq!(
+            plan_reessayer(&EtatInstallation::Echec("x".to_owned()), Some(&r)),
+            Some(r),
+            "Echec + cible pinnée : relance sur ce root (cycle complet, REQ-05b)"
+        );
     }
 
     /// Décision Gilles 2026-12-27 — Échap sur le panneau projet au-dessus : champ ouvert → le
@@ -4237,26 +4298,42 @@ mod tests_backlog16 {
         );
     }
 
-    /// E15 S1 (revue 2026-12-27) — worker mort SANS envoyer (panic/kill → `Disconnected`) : le
-    /// panneau ne reste jamais suspendu à « Installation… » — Repos + ligne typée (REQ-14),
-    /// re-clic = relance complète. `Empty` reste un no-op (canal vide ≠ worker mort).
+    /// E15 S1→S2 — worker mort SANS envoyer (panic/kill → `Disconnected`) : le panneau ne reste
+    /// jamais suspendu à « Installation… » — état [`panneau_projet::EtatInstallation::Echec`],
+    /// ligne typée (REQ-14) et « Réessayer » (INV-2 : Err ET Disconnected = « rien n'a été posé,
+    /// relançable », même état, même relance — Design Notes du plan). La cible pinnée est
+    /// CONSERVÉE ; `Empty` reste un no-op (canal vide ≠ worker mort).
     #[test]
-    fn worker_mort_sans_envoyer_repos_et_ligne_tipee() {
+    fn worker_mort_sans_envoyer_etat_echec_et_ligne_tipee() {
         let ctx = egui::Context::default();
         let config = chemin_temp("install-worker-mort");
         let mut app = app_avec_panneau(&config);
+        let cible = std::path::PathBuf::from("/tmp/quoi-que-se-soit");
         let (tx, rx) = std::sync::mpsc::channel::<Result<bootstrap::VerrouPose, bootstrap::ErreurInstallation>>();
         drop(tx); // worker mort : plus aucun émetteur.
         app.installation_rx = Some(rx);
-        app.installation_courante = Some(std::path::PathBuf::from("/tmp/quoi-que-se-soit"));
+        app.installation_courante = Some(cible.clone());
         if let Some(p) = app.panneau_projet.as_mut() {
             p.installation = panneau_projet::EtatInstallation::Occupe;
         }
         app.pomper_installation(&ctx);
         assert!(app.installation_rx.is_none(), "canal consommé");
         let p = app.panneau_projet.as_ref().expect("panneau intact");
-        assert!(matches!(p.installation, panneau_projet::EtatInstallation::Repos), "retour au repos");
-        assert!(p.erreur.is_some(), "ligne typée (REQ-14) : rien n'a été posé, re-clic = relance");
+        assert!(
+            matches!(p.installation, panneau_projet::EtatInstallation::Echec(_)),
+            "Echec — jamais « Installation… » figé (INV-2)"
+        );
+        assert!(
+            p.erreur.as_deref().is_some_and(|m| m.contains("Réessayer")),
+            "ligne typée (REQ-14) portant la relance : {:?}",
+            p.erreur
+        );
+        assert_eq!(p.scroll, 0.0, "unité d'échec visible");
+        assert_eq!(
+            app.installation_courante.as_deref(),
+            Some(cible.as_path()),
+            "cible pinnée CONSERVÉE (relance via plan_reessayer)"
+        );
         std::fs::remove_dir_all(&config).ok();
     }
 
@@ -4417,11 +4494,11 @@ mod tests_backlog16 {
         std::fs::remove_dir_all(&config).ok();
     }
 
-    /// E15 S1 — échec du worker (archive corrompue) : ligne typée dans le panneau (REQ-14),
-    /// bouton au repos (re-clic = relance complète), mémoire conservée avec l'intention, aucune
-    /// écriture dans les chemins finaux.
+    /// E15 S1→S2 — échec du worker (archive corrompue) : état [`panneau_projet::EtatInstallation::Echec`],
+    /// ligne typée REQ-14 et « Réessayer » (E15-REQ-05), cible pinnée CONSERVÉE, mémoire
+    /// conservée avec l'intention, aucune écriture dans les chemins finaux, `scroll = 0`.
     #[test]
-    fn installation_echec_ligne_tipee_bouton_au_repos() {
+    fn installation_echec_etat_echec_cible_pinnée() {
         let ctx = egui::Context::default();
         let root = chemin_temp("install-echec");
         let config = chemin_temp("install-echec-config");
@@ -4439,16 +4516,198 @@ mod tests_backlog16 {
         }
         let p = app.panneau_projet.as_ref().expect("panneau intact (INV-2)");
         assert!(
-            matches!(p.installation, panneau_projet::EtatInstallation::Repos),
-            "bouton au repos après échec (S1 — Réessayer dédié = S2)"
+            matches!(p.installation, panneau_projet::EtatInstallation::Echec(_)),
+            "état Echec après échec (E15-REQ-05 — « Réessayer » peint par peindre_liste)"
         );
         assert!(
             p.erreur.as_deref().is_some_and(|m| m.contains("corrompue")),
             "ligne d'erreur typée : {:?}",
             p.erreur
         );
+        assert_eq!(p.scroll, 0.0, "unité d'échec visible");
+        assert_eq!(app.installation_courante.as_deref(), Some(root.as_path()), "cible pinnée CONSERVÉE (REQ-05b)");
+        let memoire = memoire_projet::charger_de(&app.chemin_memoire_effectif()).expect("mémoire conservée");
+        assert!(memoire.projet_nouveau, "intention conservée à l'échec (relance idempotente)");
         assert!(!root.join(".agents").exists() && !root.join("_bmad").exists(), "zéro écriture finale");
         std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// E15 S2 (REQ-05b) — « Réessayer » après rétablissement du réseau : la relance rejoue le
+    /// cycle COMPLET sur le root pinné avec les options mémorisées (compteurs partagés à travers
+    /// les deux tentatives : `resoudre` + `telecharger` = 2 chacun — aucune reprise partielle)
+    /// et réussit : arbre + verrou posés, mémoire consommée. Le routage geste lui-même est piné
+    /// par la table `plan_reessayer` ; ici le cycle rejoué passe par la MÊME seam que le shell
+    /// (`demarrer_installation`, options réécrites à chaque tentative).
+    #[test]
+    fn reessayer_apres_reseau_retabli_cycle_complet_puis_succes() {
+        let ctx = egui::Context::default();
+        let root = chemin_temp("reessayer-succes");
+        let config = chemin_temp("reessayer-succes-config");
+        let mut app = app_avec_panneau(&config);
+
+        // Tentative 1 — réseau coupé sur le tarball (injection S2) ; état partagé pour compter
+        // à travers la relance (wrapper Arc — seam tests de bootstrap).
+        let archive = crate::bootstrap::tests::archive_factice_complet();
+        let factice1 = crate::bootstrap::tests::SourceFactice::neuf(archive.clone());
+        let etat_partage = factice1.etat();
+        etat_partage.echecs_telechargement.store(1, std::sync::atomic::Ordering::Relaxed);
+        let source1: Box<dyn bootstrap::SourceAmont + Send + Sync> = Box::new(factice1);
+        // Consentement cas B (`remplacer_payloads = true`) mémorisé à cette tentative : la
+        // relance DOIT le retrouver (AC E15-REQ-05b « mêmes root + options »).
+        app.demarrer_installation(&ctx, root.clone(), true, Some(source1));
+        for _ in 0..500 {
+            app.pomper_installation(&ctx);
+            if app.installation_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let p = app.panneau_projet.as_ref().expect("panneau intact");
+        assert!(matches!(p.installation, panneau_projet::EtatInstallation::Echec(_)), "échec réseau → Echec");
+        assert_eq!(app.installation_courante.as_deref(), Some(root.as_path()), "cible pinnée");
+        // Routage piné : le geste « Réessayer » cible bien ce root avec les options mémorisées.
+        let plan = app
+            .panneau_projet
+            .as_ref()
+            .and_then(|p| plan_reessayer(&p.installation, app.installation_courante.as_deref()));
+        assert_eq!(plan.as_deref(), Some(root.as_path()), "plan_reessayer → root pinné");
+        assert_eq!(
+            app.installation_options,
+            Some(bootstrap::OptionsInstallation { remplacer_payloads: true }),
+            "options mémorisées (consentement cas B conservé pour la relance)"
+        );
+
+        // Tentative 2 — « Réessayer » (réseau rétabli) : MÊME seam que le routage update()
+        // (options relues via `installation_options`, bloc piné par
+        // `bloc_reessayer_lit_options_memorisees`), source partagée → compteurs à travers les
+        // deux tentatives.
+        let options_retry = app.installation_options.expect("options mémorisées après l'échec");
+        let source2: Box<dyn bootstrap::SourceAmont + Send + Sync> = Box::new(
+            crate::bootstrap::tests::SourceFactice::partagee(archive, std::sync::Arc::clone(&etat_partage)),
+        );
+        app.demarrer_installation(&ctx, root.clone(), options_retry.remplacer_payloads, Some(source2));
+        for _ in 0..500 {
+            app.pomper_installation(&ctx);
+            if app.installation_rx.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // REQ-05b — cycle COMPLET rejoué : 2 résolutions + 2 téléchargements, zéro reprise.
+        use std::sync::atomic::Ordering;
+        assert_eq!(etat_partage.resolutions.load(Ordering::Relaxed), 2, "résolution rejouée (pas de reprise partielle)");
+        assert_eq!(etat_partage.telechargements.load(Ordering::Relaxed), 2, "téléchargement rejoué intégralement");
+        // Succès final : arbre + verrou + mémoire consommée (E15-REQ-09) + switch (REQ-04).
+        assert!(app.projet_ouvert, "switch après succès de la relance");
+        assert!(matches!(app.catalog, Catalog::Entries(_)), "catalogue illuminé");
+        assert!(root.join(".agents").join("skills").join("bmad").join("SKILL.md").is_file(), "arbre posé (INV-3)");
+        assert!(root.join("_bmad").join("bmad.lock.toml").is_file(), "verrou posé");
+        let memoire = memoire_projet::charger_de(&app.chemin_memoire_effectif()).expect("mémoire relue du disque");
+        assert!(!memoire.projet_nouveau, "intention consommée à la relance");
+        assert_eq!(memoire.racine, root, "racine intacte");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// E15 S2 (REQ-06) — « Ouvrir ce dossier » sur projet existant : dossier chargé TEL QUEL et
+    /// ZÉRO écriture dans le root (hors mémoire existante, format gelé). Le « zéro appel source »
+    /// est STRUCTUREL (`valider_racine` ne câble jamais de source — pas de sonde à poser : une
+    /// sonde jamais câblée ne pourrait jamais échouer) ; ce test pinne donc les gardes réelles :
+    /// aucune installation déclenchée, aucune cible pinnée, root inchangé, mémoire correcte.
+    /// Non-régression des suites REQ-18/19 (la table geste est pinée par
+    /// `intention_du_geste_table_req16_17_18`).
+    #[test]
+    fn ouvrir_ce_dossier_zero_appel_source_zero_ecriture() {
+        let ctx = egui::Context::default();
+        let root = chemin_temp("req06-root");
+        let config = chemin_temp("req06-config");
+        std::fs::write(root.join("notes.txt"), b"contenu utilisateur").expect("projet existant");
+        let mut app = app_avec_panneau(&config);
+
+        // Geste « ouvrir » routé par la table pinée (chemin gelé du shell — REQ-18).
+        let geste = panneau_projet::GestesPanneauProjet { ouvrir: Some(root.clone()), ..Default::default() };
+        let (racine, nouveau_projet) = intention_du_geste(&geste).expect("geste ouvrir routé");
+        app.valider_racine(&ctx, racine, nouveau_projet);
+
+        assert!(app.installation_rx.is_none(), "ZÉRO installation déclenchée");
+        assert!(app.installation_courante.is_none(), "aucune cible pinnée");
+        // Root chargé tel quelle : rien de créé, rien de supprimé.
+        assert!(root.join("notes.txt").is_file(), "dossier chargé tel quelle");
+        assert!(!root.join(".agents").exists() && !root.join("_bmad").exists() && !root.join(bootstrap::NOM_STAGING).exists(), "ZÉRO écriture dans le root");
+        // Mémoire : reprise sans intention (REQ-18), format gelé.
+        let memoire = memoire_projet::charger_de(&app.chemin_memoire_effectif()).expect("mémoire écrite");
+        assert!(!memoire.projet_nouveau, "« Ouvrir ce dossier » efface l'intention (REQ-18)");
+        assert_eq!(memoire.racine, root, "racine mémorisée");
+        assert!(app.projet_ouvert, "projet ouvert");
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&config).ok();
+    }
+
+    /// E15 S2 (REQ-05b) — le routage « Réessayer » de `update()` DOIT relire les options
+    /// mémorisées : une régression qui codait `false` en dur à ce site perdrait le consentement
+    /// `remplacer_payloads = true` au retry (boucle `EmplacementOccupe` typée invisible pour la
+    /// suite de tests). Idiome glue du dépôt (`include_str!` — cf. dashboard.rs) : le bloc geste
+    /// `gestes.reessayer` → `plan_reessayer` → `self.installation_options` est piné.
+    #[test]
+    fn bloc_reessayer_lit_options_memorisees() {
+        const MAIN: &str = include_str!("main.rs");
+        assert!(MAIN.contains("if gestes.reessayer {"), "le geste reessayer est routé dans update()");
+        assert!(
+            MAIN.contains("plan_reessayer(&p.installation, self.installation_courante.as_deref())"),
+            "routage piné par plan_reessayer (état Echec + cible pinnée)"
+        );
+        assert!(
+            MAIN.contains("let options = self.installation_options.unwrap_or_default();"),
+            "les options mémorisées sont RELUES au retry (jamais de false codé en dur)"
+        );
+        assert!(
+            MAIN.contains("self.demarrer_installation(ctx, racine, options.remplacer_payloads, None);"),
+            "la relance repart avec l'option mémorisée (consentement cas B conservé)"
+        );
+    }
+
+    /// E15 S2 (REQ-07 / AD-34) — redémarrage après installation interrompue : mémoire valide
+    /// (`racine`, `projet_nouveau = true`) + root SANS `.agents/skills/` (staging seul, ou
+    /// `_bmad` sans skills, verrou absent toléré) → le boot charge la mémoire (D1) et lie le
+    /// root : catalogue `RootErr` « Catalogue indisponible » — JAMAIS `Entries`. La garde
+    /// E02-REQ-05 EXISTANTE fait tout (zéro code nouveau, AD-34) et relit le DISQUE (INV-3) :
+    /// la variante à skills donne `Entries` (contrôle). `projet_nouveau` n'est jamais relu au
+    /// boot (AD-33/34 — le boot ne lit que `racine`).
+    #[test]
+    fn boot_apres_installation_interrompue_rooterr_jamais_entries() {
+        let config = chemin_temp("req07-config");
+        let chemin = config.join("bma-studio").join("projet.toml");
+
+        // Variante 1 — root avec staging seul (téléchargement tué en pleine vol).
+        let root = chemin_temp("req07-staging-seul");
+        std::fs::create_dir_all(root.join(bootstrap::NOM_STAGING)).expect("staging");
+        std::fs::write(root.join(bootstrap::NOM_STAGING).join("archive.tar.gz"), b"x").expect("archive partielle");
+        memoire_projet::enregistrer_de(&chemin, &root, true).expect("mémoire à l'intention");
+        let memoire = memoire_projet::charger_valide_de(&chemin).expect("D1 : root existant = mémoire valide");
+        assert!(memoire.projet_nouveau, "intention conservée sur disque");
+        let liaison = ligaturer_racine(memoire.racine.clone());
+        assert!(
+            matches!(liaison.catalog, Catalog::RootErr(_)),
+            "garde E02-REQ-05 : jamais Entries après installation interrompue"
+        );
+
+        // Variante 2 — `_bmad/` posé sans `.agents/` (commit tué en pleine vol), verrou absent.
+        let root2 = chemin_temp("req07-bmad-sans-agents");
+        std::fs::create_dir_all(root2.join("_bmad").join("scripts")).expect("_bmad");
+        std::fs::write(root2.join("_bmad").join("scripts").join("roster.py"), b"x").expect("script");
+        let liaison2 = ligaturer_racine(root2.clone());
+        assert!(matches!(liaison2.catalog, Catalog::RootErr(_)), "verrou absent toléré, RootErr quand même");
+
+        // Contrôle — skills présents : `Entries` (la garde relit le DISQUE, INV-3).
+        let root3 = chemin_temp("req07-avec-skills");
+        std::fs::create_dir_all(root3.join(".agents").join("skills")).expect("skills");
+        let liaison3 = ligaturer_racine(root3.clone());
+        assert!(matches!(liaison3.catalog, Catalog::Entries(_)), "arbre posé → catalogue vivant");
+
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&root2).ok();
+        std::fs::remove_dir_all(&root3).ok();
         std::fs::remove_dir_all(&config).ok();
     }
 

@@ -629,7 +629,7 @@ pub fn hex_sha256(digest: &sha2::digest::generic_array::GenericArray<u8, sha2::d
 // --- Seam 3 — Pose : `installer` avec hook d'interruption par étape ------------------------------------------
 
 /// Options de la pose.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OptionsInstallation {
     /// Cas B confirmé (AD-36) : les payloads existants `.agents/`/`_bmad/` sont supprimés AU
     /// COMMIT (après vérification de charge, avec re-prévol TOCTOU) puis posés sur cibles propres.
@@ -1053,7 +1053,8 @@ fn ecrire_pose(pose: &Path, relatif: &Path, contenu: &[u8]) -> Result<(), Erreur
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     /// Répertoire temporaire unique (compteur + pid — idiome bmad-ui, zéro crate tempfile).
     fn rep_temporaire(nom: &str) -> PathBuf {
@@ -1183,24 +1184,61 @@ pub(crate) mod tests {
         gz.finish().expect("gzip complété")
     }
 
-    /// Source factice : archive fixe + compteurs d'appels (matrice : « compteur source = 0 »).
+    /// Compteurs + injections PARTAGÉS entre tentatives (E15 S2 — REQ-05b « Réessayer » rejoue
+    /// le cycle COMPLET : deux tentatives comptent sur le MÊME état via le wrapper `Arc`).
+    #[derive(Default)]
+    pub(crate) struct EtatSourceFactice {
+        pub resolutions: AtomicUsize,
+        pub telechargements: AtomicUsize,
+        /// Échecs `Reseau` typés injectés AVANT succès sur `resoudre` (E15-REQ-05 réseau).
+        /// Décomptés à chaque échec : « N échecs puis succès » (one-shot, pas un mur durable).
+        pub echecs_resolution: AtomicUsize,
+        /// Idem sur `telecharger`.
+        pub echecs_telechargement: AtomicUsize,
+        /// Cas TOCTOU (AD-36) : un vrai projet BMAD apparaît pendant le téléchargement.
+        pub projet_apparu: AtomicBool,
+    }
+
+    /// Source factice : archive fixe, compteurs d'appels (matrice : « compteur source = 0 »)
+    /// et injection d'échecs réseau typés (E15 S2). L'état vit dans un `Arc` partagé — les
+    /// compteurs survivent à deux tentatives (« Réessayer » : cycle complet rejoué, REQ-05b).
     pub(crate) struct SourceFactice {
         archive: Vec<u8>,
-        resolutions: AtomicUsize,
-        telechargements: AtomicUsize,
-        /// Cas TOCTOU : un vrai projet BMAD apparaît pendant le téléchargement.
-        projet_apparu: bool,
+        etat: Arc<EtatSourceFactice>,
     }
 
     impl SourceFactice {
         pub(crate) fn neuf(archive: Vec<u8>) -> Self {
-            Self { archive, resolutions: AtomicUsize::new(0), telechargements: AtomicUsize::new(0), projet_apparu: false }
+            Self { archive, etat: Arc::new(EtatSourceFactice::default()) }
+        }
+
+        /// Seconde source PARTAGEANT le même état (compteurs + injections) — la tentative de
+        /// relance d'un test E15 S2 compte à travers les deux tentatives.
+        pub(crate) fn partagee(archive: Vec<u8>, etat: Arc<EtatSourceFactice>) -> Self {
+            Self { archive, etat }
+        }
+
+        /// Handle partagé vers les compteurs/injections (assertions E15 S2).
+        pub(crate) fn etat(&self) -> Arc<EtatSourceFactice> {
+            Arc::clone(&self.etat)
+        }
+
+        /// Cas TOCTOU : un vrai projet BMAD apparaît pendant le téléchargement.
+        pub(crate) fn marquer_projet_apparu(&self) {
+            self.etat.projet_apparu.store(true, Ordering::Relaxed);
         }
     }
 
     impl SourceAmont for SourceFactice {
         fn resoudre(&self) -> Result<Release, ErreurInstallation> {
-            self.resolutions.fetch_add(1, Ordering::Relaxed);
+            self.etat.resolutions.fetch_add(1, Ordering::Relaxed);
+            // E15 S2 (REQ-05 réseau) — échec typé `Reseau` avant succès (compteur décompté :
+            // « N échecs puis succès » — la relance retrouve le réseau rétabli).
+            // (Lecture + décrémentation : le worker de test est mono-appel par tentative.)
+            if self.etat.echecs_resolution.load(Ordering::Relaxed) > 0 {
+                self.etat.echecs_resolution.fetch_sub(1, Ordering::Relaxed);
+                return Err(ErreurInstallation::Reseau { cause: "coupure simulée (fixture réseau)".to_owned() });
+            }
             Ok(Release {
                 tag: "v9.9.9-factice".to_owned(),
                 tarball_url: "factice://archive".to_owned(),
@@ -1208,8 +1246,12 @@ pub(crate) mod tests {
             })
         }
         fn telecharger(&self, _release: &Release, destination: &Path) -> Result<String, ErreurInstallation> {
-            self.telechargements.fetch_add(1, Ordering::Relaxed);
-            if self.projet_apparu {
+            self.etat.telechargements.fetch_add(1, Ordering::Relaxed);
+            if self.etat.echecs_telechargement.load(Ordering::Relaxed) > 0 {
+                self.etat.echecs_telechargement.fetch_sub(1, Ordering::Relaxed);
+                return Err(ErreurInstallation::Reseau { cause: "coupure simulée (fixture réseau)".to_owned() });
+            }
+            if self.etat.projet_apparu.load(Ordering::Relaxed) {
                 // TOCTOU (AD-36 garde de dernier recours) : un projet BMAD a été créé entre le
                 // OK et le commit — le re-prévol doit refuser.
                 std::fs::create_dir_all(destination.parent().unwrap().parent().unwrap().join("_bmad")).ok();
@@ -1731,11 +1773,12 @@ pub(crate) mod tests {
         let root = rep_temporaire("install-cas-a");
         std::fs::create_dir_all(root.join(".agents").join("skills")).unwrap();
         let source = SourceFactice::neuf(archive_factice_complet());
+        let etat = source.etat();
         let erreur = installer(&root, &source, OptionsInstallation::default(), &mut hook_neutre)
             .expect_err("cas A : refus");
         assert!(matches!(erreur, ErreurInstallation::EmplacementOccupe { .. }));
-        assert_eq!(source.resolutions.load(Ordering::Relaxed), 0, "aucun téléchargement déclenché");
-        assert_eq!(source.telechargements.load(Ordering::Relaxed), 0);
+        assert_eq!(etat.resolutions.load(Ordering::Relaxed), 0, "aucun téléchargement déclenché");
+        assert_eq!(etat.telechargements.load(Ordering::Relaxed), 0);
         assert!(!root.join(".agents").join("skills").is_empty(), "projet existant intact");
         std::fs::remove_dir_all(&root).ok();
     }
@@ -1764,8 +1807,8 @@ pub(crate) mod tests {
     #[test]
     fn toctou_projet_apparu_pendant_le_vol_refus() {
         let root = rep_temporaire("install-toctou");
-        let mut source = SourceFactice::neuf(archive_factice_complet());
-        source.projet_apparu = true; // un vrai projet BMAD apparaît pendant le téléchargement.
+        let source = SourceFactice::neuf(archive_factice_complet());
+        source.marquer_projet_apparu(); // un vrai projet BMAD apparaît pendant le téléchargement.
         let erreur = installer(
             &root,
             &source,
@@ -1838,6 +1881,62 @@ pub(crate) mod tests {
         let erreur = installer(&root, &source, OptionsInstallation::default(), &mut hook_neutre)
             .expect_err("entrée `..` refusée");
         assert!(matches!(erreur, ErreurInstallation::ArchiveInvalide { .. }), "reçu : {erreur:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// E15 S2 (REQ-05 — domaine réseau, ajouté en S2 ; le domaine archive est déjà piné par
+    /// `archives_corrompues_typpees`) — réseau coupé sur l'API OU sur le tarball : `Reseau` typé
+    /// (ligne française « Réseau : … », REQ-14), zéro écriture dans les chemins finaux, staging
+    /// purgé (le retry re-télécharge de toute façon — AD-31).
+    #[test]
+    fn reseau_coupe_api_ou_tarball_typed_zero_ecriture() {
+        // API coupée : le premier `resoudre` échoue → cycle interrompu avant téléchargement.
+        let root = rep_temporaire("reseau-api-coupee");
+        let source = SourceFactice::neuf(archive_factice_complet());
+        source.etat().echecs_resolution.store(1, Ordering::Relaxed);
+        let erreur = installer(&root, &source, OptionsInstallation::default(), &mut hook_neutre)
+            .expect_err("réseau coupé sur l'API");
+        assert!(matches!(erreur, ErreurInstallation::Reseau { .. }), "reçu : {erreur:?}");
+        assert!(erreur.message().starts_with("Réseau"), "ligne REQ-14 française : {}", erreur.message());
+        assert!(!root.join(".agents").exists() && !root.join("_bmad").exists(), "zéro écriture finale");
+        assert!(!root.join(NOM_STAGING).exists(), "staging purgé à l'échec");
+        assert_eq!(source.etat().telechargements.load(Ordering::Relaxed), 0, "jamais de téléchargement sans release");
+        std::fs::remove_dir_all(&root).ok();
+
+        // Tarball coupé : `resoudre` OK, `telecharger` échoue → idem.
+        let root = rep_temporaire("reseau-tarball-coupe");
+        let source = SourceFactice::neuf(archive_factice_complet());
+        source.etat().echecs_telechargement.store(1, Ordering::Relaxed);
+        let erreur = installer(&root, &source, OptionsInstallation::default(), &mut hook_neutre)
+            .expect_err("réseau coupé sur le tarball");
+        assert!(matches!(erreur, ErreurInstallation::Reseau { .. }), "reçu : {erreur:?}");
+        assert!(erreur.message().starts_with("Réseau"));
+        assert!(!root.join(".agents").exists() && !root.join("_bmad").exists(), "zéro écriture finale");
+        assert!(!root.join(NOM_STAGING).exists(), "staging purgé à l'échec");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// E15 S2 (REQ-05b au niveau module) — relance = cycle COMPLET, jamais de reprise partielle :
+    /// réseau rétabli, MÊME état partagé (`Arc`) → la deuxième tentative réussit ET les compteurs
+    /// comptent à travers les deux tentatives (résolution + téléchargement rejoués).
+    #[test]
+    fn reseau_retabli_relance_cycle_complet_compteurs_partages() {
+        let root = rep_temporaire("reseau-relance");
+        let source = SourceFactice::neuf(archive_factice_complet());
+        let etat = source.etat();
+        etat.echecs_telechargement.store(1, Ordering::Relaxed);
+        let erreur = installer(&root, &source, OptionsInstallation::default(), &mut hook_neutre)
+            .expect_err("première tentative coupée sur le tarball");
+        assert!(matches!(erreur, ErreurInstallation::Reseau { .. }));
+        // Réseau rétabli : la relance rejoue le cycle COMPLET avec le même état partagé.
+        installer(&root, &source, OptionsInstallation::default(), &mut hook_neutre)
+            .expect("deuxième tentative : succès");
+        assert_eq!(etat.resolutions.load(Ordering::Relaxed), 2, "cycle complet rejoué — pas de reprise partielle");
+        assert_eq!(etat.telechargements.load(Ordering::Relaxed), 2, "tarball re-téléchargé intégralement");
+        // Succès final : arbre + verrou posés (INV-3 : lus du disque).
+        assert!(root.join(".agents").join("skills").join("bmad").join("SKILL.md").is_file());
+        assert!(root.join("_bmad").join("bmad.lock.toml").is_file());
+        assert!(!root.join(NOM_STAGING).exists(), "staging purgé après succès");
         std::fs::remove_dir_all(&root).ok();
     }
 
