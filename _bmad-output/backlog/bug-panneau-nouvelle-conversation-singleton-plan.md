@@ -3,7 +3,7 @@ title: "Panneau « nouvelle conversation » singleton : choisir un autre agent a
 type: bugfix
 ticket: '14'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '13b3fc7'
 route: oneshot
 route_source: auto

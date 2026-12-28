@@ -3,7 +3,7 @@ title: 'Relier un panneau pendant un tour en cours : le panneau tombe en Repos, 
 type: bugfix
 ticket: '13'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '57196afc5814396bcf07a938004df4c4e06967b9'
 route: oneshot
 route_source: auto

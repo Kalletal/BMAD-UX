@@ -3,7 +3,7 @@ title: 'Le parser de config strippe les guillemets — URL chargée invalide, ro
 type: bugfix
 ticket: '5'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '6c459df1fa5aaf2ccb5c2bf8af07d85ed9f84e71'
 route: oneshot
 route_source: auto

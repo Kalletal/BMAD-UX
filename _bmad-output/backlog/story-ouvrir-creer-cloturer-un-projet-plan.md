@@ -3,7 +3,7 @@ title: 'Ouvrir / créer / clôturer un projet — panneau au démarrage, root m�
 type: feature
 ticket: '16'
 created: '2026-12-27'
-status: built
+status: done
 baseline_revision: '602c17c5ba7e10b6106c902d2fc815c039b502a0'
 route: full
 route_source: auto

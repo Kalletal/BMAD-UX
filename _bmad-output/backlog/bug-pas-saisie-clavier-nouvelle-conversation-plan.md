@@ -3,7 +3,7 @@ title: 'Pas de saisie clavier directe à « ＋ Nouvelle conversation »'
 type: bugfix
 ticket: '6'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '03db13d'
 route: oneshot
 route_source: auto

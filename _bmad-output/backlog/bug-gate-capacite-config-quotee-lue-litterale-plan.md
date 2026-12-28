@@ -3,7 +3,7 @@ title: 'Le reader gate-capacit√© lit config.toml sans stripper les guillemets ‚Ä
 type: bugfix
 ticket: '18'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '5fcede93ece29faf24cef9fb1fecf09f5e9f1269'
 route: oneshot
 route_source: auto

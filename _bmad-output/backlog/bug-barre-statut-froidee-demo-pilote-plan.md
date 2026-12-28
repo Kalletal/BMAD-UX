@@ -3,7 +3,7 @@ title: 'Barre de statut figée pendant la démo pilote — la fraîcheur « donn
 type: bugfix
 ticket: '7'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: 'c17ff18'
 route: oneshot
 route_source: auto

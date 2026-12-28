@@ -3,14 +3,14 @@ title: 'SIGTERM sur handles idles : aucune ligne session_end au ledger — la tr
 type: bugfix
 ticket: '11'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: 'd199e07e73828fe6c6ed73e63de8b4eb7afb25f1'
 route: oneshot
 route_source: auto
 risk: low
 review: quick
 review_source: pinned
-lenses_ran: []
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - bmad-ui/src/main.rs
