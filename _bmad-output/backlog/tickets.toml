@@ -1,0 +1,9 @@
+[[entry]]
+id = 18
+type = "bug"
+title = "Le reader gate-capacité lit config.toml sans stripper les guillemets — config quotée = URL/modèle corrompus côté engine (famille bug 5)"
+description = "Même famille que bug backlog 5 (corrigé côté app par e672a07) : bmad-engine/src/gate.rs::lire_config_plate lit le même config.toml plat en LECTURE seule (config_app_lue → binaire gate-capacité) avec uniquement trim — une config écrite quotée à la main y charge url/modele littéraux guillemets compris → les sondes de capacité tapent une URL/modèle corrompus (verdict faux ou modèle non résolu). Le parser des Réglages strippe désormais une paire de guillemets identiques ; ce reader engine ne l a pas."
+verify = "cargo test -p bmad-engine vert dont un test de régression config quotée ; son live du binaire gate-capacite sous XDG_CONFIG_HOME isolé avec config quotée : url/modele chargés propres."
+risk = "low"
+references = ["_bmad-output/backlog/bug-parser-config-guillemets-url-invalide.md", "_bmad-output/program-bmastudio-cockpit/deferred-work.md"]
+notes = ["Hors périmètre (defer famille bug 5) : commentaires en ligne, échappements internes, guillemets non-ASCII. Pas de surface UI → pas de revue visuelle AGENTS.md (le dire au log de revue)."]
