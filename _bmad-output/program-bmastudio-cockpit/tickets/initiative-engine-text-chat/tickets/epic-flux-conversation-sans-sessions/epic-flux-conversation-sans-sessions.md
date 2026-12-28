@@ -13,6 +13,7 @@ companions:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md
   - _bmad-output/prototypes/bmad-studio/DESIGN.md
 after: []
+status: done
 refined: false
 risk: high
 ---
