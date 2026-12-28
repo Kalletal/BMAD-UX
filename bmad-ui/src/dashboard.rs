@@ -16,6 +16,7 @@
 //! positionnée en absolu d'après le comp — aucune allocation de layout ne doit dériver le dessin.
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use bmad_core::TicketState;
@@ -43,10 +44,6 @@ pub fn dock_slide_offset(w_panel: f32, p: f32, e: f32) -> f32 {
     (1.0 - e) * w_panel * p
 }
 
-/// Nom de l'utilisateur salué — constante commentée (décision tracée du plan) : l'app est
-/// mono-utilisateur (machine de Gilles) et aucune source de nom n'existe dans l'app.
-pub const UTILISATEUR: &str = "Gilles";
-
 /// Les 6 phases de la méthode (comp `.ribbon`) — statiques au comp, la phase ACTIVE est dérivée
 /// de l'arbre (règle honnête du plan, INV-3).
 pub const PHASES: [&str; 6] = ["Cadrage", "Planification", "Solution", "Implémentation", "QA", "Rétro"];
@@ -68,6 +65,67 @@ pub fn salutation(heure: u32) -> &'static str {
     } else {
         "Bonsoir"
     }
+}
+
+/// Majuscule initiale, suite verbatim (« gilles » → « Gilles ») : la voix du comp
+/// (`dashboard-native.html:297` « Bonsoir, Gilles ») garde sa casse quelle que soit la source
+/// du nom. Pure.
+pub fn majuscule_initiale(nom: &str) -> String {
+    let mut chars = nom.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Titre de la salutation (contrat E14-REQ-01, décision Gilles 2026-12-28) : « {salutation},
+/// {Nom} » avec le nom de session en majuscule initiale ; `None`, vide ou blanc → salutation
+/// seule (état honnête — jamais de nom inventé, idiome « jamais de faux »). Pure.
+pub fn titre_salutation(salutation: &str, nom: Option<&str>) -> String {
+    match nom.filter(|n| !n.trim().is_empty()) {
+        Some(n) => format!("{salutation}, {}", majuscule_initiale(n)),
+        None => salutation.to_string(),
+    }
+}
+
+/// Nom de l'utilisateur de la session OS — résolu UNE FOIS puis mis en cache (le dashboard se
+/// peint à chaque frame ; `getpwuid` peut interroger NSS). Chaîne de résolution (décision Gilles
+/// 2026-12-28 : « récupéré du nom d'utilisateur connecté à la session Ubuntu » — remplace la
+/// constante mono-utilisateur tracée au plan S1) : `getpwuid(uid réel du processus)` (nom
+/// /etc/passwd de l'utilisateur qui a lancé l'app) → `$USER` → `$LOGNAME`. `None` = aucune
+/// source ne répond → la salutation se fait sans nom (état honnête).
+fn nom_utilisateur_session() -> Option<String> {
+    static NOM: OnceLock<Option<String>> = OnceLock::new();
+    NOM.get_or_init(resoudre_nom_session).clone()
+}
+
+fn resoudre_nom_session() -> Option<String> {
+    // 1. Nom passwd de l'uid réel du processus = l'utilisateur de la session qui a lancé l'app.
+    // SAFETY : appels FFI standards ; `getpwuid` renvoie NULL si l'uid est inconnu (géré ci-dessous).
+    // CONTRAINTE : `getpwuid` renvoie un pointeur vers un stockage statique, non thread-safe face
+    // à d'autres appels `getpw*` — sûr ICI seulement car `OnceLock` garantit un appel unique.
+    let uid = unsafe { libc::getuid() };
+    let pw = unsafe { libc::getpwuid(uid) };
+    if !pw.is_null() {
+        // SAFETY : POSIX ne garantit PAS les champs de `struct passwd` non NULL (entrée malformée) ;
+        // le test explicite ci-dessous dégrade honnêtement vers les variables d'environnement.
+        let brut = unsafe { (*pw).pw_name };
+        if !brut.is_null() {
+            let nom = unsafe { std::ffi::CStr::from_ptr(brut) }.to_string_lossy();
+            if !nom.is_empty() {
+                return Some(nom.into_owned());
+            }
+        }
+    }
+    // 2. Repli : variables d'environnement de session (peuvent manquer hors login complet).
+    for var in ["USER", "LOGNAME"] {
+        if let Ok(v) = std::env::var(var) {
+            if !v.is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    None
 }
 
 /// Heure locale (0–23) maintenant — `libc::localtime_r`, même source que `heure_locale` de la
@@ -513,7 +571,7 @@ pub fn peindre(
     let pad_x = 34.0 * p;
     let x0 = rect.left() + pad_x;
     let sal = salutation(heure_locale_now());
-    let titre_hello = format!("{sal}, {UTILISATEUR}");
+    let titre_hello = titre_salutation(sal, nom_utilisateur_session().as_deref());
     let g_hello = galley(ui, &titre_hello, 21.0, super::TEXT);
     let y_hello = rect.top() + 20.0 * p;
     galley_gras(ui, pos2(x0, y_hello), &titre_hello, 21.0, super::TEXT);
@@ -1246,6 +1304,34 @@ mod tests {
         assert_eq!(salutation(17), "Bonjour");
         assert_eq!(salutation(18), "Bonsoir");
         assert_eq!(salutation(23), "Bonsoir");
+    }
+
+    /// Décision Gilles 2026-12-28 — le nom salué vient de la session OS (plus de constante
+    /// « Gilles ») : majuscule initiale, suite verbatim ; sans source de nom, salutation seule
+    /// (état honnête — jamais de nom inventé).
+    #[test]
+    fn titre_salutation_nom_de_session() {
+        assert_eq!(titre_salutation("Bonjour", Some("gilles")), "Bonjour, Gilles");
+        assert_eq!(titre_salutation("Bonsoir", Some("alice")), "Bonsoir, Alice");
+        assert_eq!(titre_salutation("Bonjour", Some("jean-pierre")), "Bonjour, Jean-pierre");
+        assert_eq!(titre_salutation("Bonjour", None), "Bonjour", "état honnête : pas de nom → pas de virgule");
+        assert_eq!(titre_salutation("Bonjour", Some("")), "Bonjour");
+        assert_eq!(titre_salutation("Bonjour", Some("  ")), "Bonjour", "blanc seul → état honnête (revue quick)");
+    }
+
+    #[test]
+    fn majuscule_initiale_suite_verbatim() {
+        assert_eq!(majuscule_initiale("gilles"), "Gilles");
+        assert_eq!(majuscule_initiale("Gilles"), "Gilles");
+        assert_eq!(majuscule_initiale("jean-pierre"), "Jean-pierre");
+        assert_eq!(majuscule_initiale(""), "");
+    }
+
+    /// La résolution session ne panique jamais quelle que soit la machine ; le contenu dépend de
+    /// l'environnement (la forme du titre est pinnée par `titre_salutation_nom_de_session`).
+    #[test]
+    fn nom_utilisateur_session_sans_panique() {
+        let _ = nom_utilisateur_session();
     }
 
     /// Phase active dérivée de l'arbre (règle honnête du plan) : vide ⇒ None ; sans done ⇒
