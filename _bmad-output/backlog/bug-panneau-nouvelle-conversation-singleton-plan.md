@@ -106,6 +106,13 @@ en parallèle — le design v1 (chats garés avec handles moteurs vivants) est A
   clés uniques ; l'invariant « un seul agent à la fois » se lit au niveau FENÊTRES (décision produit
   v2), la vivacité moteur restante reste un affichage honnête de Sessions (AD-5). Choix délibéré,
   pas un oubli.
+- 2026-12-28 — CONFIRMATION produit Gilles (après revue runtime, réponse à la question d'
+  interprétation) : la v2 livrée est signée, PAS de blocage strict « fermer A à la main avant
+  d'ouvrir B ». Justification citée : « dès le clic hors de la fenêtre celle-ci est fermée
+  automatiquement » (backdrop documenté) et, via les boutons latéraux, « on ne peut pas déplacer
+  les fenêtres et celles-ci s'ouvre toujours l'une sur l'autre — on ne peut donc pas en ouvrir 2
+  en même temps ». Aucun ajustement de code nécessaire : la garantie est structurelle (champ
+  `chat` unique + `pousser_si_absent` anti-doublon + backdrop) et non géométrique.
 
 ## Review Triage Log
 
