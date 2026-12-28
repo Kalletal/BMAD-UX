@@ -61,6 +61,34 @@ pub const W_ENVOYER: &str = "Envoyer";
 pub const W_PIED: &str = "Échap referme · clic hors panneau";
 pub const W_HINT_COMPOSER: &str = "Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne";
 
+// --- Wordings de « ＋ Nouvelle conversation » (comp cockpit-flux-conversation.html, verbatim) -----
+
+/// Bouton d'en-tête — entre la micro-caption tokens et le ✕ (comp validé Gilles 2026-12-28).
+pub const W_NOUVELLE_CONVERSATION: &str = "＋ Nouvelle conversation";
+/// Bouton primaire du bandeau de confirmation (accent, idiome AD-36).
+pub const W_EFFACER_CONVERSATION: &str = "Effacer la conversation";
+/// Bouton fantôme du bandeau de confirmation.
+pub const W_ANNULER: &str = "Annuler";
+/// Signal FAINT au-dessus du composer quand le fil est déjà vierge (aucun toast n'existe dans
+/// le Rust shippé — idiome `ligne_mutee`).
+pub const W_DEJA_VIERGE: &str =
+    "Conversation déjà vierge — rien à effacer. Le fichier ne naît qu'au premier envoi.";
+/// Suffixe brouillon du bandeau (comp : span FAINT italique) — verbatim.
+pub const W_BROUILLON_EFFACE_AUSSI: &str = "Ton brouillon en cours sera aussi effacé.";
+
+/// Texte du bandeau de confirmation (comp verbatim) : le nom d'agent est porté tel quel ; le
+/// suffixe brouillon n'apparaît que si le composer contient du texte au clic.
+pub fn texte_bandeau_effacement(agent_name: &str, brouillon: bool) -> String {
+    let mut texte = format!(
+        "Effacer cette conversation avec {agent_name} ? Le fil est supprimé — les fichiers générés restent sur disque."
+    );
+    if brouillon {
+        texte.push(' ');
+        texte.push_str(W_BROUILLON_EFFACE_AUSSI);
+    }
+    texte
+}
+
 // --- Wordings FIGÉS du bandeau V8 (EXPERIENCE § « Approbation destructrice », addendum E08 S4) ------
 //
 // Mots pour mots : le titre, les libellés sensibles au cas, la ligne d'honnêteté, la ligne FAINT
@@ -270,6 +298,13 @@ pub struct EtatChat {
     /// sur un lien de bulle hors de la racine ouverte (remplacé au clic suivant, effacé au geste
     /// utilisateur suivant — jamais un geste factice, jamais d'app externe).
     pub refus_lien: Option<String>,
+    /// « ＋ Nouvelle conversation » (story 3.2) — bandeau de confirmation Effacer/Annuler
+    /// déployé sous l'en-tête sur un fil non vide en `Repos` (INV-5 : aucun effacement au
+    /// clic nu). Le shell le pose/retire ; la peinture ne fait que le rendre.
+    pub confirmation_effacement: bool,
+    /// Signal FAINT « déjà vierge » au-dessus du composer (fil sans message envoyé) —
+    /// transitoire : effacé au prochain envoi ou geste de confirmation.
+    pub signal_deja_vierge: bool,
     /// Focus du composer à demander au prochain frame (ouverture, clic carte, envoi).
     pub focus_composer: bool,
     /// Détection collage : snapshot du composer AU CTRL+V (avant que le TextEdit ne traite le
@@ -312,10 +347,21 @@ impl EtatChat {
             approbation: None,
             ligne_refus: None,
             refus_lien: None,
+            confirmation_effacement: false,
+            signal_deja_vierge: false,
             focus_composer: true, // le composer reçoit le focus à l'ouverture (contrat clavier).
             collage_surveille: false,
             composer_avant_collage: String::new(),
         }
+    }
+
+    /// Le fil porte-t-il un message envoyé (ou relu) ? Prédicat pur de la story 3.2 :
+    /// `bulles` non vide (une bulle utilisateur est poussée à l'envoi) ou handle né
+    /// (`session_creee`). Un brouillon seul ne rend PAS le fil non vide (REQ-06).
+    pub fn fil_non_vide(&self) -> bool {
+        // `session_id` set (handle né OU fil relu du ledger) = un ledger existe déjà :
+        // le fil n'est pas vierge même si `bulles` est vide (relecture sans bulles).
+        !self.bulles.is_empty() || self.session_creee || self.session_id.is_some()
     }
 
     /// Ligne d'honnêteté de l'en-tête — arc en TROIS temps (E06-REQ-05 + S2) : avant le 1er
@@ -553,6 +599,14 @@ pub struct GestesChat {
     /// FAINT au fil, ou rien pour externe/ancre). Les bulles UTILISATEUR n'ont AUCUNE affordance
     /// de lien (brut verbatim — contrat E10-REQ-02).
     pub lien: Option<String>,
+    /// Story 3.2 — clic « ＋ Nouvelle conversation » de l'en-tête (le shell décide : bandeau
+    /// sur fil non vide en `Repos`, signal « déjà vierge » sinon — jamais d'effet destructif ici).
+    pub nouvelle_conversation: bool,
+    /// Story 3.2 — « Effacer la conversation » du bandeau (le shell supprime le seul ledger du
+    /// `session_id` courant PUIS repart vierge ; sans bandeau déployé, le geste est ignoré).
+    pub effacer: bool,
+    /// Story 3.2 — « Annuler » du bandeau (referme sans effet ; Échap fait de même).
+    pub annuler_effacement: bool,
 }
 
 /// Couleur avatar d'un hue [0,360) — saturation/luminosité FIXES (couleur-data persistante,
@@ -938,10 +992,18 @@ pub fn peindre_chat(
         matches!(focus_clavier, Some(super::rail::Stop::BoutonApprouver) | Some(super::rail::Stop::BoutonRefuser));
     peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes, focus_bandeau, &mut gestes);
 
+    // Signal « déjà vierge » (story 3.2) — ligne FAINT transitoire au-dessus du composer,
+    // idiome `ligne_mutee` (pas de toast dans le Rust shippé). Le brouillon est préservé.
+    if etat.signal_deja_vierge {
+        let g = galley_wrap(ui, W_DEJA_VIERGE, 10.5, teinte(super::FAINT, alpha), rect.width() - 2.0 * pad);
+        ui.painter().galley(pos2(rect.left() + pad, composer_haut - g.size().y - 8.0 * p), g, teinte(super::FAINT, alpha));
+    }
     // Ligne muted du collage non-texte (au-dessus du composer, s'efface à la saisie réelle).
-    if let Some(mutee) = &etat.ligne_mutee {
-        let g = galley_wrap(ui, mutee, 11.0, teinte(super::MUTED, alpha), rect.width() - 2.0 * pad);
-        ui.painter().galley(pos2(rect.left() + pad, composer_haut - g.size().y - 8.0 * p), g, teinte(super::MUTED, alpha));
+    if !etat.signal_deja_vierge {
+        if let Some(mutee) = &etat.ligne_mutee {
+            let g = galley_wrap(ui, mutee, 11.0, teinte(super::MUTED, alpha), rect.width() - 2.0 * pad);
+            ui.painter().galley(pos2(rect.left() + pad, composer_haut - g.size().y - 8.0 * p), g, teinte(super::MUTED, alpha));
+        }
     }
 
     // E08 S4 (V8) — le bandeau d'approbation vit ENTRE le fil et le composer : il prend sa
@@ -967,7 +1029,25 @@ pub fn peindre_chat(
         }
         None => bas_fil,
     };
-    let fil_rect = Rect::from_min_max(pos2(rect.left() + 6.0 * p, corps_haut), pos2(rect.right() - 6.0 * p, bas_fil));
+    // Story 3.2 — bandeau de confirmation sous l'en-tête (tokens + ✕ restent visibles) : le
+    // fil descend de sa hauteur, jamais scrollé ni masqué.
+    let fil_haut = if etat.confirmation_effacement {
+        let largeur = rect.width() - 2.0 * pad;
+        let hauteur = hauteur_bandeau_effacement(ui, etat, largeur, p);
+        peindre_bandeau_effacement(
+            ui,
+            Rect::from_min_max(pos2(rect.left() + pad, corps_haut), pos2(rect.right() - pad, corps_haut + hauteur)),
+            etat,
+            alpha,
+            p,
+            actif,
+            &mut gestes,
+        );
+        corps_haut + hauteur
+    } else {
+        corps_haut
+    };
+    let fil_rect = Rect::from_min_max(pos2(rect.left() + 6.0 * p, fil_haut), pos2(rect.right() - 6.0 * p, bas_fil));
     peindre_fil(ui, fil_rect, etat, modele_vide, alpha, p, actif, &mut gestes);
 
     // Pied contractuel FAINT 10.5 px (idiome des couches E03).
@@ -1055,6 +1135,34 @@ fn peindre_entete(
         ui.painter().line_segment([pos2(rect_x.max.x - m, rect_x.min.y + m), pos2(rect_x.min.x + m, rect_x.max.y - m)], stroke);
     }
 
+    // Story 3.2 — « ＋ Nouvelle conversation » : inséré ENTRE la micro-caption tokens et le ✕
+    // (comp validé). La caption se décale à gauche du bouton ; le clic ne fait que remonter le
+    // geste — le shell décide (bandeau / signal vierge, jamais d'effacement au clic nu).
+    let rect_btn = rect_bouton_nouvelle_conversation(ui, rect, pad, entree_h, p);
+    let r_btn = CornerRadius::same((rect_btn.height() * 0.5).round() as u8);
+    let resp = if actif {
+        ui.interact(rect_btn, Id::new("chat_nouvelle_conversation"), Sense::click())
+    } else {
+        ui.interact(rect_btn, Id::new("chat_nouvelle_conversation"), Sense::hover())
+    };
+    if resp.clicked() {
+        gestes.nouvelle_conversation = true;
+    }
+    let survol = resp.hovered();
+    let g_plus = galley(ui, &W_NOUVELLE_CONVERSATION[..3], 12.0, teinte(super::ACCENT, alpha)); // « ＋ » (3 octets UTF-8).
+    let g_texte = galley(ui, &W_NOUVELLE_CONVERSATION[3..], 11.5, teinte(if survol { super::TEXT } else { super::MUTED }, alpha));
+    ui.painter().rect_filled(rect_btn, r_btn, teinte(if survol { accent_soft() } else { super::P2 }, alpha));
+    ui.painter().rect_stroke(
+        rect_btn,
+        r_btn,
+        Stroke::new(p, teinte(if survol { super::ACCENT } else { super::LINE }, alpha * if survol { 0.55 } else { 1.0 })),
+        egui::StrokeKind::Inside,
+    );
+    let (largeur_plus, hauteur_texte) = (g_plus.size().x, g_texte.size().y);
+    let x_texte = rect_btn.center().x - (largeur_plus + g_texte.size().x) * 0.5;
+    ui.painter().galley(pos2(x_texte, rect_btn.center().y - hauteur_texte * 0.5), g_plus, teinte(super::ACCENT, alpha));
+    ui.painter().galley(pos2(x_texte + largeur_plus, rect_btn.center().y - hauteur_texte * 0.5), g_texte, teinte(if survol { super::TEXT } else { super::MUTED }, alpha));
+
     // Micro-caption tokens (E06-REQ-04) : « N tok », masquée tant qu'aucun token n'est dépensé ;
     // le « · X % du contexte » suit le budget résolu que `chat_args` passe TOUJOURS (`Some`
     // `budget_effectif` : knob ou défaut du contrat — option A V10), donc affiché dès qu'un budget
@@ -1062,11 +1170,105 @@ fn peindre_entete(
     if let Some(caption) = micro_caption(etat.tokens_affiches.unwrap_or(0), budget, etat.compacte) {
         let g_tok = galley(ui, &caption, 10.5, teinte(super::FAINT, alpha));
         ui.painter().galley(
-            pos2(rect.right() - pad - xbtn - 10.0 * p - g_tok.size().x, rect.top() + 12.0 * p),
+            pos2(rect_btn.min.x - 10.0 * p - g_tok.size().x, rect.top() + 12.0 * p),
             g_tok,
             teinte(super::FAINT, alpha),
         );
     }
+}
+
+/// Géométrie du bouton « ＋ Nouvelle conversation » (en-tête, entre caption et ✕) : hauteur
+/// 28 px, largeur = « ＋ » accent + libellé + 26 px de padding horizontal, bord droit à
+/// 10 px du ✕. Pure — partagée par la peinture et les tests de routage.
+pub fn rect_bouton_nouvelle_conversation(ui: &egui::Ui, rect: Rect, pad: f32, entree_h: f32, p: f32) -> Rect {
+    let g_plus = galley(ui, &W_NOUVELLE_CONVERSATION[..3], 12.0, Color32::WHITE);
+    let g_texte = galley(ui, &W_NOUVELLE_CONVERSATION[3..], 11.5, Color32::WHITE);
+    let largeur = g_plus.size().x + g_texte.size().x + 26.0 * p;
+    let hauteur = 28.0 * p;
+    Rect::from_min_size(
+        pos2(rect.right() - pad - 26.0 * p - 10.0 * p - largeur, rect.top() + (entree_h - hauteur) * 0.5),
+        egui::vec2(largeur, hauteur),
+    )
+}
+
+/// Largeurs des deux boutons du bandeau de confirmation (Effacer accent / Annuler fantôme).
+fn largeurs_boutons_bandeau_effacement(ui: &egui::Ui, p: f32) -> (f32, f32) {
+    (
+        galley(ui, W_EFFACER_CONVERSATION, 12.0, Color32::WHITE).size().x + 32.0 * p,
+        galley(ui, W_ANNULER, 12.0, Color32::WHITE).size().x + 26.0 * p,
+    )
+}
+
+/// Hauteur du bandeau de confirmation (mesure avant placement, idiome approbation) : le
+/// texte enveloppé dans la largeur restante après les boutons, plancher = bouton 30 px.
+fn hauteur_bandeau_effacement(ui: &egui::Ui, etat: &EtatChat, largeur: f32, p: f32) -> f32 {
+    let (w_eff, w_ann) = largeurs_boutons_bandeau_effacement(ui, p);
+    let largeur_texte = (largeur - 2.0 * 18.0 * p - w_eff - w_ann - 14.0 * p - 8.0 * p).max(120.0 * p);
+    let g = galley_wrap(
+        ui,
+        &texte_bandeau_effacement(&etat.agent_name, !etat.composer.trim().is_empty()),
+        12.0,
+        Color32::WHITE,
+        largeur_texte,
+    );
+    g.size().y.max(30.0 * p) + 20.0 * p
+}
+
+/// Bandeau de confirmation sous l'en-tête (comp `.cfirm`, idiome AD-36) : fond SOFT, hairline
+/// basse, texte MUTED (suffixe brouillon inclus dans le texte pur), « Effacer la conversation »
+/// en dégradé accent + « Annuler » fantôme. Le fil et les tokens restent visibles dessous.
+fn peindre_bandeau_effacement(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    etat: &EtatChat,
+    alpha: f32,
+    p: f32,
+    actif: bool,
+    gestes: &mut GestesChat,
+) {
+    ui.painter().rect_filled(rect, CornerRadius::ZERO, teinte(super::SOFT, alpha));
+    ui.painter().line_segment(
+        [pos2(rect.min.x, rect.max.y), pos2(rect.max.x, rect.max.y)],
+        Stroke::new(p, teinte(super::LINE, alpha)),
+    );
+    let (w_eff, w_ann) = largeurs_boutons_bandeau_effacement(ui, p);
+    let hauteur_bouton = 30.0 * p;
+    let y_bouton = rect.min.y + (rect.height() - hauteur_bouton) * 0.5;
+    let rect_eff = Rect::from_min_size(pos2(rect.max.x - 18.0 * p - w_eff, y_bouton), egui::vec2(w_eff, hauteur_bouton));
+    let rect_ann = Rect::from_min_size(pos2(rect_eff.min.x - 8.0 * p - w_ann, y_bouton), egui::vec2(w_ann, hauteur_bouton));
+    let largeur_texte = (rect.width() - 2.0 * 18.0 * p - w_eff - w_ann - 14.0 * p - 8.0 * p).max(120.0 * p);
+    let g_texte = galley_wrap(
+        ui,
+        &texte_bandeau_effacement(&etat.agent_name, !etat.composer.trim().is_empty()),
+        12.0,
+        teinte(super::MUTED, alpha),
+        largeur_texte,
+    );
+    ui.painter().galley(pos2(rect.min.x + 18.0 * p, rect.min.y + (rect.height() - g_texte.size().y) * 0.5), g_texte, teinte(super::MUTED, alpha));
+    if actif {
+        if ui.interact(rect_eff, Id::new("chat_effacer_conversation"), Sense::click()).clicked() {
+            gestes.effacer = true;
+        }
+        if ui.interact(rect_ann, Id::new("chat_annuler_effacement"), Sense::click()).clicked() {
+            gestes.annuler_effacement = true;
+        }
+    }
+    let r_bouton = CornerRadius::same((8.0 * p).round() as u8);
+    let g_eff = galley(ui, W_EFFACER_CONVERSATION, 12.0, Color32::from_rgb(0xF4, 0xFA, 0xFF));
+    crate::degrade::peindre_lineaire(ui.ctx(), &ui.painter(), rect_eff, 135.0, super::ACCENT_DEEP, super::ACCENT, 8.0 * p, crate::degrade::teinte_page(alpha));
+    ui.painter().galley(
+        pos2(rect_eff.center().x - g_eff.size().x * 0.5, rect_eff.center().y - g_eff.size().y * 0.5),
+        g_eff,
+        teinte(Color32::from_rgb(0xF4, 0xFA, 0xFF), alpha),
+    );
+    let g_ann = galley(ui, W_ANNULER, 12.0, teinte(super::TEXT, alpha));
+    ui.painter().rect_filled(rect_ann, r_bouton, teinte(super::P2, alpha));
+    ui.painter().rect_stroke(rect_ann, r_bouton, Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+    ui.painter().galley(
+        pos2(rect_ann.center().x - g_ann.size().x * 0.5, rect_ann.center().y - g_ann.size().y * 0.5),
+        g_ann,
+        teinte(super::TEXT, alpha),
+    );
 }
 
 /// Fil : bloc vide re-évalué (modele live), sinon ScrollArea `stick_to_bottom` — le fil suit le
@@ -1611,6 +1813,8 @@ fn peindre_composer(
 fn envoyer(etat: &mut EtatChat, gestes: &mut GestesChat, texte: String) {
     etat.composer.clear();
     etat.ligne_mutee = None;
+    etat.signal_deja_vierge = false; // le signal « déjà vierge » est transitoire (prochain envoi).
+    etat.confirmation_effacement = false; // envoyer pendant la confirmation = l'utilisateur a repris la main : le bandeau se retire.
     // E08 S4 — le prochain geste utilisateur emporte la ligne FAINT de refus (trace nommée du
     // refus courant ; le registre, lui, est le ledger).
     etat.ligne_refus = None;
@@ -2597,6 +2801,156 @@ mod tests {
             W_RESUME_NOTE,
             "Historique résumé pour tenir dans le budget — le modèle voit un résumé ; tout reste au ledger."
         );
+    }
+
+    // --- Story 3.2 « Nouvelle conversation » : prédicat, wordings du bandeau, routage des clics ---
+
+    /// REQ-04/06 — `fil_non_vide` : brouillon seul = vierge ; une bulle envoyée ou un handle né
+    /// = non vide. Le signal « déjà vierge » ne doit jamais se déclencher sur un fil vivant.
+    #[test]
+    fn fil_non_vide_predicat() {
+        let mut etat = EtatChat::nouveau("w", "Winston", "", true, SESSION_CLE);
+        assert!(!etat.fil_non_vide(), "vierge à l'ouverture");
+        etat.composer = "brouillon".into();
+        assert!(!etat.fil_non_vide(), "un brouillon seul ne rend pas le fil non vide (REQ-06)");
+        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+        assert!(etat.fil_non_vide(), "une bulle envoyée = fil non vide");
+        let mut creee = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer(&mut creee, &engine_event_cree());
+        assert!(creee.fil_non_vide(), "handle né = fil non vide");
+        assert!(!creee.confirmation_effacement && !creee.signal_deja_vierge, "états 3.2 fermés par défaut");
+    }
+
+    /// Signal « déjà vierge » transitoire : l'envoi le retire (et retire aussi un bandeau de
+    /// confirmation ouvert si l'utilisateur a envoyé pendant la confirmation).
+    #[test]
+    fn envoyer_efface_signal_vierge_et_confirmation() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        etat.signal_deja_vierge = true;
+        etat.confirmation_effacement = true;
+        let mut gestes = GestesChat::default();
+        envoyer(&mut etat, &mut gestes, "salut".to_owned());
+        assert!(!etat.signal_deja_vierge, "signal transitoire effacé au prochain envoi");
+        assert!(!etat.confirmation_effacement, "envoi pendant la confirmation → bandeau retiré");
+        assert_eq!(gestes.envoyer.as_deref(), Some("salut"));
+    }
+
+    /// Fil relu du ledger sans bulles mais avec `session_id` : non vide (un ledger existe).
+    #[test]
+    fn fil_non_vide_session_id_relu() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        etat.session_id = Some("20261228-120000-ab12".into());
+        assert!(etat.fil_non_vide(), "session_id présent = ledger existant, jamais « déjà vierge »");
+    }
+
+    /// REQ-07 — wordings du bandeau verbatim (comp) : nom d'agent porté, suffixe brouillon
+    /// conditionnel ; signal vierge et libellés de boutons figés.
+    #[test]
+    fn wordings_bandeau_effacement() {
+        assert_eq!(
+            texte_bandeau_effacement("Winston", false),
+            "Effacer cette conversation avec Winston ? Le fil est supprimé — les fichiers générés restent sur disque."
+        );
+        assert_eq!(
+            texte_bandeau_effacement("Winston", true),
+            "Effacer cette conversation avec Winston ? Le fil est supprimé — les fichiers générés restent sur disque. Ton brouillon en cours sera aussi effacé."
+        );
+        assert_eq!(W_DEJA_VIERGE, "Conversation déjà vierge — rien à effacer. Le fichier ne naît qu'au premier envoi.");
+        assert_eq!(W_NOUVELLE_CONVERSATION, "＋ Nouvelle conversation");
+        assert_eq!(W_EFFACER_CONVERSATION, "Effacer la conversation");
+        assert_eq!(W_ANNULER, "Annuler");
+    }
+
+    /// Géométrie en-tête : le bouton « ＋ Nouvelle conversation » est à droite du ✕-moins-10px,
+    /// donc la caption tokens se place à SA gauche (tokens + ✕ restent visibles, REQ-04).
+    #[test]
+    fn geometrie_bouton_nouvelle_conversation() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
+        let mut rect_btn = egui::Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput { screen_rect: Some(rect), events: vec![], ..Default::default() },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    rect_btn = rect_bouton_nouvelle_conversation(ui, rect, 20.0, 62.0, 1.0);
+                });
+            },
+        );
+        assert_eq!(rect_btn.height(), 28.0);
+        assert!((rect_btn.max.x - (rect.right() - 20.0 - 26.0 - 10.0)).abs() < 0.01, "bord droit à 10 px du ✕");
+        assert!(rect_btn.width() > 120.0, "libellé complet, jamais tronqué");
+    }
+
+    /// Routage headless : clic bouton en-tête → `nouvelle_conversation` ; avec le bandeau
+    /// déployé, clic Effacer → `effacer`, clic Annuler → `annuler_effacement` (aucun envoi).
+    #[test]
+    fn peindre_chat_routage_nouvelle_conversation() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
+        let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
+        let modele = "modele-test".to_owned();
+        let mut etat = EtatChat::nouveau("w", "Winston", "", true, SESSION_CLE);
+        let clic = |p: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let run = |ctx: &egui::Context, etat: &mut EtatChat, events: Vec<egui::Event>, retours: &mut GestesChat| {
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None);
+                    });
+                },
+            );
+        };
+        // Rect du bouton calculé avec la MÊME formule que la peinture.
+        let rect_btn = {
+            let mut r = egui::Rect::NOTHING;
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events: vec![], ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        r = rect_bouton_nouvelle_conversation(ui, rect, 20.0, 62.0, 1.0);
+                    });
+                },
+            );
+            r
+        };
+        let mut ret = GestesChat::default();
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
+        run(&ctx, &mut etat, vec![clic(rect_btn.center(), true), clic(rect_btn.center(), false)], &mut ret);
+        assert!(ret.nouvelle_conversation, "clic bouton en-tête → geste nouvelle_conversation");
+        assert!(ret.envoyer.is_none() && !ret.effacer, "le clic nu n'efface rien (INV-5)");
+        // Bandeau déployé : les deux boutons remontent leurs gestes distincts.
+        etat.confirmation_effacement = true;
+        // Rects des boutons du bandeau : mêmes formules que `peindre_bandeau_effacement`
+        // (bandeau sous l'en-tête 62 px, sans barre de budget — tokens masqués).
+        let (rect_eff, rect_ann) = {
+            let mut eff = egui::Rect::NOTHING;
+            let mut ann = egui::Rect::NOTHING;
+            let _ = ctx.run(
+                egui::RawInput { screen_rect: Some(screen), events: vec![], ..Default::default() },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let (w_eff, w_ann) = largeurs_boutons_bandeau_effacement(ui, 1.0);
+                        let haut = hauteur_bandeau_effacement(ui, &etat, rect.width() - 40.0, 1.0);
+                        let y = rect.top() + 62.0 + (haut - 30.0) * 0.5;
+                        eff = Rect::from_min_size(pos2(rect.right() - 20.0 - 18.0 - w_eff, y), egui::vec2(w_eff, 30.0));
+                        ann = Rect::from_min_size(pos2(eff.min.x - 8.0 - w_ann, y), egui::vec2(w_ann, 30.0));
+                    });
+                },
+            );
+            (eff, ann)
+        };
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe (rects du pass précédent).
+        run(&ctx, &mut etat, vec![clic(rect_eff.center(), true), clic(rect_eff.center(), false)], &mut ret);
+        assert!(ret.effacer && !ret.annuler_effacement, "clic Effacer → geste effacer");
+        run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
+        run(&ctx, &mut etat, vec![clic(rect_ann.center(), true), clic(rect_ann.center(), false)], &mut ret);
+        assert!(ret.annuler_effacement && !ret.effacer, "clic Annuler → geste annuler_effacement");
     }
 
 }

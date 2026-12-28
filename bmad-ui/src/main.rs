@@ -918,6 +918,141 @@ fn cle_conversation_index(i: usize) -> String {
     }
 }
 
+// --- Story 3.2 « Nouvelle conversation » : filesystem + état d'écran, jamais de commande moteur
+// (INV-1 : `OuvrirSession` seul, comme à l'ouverture — le handle naît au premier envoi).
+
+/// Décision pure au clic « ＋ Nouvelle conversation » : bandeau sur fil non vide en `Repos`
+/// (INV-5), signal « déjà vierge » sans message envoyé, rien pendant un tour en vol
+/// (l'utilisateur arrête d'abord via « ■ Arrêter »).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActionNouvelleConversation {
+    OuvrirBandeau,
+    SignalerVierge,
+    Ignorer,
+}
+
+/// Application pure du clic « ＋ Nouvelle conversation » au `EtatChat` (testée, idiome
+/// `decision_nouvelle_conversation`) : bandeau sur fil non vide en `Repos`, signal vierge
+/// sinon, rien en tour en vol. Le brouillon n'est jamais touché ici (REQ-06/07).
+fn traiter_nouvelle_conversation(etat: &mut chat::EtatChat) {
+    match decision_nouvelle_conversation(etat.phase, etat.fil_non_vide()) {
+        ActionNouvelleConversation::OuvrirBandeau => {
+            etat.confirmation_effacement = true;
+            etat.signal_deja_vierge = false;
+        }
+        ActionNouvelleConversation::SignalerVierge => {
+            etat.signal_deja_vierge = true;
+            etat.confirmation_effacement = false;
+        }
+        ActionNouvelleConversation::Ignorer => {}
+    }
+}
+
+/// Prédicat Échap (INV-5) : Échap referme le bandeau d'abord que si la couche Chat est au
+/// dessus et que la confirmation est déployée — sinon la pile se dépile normalement.
+fn echap_referme_bandeau(top_est_chat: bool, confirmation_effacement: bool) -> bool {
+    top_est_chat && confirmation_effacement
+}
+
+fn decision_nouvelle_conversation(phase: chat::Phase, fil_non_vide: bool) -> ActionNouvelleConversation {
+    if phase != chat::Phase::Repos {
+        ActionNouvelleConversation::Ignorer
+    } else if fil_non_vide {
+        ActionNouvelleConversation::OuvrirBandeau
+    } else {
+        ActionNouvelleConversation::SignalerVierge
+    }
+}
+
+/// Chemin du SEUL fichier supprimable à l'effacement : `_bmad-output/chat/<session_id>.jsonl`.
+/// Le `session_id` (id moteur porté par `SessionCreee`) est la SEULE source du nom — jamais
+/// `session_cle` (`principale`/`principale-2` n'est pas un nom de fichier, INV-4).
+fn chemin_ledger_conversation(racine: &std::path::Path, session_id: &str) -> std::path::PathBuf {
+    racine.join("_bmad-output").join("chat").join(format!("{session_id}.jsonl"))
+}
+
+/// Supprime le ledger du `session_id` courant s'il existe. `None` (aucun envoi) = rien à
+/// supprimer ; `NotFound` = déjà absent (repart vierge quand même) ; toute autre erreur fs =
+/// `Err` (le dispatch referme le bandeau et laisse la fenêtre inchangée). Les fichiers
+/// générés ne sont jamais touchés (INV-4).
+fn effacer_ledger_courant(racine: &std::path::Path, session_id: Option<&str>) -> Result<(), std::io::Error> {
+    let Some(id) = session_id else { return Ok(()); };
+    // Garde INV-4 : le `session_id` moteur est un nom de fichier plat (`<date>-<4hex>`) —
+    // un séparateur ou `..` ne doit jamais faire sortir la suppression de `_bmad-output/chat/`.
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("session_id invalide comme nom de fichier de ledger : {id:?}"),
+        ));
+    }
+    match std::fs::remove_file(chemin_ledger_conversation(racine, id)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Reset sur une session vierge — miroir de la branche `None` d'`ouvrir_discussion_agent`
+/// (mêmes champs agent relus de l'ancien état, `skill_sur_disque` conservé, nouvelle clé
+/// unique en ordre, `OuvrirSession` `reprise: None`) SANS restauration de brouillon : l'entrée
+/// `brouillons[agent_code]` est purgée (le brouillon effacé ne doit pas resservir).
+fn repartir_session_vierge(
+    chat: &mut Option<chat::EtatChat>,
+    engine_tx: &std::sync::mpsc::Sender<EngineCommand>,
+    modele: &str,
+    brouillons: &mut std::collections::HashMap<String, String>,
+    compteur_cles: &mut usize,
+) {
+    let Some(ancienne) = chat.take() else { return; };
+    let (agent_code, agent_name, agent_title, skill_sur_disque) =
+        (ancienne.agent_code.clone(), ancienne.agent_name.clone(), ancienne.agent_title.clone(), ancienne.skill_sur_disque);
+    brouillons.remove(&agent_code);
+    let etat = chat::EtatChat::nouveau(
+        &agent_code,
+        &agent_name,
+        &agent_title,
+        skill_sur_disque,
+        &cle_conversation_index(*compteur_cles),
+    );
+    let cle = etat.session_cle.clone();
+    *compteur_cles += 1;
+    *chat = Some(etat);
+    let _ = engine_tx.send(EngineCommand::OuvrirSession {
+        session: cle,
+        agent: agent_code,
+        modele: modele.to_owned(),
+        reprise: None,
+        selection_mcp: None,
+    });
+}
+
+/// « Effacer la conversation » : garde du bandeau d'abord (sans confirmation déployée, le
+/// geste est ignoré — INV-5), suppression du seul ledger, puis reset vierge. Retourne
+/// `Ok(true)` si le reset a eu lieu ; en erreur fs, le bandeau est refermé et la fenêtre
+/// reste inchangée (aucun reset, aucun `OuvrirSession`).
+fn effacer_conversation_confirmee(
+    chat: &mut Option<chat::EtatChat>,
+    racine_projet: &std::path::Path,
+    engine_tx: &std::sync::mpsc::Sender<EngineCommand>,
+    modele: &str,
+    brouillons: &mut std::collections::HashMap<String, String>,
+    compteur_cles: &mut usize,
+) -> Result<bool, std::io::Error> {
+    let Some(etat) = chat.as_ref() else { return Ok(false); };
+    if !etat.confirmation_effacement {
+        return Ok(false);
+    }
+    let session_id = etat.session_id.clone();
+    if let Err(e) = effacer_ledger_courant(racine_projet, session_id.as_deref()) {
+        if let Some(etat) = chat.as_mut() {
+            etat.confirmation_effacement = false;
+        }
+        return Err(e);
+    }
+    repartir_session_vierge(chat, engine_tx, modele, brouillons, compteur_cles);
+    Ok(true)
+}
+
 impl BmaStudioApp {
     /// Backlog 16 — construit l'app depuis une [`LiaisonRacine`] déjà ligaturée : le MÊME code
     /// de liaison sert au boot et au changement de racine (tâche 2 du plan). `projet_memorise` :
@@ -2084,6 +2219,15 @@ impl eframe::App for BmaStudioApp {
                     }
                     DecisionEchapPanneau::Rien => {}
                 }
+            } else if echap_referme_bandeau(
+                self.nav.couches.last() == Some(&rail::Couche::Chat),
+                self.chat.as_ref().is_some_and(|c| c.confirmation_effacement),
+            ) {
+                // Story 3.2 (INV-5) — Échap referme le bandeau d'abord ; la pile n'est PAS
+                // dépilée tant que la confirmation est ouverte.
+                if let Some(etat) = self.chat.as_mut() {
+                    etat.confirmation_effacement = false;
+                }
             } else {
                 self.nav.pop_couche();
             }
@@ -2361,6 +2505,34 @@ impl eframe::App for BmaStudioApp {
             gestes.refuser = true;
         }
         pont::traduire_gestes_chat(&gestes, &mut *chat, &mut pont::PorteeMoteur(&mut *engine_tx));
+        // Story 3.2 — gestes « Nouvelle conversation » : filesystem + état d'écran uniquement
+        // (pont inchangé, INV-1). Le bandeau ne se déploie qu'en `Repos` ; le signal « déjà
+        // vierge » préserve le brouillon ; Effacer exige le bandeau déployé.
+        if gestes.nouvelle_conversation {
+            if let Some(etat) = chat.as_mut() {
+                traiter_nouvelle_conversation(etat);
+            }
+        }
+        if gestes.annuler_effacement {
+            if let Some(etat) = chat.as_mut() {
+                etat.confirmation_effacement = false;
+            }
+        }
+        if gestes.effacer {
+            if let Ok(true) = effacer_conversation_confirmee(
+                &mut *chat,
+                racine_projet,
+                &*engine_tx,
+                &reglages.modele,
+                &mut *brouillons,
+                &mut *compteur_cles,
+            ) {
+                // INV-3 — le rescan relit le disque : la conversation effacée ne doit plus
+                // être listée (le fichier vient de disparaître).
+                self.sessions_a_rescanner = true;
+                ctx.request_repaint();
+            }
+        }
         if let Some(texte) = gestes.prefill.take() {
             // Clic carte-suggestion = PRÉ-REMPLIT + focus du composer, JAMAIS d'envoi auto (INV-1).
             if let Some(etat_chat) = chat.as_mut() {
@@ -5154,5 +5326,173 @@ mod tests_bug14 {
             "brouillon en place",
             "composeur non envoyé sauvegardé à la fermeture"
         );
+    }
+}
+
+/// Story 3.2 — suppression ciblée, reset vierge et gardes (matrice I/O du plan).
+#[cfg(test)]
+mod tests_nouvelle_conversation {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn dossier_temp(nom: &str) -> std::path::PathBuf {
+        let base = std::env::temp_dir().join(format!("bmad-3-2-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("_bmad-output").join("chat")).unwrap();
+        base
+    }
+
+    /// REQ-05/INV-4 — seul le `.jsonl` du `session_id` courant disparaît ; l'autre ledger et
+    /// les fichiers générés survivent ; `None` et `NotFound` ne sont pas des erreurs.
+    #[test]
+    fn suppression_ciblee_seul_ledger_courant() {
+        let racine = dossier_temp("suppression");
+        let cible = chemin_ledger_conversation(&racine, "20261228-120000-ab12");
+        let autre = chemin_ledger_conversation(&racine, "20261228-110000-cd34");
+        let genere = racine.join("_bmad-output").join("note-generee.md");
+        std::fs::write(&cible, "{\"session_start\"}\n").unwrap();
+        std::fs::write(&autre, "autre\n").unwrap();
+        std::fs::write(&genere, "fichier généré\n").unwrap();
+        effacer_ledger_courant(&racine, Some("20261228-120000-ab12")).unwrap();
+        assert!(!cible.exists(), "le seul ledger courant disparaît");
+        assert!(autre.exists(), "l'autre conversation est intacte");
+        assert!(genere.exists(), "les fichiers générés survivent (INV-4)");
+        // Absent = repart vierge quand même (REQ-05) ; aucun envoi = rien à supprimer.
+        effacer_ledger_courant(&racine, Some("20261228-120000-ab12")).unwrap();
+        effacer_ledger_courant(&racine, None).unwrap();
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
+    /// REQ-05/08, INV-1/2 — Effacer confirmé : reset vierge canonique (salutation K0 par
+    /// construction, tokens masqués, phase Repos), brouillon purgé, seule commande émise =
+    /// `OuvrirSession` sur la nouvelle clé (aucune requête modèle).
+    #[test]
+    fn effacer_confirme_reset_vierge_et_une_seule_ouverture() {
+        let racine = dossier_temp("reset");
+        let ledger = chemin_ledger_conversation(&racine, "20261228-120000-ab12");
+        std::fs::write(&ledger, "fil\n").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut brouillons: HashMap<String, String> = HashMap::new();
+        brouillons.insert("agent-a".into(), "brouillon effacé".into());
+        let mut compteur_cles = 1; // la première clé a déjà été émise.
+        let mut chat = Some(chat::EtatChat::nouveau("agent-a", "A", "rôle", true, chat::SESSION_CLE));
+        {
+            let etat = chat.as_mut().unwrap();
+            etat.bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+            etat.session_id = Some("20261228-120000-ab12".into());
+            etat.session_creee = true;
+            etat.tokens_affiches = Some(42);
+            etat.composer = "brouillon effacé".into();
+            etat.confirmation_effacement = true;
+        }
+        assert_eq!(effacer_conversation_confirmee(&mut chat, &racine, &tx, "m", &mut brouillons, &mut compteur_cles).unwrap(), true);
+        assert!(!ledger.exists(), "ledger supprimé");
+        let etat = chat.as_ref().unwrap();
+        assert_eq!(etat.session_cle, "principale-2", "nouvelle clé unique en ordre");
+        assert!(etat.bulles.is_empty() && !etat.session_creee && etat.session_id.is_none(), "session vierge (REQ-08)");
+        assert_eq!(etat.tokens_affiches, None, "aucun compteur de tokens (INV-2)");
+        assert_eq!(etat.phase, chat::Phase::Repos, "aucune pulsation accent (INV-2)");
+        assert!(etat.composer.is_empty() && brouillons.is_empty(), "brouillon effacé et purgé (REQ-07)");
+        assert_eq!(etat.honnetete(), chat::W_RIEN_ENVOYE, "ligne d'honnêteté pré-premier-message");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(EngineCommand::OuvrirSession { session, reprise, .. }) if session == "principale-2" && reprise.is_none()
+        ), "seul OuvrirSession émis (INV-1)");
+        assert!(rx.try_recv().is_err(), "aucune autre commande moteur");
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
+    /// REQ-05 (erreur fs autre que `NotFound`) — un répertoire à la place du `.jsonl` fait
+    /// échouer `remove_file` : bandeau refermé, fenêtre INCHANGÉE, aucune commande émise.
+    #[test]
+    fn effacer_erreur_fs_referme_sans_reset() {
+        let racine = dossier_temp("erreur-fs");
+        let chemin = chemin_ledger_conversation(&racine, "20261228-120000-ab12");
+        std::fs::create_dir(&chemin).unwrap(); // remove_file sur un dossier = erreur non-NotFound.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut brouillons: HashMap<String, String> = HashMap::new();
+        let mut compteur_cles = 0;
+        let mut chat = Some(chat::EtatChat::nouveau("agent-a", "A", "", true, chat::SESSION_CLE));
+        {
+            let etat = chat.as_mut().unwrap();
+            etat.session_id = Some("20261228-120000-ab12".into());
+            etat.confirmation_effacement = true;
+        }
+        assert!(effacer_conversation_confirmee(&mut chat, &racine, &tx, "m", &mut brouillons, &mut compteur_cles).is_err());
+        let etat = chat.as_ref().unwrap();
+        assert!(!etat.confirmation_effacement, "bandeau refermé");
+        assert_eq!(etat.session_cle, chat::SESSION_CLE, "aucun reset");
+        assert!(rx.try_recv().is_err(), "aucun OuvrirSession");
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
+    /// INV-5 — Effacer sans bandeau déployé : aucun fichier touché, aucune commande, état intact.
+    #[test]
+    fn effacer_sans_bandeau_est_ignore() {
+        let racine = dossier_temp("garde");
+        let ledger = chemin_ledger_conversation(&racine, "20261228-120000-ab12");
+        std::fs::write(&ledger, "fil\n").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut brouillons: HashMap<String, String> = HashMap::new();
+        let mut compteur_cles = 0;
+        let mut chat = Some(chat::EtatChat::nouveau("agent-a", "A", "", true, chat::SESSION_CLE));
+        chat.as_mut().unwrap().session_id = Some("20261228-120000-ab12".into());
+        // confirmation_effacement reste false (défaut).
+        assert_eq!(effacer_conversation_confirmee(&mut chat, &racine, &tx, "m", &mut brouillons, &mut compteur_cles).unwrap(), false);
+        assert!(ledger.exists(), "rien supprimé sans bandeau");
+        assert_eq!(chat.as_ref().unwrap().session_cle, chat::SESSION_CLE, "état intact");
+        assert!(rx.try_recv().is_err(), "aucune commande émise");
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
+    /// Dispatch testable : fil non vide en Repos → bandeau (brouillon intact) ; vierge →
+    /// signal (brouillon préservé) ; tour en vol → rien ne change.
+    #[test]
+    fn traiter_nouvelle_conversation_applique_la_decision() {
+        let mut etat = chat::EtatChat::nouveau("agent-a", "A", "", true, chat::SESSION_CLE);
+        etat.composer = "brouillon".into();
+        traiter_nouvelle_conversation(&mut etat);
+        assert!(etat.signal_deja_vierge && !etat.confirmation_effacement, "vierge → signal");
+        assert_eq!(etat.composer, "brouillon", "brouillon préservé sur fil vierge (REQ-06)");
+        etat.bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+        traiter_nouvelle_conversation(&mut etat);
+        assert!(etat.confirmation_effacement && !etat.signal_deja_vierge, "fil non vide → bandeau");
+        etat.phase = chat::Phase::Streaming;
+        etat.confirmation_effacement = false;
+        traiter_nouvelle_conversation(&mut etat);
+        assert!(!etat.confirmation_effacement && !etat.signal_deja_vierge, "tour en vol → ignoré");
+    }
+
+    /// Échap : bandeau d'abord que si Chat est au dessus ET confirmation déployée.
+    #[test]
+    fn echap_referme_bandeau_predicat() {
+        assert!(echap_referme_bandeau(true, true));
+        assert!(!echap_referme_bandeau(true, false));
+        assert!(!echap_referme_bandeau(false, true));
+        assert!(!echap_referme_bandeau(false, false));
+    }
+
+    /// INV-4 — un `session_id` avec séparateur ou `..` ne sort jamais de `_bmad-output/chat/`.
+    #[test]
+    fn session_id_traversal_rejete() {
+        let racine = dossier_temp("traversal");
+        let victime = racine.join("victime.jsonl");
+        std::fs::write(&victime, "ne pas toucher\n").unwrap();
+        assert!(effacer_ledger_courant(&racine, Some("../victime")).is_err());
+        assert!(effacer_ledger_courant(&racine, Some("a/b")).is_err());
+        assert!(victime.exists(), "fichier hors du dossier chat intact");
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
+    /// REQ-04/06/10 — décision pure : tour en vol = ignoré, fil non vide = bandeau, vierge =
+    /// signal (aucune suppression, aucun ledger créé au simple clic).
+    #[test]
+    fn decision_nouvelle_conversation_matricielle() {
+        assert_eq!(decision_nouvelle_conversation(chat::Phase::Repos, true), ActionNouvelleConversation::OuvrirBandeau);
+        assert_eq!(decision_nouvelle_conversation(chat::Phase::Repos, false), ActionNouvelleConversation::SignalerVierge);
+        for phase in [chat::Phase::Attente, chat::Phase::Streaming, chat::Phase::ArretEnCours] {
+            assert_eq!(decision_nouvelle_conversation(phase, true), ActionNouvelleConversation::Ignorer, "jamais de bandeau en vol");
+            assert_eq!(decision_nouvelle_conversation(phase, false), ActionNouvelleConversation::Ignorer);
+        }
     }
 }

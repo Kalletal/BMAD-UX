@@ -977,6 +977,13 @@ pub struct GestesPile {
     pub ajouter_mcp: Option<(String, String)>,
     /// E12 S2 — « Confirmer » de la confirmation de retrait → `RetirerServeurMcp`.
     pub retirer_mcp: Option<String>,
+    /// Story 3.2 — clic « ＋ Nouvelle conversation » de l'en-tête du chat (filesystem + état
+    /// d'écran au shell, jamais une commande moteur).
+    pub nouvelle_conversation: bool,
+    /// Story 3.2 — « Effacer la conversation » confirmé (seul le ledger du `session_id` courant).
+    pub effacer: bool,
+    /// Story 3.2 — « Annuler » du bandeau de confirmation.
+    pub annuler_effacement: bool,
 }
 
 /// Les couches ouvertes (E03-REQ-05 + placeholders D2 / palette Ctrl+K), peintes APRÈS toute l'UI
@@ -1188,6 +1195,11 @@ pub fn dessiner_couches(
                         if retours.fermer {
                             gestes.fermer = true;
                         }
+                        // Story 3.2 — gestes « Nouvelle conversation » : transités tels quels
+                        // (le shell les applique en filesystem + état, pont inchangé).
+                        gestes.nouvelle_conversation |= retours.nouvelle_conversation;
+                        gestes.effacer |= retours.effacer;
+                        gestes.annuler_effacement |= retours.annuler_effacement;
                         return;
                     }
                     dessiner_carte(ui, &painter, rect, couche, nav.focus, p);
