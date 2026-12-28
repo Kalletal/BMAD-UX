@@ -1,1 +1,38 @@
 # Enfants de epic-multimodal-images, en ordre de build. Epic créé 2026-12-29 (Sofia, confirmation Gilles) — pas encore de stories : arch-epic Winston puis surface Sally avant le découpage.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le gate prouve la vision"
+description = "Le gate capacité prouve la vision du modèle par un probe image ; le verdict porte vision: bool et l'UI n'offre l'insertion d'image qu'avec une preuve."
+verify = "Un modèle sans preuve vision ne reçoit jamais d'image ; un modèle prouvé vision passe le probe et le verdict le dit."
+covers = ["REQ-04"]
+invariants = ["INV-1", "INV-2"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+references = [
+  "arch — arch-epic-multimodal-images/arch-epic-multimodal-images.md, AD-38",
+  "ux — ux-epic-multimodal-images/ux-epic-multimodal-images.md, États",
+]
+context = ["bmad-engine/src/gate.rs", "bmad-ui/src/reglages.rs"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "L'image entre dans le prompt"
+description = "L'éditeur riche insère les images à la position du curseur ; le wire en parts, le ledger v2 par référence et la relecture font le reste, budget et vidéo inclus."
+verify = "Une image jointe reçoit une réponse vision du modèle prouvé, relisible depuis le ledger v2 ; le texte seul est inchangé."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-05", "REQ-06", "REQ-07", "REQ-08", "REQ-09", "REQ-10"]
+invariants = ["INV-1", "INV-2", "INV-4"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+references = [
+  "arch — arch-epic-multimodal-images/arch-epic-multimodal-images.md, AD-37/39/41",
+  "ux — ux-epic-multimodal-images/ux-epic-multimodal-images.md, Contrats",
+  "design — _bmad-output/prototypes/bmad-studio-native/mockups/chat-image-attachment.html",
+]
+context = ["bmad-core/src/wire.rs", "bmad-engine/src/lib.rs", "bmad-ui/src/chat.rs", "bmad-ui/src/main.rs"]

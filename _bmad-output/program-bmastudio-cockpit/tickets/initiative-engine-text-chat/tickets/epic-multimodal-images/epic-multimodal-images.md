@@ -9,9 +9,12 @@ invariants: [INV-1, INV-2, INV-4]
 sources:
   - _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/arch-epic-chat-moteur-texte/arch-epic-chat-moteur-texte.md
 companions:
+  - arch-epic-multimodal-images/arch-epic-multimodal-images.md
+  - ux-epic-multimodal-images/ux-epic-multimodal-images.md
+  - _bmad-output/prototypes/bmad-studio-native/mockups/chat-image-attachment.html
   - _bmad-output/program-bmastudio-cockpit/deferred-work.md
 after: []
-refined: false
+refined: true
 risk: high
 ---
 
@@ -33,6 +36,19 @@ vision a été prouvée par le gate — jamais sur un modèle déclaré vision s
 ## OKRs
 
 Aucun OKR déclaré à ce stade — à fixer au raffinement, après l'`arch-epic`.
+
+## Requirements
+
+- **REQ-01 — Insertion à la position du curseur :** WHEN la vision est prouvée au gate, le composer shall insérer une image à la position du curseur (bouton ou collage).
+- **REQ-02 — Ordre d'insertion conservé :** le composer shall conserver l'ordre d'insertion des images, transmis dans cet ordre à l'envoi.
+- **REQ-03 — Texte seul inchangé :** un message sans image shall se sérialiser exactement comme aujourd'hui (texte seul).
+- **REQ-04 — Pas de vision prouvée, pas d'image :** IF le verdict du gate ne porte pas `vision: true`, THEN l'UI shall désactiver l'insertion d'image.
+- **REQ-05 — Images par référence :** le ledger v2 shall stocker chaque image par référence sous `_bmad-output/chat/`, jamais inline.
+- **REQ-06 — Relecture par référence :** la relecture shall résoudre les références d'images depuis le disque ; une référence absente affiche une ligne muted, jamais une vignette cassée.
+- **REQ-07 — Budget avant envoi :** IF les images feraient dépasser le budget du tier, THEN l'envoi shall être refusé avant départ, ligne muted.
+- **REQ-08 — Vidéo refusée :** une vidéo collée ou déposée shall déclencher la ligne muted « Les vidéos ne passent pas encore… ».
+- **REQ-09 — Suppression conjointe :** la suppression d'une conversation shall retirer le ledger et son dossier d'images ensemble.
+- **REQ-10 — Collage texte et image :** Ctrl+V shall insérer le texte nativement et l'image à la position du curseur quand la vision est prouvée.
 
 ## Invariants
 
