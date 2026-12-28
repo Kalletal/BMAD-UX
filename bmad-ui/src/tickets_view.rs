@@ -308,15 +308,16 @@ const HAUTEUR_LIGNE: f32 = 44.0; // comp `.ligne` ≈ 44 px (padding .84rem + po
 
 /// Couleur de DONNÉE d'un état board — DESIGN.md : « status colors exist only for data (sprint
 /// states), never as brand decoration ». Valeurs exactes des variables du comp ; l'ambre de
-/// revue réutilise le token `RISK` transplanté (--yellow-risk = --amber du comp).
-const BLEU_ETAT: Color32 = Color32::from_rgb(0x6d, 0xb3, 0xf2); // --blue
-
+/// revue réutilise le token `RISK` transplanté (--yellow-risk = --amber du comp). Le bleu
+/// d'état est le token racine `BLEU` (--blue-story DESIGN.md = --blue du comp ; promu à la racine
+/// par le plan « dégradés conformes mockup », plus de constante locale dupliquée).
+///
 /// Exposée pour le dashboard (E14) : la chip d'état du dock épics réutilise exactement cette
 /// palette de données (même table, jamais une seconde).
 pub fn couleur_etat(state: TicketState) -> Color32 {
     match state {
         TicketState::Done => super::GREEN,
-        TicketState::InProgress => BLEU_ETAT,
+        TicketState::InProgress => super::BLEU,
         TicketState::Review => super::RISK,
         TicketState::Backlog | TicketState::Dropped => super::MUTED,
     }

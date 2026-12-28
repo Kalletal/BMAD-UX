@@ -85,6 +85,11 @@ mod palette;
 // Sessions, aperçu). Le catalogue skills réel quitte la vue de base pour la couche `SKILLS` du rail.
 mod dashboard;
 
+// Plan « dégradés conformes mockup » (2026-12-28) : module de peinture partagé — dégradés
+// linéaires/radiaux procéduraux en textures ColorImage cachées, masque arrondi, cache
+// frame-persistant ; UN SEUL idiome pour tous les sites du comp (fin des « milieux de famille »).
+mod degrade;
+
 // E06 : contrats mpsc typés UI↔moteur (AD-2) — zéro sérialisation intra-process.
 use bmad_engine::{EngineCommand, EngineEvent};
 
@@ -101,6 +106,17 @@ const ACCENT: Color32 = Color32::from_rgb(0x5a, 0xa2, 0xff); // --accent (halo d
 // progress fills) : transposé pour la barre de budget du chat ; AUCUN nouveau token inventé.
 const ACCENT_DEEP: Color32 = Color32::from_rgb(0x3d, 0x7f, 0xe8); // --accent-deep (DESIGN.md)
 const PANEL: Color32 = Color32::from_rgb(0x1a, 0x1e, 0x26); // --panel (fond du panneau face-pop)
+// Plan « dégradés conformes mockup » (2026-12-28) — tokens DESIGN.md / valeurs codées du comp
+// `dashboard-native.html`, transplantés tels quels (règle mockups AGENTS.md ; aucune couleur
+// inventée : les « milieux de famille » aplatis #4FA0F0/#46AFEC/#4A92F0 sont SUPPRIMÉS).
+const ACCENT_GLOW: Color32 = Color32::from_rgb(0x6e, 0xd4, 0xf5); // --accent-glow (DESIGN.md ; fin des dégradés / glow hero)
+const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(12, 21, 33, 33); // --accent-soft rgba(90,162,255,.13) (DESIGN.md) — stockage premultiplié : 90×33/255≈12, 162×33/255≈21, 255×33/255=33
+const BLEU: Color32 = Color32::from_rgb(0x6d, 0xb3, 0xf2); // --blue-story (DESIGN.md ; --blue du comp — promu de tickets_view)
+const KEY_BAS: Color32 = Color32::from_rgb(0x1a, 0x1d, 0x25); // comp `.key` : bas du gradient 180deg #1a1d25
+const KEY_BORD_BAS: Color32 = Color32::from_rgb(0x23, 0x27, 0x2f); // comp `.key` : border-bottom 2.5px #23272f
+const HUB_HAUTE: Color32 = Color32::from_rgb(0x22, 0x27, 0x34); // comp `.hub` : radial-gradient(circle at 35% 30%, #222734, …)
+const SWITCH_BORD: Color32 = Color32::from_rgb(0x3a, 0x41, 0x50); // comp `.switch` : border 1.5px #3a4150
+const BLANC_DOUX: Color32 = Color32::from_rgb(0xf4, 0xfa, 0xff); // comp `.switch.on .knob` / `.btn-primary` : #F4FAFF
 // Slice E03-REQ-03 — tokens de la barre de statut basse, transplantés tels quels.
 const GREEN: Color32 = Color32::from_rgb(0x7e, 0xcf, 0x8e); // --green (comp `.sdot` sain : « available »)
 const MUTED: Color32 = Color32::from_rgb(0x9a, 0xa3, 0xb2); // --muted (texte statusbar + chips `.key`)
@@ -2166,6 +2182,30 @@ impl eframe::App for BmaStudioApp {
             .frame(egui::Frame::new().fill(BG_DARK))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
+                // Plan « dégradés conformes mockup » — fond `.main` du comp
+                // (`radial-gradient(900px 420px at 75% -8%, rgba(90,162,255,.07), transparent
+                // 60%)`) : peint EN TOUT PREMIER sous le contenu, ellipse 900×420 px centrée à
+                // (75 %, −8 %) du panneau, fade transparent à 60 % des rayons.
+                {
+                    let p = ui.pixels_per_point();
+                    let transparent = Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 0);
+                    degrade::peindre_radial(
+                        ui.ctx(),
+                        &ui.painter(),
+                        rect,
+                        0.75,
+                        -0.08,
+                        900.0 * p,
+                        420.0 * p,
+                        &[
+                            (0.0, Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 18)), // .07×255 ≈ 18
+                            (0.6, transparent),
+                            (1.0, transparent),
+                        ],
+                        0.0,
+                        degrade::BLANC,
+                    );
+                }
                 if *projet_ouvert {
                     // E14-REQ-01 — la vue de base est le dashboard au comp : peinture sur
                     // données réelles (arbres vN, roster + lignes rescannés, sessions vivantes).
@@ -3136,9 +3176,9 @@ fn draw_status_bar(
         });
 }
 
-/// Chip raccourci clavier (comp `.key`) : pilule fond P2 + bordure LINE radius 6, texte MUTED.
-/// Le gradient `p2→#1a1d25` du comp est aplati sur son fond moyen — approximation documentée
-/// comme le halo du mark et l'ombre du tooltip (egui n'a pas de flou/gradient CSS direct ici).
+/// Chip raccourci clavier (comp `.key`) : pilule gradient 180deg `p2→#1a1d25` + bordure LINE
+/// radius 6 + liseré bas 2.5px `#23272f`, texte MUTED. Dégradé réel via [`degrade`] (plan
+/// « dégradés conformes mockup », plus d'aplati).
 fn draw_key_chip(ui: &mut egui::Ui, label: &str) {
     let p = ui.pixels_per_point();
     let galley = ui.ctx().fonts(|f| {
@@ -3151,14 +3191,30 @@ fn draw_key_chip(ui: &mut egui::Ui, label: &str) {
     // comp : `.key{padding:2.5px 7px}` — rayon 6 (`border-radius:6px`).
     let size = egui::vec2(galley.size().x + 14.0 * p, galley.size().y + 5.0 * p);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let radius = CornerRadius::same((6.0 * p).round() as u8);
-    let painter = ui.painter();
-    painter.rect_filled(rect, radius, P2);
-    painter.rect_stroke(rect, radius, Stroke::new(p, LINE), egui::StrokeKind::Middle);
-    painter.galley(
+    peindre_fond_key(ui.ctx(), &ui.painter(), rect, 6.0 * p);
+    painter_lisere_key(&ui.painter(), rect, 6.0 * p, p);
+    ui.painter().galley(
         rect.center() - galley.size() * 0.5,
         galley,
         MUTED,
+    );
+}
+
+/// Fond `.key` du comp : `linear-gradient(180deg, var(--p2), #1a1d25)` radius 6 — partagé par
+/// [`draw_key_chip`] et [`draw_puce_projet`] (même idioome chip, jamais une seconde peinture).
+fn peindre_fond_key(ctx: &egui::Context, painter: &egui::Painter, rect: Rect, rayon_px: f32) {
+    degrade::peindre_lineaire(ctx, painter, rect, 180.0, P2, KEY_BAS, rayon_px, degrade::BLANC);
+}
+
+/// Bordures `.key` du comp : `border:1px solid var(--line)` + `border-bottom:2.5px solid
+/// #23272f`. Le liseré bas est un segment droit dans les coins arrondis (approximation actée —
+/// le rayon 6 à 2.5px d'épaisseur est sub-pixel aux coins).
+fn painter_lisere_key(painter: &egui::Painter, rect: Rect, rayon_px: f32, p: f32) {
+    painter.rect_stroke(rect, CornerRadius::same(rayon_px.round() as u8), Stroke::new(p, LINE), egui::StrokeKind::Middle);
+    let y = rect.bottom() - 1.25 * p;
+    painter.line_segment(
+        [egui::pos2(rect.left() + rayon_px, y), egui::pos2(rect.right() - rayon_px, y)],
+        Stroke::new(2.5 * p, KEY_BORD_BAS),
     );
 }
 
@@ -3347,23 +3403,49 @@ fn draw_titlebar(ctx: &egui::Context, projet: Option<&str>) -> bool {
     clic_cloturer
 }
 
-/// Pastille accent du mark (comp `.logo-mark`) : gradient deep→glow approximé par un
-/// aplati dans la famille + halo doux ; le gradient exact revient avec les vues (P2).
+/// Pastille du mark (comp `.logo-mark`) : `linear-gradient(135deg, var(--deep), var(--glow))`
+/// masqué cercle + halo radial doux accent .45→0 (comp `box-shadow: 0 0 14px
+/// rgba(90,162,255,.45)`, décision D2 du plan). Approximation documentée : egui n'a pas de
+/// flou — le halo est un radial accent .45→0 sur ~14 px autour du cercle (idioome « approximation
+/// actée », halo du mark = seule exception flou assumée du Design Notes).
 fn draw_logo_mark(ui: &mut egui::Ui) {
     let p = ui.pixels_per_point();
     let size = 20.0 * p; // comp : `width/height: 20px`
-    let (_rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     // Peintre global sans clip : le halo (r > allocation) doit déborder comme un
     // `box-shadow` du comp ; painter_at aurait rogné le rond dans l'allocation.
     let painter = ui.painter();
-    let center = _rect.center();
-    // Halo du comp : `box-shadow: 0 0 14px rgba(90,162,255,.45)` en token --accent.
-    // Pas d'ombre floutée en egui : un disque plein à .45 brûlerait le rendu ;
-    // alpha rabaissé à ~30 % pour approcher la tombée du flou (approx actée).
-    let halo = Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 76);
-    painter.circle_filled(center, size / 2.0 + 3.0 * p, halo);
-    // Core : teinte médiane deep→glow (#4FA0F0).
-    painter.circle_filled(center, size / 2.0, Color32::from_rgb(0x4f, 0xa0, 0xf0));
+    let center = rect.center();
+    // Halo radial : accent .45×255 ≈ 115 au centre → transparent à +14 px (rectangle du cercle
+    // élargi de chaque côté ; le core opaque peint ensuite masque le centre du radial).
+    let r_halo = size / 2.0 + 14.0 * p;
+    let transparent = Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 0);
+    degrade::peindre_radial(
+        ui.ctx(),
+        painter,
+        Rect::from_center_size(center, egui::vec2(2.0 * r_halo, 2.0 * r_halo)),
+        0.5,
+        0.5,
+        r_halo,
+        r_halo,
+        &[
+            (0.0, Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 115)),
+            (1.0, transparent),
+        ],
+        0.0,
+        degrade::BLANC,
+    );
+    // Core : gradient 135° deep→glow du comp, masqué cercle (rayon = size/2).
+    degrade::peindre_lineaire(
+        ui.ctx(),
+        painter,
+        rect,
+        135.0,
+        ACCENT_DEEP,
+        ACCENT_GLOW,
+        size / 2.0,
+        degrade::BLANC,
+    );
 }
 
 /// Backlog 16 (REQ-20/21) — chip-info du projet ouvert dans la titlebar : pastille `.key`
@@ -3399,10 +3481,11 @@ fn draw_puce_projet(ui: &mut egui::Ui, nom: &str) {
         galley.size().y.max(taille_icone) + 5.0 * p,
     );
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let radius = CornerRadius::same((6.0 * p).round() as u8);
     let painter = ui.painter();
-    painter.rect_filled(rect, radius, P2);
-    painter.rect_stroke(rect, radius, Stroke::new(p, LINE), egui::StrokeKind::Middle);
+    // Plan « dégradés conformes mockup » : la puce projet hérite du chip `.key` corrigé —
+    // même fond gradient 180deg + mêmes bordures que [`draw_key_chip`] (jamais une seconde peinture).
+    peindre_fond_key(ui.ctx(), &painter, rect, 6.0 * p);
+    painter_lisere_key(&painter, rect, 6.0 * p, p);
     // Icône dossier à gauche (centre vertical), nom à droite de l'icône.
     let x_icone = rect.left() + 7.0 * p + taille_icone / 2.0;
     panneau_projet::peindre_icone_dossier(

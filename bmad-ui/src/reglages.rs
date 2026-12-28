@@ -51,11 +51,14 @@ accès distant. Teste la connexion avant de lancer les agents.";
 const INTRO_MCP: &str = "Chaque serveur MCP connecté expose des outils aux sessions. Coche uniquement \
 ceux utile à la session — jamais tout-en-un.";
 
-/// Alpha (sur 255) de la teinte de la ligne web, sur les canaux du token ACCENT — constante
-/// calibrée par échantillonnage pixel d'une capture fraîche contre regfloat.png (revue 2026-12-21) :
-/// dans le chemin de blend de ce painter, l'alpha codé rend ~4× plus fort (quirk systémique suivi
-/// séparément) ; cette constante fait correspondre la bande rendue au comp (28,35,46).
-const TEINTE_WEB: u8 = 1;
+// La constante TEINTE_WEB (1/255) calibrée à la revue 2026-12-21 est SUPPRIMÉE par le plan
+// « dégradés conformes mockup » (2026-12-28) : le « quirk d'alpha » venait du chemin de blend
+// ancien ; la bande `.regweb` est peinte UNE fois par texture [`crate::degrade`]. Le patch de
+// revue #1 (interpolation premultipliée correcte) a déplacé la courbe de fade vers le comp mais
+// le pipeline premultiplié d'egui (blend en lumière LINEAIRE) surdose encore l'alpha du comp
+// (.08) : un byte calibré par échantillonnage pixel contre `captures/regfloat.png` (bande rendue
+// cible (28,35,46) côté gauche ; preuve dans `_bmad-output/evidence-degrades-mockup/`) — voir
+// le commentaire du call site.
 
 /// Hauteur extérieure des champs du comp regfloat.png (échantillonnée 2026-12-21) : 39 px de
 /// remplissage SOFT + 2×1 px de contour LINE. Le 36 px initial (sans contour) ne correspondait
@@ -704,17 +707,32 @@ pub fn peindre_panneau(
     );
 
     // --- Ligne web en tête (E05-REQ-06, demande Gilles 2026-12-16) : présente sur les deux
-    // onglets, au-dessus des onglets. Tint accent translucide du comp (.regweb gradient
-    // rgba(90,162,255,.08)) — approximation plate dérivée du token ACCENT.
+    // onglets, au-dessus des onglets. Plan « dégradés conformes mockup » : la bande `.regweb` du
+    // comp est `linear-gradient(90deg, rgba(90,162,255,.08), transparent 75%)` — dégradé RÉEL via
+    // [`crate::degrade`].
     let y_web = rect.top() + entree_h;
     let web_h = 46.0 * p;
     let ligne_web = Rect::from_min_size(pos2(rect.left(), y_web), egui::vec2(rect.width(), web_h));
-    // Tint accent translucide du comp (.regweb gradient rgba(90,162,255,.08)) — constante calibrée
-    // par échantillonnage pixel contre regfloat.png (revue 2026-12-21) : dans le chemin de blend
-    // de ce painter, un alpha codé de 20/255 rend ~4× trop fort (quirk systémique suivi séparément)
-    // ; TEINTE_WEB est la constante qui fait correspondre la bande rendue au comp (28,35,46).
-    let [ar, ag, ab, _] = super::ACCENT.to_srgba_unmultiplied();
-    ui.painter().rect_filled(ligne_web, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(ar, ag, ab, TEINTE_WEB));
+    // SITE-3 « ajuster » (correctif premultiplié review #1, mesuré 2026-12-28) : l'alpha exact du
+    // comp (.08 → byte 20) peint dans le pipeline premultiplié d'egui (texture stockée en lumière
+    // LINEAIRE, blend linéaire) rendait côté gauche (39,61,90) contre la cible regfloat.png
+    // (28,35,46) ; mesures intermédiaires byte 3 → (28,39,56), byte 2 → (28,36,53) = retenu
+    // (r exact, g +1, b +7 — le résiduel bleu est un écart PAR CANAL du comp promu, qu'une seule
+    // constante ne ferme pas ; descendre plus bas rabattrait r/g sous la cible). Byte CALIBRÉ par
+    // échantillonnage pixel (pas l'alpha du comp) : même rôle que l'ancien TEINTE_WEB=1 absorbait
+    // pour les 3 cercles additifs — le quirk d'egui, pas le comp, se corrige ici. Recalibrer
+    // UNIQUEMENT par mesure (captures evidence-degrades-mockup).
+    let accent_web = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 2);
+    let transparent = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 0);
+    crate::degrade::peindre_lineaire_stops(
+        ui.ctx(),
+        &ui.painter(),
+        ligne_web,
+        90.0,
+        &[(0.0, accent_web), (0.75, transparent), (1.0, transparent)],
+        0.0,
+        crate::degrade::BLANC,
+    );
     ui.painter().line_segment(
         [pos2(rect.left(), ligne_web.bottom()), pos2(rect.right(), ligne_web.bottom())],
         Stroke::new(p, super::LINE),
@@ -816,16 +834,29 @@ fn peindre_ligne_web(ui: &egui::Ui, ligne: Rect, etat: &mut EtatReglages, intera
     if interactive && ui.interact(zone, Id::new("reglages_switch_searxng"), Sense::click()).clicked() {
         etat.searxng = !etat.searxng;
     }
+    // Switch du comp : OFF = fond P2 + bord SWITCH_BORD #3a4150 1.5px ; ON =
+    // `linear-gradient(135deg, var(--deep), var(--accent))` + knob BLANC_DOUX #F4FAFF (plan
+    // « dégradés conformes mockup » — dégradé réel via [`crate::degrade`], bord du comp au lieu
+    // de LINE, knob au lieu de TEXT).
     let r_pill = CornerRadius::same((sw_h * 0.5).round() as u8);
     if etat.searxng {
-        ui.painter().rect_filled(zone, r_pill, super::ACCENT);
+        crate::degrade::peindre_lineaire(
+            ui.ctx(),
+            &ui.painter(),
+            zone,
+            135.0,
+            super::ACCENT_DEEP,
+            super::ACCENT,
+            sw_h * 0.5,
+            crate::degrade::BLANC,
+        );
     } else {
         ui.painter().rect_filled(zone, r_pill, super::P2);
-        ui.painter().rect_stroke(zone, r_pill, Stroke::new(1.5 * p, super::LINE), egui::StrokeKind::Middle);
+        ui.painter().rect_stroke(zone, r_pill, Stroke::new(1.5 * p, super::SWITCH_BORD), egui::StrokeKind::Middle);
     }
     let knob_r = sw_h * 0.5 - 4.5 * p;
     let knob_x = if etat.searxng { zone.right() - 4.5 * p - knob_r } else { zone.left() + 4.5 * p + knob_r };
-    ui.painter().circle_filled(pos2(knob_x, cy), knob_r, if etat.searxng { super::TEXT } else { super::FAINT });
+    ui.painter().circle_filled(pos2(knob_x, cy), knob_r, if etat.searxng { super::BLANC_DOUX } else { super::FAINT });
 
     // Wording d'état du comp (toggleWeb : Éteint/Activé).
     let etat_txt = if etat.searxng {

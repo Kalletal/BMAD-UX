@@ -44,6 +44,37 @@ pub fn dock_slide_offset(w_panel: f32, p: f32, e: f32) -> f32 {
     (1.0 - e) * w_panel * p
 }
 
+/// Shimmer du fill sprint (décision D1 du plan « dégradés conformes mockup ») — mécanique reprise
+/// du comp `@keyframes shimmer` : `0% {translateX(-100%)} 60%,100% {translateX(100%)}` sur un cycle
+/// de 2,4 s. Position normalisée de la bande : −1 (début du balayage, bande pleine à gauche du
+/// fill) → +1 (fin du balayage, bande pleine à droite), LINÉAIRE sur les 60 % premiers du cycle
+/// puis MAINTIEN à +1 (clip au track). Pure, pinnée par test aux bornes CSS (GRAD-7).
+pub fn shimmer_offset(u_cycle: f32) -> f32 {
+    let u = u_cycle.rem_euclid(1.0);
+    if u >= 0.6 {
+        1.0
+    } else {
+        -1.0 + 2.0 * (u / 0.6)
+    }
+}
+
+/// Cycle du shimmer du comp (`animation:shimmer 2.4s infinite`), en secondes.
+pub const SHIMMER_CYCLE_S: f32 = 2.4;
+
+/// Phase normalisée du shimmer à l'instant `t_s` (secondes) : `t / SHIMMER_CYCLE_S`. Pure —
+/// pinnée par test (review #3 : la division par le cycle sinon non observée, une régression de
+/// tempo laisserait la suite verte).
+pub fn phase_shimmer(t_s: f32) -> f32 {
+    t_s / SHIMMER_CYCLE_S
+}
+
+/// Position X (px) du rect de la bande blanche à l'instant `t_s` : `fill_left + fill_w × offset(u)`.
+/// La portée du balayage est la LARGEUR DU FILL (comp : la bande fait la largeur du fill et la
+/// balaie de −100 % à +100 %), PAS celle du track. Pure — pinnée par test (review #3).
+pub fn x_bande_shimmer(fill_left: f32, fill_w: f32, t_s: f32) -> f32 {
+    fill_left + fill_w * shimmer_offset(phase_shimmer(t_s))
+}
+
 /// Les 6 phases de la méthode (comp `.ribbon`) — statiques au comp, la phase ACTIVE est dérivée
 /// de l'arbre (règle honnête du plan, INV-3).
 pub const PHASES: [&str; 6] = ["Cadrage", "Planification", "Solution", "Implémentation", "QA", "Rétro"];
@@ -463,14 +494,19 @@ fn bouton_primary(ui: &egui::Ui, id: Id, pos: egui::Pos2, texte: &str, actif: bo
         1.0
     };
     let box_ = Rect::from_center_size(rect.center(), rect.size() * s);
-    let fond = if !actif {
-        super::P2
-    } else if resp.hovered() {
-        super::ACCENT
+    // Plan « dégradés conformes mockup » : `.btn-primary` du comp est
+    // `linear-gradient(135deg, var(--deep), var(--accent))` ; hover = `filter:brightness(1.08)`
+    // appliqué aux STOPS (décision du plan — [`degrade::eclaircir`], clampé 255). Inactif : P2 plat.
+    if actif {
+        let (from, to) = if resp.hovered() {
+            (crate::degrade::eclaircir(super::ACCENT_DEEP, 1.08), crate::degrade::eclaircir(super::ACCENT, 1.08))
+        } else {
+            (super::ACCENT_DEEP, super::ACCENT)
+        };
+        crate::degrade::peindre_lineaire(ui.ctx(), ui.painter(), box_, 135.0, from, to, 9.0 * p, crate::degrade::BLANC);
     } else {
-        super::ACCENT_DEEP
-    };
-    ui.painter().rect_filled(box_, CornerRadius::same((9.0 * p).round() as u8), fond);
+        ui.painter().rect_filled(box_, CornerRadius::same((9.0 * p).round() as u8), super::P2);
+    }
     let couleur_txt = if actif { BTN_PRIMARY_TEXT } else { super::FAINT };
     // Triangle play (comp `<polygon points="2,1 9,5 2,9">`).
     let cx = box_.center().x - g_txt.size().x * 0.5 - 8.0 * p;
@@ -632,12 +668,28 @@ pub fn peindre(
     let mut x = x0;
     for (i, phase) in PHASES.iter().enumerate() {
         if i > 0 {
-            // Connecteur `.pconn` — vert délavé si la phase précédente est done.
+            // Connecteur `.pconn` — plan « dégradés conformes mockup » : `.pconn.done` du comp est
+            // `linear-gradient(90deg, rgba(126,207,142,.7), #2b3140)` — vrai dégradé 26×1.5 via
+            // [`crate::degrade`] (le line_segment plat vert .5 était un aplat inventé).
             let prec_done = active.is_some_and(|a| i <= a);
-            painter.line_segment(
-                [pos2(x, y_ribbon + 8.0 * p), pos2(x + 26.0 * p, y_ribbon + 8.0 * p)],
-                Stroke::new(1.5 * p, if prec_done { super::GREEN.gamma_multiply(0.5) } else { PCONN }),
-            );
+            if prec_done {
+                let vert70 = Color32::from_rgba_unmultiplied(super::GREEN.r(), super::GREEN.g(), super::GREEN.b(), 179); // .7×255 ≈ 179
+                crate::degrade::peindre_lineaire(
+                    ui.ctx(),
+                    &painter,
+                    Rect::from_min_size(pos2(x, y_ribbon + 8.0 * p - 0.75 * p), vec2(26.0 * p, 1.5 * p)),
+                    90.0,
+                    vert70,
+                    PCONN,
+                    0.0, // rayon 2px du comp : sub-pixel à 1.5px de haut — angles francs.
+                    crate::degrade::BLANC,
+                );
+            } else {
+                painter.line_segment(
+                    [pos2(x, y_ribbon + 8.0 * p), pos2(x + 26.0 * p, y_ribbon + 8.0 * p)],
+                    Stroke::new(1.5 * p, PCONN),
+                );
+            }
             x += 34.0 * p;
         }
         let (dot_c, txt_c) = match active {
@@ -678,20 +730,40 @@ pub fn peindre(
     painter.rect_stroke(rect_a, r_card, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
     {
         let clip = painter.with_clip_rect(rect_a);
-        // Glow haut-droite (comp `radial-gradient(circle, rgba(110,212,245,.13), transparent 65%)`) —
-        // cercles concentriques aplatis (approximation documentée, idiome halo du mark).
-        let centre_glow = pos2(rect_a.right() - 40.0 * p, rect_a.top() + 20.0 * p);
-        for rayon in [150.0, 100.0, 55.0] {
-            clip.circle_filled(centre_glow, rayon * p, super::ACCENT.gamma_multiply(0.05));
-        }
-        // Liseré gauche 3 px (12 %–88 % de la hauteur), gradient deep→glow aplati à ACCENT.
-        clip.rect_filled(
+        // Glow haut-droite (comp `hero-a::after` : cercle 260 px à right:−70/top:−90 — centre
+        // (right−60, top+40), `radial-gradient(circle, rgba(110,212,245,.13), transparent 65%)`,
+        // clipé à la carte). Plan « dégradés conformes mockup » + décision D2 : radial RÉEL en
+        // teinte GLOW #6ED4F5 (pas accent), fade transparent à 65 % du rayon 130 px.
+        let centre_glow = pos2(rect_a.right() - 60.0 * p, rect_a.top() + 40.0 * p);
+        let r_glow = 130.0 * p;
+        let glow33 = Color32::from_rgba_unmultiplied(super::ACCENT_GLOW.r(), super::ACCENT_GLOW.g(), super::ACCENT_GLOW.b(), 33); // .13×255 ≈ 33
+        let transparent = Color32::from_rgba_unmultiplied(super::ACCENT_GLOW.r(), super::ACCENT_GLOW.g(), super::ACCENT_GLOW.b(), 0);
+        crate::degrade::peindre_radial(
+            ui.ctx(),
+            &clip,
+            Rect::from_center_size(centre_glow, vec2(2.0 * r_glow, 2.0 * r_glow)),
+            0.5,
+            0.5,
+            r_glow,
+            r_glow,
+            &[(0.0, glow33), (0.65, transparent), (1.0, transparent)],
+            0.0,
+            crate::degrade::BLANC,
+        );
+        // Liseré gauche 3 px (12 %–88 % de la hauteur) : `linear-gradient(180deg, var(--deep),
+        // var(--glow))` du comp — dégradé réel via [`crate::degrade`].
+        crate::degrade::peindre_lineaire(
+            ui.ctx(),
+            &clip,
             Rect::from_min_max(
                 pos2(rect_a.left(), rect_a.top() + h_card * 0.12),
                 pos2(rect_a.left() + 3.0 * p, rect_a.bottom() - h_card * 0.12),
             ),
-            CornerRadius::ZERO,
-            super::ACCENT,
+            180.0,
+            super::ACCENT_DEEP,
+            super::ACCENT_GLOW,
+            0.0, // rayon 0 3px 3px 0 du comp : sub-pixel à 3 px de large — angles francs.
+            crate::degrade::BLANC,
         );
     }
     let gx = rect_a.left() + 28.0 * p;
@@ -766,15 +838,42 @@ pub fn peindre(
                 stats.total
             );
             galley_gras(ui, pos2(gx_b, gy_b + 18.0 * p), &titre, 15.5, super::TEXT);
-            // Track 6 px (`.track`) + fill pill (`.fill` gradient aplati à ACCENT).
+            // Track 6 px (`.track`) + fill pill (`.fill` : `linear-gradient(90deg, var(--deep),
+            // #6DB3F2)` du comp — dégradé réel via [`crate::degrade`], plan « dégradés conformes
+            // mockup ») + SHIMMER (décision D1) : bande blanche transparent→rgba(255,255,255,.28)
+            // →transparent de la largeur du fill, balayage −100 %→+100 % sur les 60 % premiers du
+            // cycle 2,4 s puis maintien, clipé au track (`.fill::after` + `@keyframes shimmer`).
             let track = Rect::from_min_size(pos2(gx_b, gy_b + 48.0 * p), vec2(rect_b.width() - 44.0 * p, 6.0 * p));
             painter.rect_filled(track, CornerRadius::same((3.0 * p).round() as u8), super::P2);
             let fill_w = track.width() * (stats.pct as f32 / 100.0);
             if fill_w > 1.0 {
-                painter.rect_filled(
-                    Rect::from_min_size(track.min, vec2(fill_w, track.height())),
-                    CornerRadius::same((3.0 * p).round() as u8),
-                    super::ACCENT,
+                let rect_fill = Rect::from_min_size(track.min, vec2(fill_w, track.height()));
+                crate::degrade::peindre_lineaire(
+                    ui.ctx(),
+                    &painter,
+                    rect_fill,
+                    90.0,
+                    super::ACCENT_DEEP,
+                    super::BLEU,
+                    3.0 * p, // pilule : rayon = h/2.
+                    crate::degrade::BLANC,
+                );
+                // Reflet blanc animé : texture STATIQUE (pas de régénération par frame), c'est le
+                // RECT de peinture qui bouge ; clip au track (l'arrondi pilule du track à 6 px de
+                // haut est sub-pixel). Repaint continu armé plus bas (coût assumé — D1).
+                let t = ui.input(|i| i.time) as f32;
+                let x_bande = x_bande_shimmer(rect_fill.left(), fill_w, t);
+                let blanc0 = Color32::from_rgba_unmultiplied(255, 255, 255, 0);
+                let blanc71 = Color32::from_rgba_unmultiplied(255, 255, 255, 71); // .28×255 ≈ 71
+                let clip_track = painter.with_clip_rect(track);
+                crate::degrade::peindre_lineaire_stops(
+                    ui.ctx(),
+                    &clip_track,
+                    Rect::from_min_size(pos2(x_bande, rect_fill.top()), vec2(fill_w, rect_fill.height())),
+                    90.0,
+                    &[(0.0, blanc0), (0.5, blanc71), (1.0, blanc0)],
+                    0.0,
+                    crate::degrade::BLANC,
                 );
             }
             let y_meta = gy_b + 62.0 * p;
@@ -830,6 +929,10 @@ pub fn peindre(
     if pulse_vivant {
         ui.ctx().request_repaint();
     }
+    // Shimmer du fill sprint (décision D1 du plan « dégradés conformes mockup ») : le comp CSS
+    // anime sa bande en boucle — repaint continu armé TANT QUE LE DASHBOARD EST AFFICHÉ (coût
+    // assumé par la décision ; la texture de la bande reste cachée, seul le rect bouge).
+    ui.ctx().request_repaint();
     gestes
 }
 
@@ -909,14 +1012,44 @@ fn peindre_table(
             Stroke::new(p, super::LINE.gamma_multiply(0.8)),
         );
     }
-    // Halo intérieur (comp `radial-gradient` accent .14) — cercles concentriques aplatis.
-    for rayon in [170.0, 120.0, 75.0] {
-        painter.circle_filled(centre, rayon * p, super::ACCENT.gamma_multiply(0.04));
-    }
+    // Halo intérieur (décision D2 du plan) : l'ellipse `hglow` du SVG du comp
+    // (`radialGradient` accent .14→0, `preserveAspectRatio=none` → étirement non uniforme).
+    // Géométrie exacte du comp : rings[1] rx = max(rx−8,20)·12 / viewBox 1200, ry = max(ry−7,14)·6
+    // / 600 → demi-axes en % du stage. Radial RÉEL étiré sur le rect de l'ellipse (texture basse
+    // résolution bornée au CAP — upscale GPU assumé sur contenu doux).
+    let ax = stage.width() * (rx_pct - 8.0).max(20.0) / 100.0;
+    let ay = stage.height() * (ry_pct - 7.0).max(14.0) / 100.0;
+    let accent36 = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 36); // .14×255 ≈ 36
+    let transparent = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 0);
+    crate::degrade::peindre_radial(
+        ui.ctx(),
+        &painter,
+        Rect::from_center_size(centre, vec2(2.0 * ax, 2.0 * ay)),
+        0.5,
+        0.5,
+        ax,
+        ay,
+        &[(0.0, accent36), (1.0, transparent)],
+        0.0,
+        crate::degrade::BLANC,
+    );
 
-    // Hub central (comp `.hub` 218 px) : « Table ronde » + stat ligne.
+    // Hub central (comp `.hub` 218 px) : « Table ronde » + stat ligne. Fond du comp
+    // `radial-gradient(circle at 35% 30%, #222734, var(--panel) 70%)` — radial focal réel (plan
+    // « dégradés conformes mockup »), masqué cercle.
     let r_hub = 109.0 * p;
-    painter.circle_filled(centre, r_hub, super::PANEL);
+    crate::degrade::peindre_radial(
+        ui.ctx(),
+        &painter,
+        Rect::from_center_size(centre, vec2(2.0 * r_hub, 2.0 * r_hub)),
+        0.35,
+        0.30,
+        r_hub,
+        r_hub,
+        &[(0.0, super::HUB_HAUTE), (0.7, super::PANEL), (1.0, super::PANEL)],
+        r_hub,
+        crate::degrade::BLANC,
+    );
     painter.circle_stroke(centre, r_hub, Stroke::new(p, super::LINE));
     let g_hub = galley(ui, "Table ronde", 21.0, super::TEXT);
     galley_gras(ui, pos2(centre.x - g_hub.size().x * 0.5, centre.y - 26.0 * p), "Table ronde", 21.0, super::TEXT);
@@ -1210,11 +1343,24 @@ fn peindre_dock(
         let pct = if epic.total == 0 { 0 } else { epic.finis * 100 / epic.total };
         let fill_w = track.width() * (pct as f32 / 100.0);
         if fill_w > 1.0 {
-            painter.rect_filled(
-                Rect::from_min_size(track.min, vec2(fill_w, track.height())),
-                CornerRadius::same((2.0 * p).round() as u8),
-                couleur,
-            );
+            let rect_fill = Rect::from_min_size(track.min, vec2(fill_w, track.height()));
+            // Plan « dégradés conformes mockup » : l'efill « En cours » du comp est
+            // `linear-gradient(90deg, var(--deep), var(--accent))` — dégradé réel ; les autres
+            // états gardent leur couleur plate (vocabulaire board piné, hors périmètre).
+            if epic.etat == TicketState::InProgress {
+                crate::degrade::peindre_lineaire(
+                    ui.ctx(),
+                    &painter,
+                    rect_fill,
+                    90.0,
+                    super::ACCENT_DEEP,
+                    super::ACCENT,
+                    2.0 * p,
+                    crate::degrade::BLANC,
+                );
+            } else {
+                painter.rect_filled(rect_fill, CornerRadius::same((2.0 * p).round() as u8), couleur);
+            }
         }
         if resp.clicked() {
             etat.dock_epingle = false; // navigation vers la couche Sprint : l'épingle n'a plus d'objet.
@@ -1235,6 +1381,47 @@ fn peindre_dock(
 mod tests {
     use super::*;
     use bmad_core::{Cloture, ResumeSession, TicketEntry, TicketKind, TicketState, TicketTree};
+
+    /// GRAD-7 (décision D1) — `shimmer_offset` pinné aux bornes CSS du comp
+    /// (`@keyframes shimmer` : −100 % à 0 %, +100 % à 60 % puis maintien, cycle 2,4 s).
+    #[test]
+    fn grad7_shimmer_offset() {
+        assert_eq!(shimmer_offset(0.0), -1.0, "u=0 : début du balayage");
+        assert_eq!(shimmer_offset(0.3), 0.0, "milin du balayage");
+        assert_eq!(shimmer_offset(0.6), 1.0, "u=0,6 : fin du balayage");
+        assert_eq!(shimmer_offset(0.8), 1.0, "maintien après 60 %");
+        assert_eq!(shimmer_offset(1.0), -1.0, "le cycle reboucle");
+        // Linéaire entre les bornes.
+        for i in 0..=12 {
+            let u = 0.6 * i as f32 / 12.0;
+            let attendu = -1.0 + 2.0 * (u / 0.6);
+            assert!((shimmer_offset(u) - attendu).abs() < 1e-4, "linéaire en u={u}");
+        }
+    }
+
+    /// Review #3 — câblage shimmer D1 pinné AU-DELÀ de la fonction pure : le cycle du comp
+    /// (2,4 s), la division `t / cycle` ([`phase_shimmer`]) et la position de bande par phase
+    /// ([`x_bande_shimmer`], portée = largeur du FILL pas du track). Sans ce test, trois
+    /// régressions silencieuses (tempo, portée, gel) laissaient la suite verte.
+    #[test]
+    fn shimmer_cyclage_pine() {
+        assert_eq!(SHIMMER_CYCLE_S, 2.4, "cycle du comp `animation:shimmer 2.4s infinite`");
+        // Phase : t = 0 → 0 ; t = 0,6 × cycle → 0,6 (fin du balayage) ; recouvrement : t = 2,4 ≡ t = 0.
+        assert_eq!(phase_shimmer(0.0), 0.0, "t=0 → phase 0");
+        assert!((phase_shimmer(0.6 * SHIMMER_CYCLE_S) - 0.6).abs() < 1e-6, "t=0,6×cycle → phase 0,6");
+        assert_eq!(phase_shimmer(SHIMMER_CYCLE_S), 1.0, "t=2,4 → phase 1 (recouvrement)");
+        assert_eq!(shimmer_offset(phase_shimmer(0.0)), -1.0, "t=0 → offset −1");
+        assert_eq!(shimmer_offset(phase_shimmer(0.6 * SHIMMER_CYCLE_S)), 1.0, "t=0,6×cycle → offset +1");
+        assert_eq!(shimmer_offset(phase_shimmer(SHIMMER_CYCLE_S)), -1.0, "t=2,4 (recouvrement) → offset −1");
+        // Position de bande par phase : fill_left + fill_w × offset — gauche du fill à t=0,
+        // droite à 60 % du cycle, retour gauche au recouvrement.
+        assert_eq!(x_bande_shimmer(100.0, 200.0, 0.0), -100.0, "t=0 : bande à fill_left − fill_w");
+        assert_eq!(x_bande_shimmer(100.0, 200.0, 0.3 * SHIMMER_CYCLE_S), 100.0, "milieu du balayage : bande sur fill_left");
+        assert_eq!(x_bande_shimmer(100.0, 200.0, 0.6 * SHIMMER_CYCLE_S), 300.0, "t=0,6×cycle : bande à fill_left + fill_w");
+        assert_eq!(x_bande_shimmer(100.0, 200.0, SHIMMER_CYCLE_S), -100.0, "recouvrement : retour à gauche");
+        // Portée = largeur du FILL (pas du track) : doubling fill_w double le débattement.
+        assert_eq!(x_bande_shimmer(100.0, 400.0, 0.6 * SHIMMER_CYCLE_S), 500.0, "portée proportionnelle à fill_w");
+    }
     use crate::rail::LigneSession;
     use crate::tickets_view::{ArbresDisque, ProgrammeArbre};
 

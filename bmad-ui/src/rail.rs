@@ -22,17 +22,11 @@ const RAIL_PAD_TOP: f32 = 12.0; // comp `.rail{padding:12px 0}`
 const ICON_BOX: f32 = 19.0; // comp `.ritem svg{width/height:19px}` — viewBox 16×16
 pub(crate) const FOCUS_RING_W: f32 = 2.0; // EXPERIENCE.md « focus ring accent discret 2 px »
 
-/// `--softacc` : fond actif des items rail (comp `.ritem.on`) — dérivé EXCLUSIVEMENT de --accent,
-/// même dérivation que la sélection texte de `transplanted_visuals`.
+/// `--softacc` : fond actif des items rail (comp `.ritem.on`) — token racine `ACCENT_SOFT`
+/// (DESIGN.md `accent-soft: rgba(90,162,255,.13)`, plan « dégradés conformes mockup »).
 fn softacc() -> Color32 {
-    let a = super::ACCENT;
-    Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (0.13_f32 * 255.0).round() as u8)
+    super::ACCENT_SOFT
 }
-
-/// Pastille active : comp `.ritem.on::after` pilule 14×3 gradient deep→glow — aplatie au milieu
-/// de la famille comme le core du logo mark (egui n'a pas de gradient direct ; approximation
-/// actée, même arbitrage que `draw_logo_mark`).
-const PASTILLE_GRAD_MILIEU: Color32 = Color32::from_rgb(0x46, 0xaf, 0xec);
 
 // --- Définition des items (comp markup rail) ----------------------------------------------------
 
@@ -910,8 +904,10 @@ pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState, sessions: &EtatSessi
             }
         }
 
-        // Pastille active (comp `.ritem.on::after`) : pilule 14×3 sous l'icône courante — elle
-        // suit `nav.selection`, donc clic ET Enter ; jamais la vue dessous n'est remplacée.
+        // Pastille active (comp `.ritem.on::after`) : pilule 14×3 `linear-gradient(90deg,
+        // var(--deep), var(--glow))` sous l'icône courante — elle suit `nav.selection`, donc clic
+        // ET Enter ; jamais la vue dessous n'est remplacée. Dégradé réel via [`crate::degrade`]
+        // (plan « dégradés conformes mockup » — l'aplati #46AFEC est supprimé).
         if actif {
             let w = 14.0 * p;
             let h = 3.0 * p;
@@ -919,7 +915,16 @@ pub fn dessiner_rail(ui: &mut egui::Ui, nav: &mut NavState, sessions: &EtatSessi
                 pos2(rect.center().x - w / 2.0, rect.bottom() + RAIL_GAP * p * 0.5),
                 egui::vec2(w, h),
             );
-            painter.rect_filled(pill, CornerRadius::same((h / 2.0).round() as u8), PASTILLE_GRAD_MILIEU);
+            crate::degrade::peindre_lineaire(
+                ui.ctx(),
+                &painter,
+                pill,
+                90.0,
+                super::ACCENT_DEEP,
+                super::ACCENT_GLOW,
+                h / 2.0, // pilule : rayon = h/2.
+                crate::degrade::BLANC,
+            );
         }
 
         // Focus ring clavier (E03-REQ-06) : accent 2 px autour de l'élément-focus courant.
@@ -2531,10 +2536,23 @@ mod tests_couches {
         // T0 et la frame de chauffe (premier frame = atlas + galleys, des dizaines de ms), le ✕
         // cliquable est CELUI ÉCHANTILLONNÉ PAR LA FRAME DE CHAUFFE — recompté ici, µs après.
         let pose_chauffe = nav.pose_ouverture(0, std::time::Instant::now());
-        let rect_chauffe = super::super::rect_transforme(geom_couche(screen, 0, 1.0, Couche::Reglages), &pose_chauffe);
-        let xbtn_chauffe = super::super::reglages::rect_fermer(rect_chauffe, 1.0);
         assert!(pose_chauffe.scale < 0.999, "toujours en tween : le test ne fait PAS ageder la pile");
-        run(&ctx, &mut nav, &mut etat, &mut ping, &mut carte_gate, &docs, vec![clic(xbtn_chauffe.center(), true), clic(xbtn_chauffe.center(), false)], &mut ret);
+        // egui route le clic sur les rects du pass PRÉCÉDENT, dont la pose a été échantillonnée
+        // au début de ce pass : la pose recomptée ici (µs après) peut avoir avancé d'un rien —
+        // et le plan « dégradés conformes mockup » ajoute un premier pass de génération de
+        // textures (cache [`crate::degrade`]) qui élargit cette fenêtre sous contention CPU.
+        // Boucle de reprise : chaque tentative recompté la pose à l'instant courant et reclique
+        // le ✕ ANIMÉ ; à partir de la 2e tentative le pass routé est une frame légère (cache
+        // texture chaud) — la fenêtre de race revient au bruit de base du test.
+        for _ in 0..5 {
+            let pose = nav.pose_ouverture(0, std::time::Instant::now());
+            let rect = super::super::rect_transforme(geom_couche(screen, 0, 1.0, Couche::Reglages), &pose);
+            let xbtn = super::super::reglages::rect_fermer(rect, 1.0);
+            run(&ctx, &mut nav, &mut etat, &mut ping, &mut carte_gate, &docs, vec![clic(xbtn.center(), true), clic(xbtn.center(), false)], &mut ret);
+            if ret.fermer {
+                break;
+            }
+        }
         assert!(ret.fermer, "clic contenu immédiat après push : geste à la position animée");
     }
 

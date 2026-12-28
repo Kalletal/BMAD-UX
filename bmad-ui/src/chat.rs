@@ -760,7 +760,20 @@ pub fn peindre_bandeau_approbation(
 
     // Peinture à l'échelle pressée (scale .98 figé au pressage, retour fluide — idiome main.rs).
     let rect_primaire_peint = rect_a_lechelle(rect_primaire, scale_primaire);
-    ui.painter().rect_filled(rect_primaire_peint, r_bouton, teinte(Color32::from_rgb(0x46, 0x92, 0xF0), alpha));
+    // Plan « dégradés conformes mockup » : bouton primary du comp (`linear-gradient(135deg,
+    // var(--deep), var(--accent))`) — dégradé réel via [`crate::degrade`], teinte alpha de page
+    // par tint multiplicateur ; l'aplati inventé #4692F0 est supprimé (même discipline que
+    // [`crate::dashboard`] `bouton_primary`).
+    crate::degrade::peindre_lineaire(
+        ui.ctx(),
+        &ui.painter(),
+        rect_primaire_peint,
+        135.0,
+        super::ACCENT_DEEP,
+        super::ACCENT,
+        8.0 * p, // rounded.sm 8px
+        crate::degrade::teinte_page(alpha),
+    );
     ui.painter().galley(
         pos2(rect_primaire_peint.center().x - g_primaire.size().x * 0.5, rect_primaire_peint.center().y - g_primaire.size().y * 0.5),
         g_primaire,
@@ -879,8 +892,10 @@ pub fn peindre_chat(
         ui.painter().rect_filled(piste, CornerRadius::ZERO, teinte(super::LINE, alpha));
         let largeur = largeur_remplissage(etat.tokens_affiches.unwrap_or(0), budget_b) * rect.width();
         if largeur > 0.0 {
-            // Remplissage dégradé `accent-deep → accent` (progress fill LÉGAL DESIGN.md ; mesh
-            // 4 sommets interpolé — le repo aplatti le reste des dégradés).
+            // Remplissage dégradé `accent-deep → accent` (progress fill LÉGAL DESIGN.md) : CE
+            // mesh 4 sommets est le SEUL dégradé mesh du repo — il reste CONFORME et volontairement
+            // inchangé (barre « Never » du plan « dégradés conformes mockup ») ; les autres sites
+            // sont passés au helper partagé [`crate::degrade`] (textures procédurales).
             let deep = super::ACCENT_DEEP;
             let accent = super::ACCENT;
             let mesh = egui::epaint::Mesh {
@@ -1213,11 +1228,21 @@ fn peindre_bulle(
         let x_bulle = rangee.max.x - largeur_bulle;
         let rect = Rect::from_min_size(pos2(x_bulle, rangee.min.y), egui::vec2(largeur_bulle, hauteur));
         // chat-bubble-me : linear-gradient(135deg, rgba(61,127,232,.28), rgba(90,162,255,.12))
-        // + border rgba(90,162,255,.4) — aplati au milieu de la famille (arbitrage acté).
-        ui.painter().rect_filled(
+        // + border rgba(90,162,255,.4) — dégradé RÉEL via [`crate::degrade`] (plan « dégradés
+        // conformes mockup » ; l'aplati inventé #4A92F0 est supprimé). La teinte alpha de page
+        // (glissement du panneau) passe par le tint multiplicateur de `Painter::image` (GRAD-6) :
+        // le dégradé se fonde avec la page comme l'alpha codé le faisait avant.
+        let deep28 = Color32::from_rgba_unmultiplied(super::ACCENT_DEEP.r(), super::ACCENT_DEEP.g(), super::ACCENT_DEEP.b(), 71); // .28×255 ≈ 71
+        let accent12 = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 31); // .12×255 ≈ 31
+        crate::degrade::peindre_lineaire(
+            ui.ctx(),
+            &ui.painter(),
             rect,
-            r_bulle,
-            Color32::from_rgba_unmultiplied(0x4A, 0x92, 0xF0, (0.20 * 255.0 * alpha) as u8),
+            135.0,
+            deep28,
+            accent12,
+            12.0 * p, // rounded.md 12px
+            crate::degrade::teinte_page(alpha),
         );
         ui.painter().rect_stroke(
             rect,
@@ -1509,18 +1534,28 @@ fn peindre_composer(
         Phase::ArretEnCours => (W_ARRET_EN_COURS, false),
     };
     let r_bouton = CornerRadius::same((8.0 * p).round() as u8); // rounded.sm.
-    let fond = if !actif_clic {
-        teinte(super::P2, alpha)
+    if !actif_clic {
+        ui.painter().rect_filled(rect_bouton, r_bouton, teinte(super::P2, alpha));
     } else {
-        // bouton-primary DESIGN.md : gradient deep→accent aplati (même arbitrage que le logo).
-        Color32::from_rgb(0x46, 0x92, 0xF0)
-    };
-    ui.painter().rect_filled(rect_bouton, r_bouton, fond);
-    let g_label = galley(ui, label, 12.0, teinte(if !actif_clic { super::FAINT } else { Color32::from_rgb(0xF4, 0xFA, 0xFF) }, alpha));
+        // bouton-primary DESIGN.md : `linear-gradient(135deg, var(--deep), var(--accent))` —
+        // dégradé RÉEL via [`crate::degrade`] (plan « dégradés conformes mockup » ; l'aplati
+        // inventé #4692F0 est supprimé), teinte alpha de page par tint multiplicateur.
+        crate::degrade::peindre_lineaire(
+            ui.ctx(),
+            &ui.painter(),
+            rect_bouton,
+            135.0,
+            super::ACCENT_DEEP,
+            super::ACCENT,
+            8.0 * p, // rounded.sm 8px
+            crate::degrade::teinte_page(alpha),
+        );
+    }
+    let g_label = galley(ui, label, 12.0, teinte(if !actif_clic { super::FAINT } else { super::BLANC_DOUX }, alpha));
     ui.painter().galley(
         pos2(rect_bouton.center().x - g_label.size().x * 0.5, rect_bouton.center().y - g_label.size().y * 0.5),
         g_label,
-        teinte(if !actif_clic { super::FAINT } else { Color32::from_rgb(0xF4, 0xFA, 0xFF) }, alpha),
+        teinte(if !actif_clic { super::FAINT } else { super::BLANC_DOUX }, alpha),
     );
     if actif && actif_clic && ui.interact(rect_bouton, Id::new("chat_envoyer"), Sense::click()).clicked() {
         match etat.phase {
