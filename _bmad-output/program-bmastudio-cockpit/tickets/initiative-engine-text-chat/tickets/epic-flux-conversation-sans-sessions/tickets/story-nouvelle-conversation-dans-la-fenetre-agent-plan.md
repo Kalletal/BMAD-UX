@@ -3,7 +3,7 @@ title: 'Nouvelle conversation dans la fenêtre agent'
 type: feature
 ticket: '2'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '0e5c9bd50450bfa01d078723760104205bb3c7cc'
 route: full
 route_source: auto
