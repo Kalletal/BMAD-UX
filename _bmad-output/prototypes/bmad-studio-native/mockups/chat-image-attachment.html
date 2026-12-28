@@ -142,6 +142,16 @@ $('attach').addEventListener('click', insertImage);
 $('field').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('send').click(); }
 });
+$('field').addEventListener('paste', e => {
+  const items = [...(e.clipboardData?.items || [])].filter(i => i.type.startsWith('image/'));
+  if (!items.length) return; // texte : insertion native, jamais d'envoi
+  e.preventDefault();
+  if (etat !== 'prouvee') {
+    $('muted').textContent = 'Les images et vidéos ne passent pas encore — le modèle local est texte pour l\'instant. Colle ton texte, ou décris ce que tu voulais montrer.';
+    $('muted').classList.add('show'); return;
+  }
+  insertImage();
+});
 $('send').addEventListener('click', () => {
   const f = $('field');
   if (!f.textContent.trim() && !f.querySelector('img')) { toast('Rien à envoyer.'); return; }
