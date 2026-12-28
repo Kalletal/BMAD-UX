@@ -17,3 +17,10 @@ title = "Le gate capacité prouve le modèle avant qu'on lui fasse confiance"
 description = "Évaluation du modèle configuré rejouable depuis le corpus fixtures : conformité au format d'outil + résumé long-contexte ≥ 32k utiles ; repli protocole JSON contraint deux passes si le modèle n'a pas de function-calling natif ; résultat affiché dans les Réglages au vocabulaire des dots — jamais de configuration silencieusement inapte (INV-2). Consomme le client OpenAI-compatible de l'epic 1 pour envoyer les prompts d'évaluation."
 covers = ["INIT-03"]
 after = [{ epic = 1, needs = "le client OpenAI-compatible de bmad-engine pour envoyer les prompts d'évaluation" }]
+
+[[epic]]
+id = 3
+slug = "epic-flux-conversation-sans-sessions"
+title = "Flux conversation sans panneau Sessions"
+description = "Gilles reprend une conversation vierge depuis la fenêtre de n'importe quel agent sans panneau d'historique : bouton Sessions et panneau retirés, invitation chez-soi sur la table ronde, « ＋ Nouvelle conversation » efface le fil seul — les fichiers générés survivent. Réouverture documentée d'une capacité close : Decision: 2026-12-28."
+covers = ["INIT-03"]

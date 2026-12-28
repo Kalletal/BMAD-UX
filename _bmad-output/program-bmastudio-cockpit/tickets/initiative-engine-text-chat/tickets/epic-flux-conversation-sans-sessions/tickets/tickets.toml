@@ -1,0 +1,59 @@
+# Enfants de epic-flux-conversation-sans-sessions, en ordre de build. Découpe S1/S2/S3 validée
+# verbatim par Gilles 2026-12-28 (Decision au memlog de l'epic). Lane partagée main.rs/chat.rs :
+# S1 puis S2 puis S3, après pins ci-dessous.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Rail nu, invitation chez soi"
+description = "Le rail ne porte plus Sessions et l'invitation d'agents trouve son popover sur la table ronde : plus aucun bouton mort ni panneau orphelin une fois le change livré."
+verify = "Sans panneau Sessions ni bouton au rail, « Inviter un agent » asseoit un agent depuis son popover et l'ellipse grandit ; aucune vue ne liste de sessions."
+covers = ["REQ-01", "REQ-02", "REQ-03"]
+invariants = ["INV-1", "INV-2"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+references = [
+  "design — _bmad-output/prototypes/bmad-studio-native/mockups/cockpit-flux-conversation.html, notes de validation",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md, Do's and Don'ts",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md, section Flux — ouvrir une conversation",
+]
+context = ["bmad-ui/src/rail.rs", "bmad-ui/src/main.rs", "bmad-ui/src/dashboard.rs"]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Nouvelle conversation dans la fenêtre agent"
+description = "Chaque fenêtre agent porte « ＋ Nouvelle conversation » : un fil non vide passe par Effacer/Annuler, le fil seul est supprimé, les fichiers générés survivent et la session vierge reprend."
+verify = "Sur un fil actif, le clic déploie le bandeau, Effacer supprime le ledger seul, les fichiers générés restent sur disque ; un fil vide n'efface rien."
+covers = ["REQ-04", "REQ-05", "REQ-06", "REQ-07", "REQ-08", "REQ-10"]
+invariants = ["INV-1", "INV-2", "INV-4", "INV-5"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+references = [
+  "design — _bmad-output/prototypes/bmad-studio-native/mockups/cockpit-flux-conversation.html, notes de validation",
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md, sections États de la conversation et Composer multi-ligne",
+  "design — _bmad-output/prototypes/bmad-studio/DESIGN.md, Do's and Don'ts",
+]
+context = ["bmad-ui/src/chat.rs", "bmad-ui/src/main.rs", "bmad-ui/src/pont.rs"]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Contrats et ligne d'honnêteté alignés"
+description = "La ligne d'honnêteté de l'en-tête ne nomme plus le panneau retiré et les sections E06 du contrat décrivent le flux validé, pas l'ancien passage par Sessions."
+verify = "L'en-tête d'un fil vivant ou clos ne cite plus Sessions ; les sections Flux, Sélecteur et Sessions P3 d'EXPERIENCE.md E06 racontent le nouveau flux."
+covers = ["REQ-09"]
+invariants = ["INV-1", "INV-2"]
+after = [2]
+hitl = false
+risk = "low"
+refine = true
+references = [
+  "design — _bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md, sections Ligne d'honnêteté et Sessions honnêtes en P3",
+  "design — _bmad-output/prototypes/bmad-studio-native/mockups/cockpit-flux-conversation.html, notes de validation",
+]
+context = ["_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md"]
