@@ -1113,28 +1113,28 @@ fn message_erreur_budget(
             parties.push(format!("{nb_web} recherche web"));
         }
         let detail = if parties.is_empty() {
-            format!("les schémas des {nb_specs} outils publiés")
+            String::new()
         } else {
-            format!("les schémas des {nb_specs} outils publiés ({} en plus des outils cœur)", parties.join(", "))
+            format!(" ({} en plus des outils cœur)", parties.join(", "))
         };
         let tip = if nb_mcp > 0 || nb_web > 0 {
-            "Débloque : décoche des outils dans Réglages > Serveurs MCP, ou relève le budget de contexte dans Réglages > Serveur d'inférence."
+            "Débloque : décoche des outils (Réglages > Serveurs MCP) ou relève le budget (Réglages > Serveur d'inférence)."
         } else {
-            "Débloque : relève le budget de contexte dans Réglages > Serveur d'inférence."
+            "Débloque : relève le budget (Réglages > Serveur d'inférence)."
         };
         return format!(
-            "{detail} pèsent ~{specs_corrige} tokens estimés (facteur de sécurité ×{facteur} sur {specs_est} estimés bruts) — plus que le budget de {budget} tokens. Le compactage ne peut rien retirer : les schémas sont fixes, seul l'historique se résume. {tip}"
+            "Les schémas des {nb_specs} outils publiés{detail} pèsent ~{specs_corrige} tokens estimés (×{facteur}) — plus que le budget de {budget}. Le compactage ne peut rien retirer. {tip}"
         );
     }
     if messages_corrige > budget {
         return format!(
-            "le contexte dépasse le budget de {budget} tokens estimés (cœur incompactable : system, échanges en vol et message courant compris, ~{messages_corrige} tokens estimés de messages au facteur de sécurité ×{facteur}). Débloque : relève le budget de contexte dans Réglages > Serveur d'inférence, ou décoche des outils dans Réglages > Serveurs MCP."
+            "Cœur incompactable : ~{messages_corrige} tokens estimés de messages (×{facteur}), budget {budget}. Débloque : relève le budget (Réglages > Serveur d'inférence) ou décoche des outils (Réglages > Serveurs MCP)."
         );
     }
     // Cumul : ni les schémas ni les messages seuls ne dépassent — c'est leur somme (au facteur
     // courant) qui dépasse le budget ; le dire tel quel, sans accuser le cœur.
     format!(
-        "le contexte dépasse le budget de {budget} tokens estimés : schémas d'outils (~{specs_corrige} tokens estimés) + messages (~{messages_corrige} tokens estimés) au facteur de sécurité ×{facteur} — ni les schémas ni les messages seuls ne dépassent, c'est leur cumul. Débloque : décoche des outils dans Réglages > Serveurs MCP, ou relève le budget de contexte dans Réglages > Serveur d'inférence."
+        "Schémas (~{specs_corrige}) + messages (~{messages_corrige}) = plus que le budget de {budget} (×{facteur}). Débloque : décoche des outils (Réglages > Serveurs MCP) ou relève le budget (Réglages > Serveur d'inférence)."
     )
 }
 
@@ -2210,19 +2210,20 @@ mod tests {
         // Schémas seuls, aucun MCP ni web (outils cœur uniquement) : tip budget seul.
         let coeur_outils = message_erreur_budget(16_384, 20_000, 5, 0, 0, 1.0, 10);
         assert!(coeur_outils.contains("20000"), "{coeur_outils}");
-        assert!(coeur_outils.contains("facteur de sécurité ×1"), "facteur non défaut rendu : {coeur_outils}");
+        assert!(coeur_outils.contains("×1"), "facteur non défaut rendu : {coeur_outils}");
         assert!(!coeur_outils.contains("Serveurs MCP"), "pas de faux tip MCP : {coeur_outils}");
         // Messages seuls au-dessus du budget : cœur, coût CORRIGÉ (20 000 × 2,5 = 50 000).
         let coeur = message_erreur_budget(16_384, 1_000, 5, 0, 0, 2.5, 20_000);
-        assert!(coeur.contains("cœur incompactable"), "{coeur}");
+        assert!(coeur.contains("Cœur incompactable"), "{coeur}");
         assert!(coeur.contains("50000"), "coût corrigé des messages : {coeur}");
         // Cumul : schémas 10 000 + messages 10 000 (×1) > 16 384, ni l'un ni l'autre seul.
         let cumul = message_erreur_budget(16_384, 10_000, 5, 0, 0, 1.0, 10_000);
-        assert!(cumul.contains("c'est leur cumul"), "{cumul}");
-        assert!(!cumul.contains("cœur incompactable"), "pas de faux cœur sur un cumul : {cumul}");
+        assert!(cumul.starts_with("Schémas"), "variante cumul : {cumul}");
+        assert!(!cumul.contains("Cœur incompactable"), "pas de faux cœur sur un cumul : {cumul}");
         // Borne : schémas exactement au budget → cumul, pas schémas seuls.
         let borne = message_erreur_budget(16_384, 16_384, 5, 0, 0, 1.0, 10);
-        assert!(borne.contains("c'est leur cumul"), "égalité = cumul : {borne}");
+        assert!(borne.starts_with("Schémas"), "égalité = cumul : {borne}");
+        assert!(!borne.contains("Le compactage ne peut rien retirer"), "pas de fausse variante schémas à l'égalité : {borne}");
     }
 
     /// AD-20/AD-21 — délestage : les paires textuelles les plus anciennes sautent d'abord (comptes
