@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio v2 · Comp — pièce jointe image dans la fenêtre agent (epic-multimodal-images)</title>
+<!--
+  Comp Sally 2026-12-29 — BROUILLON, non validé. Contrat :
+  tickets/initiative-engine-text-chat/tickets/epic-multimodal-images/ux-epic-multimodal-images/ux-epic-multimodal-images.md
+  Géométrie : panneau chat E06 (720 × min(600, 84vh), radius 14, pas de face-pop).
+  Tokens = DESIGN.md. Comportement : bouton joindre actif seulement si vision prouvée au gate
+  (AD-38) ; chip au-dessus du composer ; vidéo toujours refusée (ligne muted) ; budget refusé
+  avant envoi. Commutateur d'état en barre de comp : ?etat=prouvee|non-prouvee|budget.
+-->
+<style>
+:root{
+  --bg:#0F1115;--soft:#14171D;--panel:#1A1E26;--p2:#20242E;--line:#2A2F3B;
+  --text:#E8EBF0;--muted:#9AA3B2;--faint:#5F6878;
+  --accent:#5AA2FF;--deep:#3D7FE8;--glow:#6ED4F5;--softacc:rgba(90,162,255,.13);
+  --green:#7ECF8E;--blue:#6DB3F2;--purple:#B98CF0;--amber:#E5C07B;--red:#E07A7A;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:'Inter','Segoe UI',Roboto,sans-serif;font-size:.84rem;line-height:1.5;user-select:none}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px}
+.micro{font-size:.63rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.compbar{height:44px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 14px}
+.compbar .micro{margin-right:6px}
+.seg{display:flex;background:var(--p2);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:none;border:none;color:var(--muted);font:inherit;font-size:.75rem;font-weight:600;padding:5px 12px;cursor:pointer}
+.seg button.on{background:var(--softacc);color:var(--accent)}
+.stage{height:calc(100% - 44px);display:grid;place-items:center;background:radial-gradient(600px 400px at 50% 40%,#171b24,var(--bg))}
+/* panneau chat E06 : 720 x min(600, 84vh), radius 14 */
+.chat{width:720px;height:min(600px,84vh);background:var(--panel);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+.chead{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.avatar{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#E5C07B,#c98f3d);color:#1a1408;font-weight:800;display:grid;place-items:center}
+.chead .name{font-weight:800;font-size:.95rem}
+.chead .role{color:var(--muted);font-size:.75rem}
+.hbtn{margin-left:auto;background:var(--softacc);color:var(--accent);border:1px solid rgba(90,162,255,.35);border-radius:8px;padding:6px 12px;font:inherit;font-size:.78rem;font-weight:600;cursor:pointer}
+.hbtn:hover{background:rgba(90,162,255,.2)}
+.xbtn{margin-left:8px;width:30px;height:30px;border-radius:8px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:1rem}
+.xbtn:hover{background:var(--p2);color:var(--text)}
+.transcript{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.bub{max-width:78%;padding:10px 14px;border-radius:14px;background:var(--p2);border:1px solid var(--line)}
+.bub.me{align-self:flex-end;background:var(--softacc);border-color:rgba(90,162,255,.3)}
+.bub img{max-height:240px;border-radius:10px;display:block;margin-bottom:8px}
+.honest{color:var(--faint);font-size:.78rem;font-style:italic}
+/* composer : chip au-dessus, bouton joindre à gauche */
+.composer{border-top:1px solid var(--line);padding:10px 12px 12px}
+.chip{display:none;align-items:center;gap:10px;background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin-bottom:10px;width:fit-content}
+.chip.show{display:flex}
+.chip img{width:44px;height:44px;object-fit:cover;border-radius:7px}
+.chip .meta{font-size:.78rem}
+.chip .meta b{display:block;font-weight:600}
+.chip .meta span{color:var(--muted)}
+.chip .rm{margin-left:6px;width:22px;height:22px;border-radius:6px;background:none;border:none;color:var(--muted);cursor:pointer}
+.chip .rm:hover{background:var(--line);color:var(--text)}
+.crow{display:flex;align-items:flex-end;gap:8px}
+.attach{width:38px;height:38px;flex-shrink:0;border-radius:50%;background:var(--p2);border:1px solid var(--line);color:var(--muted);cursor:pointer;display:grid;place-items:center}
+.attach:hover{color:var(--accent);border-color:var(--accent)}
+.attach:disabled{opacity:.4;cursor:not-allowed}
+.attach svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7}
+.field{flex:1;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-height:38px;outline:none;color:var(--text);font:inherit}
+.field:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(90,162,255,.35)}
+.send{background:linear-gradient(135deg,var(--deep),var(--accent));color:#fff;border:none;border-radius:9px;padding:9px 18px;font:inherit;font-weight:700;cursor:pointer}
+.send:disabled{opacity:.45;cursor:not-allowed}
+.mutedline{display:none;margin-top:10px;color:var(--faint);font-size:.78rem;font-style:italic}
+.mutedline.show{display:block}
+.hint{margin-top:8px;color:var(--faint);font-size:.7rem;text-align:right}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--p2);border:1px solid var(--line);border-radius:9px;padding:8px 16px;font-size:.8rem;display:none}
+.toast.show{display:block}
+</style>
+</head>
+<body>
+<div class="compbar">
+  <span class="micro">Comp · pièce jointe image</span>
+  <div class="seg" id="seg">
+    <button data-etat="prouvee" class="on">Vision prouvée</button>
+    <button data-etat="non-prouvee">Vision non prouvée</button>
+    <button data-etat="budget">Budget dépassé</button>
+  </div>
+  <span class="micro" id="etat-label" style="margin-left:auto">gate vision: true — bouton joindre actif</span>
+</div>
+
+<div class="stage">
+  <div class="chat">
+    <div class="chead">
+      <div class="avatar">C</div>
+      <div><div class="name">Clio</div><div class="role">Creative Director</div></div>
+      <button class="hbtn">+ Nouvelle conversation</button>
+      <button class="xbtn">✕</button>
+    </div>
+    <div class="transcript" id="transcript">
+      <div class="bub">Clio est là — pose ta question ou choisis une carte ci-dessous.</div>
+      <div class="bub me" id="sent-bubble" style="display:none"></div>
+    </div>
+    <div class="composer">
+      <div class="chip" id="chip">
+        <img id="chip-img" alt="vignette de l'image jointe">
+        <div class="meta"><b id="chip-name">capture.png</b><span id="chip-size">248 Ko</span></div>
+        <button class="rm" id="chip-rm" title="Retirer">✕</button>
+      </div>
+      <div class="crow">
+        <button class="attach" id="attach" title="Joindre une image">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>
+        </button>
+        <input class="field" id="field" placeholder="Écris ton message… — Entrée envoie · Maj+Entrée : nouvelle ligne">
+        <button class="send" id="send">Envoyer</button>
+      </div>
+      <div class="mutedline" id="muted"></div>
+      <div class="hint">Échap referme · clic hors panneau</div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const THUMB = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5AA2FF"/><stop offset="1" stop-color="#6ED4F5"/></linearGradient></defs><rect width="240" height="160" fill="url(#g)"/><circle cx="80" cy="60" r="26" fill="#E8EBF0" opacity=".8"/><rect x="40" y="110" width="160" height="10" rx="5" fill="#E8EBF0" opacity=".7"/></svg>');
+let etat = new URLSearchParams(location.search).get('etat') || 'prouvee';
+let attached = false;
+const $ = id => document.getElementById(id);
+const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'), 2200); };
+const LABELS = {
+  'prouvee': 'gate vision: true — bouton joindre actif',
+  'non-prouvee': 'gate vision: false — bouton désactivé, ligne muted E06',
+  'budget': 'gate vision: true — pièce jointe refusée au budget'
+};
+function applyEtat(){
+  document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b.dataset.etat === etat));
+  $('etat-label').textContent = LABELS[etat];
+  $('attach').disabled = etat !== 'prouvee';
+  $('muted').classList.remove('show');
+  if (etat === 'budget') { $('muted').textContent = 'Cette image dépasse le budget de contexte du modèle — décris-la plutôt, ou choisis un modèle plus grand.'; $('muted').classList.add('show'); }
+}
+function attach(){
+  if (etat === 'non-prouvee') {
+    $('muted').textContent = 'Les images et vidéos ne passent pas encore — le modèle local est texte pour l\'instant. Colle ton texte, ou décris ce que tu voulais montrer.';
+    $('muted').classList.add('show'); return;
+  }
+  if (etat === 'budget') { applyEtat(); return; }
+  attached = true; $('chip-img').src = THUMB; $('chip').classList.add('show');
+  $('muted').classList.remove('show'); toast('Image jointe — elle partira avec ton message.');
+}
+$('seg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { etat = b.dataset.etat; applyEtat(); } });
+$('attach').addEventListener('click', attach);
+$('chip-rm').addEventListener('click', () => { attached = false; $('chip').classList.remove('show'); });
+$('send').addEventListener('click', () => {
+  const txt = $('field').value.trim();
+  if (!txt && !attached) { toast('Rien à envoyer.'); return; }
+  if (etat === 'budget' && attached) { applyEtat(); return; }
+  const b = $('sent-bubble'); b.innerHTML = '';
+  if (attached) { const im = document.createElement('img'); im.src = THUMB; im.alt = 'image jointe'; b.appendChild(im); }
+  if (txt) b.appendChild(document.createTextNode(txt));
+  b.style.display = 'block';
+  $('field').value = ''; attached = false; $('chip').classList.remove('show');
+  $('transcript').scrollTop = $('transcript').scrollHeight;
+  toast('Envoyé — le tour démarre.');
+});
+$('field').addEventListener('keydown', e => { if (e.key === 'Enter') $('send').click(); });
+applyEtat();
+</script>
+</body>
+</html>
