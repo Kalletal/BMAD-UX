@@ -1232,8 +1232,31 @@ fn peindre_bulle(
         // conformes mockup » ; l'aplati inventé #4A92F0 est supprimé). La teinte alpha de page
         // (glissement du panneau) passe par le tint multiplicateur de `Painter::image` (GRAD-6) :
         // le dégradé se fonde avec la page comme l'alpha codé le faisait avant.
-        let deep28 = Color32::from_rgba_unmultiplied(super::ACCENT_DEEP.r(), super::ACCENT_DEEP.g(), super::ACCENT_DEEP.b(), 71); // .28×255 ≈ 71
-        let accent12 = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 31); // .12×255 ≈ 31
+        // comp rgba(61,127,232,.28) = byte 71 ; calibré par mesure (plan « recalibrage famille
+        // translucide ») : stop gauche de la bulle — app (50,90,154) vs composé sRGB du comp sur
+        // le fond réel mesuré (26,30,38) = (36,57,92) (cible travaillée, dash.png ne contient pas
+        // de bulle) — delta gamma ~0,36× → byte 26 ; itération 1 mesurée (38,65,108) vs cible
+        // (36,57,92), encore sur → itération 2 : pente locale → byte 18.
+        // Itération 3 MESURÉE (byte 18 ; colonne propre x=1082, hors bordure/glyphes, t en
+        // projection du gradient 135°) : app (34,56,92) à t≈0,21 vs cible composée (36,55,86),
+        // (33,54,89) à t≈0,30 vs (35,54,84) → Δ(−2,+1,+6)/(−2,0,+5) : r/g dans ±2, bleu +5..+6
+        // SUR sur tout le départ (blend linéaire egui — même quirk que .regweb) ; pentes mesurées :
+        // baisser le byte ferait passer r/g sous la cible (déjà −2), le hausser empire le bleu
+        // → résiduel bleu par canal consigné, byte 18 retenu.
+        let deep28 = Color32::from_rgba_unmultiplied(super::ACCENT_DEEP.r(), super::ACCENT_DEEP.g(), super::ACCENT_DEEP.b(), 18);
+        // comp rgba(90,162,255,.12) = byte 31 ; calibré par mesure (plan « recalibrage famille
+        // translucide ») : stop droit de la bulle — app (52,84,128) au coin bas-droit (t≈1) vs
+        // composé sRGB du comp sur fond (26,30,38) = (34,46,64) — delta gamma ~0,30× constant sur
+        // 3 canaux → byte 9 ; itération 1 mesurée (46,72,111) au coin t≈1 vs cible (34,46,64),
+        // encore sur (quantification premultipliée dominante à bas byte) → itération 2 : byte 3 ;
+        // itération 2 mesurée (42,66,99) au coin (1110,321) — ce point touche ensuite l'arc de
+        // bordure intérieure (rect_stroke Inside 0.40), il masquait le remplissage ; itération 3 :
+        // byte 2, mesuré sur points de remplissage PROPRES (t≈0,8) : app (30,43,68),(29,42,67)
+        // vs cible (34,48,68) → Δ(−4,−5,0)/(−5,−6,−1) : plancher de quantification premultipliée
+        // (stockage (1,1,2) pour 90/162/255 × 2/255) : r 4–5 sous, g 5–6 sous, bleu 0/−1 ; byte 3
+        // mesuré aux mêmes points (31,48,75) → Δ(−3,0,+7), erreur max 7 contre 6 → byte 2 retenu ;
+        // résiduel r/g par canal consigné.
+        let accent12 = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 2);
         crate::degrade::peindre_lineaire(
             ui.ctx(),
             &ui.painter(),

@@ -673,7 +673,18 @@ pub fn peindre(
             // [`crate::degrade`] (le line_segment plat vert .5 était un aplat inventé).
             let prec_done = active.is_some_and(|a| i <= a);
             if prec_done {
-                let vert70 = Color32::from_rgba_unmultiplied(super::GREEN.r(), super::GREEN.g(), super::GREEN.b(), 179); // .7×255 ≈ 179
+                // comp rgba(126,207,142,.7) = byte 179 ; calibré par mesure (plan « recalibrage famille
+                // translucide ») : segment pconn.done — app (106,172,123) vs comp promu dash.png
+                // (90,142,103) sur le même segment 26 px (ribbon y123 app / y144 comp) — delta
+                // gamma ~0,81× constant sur 3 canaux → byte 144 (itération 1 mesurée (98,158,114)
+                // vs cible (90,142,103), encore sur) ; itération 2 : pentes locales concordantes
+                // (~102-110) → byte 105.
+                // Itération 3 MESURÉE (7 points x165→184 pas 3, y=123 app / x180→199, y=144
+                // comp) : app (88,141,103),(82,129,98),(76,118,93),(71,107,89),(65,95,83),
+                // (59,83,78),(54,72,74) vs dash.png (90,142,103),(84,130,98),(77,118,94),
+                // (72,107,89),(66,96,84),(61,82,79),(54,72,74) → Δ ≤ (−2,+1,0) sur tout le
+                // segment, bout à bout identiques : CONVERGÉ ±2 par canal.
+                let vert70 = Color32::from_rgba_unmultiplied(super::GREEN.r(), super::GREEN.g(), super::GREEN.b(), 105);
                 crate::degrade::peindre_lineaire(
                     ui.ctx(),
                     &painter,
@@ -736,7 +747,18 @@ pub fn peindre(
         // teinte GLOW #6ED4F5 (pas accent), fade transparent à 65 % du rayon 130 px.
         let centre_glow = pos2(rect_a.right() - 60.0 * p, rect_a.top() + 40.0 * p);
         let r_glow = 130.0 * p;
-        let glow33 = Color32::from_rgba_unmultiplied(super::ACCENT_GLOW.r(), super::ACCENT_GLOW.g(), super::ACCENT_GLOW.b(), 33); // .13×255 ≈ 33
+        // comp rgba(110,212,245,.13) = byte 33 ; calibré par mesure (plan « recalibrage famille
+        // translucide ») : radial du glow — app (57,98,117) à d=10 du centre vs comp promu
+        // dash.png (36,52,63), centres locaux (right−60, top+40) fenêtre 1520×1060 — delta gamma
+        // ~0,32× constant sur 3 canaux → byte 11 (itération 1 mesurée (41,69,85) vs cible
+        // (36,52,63), encore sur) ; itération 2 : pente locale → byte 5.
+        // Itération 3 MESURÉE (d∈{10,30,50,70} en −x du centre local, y=188 app / y=220 comp) :
+        // app (34,55,68),(31,48,60),(29,41,51),(28,35,43) vs dash.png (36,52,63),(35,48,59),
+        // (32,44,54),(31,41,49) → tête Δ(−2,+3,+5) bleu sur, queue Δ(−3,−6,−6) sous, milieux
+        // Δ(−4,0,+1)/(−3,−3,−3) : forme de courbe du fade — un seul alpha ne ferme pas les deux
+        // bouts (baisser le byte améliore la tête et aggrave la queue) → résiduel de courbe
+        // consigné, byte 5 retenu.
+        let glow33 = Color32::from_rgba_unmultiplied(super::ACCENT_GLOW.r(), super::ACCENT_GLOW.g(), super::ACCENT_GLOW.b(), 5);
         let transparent = Color32::from_rgba_unmultiplied(super::ACCENT_GLOW.r(), super::ACCENT_GLOW.g(), super::ACCENT_GLOW.b(), 0);
         crate::degrade::peindre_radial(
             ui.ctx(),
@@ -1019,7 +1041,19 @@ fn peindre_table(
     // résolution bornée au CAP — upscale GPU assumé sur contenu doux).
     let ax = stage.width() * (rx_pct - 8.0).max(20.0) / 100.0;
     let ay = stage.height() * (ry_pct - 7.0).max(14.0) / 100.0;
-    let accent36 = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 36); // .14×255 ≈ 36
+    // comp rgba(90,162,255,.14) = byte 36 ; calibré par mesure (plan « recalibrage famille
+    // translucide ») : ellipse du halo — app (19,24,33) à +200 px du centre de la table vs comp
+    // promu dash.png (21,26,36) à ±200 px du centre de la table (791,649 app / 792,673 comp),
+    // mêmes décentages locaux : itération 0 mesurée (19,24,33) sur un MAUVAIS point (y=532),
+    // itération 1 (byte 32) mesurée (28,43,65) vs cible (21,26,36) — encore sur ; itération 2
+    // (byte 22) mesurée (25,38,58) — encore sur ; itération 3 : pente locale → byte 6.
+    // Itération 3 MESURÉE (byte 6 ; ±200 px du centre, y=649 app / y=673 comp, des deux côtés) :
+    // app (19,27,40),(19,27,40) vs dash.png (21,26,36),(21,26,36) → Δ(−2,+1,+4) : r/g convergés
+    // ±2, résiduel bleu +4 PAR CANAL consigné (blend linéaire egui — même mécanisme que
+    // .regweb +7 et la tête de bulle +5..+6) ; pentes mesurées 22→6 (r ≈ 0,38/byte, b ≈
+    // 1,13/byte) : fermer le bleu ferait passer r sous la cible → un seul alpha ne ferme pas
+    // l'écart par canal.
+    let accent36 = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 6);
     let transparent = Color32::from_rgba_unmultiplied(super::ACCENT.r(), super::ACCENT.g(), super::ACCENT.b(), 0);
     crate::degrade::peindre_radial(
         ui.ctx(),

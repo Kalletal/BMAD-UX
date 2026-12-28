@@ -2198,7 +2198,17 @@ impl eframe::App for BmaStudioApp {
                         900.0 * p,
                         420.0 * p,
                         &[
-                            (0.0, Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 18)), // .07×255 ≈ 18
+                            (0.0, Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 2)),
+                            // comp rgba(90,162,255,.07) = byte 18 ; calibré par mesure (plan
+                            // « recalibrage famille translucide ») : app (23,34,49) vs comp promu
+                            // dash.png (17,21,28) au point (1100,105) fenêtre 1520×1060 — delta
+                            // gamma ~0,25× → byte 5 (itération 1 mesurée (18,25,36) vs cible
+                            // (17,21,28), encore sur) ; itération 2 : pente locale → byte 2.
+                            // Itération 3 MESURÉE (5 points (850,105),(980,105),(1100,105),
+                            // (900,130),(1050,130) fenêtre 1520×1060) : app (16,19,25),(16,20,28),
+                            // (16,21,30),(15,18,24),(16,19,27) vs dash.png (16,19,24),(17,21,27),
+                            // (17,21,28),(16,19,24),(17,20,26) → Δ ≤ (−1,−1,+2) partout :
+                            // CONVERGÉ ±2 par canal.
                             (0.6, transparent),
                             (1.0, transparent),
                         ],
@@ -3407,7 +3417,9 @@ fn draw_titlebar(ctx: &egui::Context, projet: Option<&str>) -> bool {
 /// masqué cercle + halo radial doux accent .45→0 (comp `box-shadow: 0 0 14px
 /// rgba(90,162,255,.45)`, décision D2 du plan). Approximation documentée : egui n'a pas de
 /// flou — le halo est un radial accent .45→0 sur ~14 px autour du cercle (idioome « approximation
-/// actée », halo du mark = seule exception flou assumée du Design Notes).
+/// actée », halo du mark = seule exception flou assumée du Design Notes). Le .45 du comp est
+/// surdosé par le pipeline premultiplié d'egui : le byte rendu est calibré à 8 par mesure (plan
+/// « recalibrage famille translucide » — mesures au stop du radial ci-dessous).
 fn draw_logo_mark(ui: &mut egui::Ui) {
     let p = ui.pixels_per_point();
     let size = 20.0 * p; // comp : `width/height: 20px`
@@ -3416,8 +3428,10 @@ fn draw_logo_mark(ui: &mut egui::Ui) {
     // `box-shadow` du comp ; painter_at aurait rogné le rond dans l'allocation.
     let painter = ui.painter();
     let center = rect.center();
-    // Halo radial : accent .45×255 ≈ 115 au centre → transparent à +14 px (rectangle du cercle
-    // élargi de chaque côté ; le core opaque peint ensuite masque le centre du radial).
+    // Halo radial : comp accent .45×255 ≈ 115 au centre → transparent à +14 px (rectangle du
+    // cercle élargi de chaque côté ; le core opaque peint ensuite masque le centre du radial).
+    // Byte rendu calibré par mesure : 8 au centre (comp .45 surdosé par le pipeline premultiplié
+    // d'egui — itérations et mesures au stop ci-dessous).
     let r_halo = size / 2.0 + 14.0 * p;
     let transparent = Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 0);
     degrade::peindre_radial(
@@ -3429,7 +3443,20 @@ fn draw_logo_mark(ui: &mut egui::Ui) {
         r_halo,
         r_halo,
         &[
-            (0.0, Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 115)),
+            (0.0, Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 8)),
+            // comp rgba(90,162,255,.45) = byte 115 ; calibré par mesure (plan « recalibrage
+            // famille translucide ») : anneau d=13 autour du mark — app (43,68,103) vs comp promu
+            // dash.png (27,36,50), mêmes coordonnées (géométrie fixe identique) — delta gamma
+            // ~0,29× constant sur 3 canaux → byte 33 (itération 1 mesurée (32,49,72) vs cible
+            // (27,36,50), encore sur) ; itération 2 byte 12 mesurée (26,38,56) — bleu +6 sur,
+            // r/g dans ±3 ; itération 3 : pente locale → byte 8.
+            // Itération 3 MESURÉE (byte 8 ; anneau 8 directions, d∈{11,13,15,17}, centre mark
+            // (25.5, 19.5) — mêmes coordonnées app/comp, géométrie fixe) : moyenne anneau
+            // Δ(−2,0,+1) → CONVERGÉ ±2 en moyenne ; par distance d11 (−4,−5,−5) → d17 (0,+3,+5)
+            // : dispersion de courbe (falloff légèrement plus large dans l'app) qu'un seul alpha
+            // ne ferme pas — le byte 12 laissait un bleu +6..+7 UNIFORME sur tout l'anneau,
+            // le byte 8 a supprimé ce résiduel par canal (mécanisme .regweb +7) ; la dispersion
+            // résiduelle est géométrique, consignée.
             (1.0, transparent),
         ],
         0.0,
