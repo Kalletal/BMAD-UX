@@ -714,12 +714,10 @@ struct BmaStudioApp {
     /// opaque ; réutiliser « principale » tant qu'un ancien handle vit dessous ferait appendre
     /// le premier envoi du nouvel agent au ledger de l'ancien.
     compteur_cles: usize,
-    /// E06 — état du panneau Sessions (sélecteur inline, roster P3 scanné en direct à l'ouverture,
-    /// lignes relues du ledger + vivacité moteur — E06-REQ-03 S2).
+    /// Les sessions VIVANTES à preuve moteur (story « Rail nu, invitation chez soi » : le
+    /// panneau Sessions est retiré — `vivantes` ne sert plus qu'aux dots de la table ronde et
+    /// au chat, INV-2).
     sessions: rail::EtatSessions,
-    /// E06-REQ-03 (S2) — la couche Sessions était-elle ouverte au frame précédent ? L'ouverture
-    /// déclenche le rescan du ledger (INV-3 : lecture directe, jamais de store).
-    sessions_ouverte_avant: bool,
     /// E06-REQ-03 (S2) — rescan demandé (fin de tour `TourFini`, nouvelle session `SessionCreee`) :
     /// les totaux des lignes sont corrigés par l'`usage` serveur à chaque TourFini.
     sessions_a_rescanner: bool,
@@ -742,7 +740,7 @@ struct BmaStudioApp {
     /// et à chaque vN strictement supérieur tant qu'ouverte (roster rescan live du disque).
     palette: palette::EtatPalette,
     /// E10-REQ-03 — la palette était-elle ouverte au frame précédent ? L'ouverture déclenche
-    /// la requalification (même idiome que `sessions_ouverte_avant`).
+    /// la requalification (même idiome : champ shell posé par frame, comparé à l'état avant).
     palette_ouverte_avant: bool,
     /// Backlog 16 — état du panneau projet (ouvrir/créer/clôturer). `None` tant qu'aucun
     /// panneau n'a été créé (projet mémorisé au boot, jamais rouvert en session) ; l'état
@@ -809,9 +807,11 @@ fn requalifier_palette(
 }
 
 /// Surface RÉELLE de la discussion d'un agent (E14-REQ-02 — chaque geste se replie sur une
-/// surface existante) : source de vérité UNIQUE partagée par le sélecteur Sessions (« agent
-/// choisi », E06-REQ-01) et le clic sur une carte de la table ronde (demande Gilles
-/// 2026-12-28 — « clic sur un agent → sa fenêtre de discussion »). Zéro comportement parallèle.
+/// surface existante) : source de vérité UNIQUE pour le clic sur une carte de la table ronde
+/// (demande Gilles 2026-12-28 — « clic sur un agent → sa fenêtre de discussion »). Le choix
+/// d'un candidat au popover d'invitation (story « Rail nu, invitation chez soi ») N'OUVRE PAS
+/// de discussion : il s'assied via `dashboard::asseoir` et ferme le popover. Zéro comportement
+/// parallèle.
 ///
 /// Sémantique CONTINUE E06 conservée (E09) : une NOUVELLE conversation porte une clé UNIQUE en
 /// ordre (`SESSION_CLE` la première, puis `principale-2`… — bug 14 v2, jamais de croisement de
@@ -963,8 +963,11 @@ impl BmaStudioApp {
             nav.pousser(rail::Couche::PanneauProjet); // push centralisé (E14-REQ-04 — horodatage).
         }
         // E14 — premier rescan du dashboard au boot (INV-3 : lecture directe du disque).
+        // Semis des sièges (story « Rail nu, invitation chez soi », SEED_BOOT) : le roster du
+        // boot sème la table (`take(MAX_SEATS)`) — apparence de démarrage inchangée.
         let mut dash = dashboard::EtatDashboard::default();
         dash.rescanner(&racine_projet);
+        dash.semer_sieges();
         let mut app = Self {
             scroll_offset: 0.0,
             sigterm_traite: false,
@@ -1001,7 +1004,6 @@ impl BmaStudioApp {
             brouillons: std::collections::HashMap::new(),
             compteur_cles: 0,
             sessions: rail::EtatSessions::default(),
-            sessions_ouverte_avant: false,
             sessions_a_rescanner: false,
             // Réarmés par `renvoyer_config` juste après (config boot + miroir MCP).
             config_envoyee: String::new(),
@@ -1199,7 +1201,6 @@ impl BmaStudioApp {
         self.brouillons.clear(); // Bug 14 v2 — les brouillons appartiennent à l'ANCIEN root.
         self.compteur_cles = 0;
         self.sessions = rail::EtatSessions::default();
-        self.sessions_ouverte_avant = false;
         self.sessions_a_rescanner = false;
         self.sprint = tickets_view::EtatSprint::default();
         self.etat_docs = documents_view::EtatDocs::default();
@@ -1212,6 +1213,7 @@ impl BmaStudioApp {
         self.scroll_offset = 0.0;
         self.dash = dashboard::EtatDashboard::default();
         self.dash.rescanner(&self.racine_projet);
+        self.dash.semer_sieges(); // SEED_BOOT : le roster du NOUVEAU root sème la table.
         // E15 S1 — plus d'installation en vol après un switch (le worker éventuel enverrait sur
         // un canal déjà dropé — silencieux ; le root visé est consumed par `pomper_installation`).
         self.installation_rx = None;
@@ -1377,33 +1379,6 @@ impl BmaStudioApp {
     }
 }
 
-/// E09 — construit l'état du chat LIÉ À SA CLÉ depuis le ledger de sa ligne relu du disque
-/// (INV-3 : lecture directe, jamais de store) : fil relu en K4 (3e temps de l'arc, composer
-/// actif). Utilisé par la reprise (`Reprendre`, clé = l'id du ledger) et par la réouverture
-/// d'une ligne vivante dont le panneau est lié ailleurs (`Rouvrir`, Design Notes du plan).
-/// Renvoie en second les lignes BRUTES relues : le bras `Relier` en tire la preuve « tour non
-/// terminé » (`bmad_core::tour_non_termine`, bug 13) ; `Reprendre` les ignore (ligne morte).
-fn chat_li_a_son_ledger(
-    racine_projet: &std::path::Path,
-    roster: &[bmad_core::Membre],
-    id: &str,
-    agent: &str,
-    cle: &str,
-) -> (chat::EtatChat, Vec<serde_json::Value>) {
-    let chemin = racine_projet.join("_bmad-output").join("chat").join(format!("{id}.jsonl"));
-    let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
-    let lignes = bmad_core::lire_lignes(&brut);
-    let fil = bmad_core::relire_fil(&lignes);
-    let membre = roster.iter().find(|m| m.code == agent);
-    let skill_sur_disque = membre
-        .map(|m| racine_projet.join(".agents").join("skills").join(&m.skill).is_dir())
-        .unwrap_or(false);
-    let nom_affiche = membre.map(|m| m.name.clone()).unwrap_or_else(|| agent.to_owned());
-    let role_affiche = membre.map(|m| m.title.clone()).unwrap_or_default();
-    let mut etat_chat = chat::EtatChat::nouveau(agent, &nom_affiche, &role_affiche, skill_sur_disque, cle);
-    chat::appliquer_relecture(&mut etat_chat, &fil, id);
-    (etat_chat, lignes)
-}
 
 /// E06 — identité de la config d'inférence envoyée au moteur (`Configurer`) : url/clé/timeout_s
 /// + les quatre knobs de compactage E11 S2 (renvoi à CHAQUE édition — le moteur les relit à chaque
@@ -1866,21 +1841,14 @@ impl eframe::App for BmaStudioApp {
         }
         self.palette_ouverte_avant = palette_ouverte;
 
-        // E06-REQ-03 (S2) — rescan du ledger à l'OUVERTURE du panneau Sessions et à chaque fin
-        // de tour (INV-3 : lecture directe du disque, jamais de store) ; le roster résout les
-        // noms d'affichage. Dossier absent = état vide contractuel, jamais de panic.
-        {
-            let sessions_ouverte = self.nav.couches.contains(&rail::Couche::Attente(rail::SESSIONS));
-            if (sessions_ouverte && !self.sessions_ouverte_avant) || self.sessions_a_rescanner {
-                let roster =
-                    bmad_core::scanner_roster(&self.racine_projet.join(".agents").join("skills")).membres;
-                self.sessions.lignes = rail::rescanner_ledgers(&self.racine_projet, &roster);
-                // E14 — le dashboard suit la même preuve (dots « En cours » identiques aux dots
-                // Sessions — INV-2 : même source, jamais une seconde lecture divergente).
-                self.dash.rescanner(&self.racine_projet);
-                self.sessions_a_rescanner = false;
-            }
-            self.sessions_ouverte_avant = sessions_ouverte;
+        // Rescan du ledger à chaque fin de tour / nouvelle session (INV-3 : lecture directe du
+        // disque, jamais de store) — le dashboard suit la preuve (dots « En cours » de la table
+        // ronde, INV-2). Dossier absent = état vide contractuel, jamais de panic. Le rescan met
+        // à jour les DONNÉES, jamais les sièges (Design Notes : un module installé en cours de
+        // run rejoint la table par l'invitation, plus automatiquement).
+        if self.sessions_a_rescanner {
+            self.dash.rescanner(&self.racine_projet);
+            self.sessions_a_rescanner = false;
         }
 
         // Slice S2 (E05-REQ-03/04) — pompage du canal ping : le résultat du ping en vol remplace
@@ -2051,15 +2019,6 @@ impl eframe::App for BmaStudioApp {
             .is_some_and(|a| a.complet);
         let chat_au_dessus = self.nav.couches.last() == Some(&rail::Couche::Chat);
         self.nav.set_approbation_attendue(attente_approbation && chat_au_dessus);
-        // Bug 6 — câblage shell↔stop Tab de « ＋ Nouvelle conversation » par frame : le bouton
-        // n'existe QUE quand le corps du panneau Sessions LE PEINT (couche Sessions AU-DESSUS et
-        // sélecteur inactif — même borne que le clic `actif && !selecteur`) ; l'anneau est
-        // relâché à la disparition (idiome `set_approbation_attendue`).
-        self.nav.set_nouvelle_active(
-            self.nav.couches.last() == Some(&rail::Couche::Attente(rail::SESSIONS))
-                && !self.sessions.selecteur,
-        );
-
         // E08 S4 (finding F7 — réconciliation des deux systèmes de focus) : le composeur focusé
         // egui EST la saisie réelle. L'anneau ne reste jamais sur un bouton de décision pendant
         // qu'il l'est — miroir de [`tab_cycle_anneau`] (Tab relâche le composeur) : ici la
@@ -2126,16 +2085,7 @@ impl eframe::App for BmaStudioApp {
                     DecisionEchapPanneau::Rien => {}
                 }
             } else {
-                // E06 — cas spécial : Sessions avec le sélecteur inline affiché = « ← Sessions »
-                // (revient au corps placeholder) AVANT de popper la couche — pas de dialog OS, la
-                // pile reste peu profonde (contrat E06-REQ-01). Chat ouvert : pop du chat d'abord.
-                let selecteur_sessions =
-                    matches!(self.nav.couches.last(), Some(rail::Couche::Attente(rail::SESSIONS))) && self.sessions.selecteur;
-                if selecteur_sessions {
-                    self.sessions.retour();
-                } else {
-                    self.nav.pop_couche();
-                }
+                self.nav.pop_couche();
             }
         }
 
@@ -2168,7 +2118,7 @@ impl eframe::App for BmaStudioApp {
                 .show_separator_line(false) // bordure droite tracée à la main en token --line.
                 .frame(egui::Frame::new().fill(SOFT).inner_margin(egui::Margin::ZERO))
                 .show(ctx, |ui| {
-                    rail::dessiner_rail(ui, &mut self.nav, &self.sessions);
+                    rail::dessiner_rail(ui, &mut self.nav);
                 });
         }
 
@@ -2232,9 +2182,8 @@ impl eframe::App for BmaStudioApp {
         // géométrie OQ1 (min(1560,98vw)×min(840,90vh)) dépasse le panneau central (le rail
         // l'occupe à gauche) ; un ui rogné au panneau la tronquerait à gauche. Le backdrop
         // plein viewport garde le catalogue INTACT dessous.
-        // Slice S2 (E04-REQ-03/04) : les couches Documents et Sessions peignent aussi leur
-        // contenu réel — le listing vit dans `docs` (dernier vN appliqué), la Session est un
-        // panneau statique dispatché par rail sans état supplémentaire.
+        // Slice S2 (E04-REQ-03/04) : la couche Documents peint aussi son contenu réel — le
+        // listing vit dans `docs` (dernier vN appliqué), sans état supplémentaire.
         // Slice S1 (E05-REQ-01) : la couche Réglages peinte par le même dispatch — l'état
         // vit dans l'app (persistance), le panneau ne fait que le peindre + porter les gestes.
         // Slice S2 (E05-REQ-03) : le dispatch remonte le clic sur « Tester la connexion » /
@@ -2288,7 +2237,6 @@ impl eframe::App for BmaStudioApp {
                         // E06 — panneau chat : état porté par l'app + `modele` LIVE + `timeout_s`
                         // pour le wording figé du timeout (capturés ci-dessus).
                         chat_args,
-                        sessions,
                         // E10-REQ-01 — couche `Couche::Aperçu` : cache porté par l'app, peint par
                         // le dispatch rail (même corps rendu que le drill-down Documents).
                         Some(etat_apercu),
@@ -2312,7 +2260,7 @@ impl eframe::App for BmaStudioApp {
                 .inner;
         }
         // --- E14-REQ-02 — gestes du dashboard : chaque geste se replie sur une surface RÉELLE
-        // existante (palette, couche Sprint, sélecteur Sessions, aperçu) ou copie la commande.
+        // existante (palette, couche Sprint, popover d'invitation, aperçu) ou copie la commande.
         if gestes_dash.recherche {
             nav.ouvrir_palette();
             palette.ouvrir();
@@ -2334,19 +2282,28 @@ impl eframe::App for BmaStudioApp {
             ctx.request_repaint();
         }
         if gestes_dash.inviter {
-            // Pill « Inviter un agent » → sélecteur Sessions (scan live du roster, INV-3).
-            sessions.entrer_selecteur(racine_projet);
-            nav.pousser_si_absent(rail::Couche::Attente(rail::SESSIONS));
+            // Pill « Inviter un agent » → popover de roster AU-DESSUS de la table (REQ-03) :
+            // toggle — re-clic = fermeture ; la fermeture par clic-hors vit dans la peinture
+            // (`peindre_table`). Zéro requête modèle (INV-1).
+            dash.invopop_ouvert = !dash.invopop_ouvert;
+            ctx.request_repaint();
+        }
+        if let Some(code) = gestes_dash.inviter_agent.take() {
+            // SEAT_AGENT (REQ-03) : le candidat choisi s'assied — la tuile (carte réelle) est
+            // ajoutée, l'ellipse et les compteurs suivent au frame suivant (`cartes_table`
+            // résout les sièges) ; le popover se ferme. Garde MAX_SEATS dans `asseoir`.
+            dashboard::asseoir(&mut dash.sieges, &dash.roster, &code);
+            dash.invopop_ouvert = false;
             ctx.request_repaint();
         }
         if let Some(i) = gestes_dash.agent_clic.take() {
             // Gilles 2026-12-28 — clic sur une carte agent de la table ronde → SA fenêtre de
             // discussion. Le geste se replie sur la surface RÉELLE du chat (E14-REQ-02) via le
-            // chemin partagé `ouvrir_discussion_agent` (sémantique CONTINUE E06/E09, zéro
-            // comportement parallèle avec le sélecteur Sessions). L'index est celui du roster
-            // DONT LA CARTE A ÉTÉ PEINTE (`dash.roster` — rescanné aux événements watcher,
-            // INV-3) : siège i = membre i, rien de deviné.
-            if let Some(m) = dash.roster.get(i) {
+            // chemin partagé `ouvrir_discussion_agent` (sémantique CONTINUE E06/E09). L'index
+            // est celui du SIÈGE TEL QUE PEINT : la résolution passe par la MÊME fonction pure
+            // que la peinture (`membres_assis`) — rien de deviné, membre absent écarté partout.
+            let assis = dashboard::membres_assis(&dash.sieges, &dash.roster);
+            if let Some(m) = assis.get(i) {
                 ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m, brouillons, compteur_cles);
             }
             ctx.request_repaint();
@@ -2393,7 +2350,7 @@ impl eframe::App for BmaStudioApp {
         // `pont::traduire_gestes_chat` pousse la bulle utilisateur exactement une fois à
         // « Envoyer », ZÉRO à « Réessayer » (AD-3) et passe le chat en `Phase::ArretEnCours` à
         // « Annuler » — chaque garantie gardée par `tests_pont` (AGG-7). Le reste du dispatch
-        // (sélecteur Sessions, lignes, ping, gate, prefill) reste ici : navigation de pile, pas
+        // (ping, gate, prefill, invitation de la table ronde) reste ici : navigation de pile, pas
         // glu moteur (hors couverture E08-REQ-25/26).
         // E08 S4 (ligne clavier V8) — `Entrée` sur le bouton de décision focusé : MÊME geste que
         // le clic (mêmes champs `GestesChat` → pont → `RepondreApprobation`, id ÉMIS par le moteur).
@@ -2451,109 +2408,6 @@ impl eframe::App for BmaStudioApp {
         traduire_gestes_mcp(reglages, &mut gestes, |commande| {
             let _ = engine_tx.send(commande);
         });
-        // Bug 6 — activation EXPLICITE de « ＋ Nouvelle conversation » : `Entrée` sur l'anneau
-        // (même idiom que les boutons de décision — geste délibéré, jamais un raccourci global) ;
-        // mêmes bornes que le clic : corps du panneau affiché (Sessions AU-DESSUS), sélecteur
-        // inactif. La pile [Chat, Attente(SESSIONS)] existe (auto-ouverture en fin de tour ;
-        // `Entrée` clavier sur une icône rail avec Chat au-dessus) — donc, comme `decision_entree`,
-        // le garde composeur focusé reste la seconde serrure (F7) : tant que le composeur egui
-        // détient le focus, `Entrée` lui appartient ; l'anneau sur ce stop n'y cohabite qu'après un
-        // Tab qui a relâché le composeur (`tab_cycle_anneau`), focus non repris avant l'activation
-        // (pincé par `approcher_via_tab`).
-        if ctx.input(|i| i.key_pressed(egui::Key::Enter))
-            && nav.focus == Some(rail::Stop::BoutonNouvelleConversation)
-            && nav.couches.last() == Some(&rail::Couche::Attente(rail::SESSIONS))
-            && !sessions.selecteur
-            && !composeur_engage
-        {
-            gestes.nouvelle_conversation = true;
-        }
-        if gestes.nouvelle_conversation {
-            sessions.entrer_selecteur(racine_projet); // scan live du roster (INV-3) + corps en place.
-            ctx.request_repaint();
-        }
-        if let Some(i) = gestes.agent_choisi {
-            if let Some(m) = sessions.roster.get(i) {
-                ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m, brouillons, compteur_cles);
-                sessions.selecteur = false;
-            }
-            ctx.request_repaint();
-        }
-        if gestes.retour_sessions {
-            sessions.retour();
-            ctx.request_repaint();
-        }
-        // E06-REQ-03 (S2) → E09-REQ-11 — clic sur une ligne Sessions : ouvrir / reprendre le
-        // chat, chaque ligne portant SA clé. Ligne VIVANTE : le handle vit déjà — zéro appel
-        // moteur (INV-1) ; le panneau lié À CETTE session survit (réouverture conservatrice E06),
-        // sinon relecture du ledger + liaison à la clé du handle. Ligne morte : « Reprendre »
-        // (Q1 Gilles 2026-12-22) sur SA clé (l'id de son ledger) — le premier envoi CONTINUE le
-        // MÊME fichier, JAMAIS celui d'une autre ligne vivante.
-        if let Some(i) = gestes.ligne_session {
-            let clic = sessions.lignes.get(i).map(|l| (l.id.clone(), l.resume.agent.clone()));
-            if let Some((id, agent)) = clic {
-                // E8 → E09 : la décision (réouverture conservatrice vs re-liaison vs reprise) et
-                // la commande de reprise vivent dans la fonction PURE `rail::decision_clic_ligne`
-                // — la suite garde toutes les garanties du critère (3) : zéro appel moteur sur
-                // ligne vivante, reprise sur la clé de LA ligne, et comparaison de liaison testée
-                // (mutations AD-19 : inverser la clé ou la liaison doit rendre la suite rouge).
-                // Le shell ne fait que CONSOMMER la décision (AD-19).
-                let decision = rail::decision_clic_ligne(
-                    &sessions.vivantes,
-                    &id,
-                    chat.as_ref().map(|c| c.session_cle.as_str()),
-                    agent.clone(),
-                    reglages.modele.clone(),
-                );
-                match decision {
-                    // Ligne VIVANTE, panneau déjà lié À CETTE session : état conservatif E06
-                    // intact, seule la couche est rouverte. Zéro appel moteur (INV-1).
-                    rail::DecisionClicLigne::Rouvrir => {
-                        nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
-                    }
-                    // Ligne VIVANTE, panneau lié ailleurs (ou fermé) : relecture du ledger de LA
-                    // ligne (INV-3) + liaison du panneau à la clé du handle + `session_creee`
-                    // posé SUR PREUVE (`rail::lier_panneau_vivant`, pur et testé) — nécessaire
-                    // pour que « ■ Arrêter » agisse sur la session cliquée (démo S3) et que
-                    // REQ-12 tienne. Limite acceptée (Design Notes) : une relecture en plein
-                    // stream montre l'état committed du disque, les Delta suivants s'ajoutent à
-                    // l'arrivée (règle d'or). Zéro appel moteur (INV-1).
-                    rail::DecisionClicLigne::Relier { cle } => {
-                        // Bug 14 v2 (revue quick) — la reconstruction REMPLACE la fenêtre ouverte :
-                        // le commentaire non envoyé y est sauvegardé au moment de la fermeture.
-                        remplacer_fenetre(chat, brouillons);
-                        let roster =
-                            bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
-                        let (mut etat_chat, lignes) = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
-                        // Bug 13 — relink pendant un tour vivant : handle vivant PROUVÉ ET
-                        // dernière ligne ledger = message utilisateur (aucune terminale) ⇒
-                        // Attente (« ■ Arrêter »), jamais de Repos silencieux en plein tour.
-                        rail::lier_panneau_vivant(&mut etat_chat, &sessions.vivantes, bmad_core::tour_non_termine(&lignes));
-                        restaurer_brouillon(&mut etat_chat, brouillons); // Bug 14 v2 — brouillon de l'agent en place.
-                        *chat = Some(etat_chat);
-                        nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
-                    }
-                    // Ligne morte : « Reprendre » (Q1 Gilles 2026-12-22) : chat relu en K4 (fil
-                    // depuis le ledger, 3e temps de l'arc, composer actif) lié à SA clé ; la
-                    // commande porte l'id de SON ledger. Zéro appel avant `Envoyer` (INV-1) —
-                    // `OuvrirSession` ne crée rien, seul le moteur ré-attache au premier envoi.
-                    rail::DecisionClicLigne::Reprendre { cle, commande } => {
-                        // Bug 14 v2 (revue quick) — la reconstruction REMPLACE la fenêtre ouverte :
-                        // le commentaire non envoyé y est sauvegardé au moment de la fermeture.
-                        remplacer_fenetre(chat, brouillons);
-                        let roster =
-                            bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
-                        let (mut etat_chat, _lignes) = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
-                        restaurer_brouillon(&mut etat_chat, brouillons); // Bug 14 v2 — brouillon de l'agent en place.
-                        *chat = Some(etat_chat);
-                        let _ = engine_tx.send(commande);
-                        nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
-                        sessions.selecteur = false;
-                    }
-                }
-            }
-            ctx.request_repaint();
-        }
         // Slice S3 (E05-REQ-08 CLOSE_X) — le ✕ du comp referme la couche du dessus,
         // exactement comme Esc (même pop de pile + repaint).
         if gestes.fermer {

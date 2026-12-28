@@ -31,10 +31,12 @@ pub const SESSION_CLE: &str = "principale";
 // --- Wordings FIGÉS du contrat EXPERIENCE.md — réutilisés mot pour mot, jamais modifiés ---------------
 
 pub const W_RIEN_ENVOYE: &str = "rien n'est envoyé avant ton premier message";
-pub const W_SESSION_EN_COURS: &str = "session en cours · suivie dans Sessions";
+/// REQ-09 (story « Rail nu, invitation chez soi ») : contrat NÉGATIF — la ligne d'honnêteté ne
+/// nomme AUCUN panneau retiré ; vocabulaire déjà shippé (« suivie/relisible dans le ledger »).
+pub const W_SESSION_EN_COURS: &str = "session en cours · suivie dans le ledger";
 /// 3e temps de l'arc d'honnêteté (S2, contrat EXPERIENCE « Microcopy et voix ») : session
 /// relue depuis le ledger, handle non ouverte (« Reprendre » → K4).
-pub const W_SESSION_TERMINEE: &str = "session terminée · relisible depuis Sessions";
+pub const W_SESSION_TERMINEE: &str = "session terminée · relisible depuis le ledger";
 /// Ligne FAINT de K4 (contrat EXPERIENCE « États de la conversation », mot pour mot).
 pub const W_SESSION_TERMINEE_FIL: &str = "Session terminée — le transcript est relu depuis le ledger à chaque ouverture.";
 /// E11 S2 (V10 surface 3) — note FAINT par tour quand l'historique a été RÉSUMÉ (figée, mot pour
@@ -185,7 +187,11 @@ pub enum NoteBulle {
     /// « première tentative interrompue » (relecture après « Réessayer »).
     PremiereTentative,
     /// « Réponse interrompue par la fermeture de l'app. » (relecture d'un shutdown en plein
-    /// stream — AE-2, `interrompu:"app_exit"`).
+    /// stream — AE-2, `interrompu:"app_exit"`). Sa seule CONSTRUCTION vive vivait dans
+    /// [`appliquer_relecture`], dont le producteur (le panneau Sessions) est retiré par la story
+    /// « Rail nu, invitation chez soi » 2026-12-28 ; la variante reste peinte et testée (arc
+    /// clos REQ-09) — d'où l'allow ciblé.
+    #[allow(dead_code)]
     Fermeture,
 }
 
@@ -378,6 +384,10 @@ pub fn barre_visible(tok: Option<usize>, budget: Option<usize>) -> bool {
 /// S2 — construit l'état d'un chat RELU depuis le ledger (« Reprendre » / ouverture sur une
 /// session existante) : une bulle par ligne `message` (partials → note FAINT), 3e temps de
 /// l'arc, composer actif pour continuer (INV-1 : zéro appel avant `Envoyer`).
+/// Fonction PURE conservée (arc clos REQ-09 + tests) : son unique producteur en production — le
+/// dispatch clic ligne du panneau Sessions — est retiré par la story « Rail nu, invitation chez
+/// soi » 2026-12-28 ; aucune surface de reprise n'existe pour l'instant (d'où l'allow ciblé).
+#[allow(dead_code)]
 pub fn appliquer_relecture(
     etat: &mut EtatChat,
     fil: &[bmad_core::RelectureLigne],
@@ -1667,7 +1677,8 @@ mod tests {
         assert_eq!(W_INTERROMPU, "Réponse interrompue à ta demande.");
         assert_eq!(W_FERMETURE, "Réponse interrompue par la fermeture de l'app.");
         assert_eq!(W_RIEN_ENVOYE, "rien n'est envoyé avant ton premier message");
-        assert_eq!(W_SESSION_EN_COURS, "session en cours · suivie dans Sessions");
+        assert_eq!(W_SESSION_EN_COURS, "session en cours · suivie dans le ledger");
+        assert_eq!(W_SESSION_TERMINEE, "session terminée · relisible depuis le ledger");
     }
 
     /// Cartes conditionnelles : la carte skill est masquée sans skill sur disque (pas de carte
@@ -1691,7 +1702,7 @@ mod tests {
         let mut etat = EtatChat::nouveau("bmad-agent-architect", "Winston", "System Architect", true, SESSION_CLE);
         assert_eq!(etat.honnetete(), "rien n'est envoyé avant ton premier message");
         appliquer(&mut etat, &engine_event_cree());
-        assert_eq!(etat.honnetete(), "session en cours · suivie dans Sessions");
+        assert_eq!(etat.honnetete(), "session en cours · suivie dans le ledger");
         assert!(etat.session_creee);
 
         // S2 : fil relu depuis le ledger, handle non ouverte → 3e temps.

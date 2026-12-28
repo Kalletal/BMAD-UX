@@ -22,7 +22,7 @@ use std::time::Instant;
 use bmad_core::TicketState;
 use egui::{pos2, vec2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 
-use crate::rail::{LigneSession, SessionVivante, StatutSession};
+use crate::rail::{couleur_dot_session, LigneSession, SessionVivante, StatutSession};
 use crate::tickets_view::ArbresDisque;
 
 /// Capacité contractuelle de la table ronde (DESIGN.md : au-delà, la table se replie en rangées
@@ -284,10 +284,10 @@ pub fn etat_epic(entries: &[bmad_core::TicketEntry]) -> TicketState {
     }
 }
 
-/// Carte agent de la table ronde — avatar = initiale + `hue_avatar(code)` (couleur-data FNV-1a,
-/// même source que le sélecteur Sessions) ; dot = [`crate::rail::statut_session`] sur les lignes
-/// rescannées ; sans ledger ⇒ « Dispo » (FAINT — jamais d'accent sans preuve, INV-2). Le `titre`
-/// est le rôle du roster : JAMAIS un texte de tâche inventé (contrat du plan).
+/// Carte agent de la table ronde — avatar = initiale + `hue_avatar(code)` (couleur-data FNV-1a) ;
+/// dot = [`crate::rail::statut_session`] sur les lignes rescannées ; sans ledger ⇒ « Dispo »
+/// (FAINT — jamais d'accent sans preuve, INV-2). Le `titre` est le rôle du roster : JAMAIS un
+/// texte de tâche inventé (contrat du plan).
 pub struct CarteAgent {
     pub nom: String,
     pub initiale: char,
@@ -297,14 +297,89 @@ pub struct CarteAgent {
     pub vivante: bool,
 }
 
+/// Les membres ASSIS, dans l'ordre des sièges — résolution PURE des sièges (codes du roster)
+/// contre le roster DISC courant : un siège dont le membre a quitté le disque est ÉCARTÉ au
+/// rescan (matrice SEED_BOOT), jamais inventé. Source UNIQUE de la peinture ET du routage
+/// `agent_clic` (même ordre, rien de deviné).
+pub fn membres_assis(sieges: &[String], roster: &[bmad_core::Membre]) -> Vec<bmad_core::Membre> {
+    sieges
+        .iter()
+        .filter_map(|code| roster.iter().find(|m| &m.code == code).cloned())
+        .collect()
+}
+
+/// Semis des sièges au boot/reset du projet (matrice SEED_BOOT) : `roster.take(MAX_SEATS)` —
+/// l'apparence de démarrage est inchangée (les 12 premiers membres sèment la table). Un module
+/// installé EN COURS DE run ne sème PAS : il rejoint la table par l'invitation (Design Notes,
+/// conséquence assumée de l'option A). Pure.
+pub fn semis_sieges(roster: &[bmad_core::Membre]) -> Vec<String> {
+    roster.iter().take(MAX_SEATS).map(|m| m.code.clone()).collect()
+}
+
+/// Pool du popover d'invitation (option A, Gilles 2026-12-28) : les membres du roster NON ASSIS,
+/// dans l'ordre du roster. JAMAIS de candidats inventés (guests hors roster, skills hors roster).
+/// Tous assis ⇒ liste vide ⇒ le popover ouvre son état vide honnête ([`W_POPOVER_VIDE`]). Pure.
+pub fn codes_candidats(roster: &[bmad_core::Membre], sieges: &[String]) -> Vec<String> {
+    roster
+        .iter()
+        .filter(|m| !sieges.iter().any(|s| s == &m.code))
+        .map(|m| m.code.clone())
+        .collect()
+}
+
+/// Asseoir un candidat (matrice SEAT_AGENT) : le code JOINT au siège si — et seulement si — il
+/// est AU ROSTER (jamais de siège fantôme), pas déjà assis, et que la table RÉSOLUE n'est pas
+/// pleine (garde MAX_SEATS sur `membres_assis` — un siège d'un membre parti au rescan libère sa
+/// place ; la pill affiche le compte résolu : la garde et l'affichage ne divergent jamais).
+/// Retour : le siège a-t-il été ajouté ? L'ellipse et les compteurs suivent d'eux-mêmes
+/// (`cartes_table` recompte, `n` alimente `ellipse_rayons`) — pas de tween seat-in en S1
+/// (Design Notes). Pure.
+pub fn asseoir(sieges: &mut Vec<String>, roster: &[bmad_core::Membre], code: &str) -> bool {
+    if membres_assis(sieges, roster).len() >= MAX_SEATS {
+        return false; // table pleine (compte RÉSOLU) : le geste ne passe pas (pill FAINT sans hit, matrice).
+    }
+    if !roster.iter().any(|m| &m.code == code) {
+        return false; // candidat inventé : jamais assis.
+    }
+    if sieges.iter().any(|s| s == code) {
+        return false; // déjà assis : un siège par membre.
+    }
+    sieges.push(code.to_owned());
+    true
+}
+
+/// Microcopy INTERIMAIRE de l'état vide du popover (Design Notes option A, final à Sally) :
+/// aujourd'hui le roster est tout entier assis (9/9) — l'honnêteté avant le vide muet.
+pub const W_POPOVER_VIDE: &str =
+    "Aucun candidat au siège pour l'instant — les agents du disque sont déjà à la table.";
+
+/// Microcopy INTERIMAIRE de l'état « disque vide » (roster SANS membre : projet vide, table
+/// 0/12) — [`W_POPOVER_VIDE`] y serait FAUX (rien n'est « déjà à la table »). On DÉCRIT l'état
+/// du disque, aucune guidance inventée. Interim final à Sally — même statut que
+/// [`W_POPOVER_VIDE`] (Design Notes).
+pub const W_POPOVER_ROSTER_VIDE: &str = "Aucun agent trouvé sur le disque pour l'instant.";
+
+/// Capacité du corps du popover d'invitation : nombre de lignes candidats qui TIENNENT dans
+/// `h_dispo` (hauteur de ligne `h_row`) — plancher, jamais d'arrondi vers le haut. Précédent du
+/// panneau retiré : « au-delà du corps : on s'arrête honnêtement — scroll en P4 ». Les lignes au-
+/// delà ne se peignent PAS ni ne se cliquent (pas de zone cliquable invisible). Pure.
+fn capacite_lignes(h_dispo: f32, h_row: f32) -> usize {
+    if h_row <= 0.0 {
+        return 0;
+    }
+    (h_dispo / h_row).max(0.0) as usize
+}
+
 pub fn cartes_table(
+    sieges: &[String],
     roster: &[bmad_core::Membre],
     lignes: &[LigneSession],
     vivantes: &[SessionVivante],
 ) -> Vec<CarteAgent> {
-    roster
+    membres_assis(sieges, roster)
         .iter()
-        .take(MAX_SEATS)
+        .take(MAX_SEATS) // garantie capacité E14 : la peinture ne dépasse JAMAIS 12 tuiles,
+        // même avec des sièges bruts au-delà du cap (churn rescan).
         .map(|m| {
             let vivante = lignes.iter().any(|l| {
                 l.resume.agent == m.code && crate::rail::statut_session(l, vivantes) == StatutSession::Vivante
@@ -407,6 +482,15 @@ pub fn angle_siege(i: usize, n: usize) -> f32 {
 pub struct EtatDashboard {
     pub roster: Vec<bmad_core::Membre>,
     pub lignes: Vec<LigneSession>,
+    /// Les sièges de la table ronde (codes du roster, ordre d'arrivée) — état de session SEUL
+    /// (story « Rail nu, invitation chez soi », Design Notes) : semés au boot/reset
+    /// ([`semer_sieges`]), mis à jour par l'invitation ; le rescan ne touche JAMAIS les sièges
+    /// (il met à jour les données — roster/lignes — ; un siège absent du roster est écarté au
+    /// rendu par [`membres_assis`]). Pas de persistance entre lancements.
+    pub sieges: Vec<String>,
+    /// Popover d'invitation ouvert ? (toggle pill ; fermeture aussi au clic hors popover —
+    /// [`peindre_table`]).
+    pub invopop_ouvert: bool,
     /// Survol du dock épics (languette OU panneau) — le panneau reste ouvert tant que la
     /// souris y vit, état vide compris (contrat v1 : sortie de souris → refermeture ; backlog 15).
     pub dock_survol: bool,
@@ -430,10 +514,16 @@ pub struct EtatDashboard {
 impl EtatDashboard {
     /// Rescan COMPLET du disque : roster `.agents/skills` + ledger `_bmad-output/chat`
     /// (INV-3 — lecture directe à chaque prise, jamais de store). Dossier absent = état vide
-    /// honnête, jamais de panic.
+    /// honnête, jamais de panic. Les sièges ne sont JAMAIS retouchés ici (Design Notes).
     pub fn rescanner(&mut self, racine: &Path) {
         self.roster = bmad_core::scanner_roster(&racine.join(".agents").join("skills")).membres;
         self.lignes = crate::rail::rescanner_ledgers(racine, &self.roster);
+    }
+
+    /// Semis des sièges (matrice SEED_BOOT) : appelé UNIQUEMENT au boot et au reset de projet —
+    /// le roster courant sème la table (`take(MAX_SEATS)`), apparence de démarrage inchangée.
+    pub fn semer_sieges(&mut self) {
+        self.sieges = semis_sieges(&self.roster);
     }
 }
 
@@ -445,8 +535,13 @@ pub struct GestesDashboard {
     pub recherche: bool,
     /// Clic « Ouvrir le kanban » → couche Sprint (`Couche::Attente(SPRINT)`).
     pub kanban: bool,
-    /// Clic pill « Inviter un agent · N/12 » → sélecteur Sessions (`sessions.entrer_selecteur`).
+    /// Clic pill « Inviter un agent · N/12 » → toggle du popover de roster au-dessus de la
+    /// table (REQ-03 ; le shell bascule `etat.invopop_ouvert`). Table complète : pill FAINT
+    /// sans hit — le geste ne part jamais.
     pub inviter: bool,
+    /// Clic sur un candidat du popover (REQ-03, SEAT_AGENT) : le CODE du membre à asseoir —
+    /// résolu depuis le roster peint (jamais deviné) ; le shell s'assied + ferme le popover.
+    pub inviter_agent: Option<String>,
     /// Clic sur une carte agent de la table ronde → SA fenêtre de discussion (panneau chat de
     /// l'agent — surface RÉELLE E14-REQ-02). Index du siège TEL QUE PEINT (même ordre que
     /// [`cartes_table`] : la i-ème carte est le i-ème membre du roster). Contrats : comp
@@ -567,11 +662,13 @@ fn chip_key(ui: &egui::Ui, label: &str, p: f32, pos: egui::Pos2) {
 }
 
 /// Dot « En cours / Dispo » d'une carte agent (comp `.tstat`) : dot 6 px + label, posé en absolu.
+/// Couleur via le vocabulaire FIGÉ des dots ([`couleur_dot_session`] — INV-2 : accent ssi
+/// preuve moteur, FAINT statique sinon, jamais un accent pulsé sans preuve).
 fn statut_carte(ui: &egui::Ui, pos: egui::Pos2, vivante: bool, p: f32) {
     let (couleur, texte) = if vivante {
-        (super::ACCENT, "En cours")
+        (couleur_dot_session(StatutSession::Vivante), "En cours")
     } else {
-        (super::FAINT, "Dispo")
+        (couleur_dot_session(StatutSession::NonCloturee), "Dispo")
     };
     ui.painter().circle_filled(pos2(pos.x + 3.0 * p, pos.y + 5.0 * p), 3.0 * p, couleur);
     let g = galley(ui, texte, 10.2, couleur);
@@ -581,7 +678,8 @@ fn statut_carte(ui: &egui::Ui, pos: egui::Pos2, vivante: bool, p: f32) {
 // --- Peinture du dashboard ------------------------------------------------------------------------
 
 /// Peint le dashboard COMPLET dans `rect` (la zone du CentralPanel, sous titlebar/rail/status).
-/// `vivantes` = sessions vivantes à preuve moteur (mêmes que les dots Sessions — INV-2) ;
+/// `vivantes` = sessions vivantes à preuve moteur (la même source que les dots de la table
+/// ronde — INV-2) ;
 /// `racine` = projet ouvert (chemins affichés depuis la racine). Renvoie les gestes du frame.
 /// Pulsations échantillonnées au mur : repaint armé seulement quand quelque chose vit.
 pub fn peindre(
@@ -598,7 +696,7 @@ pub fn peindre(
     let painter = ui.painter();
 
     let hero = prochaine_story(arbres);
-    let cartes = cartes_table(&etat.roster, &etat.lignes, vivantes);
+    let cartes = cartes_table(&etat.sieges, &etat.roster, &etat.lignes, vivantes);
     let en_cours = agents_en_cours(&etat.lignes, vivantes);
     let pulse_vivant = en_cours > 0;
     let stats_hero = hero.as_ref().and_then(|h| stats_du_hero(arbres, h));
@@ -932,7 +1030,7 @@ pub fn peindre(
         pos2(rect.left() + 24.0 * p, y_stage),
         pos2(rect.right() - 24.0 * p, rect.bottom() - 14.0 * p),
     );
-    peindre_table(ui, &rect_stage, &cartes, en_cours, &mut gestes, p);
+    peindre_table(ui, &rect_stage, etat, &cartes, en_cours, &mut gestes, p);
 
     // --- Dock épics (languette droite + panel au survol) ------------------------------------------
     peindre_dock(ui, &rect, arbres, hero.as_ref(), etat, &mut gestes, p);
@@ -1002,10 +1100,12 @@ fn total_done(arbres: &ArbresDisque) -> usize {
     }
 }
 
-/// Table ronde : ellipse pointillée + halo + hub central + cartes agents + pill d'invitation.
+/// Table ronde : ellipse pointillée + halo + hub central + cartes agents + pill d'invitation
+/// (+ popover de roster au-dessus de la table quand il est ouvert — REQ-03).
 fn peindre_table(
     ui: &egui::Ui,
     stage: &Rect,
+    etat: &mut EtatDashboard,
     cartes: &[CarteAgent],
     en_cours: usize,
     gestes: &mut GestesDashboard,
@@ -1136,7 +1236,7 @@ fn peindre_table(
             super::LINE
         };
         painter.rect_stroke(tile, r_tile, Stroke::new(p, bordure), egui::StrokeKind::Middle);
-        // Avatar hue + initiale (couleur-data FNV-1a — même source que le sélecteur Sessions).
+        // Avatar hue + initiale (couleur-data FNV-1a — même source que les avatars du popover).
         let c_av = pos2(tile.left() + 29.0 * p, tile.top() + 27.0 * p);
         painter.circle_filled(c_av, 15.0 * p, carte.couleur);
         let initiale = carte.initiale.to_uppercase().collect::<String>();
@@ -1155,7 +1255,8 @@ fn peindre_table(
         statut_carte(ui, pos2(tile.left() + 14.0 * p, tile.top() + 62.0 * p), carte.vivante, p);
     }
 
-    // Pill d'invitation (bas-gauche du stage) → sélecteur Sessions. Table complète ⇒ FAINT sans hit.
+    // Pill d'invitation (bas-gauche du stage) → popover de roster au-dessus de la table (REQ-03).
+    // Table complète ⇒ FAINT sans hit.
     let complete = n >= MAX_SEATS;
     let txt_inv = if complete {
         format!("— Table complète · {n}/{MAX_SEATS}")
@@ -1188,6 +1289,120 @@ fn peindre_table(
     );
     if !complete && resp_inv.clicked() {
         gestes.inviter = true;
+    }
+
+    // --- Popover d'invitation (REQ-03, comp `.invopop`/`.invitemp` de `cockpit-flux-conversation.html`) ---
+    // 250 px de large, radius 13, pad 9, posé AU-DESSUS de la pill (comp `left:16px;bottom:66px`).
+    // Pool = membres du roster NON ASSIS (option A, Gilles 2026-12-28) — tous assis ⇒ microcopy
+    // honnête ([`W_POPOVER_VIDE`]), roster vide ⇒ [`W_POPOVER_ROSTER_VIDE`] ; corps borné au
+    // stage ([`capacite_lignes`]). Fermeture : toggle pill (shell) ou clic
+    // HORS popover — position pointeur globale, SANS avaler les clics tuiles (pas de catcher :
+    // Design Notes). Pas d'Esc ni de stop clavier (comp/story silencieux — tracé, pas deviné).
+    // Ombre popup du comp (`0 30px 60px rgba(0,0,0,.45)`) : egui n'a pas de flou — omission
+    // documentée, même précédent que le tooltip catalogue (« un quad noir dur rendrait pire »).
+    if etat.invopop_ouvert {
+        let w_pop = 250.0 * p;
+        let pad_pop = 9.0 * p;
+        let candidates = codes_candidats(&etat.roster, &etat.sieges);
+        // En-tête micro (comp `.micro`) + corps : lignes candidats OU microcopy vide.
+        let g_micro = galley(ui, "Candidats au siège", 9.6, super::FAINT);
+        let h_head = g_micro.size().y + 12.0 * p;
+        let h_row = 42.0 * p; // comp `.invitemp` : pad 8/9 + avatar 26 px.
+        // Corps BORNE au stage (revue) : la place utile court de `stage.top() + 8p` jusqu'à la
+        // pill — au-delà du corps on s'arrête honnêtement (précédent du panneau retiré : « scroll
+        // en P4 ») ; les lignes qui ne tiennent pas ne se peignent PAS (pas de zone cliquable
+        // invisible hors du popover).
+        let y_haut = stage.top() + 8.0 * p;
+        let h_max = (rect_inv.top() - 8.0 * p - y_haut).max(0.0);
+        let n_lignes = capacite_lignes(h_max - h_head - 2.0 * pad_pop, h_row);
+        // Roster VIDE ⇒ microcopy décrivant l'état du disque (projet vide, table 0/12) —
+        // `W_POPOVER_VIDE` y serait faux (rien n'est « déjà à la table »).
+        let texte_vide = if etat.roster.is_empty() { W_POPOVER_ROSTER_VIDE } else { W_POPOVER_VIDE };
+        let g_vide = if candidates.is_empty() {
+            Some(ui.ctx().fonts(|f| {
+                f.layout(
+                    texte_vide.to_owned(),
+                    egui::FontId::new(10.8, egui::FontFamily::Proportional),
+                    super::MUTED,
+                    w_pop - 2.0 * pad_pop - 24.0 * p,
+                )
+            }))
+        } else {
+            None
+        };
+        let h_corps = match &g_vide {
+            Some(g) => (g.size().y + 16.0 * p).min(h_max),
+            // Corps = lignes PEINTES (candidats bornés à la capacité), JAMAIS la capacité pleine :
+            // un seul candidat ne doit pas ouvrir un corps de N lignes vides (DEMO #22, revue P8).
+            None => (candidates.len().min(n_lignes) as f32) * h_row,
+        };
+        let rect_pop = Rect::from_min_size(
+            pos2(
+                rect_inv.left(),
+                (rect_inv.top() - 8.0 * p - h_head - h_corps - 2.0 * pad_pop).max(stage.top() + 8.0 * p),
+            ),
+            egui::vec2(w_pop, h_head + h_corps + 2.0 * pad_pop),
+        );
+        // Clic hors popover (ni popover ni pill) = fermeture — geste brut, aucun widget capturé.
+        let clic_hors = ui.input(|i| i.pointer.primary_clicked()).then(|| ui.input(|i| i.pointer.latest_pos()))
+            .flatten()
+            .is_some_and(|pt| !rect_pop.contains(pt) && !rect_inv.contains(pt));
+        if clic_hors {
+            etat.invopop_ouvert = false;
+        } else {
+            let r_pop = CornerRadius::same((13.0 * p).round() as u8);
+            painter.rect_filled(rect_pop, r_pop, super::PANEL);
+            painter.rect_stroke(rect_pop, r_pop, Stroke::new(p, super::LINE), egui::StrokeKind::Middle);
+            painter.galley(pos2(rect_pop.left() + pad_pop + 6.0 * p, rect_pop.top() + pad_pop), g_micro, super::FAINT);
+            if let Some(g) = &g_vide {
+                // État vide honnête : microcopy centrée dans le corps, aucune ligne candidat.
+                painter.galley(
+                    pos2(
+                        rect_pop.center().x - g.size().x * 0.5,
+                        rect_pop.top() + pad_pop + h_head + (h_corps - g.size().y) * 0.5,
+                    ),
+                    g.clone(),
+                    super::MUTED,
+                );
+            }
+            for (i, code) in candidates.iter().take(n_lignes).enumerate() {
+                let Some(membre) = etat.roster.iter().find(|m| &m.code == code) else { continue };
+                let rect_item = Rect::from_min_size(
+                    pos2(rect_pop.left() + pad_pop, rect_pop.top() + pad_pop + h_head + i as f32 * h_row),
+                    egui::vec2(w_pop - 2.0 * pad_pop, h_row - 2.0 * p),
+                );
+                let resp = ui.interact(rect_item, Id::new(("dash_invopop_item", i)), Sense::click());
+                if resp.hovered() {
+                    painter.rect_filled(
+                        rect_item,
+                        CornerRadius::same((9.0 * p).round() as u8),
+                        super::ACCENT_SOFT,
+                    );
+                }
+                // Avatar 26 px (comp `.invitemp .av`) + initiale, nom + rôle — données du roster.
+                let c_av = pos2(rect_item.left() + 13.0 * p + 9.0 * p, rect_item.center().y);
+                painter.circle_filled(c_av, 13.0 * p, crate::chat::couleur_avatar(bmad_core::hue_avatar(&membre.code)));
+                let initiale = membre.name.chars().next().unwrap_or('?').to_uppercase().collect::<String>();
+                let g_init = galley(ui, &initiale, 10.5, super::BG_DARK);
+                painter.galley(
+                    pos2(c_av.x - g_init.size().x * 0.5, c_av.y - g_init.size().y * 0.5),
+                    g_init.clone(),
+                    super::BG_DARK,
+                );
+                let x_nom = c_av.x + 19.0 * p;
+                galley_gras(ui, pos2(x_nom, rect_item.center().y - g_init.size().y - 2.0 * p), &crate::tronquer(&membre.name, 18), 12.4, super::TEXT);
+                if !membre.title.is_empty() {
+                    let g_role = galley(ui, &crate::tronquer(&membre.title, 22), 9.8, super::MUTED);
+                    painter.galley(pos2(x_nom, rect_item.center().y + 2.0 * p), g_role, super::MUTED);
+                }
+                if resp.clicked() {
+                    // SEAT_AGENT : le geste porte le CODE résolu du roster peint — le shell
+                    // asseoie (`asseoir`, garde MAX_SEATS) et ferme le popover. INV-1 : zéro
+                    // requête modèle (ni ping, ni session).
+                    gestes.inviter_agent = Some(code.clone());
+                }
+            }
+        }
     }
 }
 
@@ -1626,14 +1841,15 @@ mod tests {
     #[test]
     fn dots_sans_preuve_tous_dispo() {
         let roster = vec![membre("a", "Alice"), membre("b", "Bob")];
+        let sieges = semis_sieges(&roster);
         let lignes = vec![ligne("a", "led-a"), ligne("b", "led-b")];
-        let cartes = cartes_table(&roster, &lignes, &[]);
+        let cartes = cartes_table(&sieges, &roster, &lignes, &[]);
         assert!(cartes.iter().all(|c| !c.vivante), "vivantes vide ⇒ aucun dot En cours");
         assert_eq!(agents_en_cours(&lignes, &[]), 0);
 
         // Preuve moteur : vivantes contient l'id du ledger de Alice.
         let vivantes = vec![SessionVivante { cle: "k".into(), id: "led-a".into() }];
-        let cartes = cartes_table(&roster, &lignes, &vivantes);
+        let cartes = cartes_table(&sieges, &roster, &lignes, &vivantes);
         assert!(cartes[0].vivante && !cartes[1].vivante);
         assert_eq!(agents_en_cours(&lignes, &vivantes), 1);
 
@@ -1647,15 +1863,119 @@ mod tests {
     }
 
     /// Contrat de `gestes.agent_clic` (demande Gilles 2026-12-28 — clic sur un agent → sa
-    /// fenêtre de discussion) : la i-ème carte EST le i-ème membre du roster (peint en ordre,
-    /// `take(MAX_SEATS)`) — le routage ouvre le membre d'index identique, jamais deviné.
+    /// fenêtre de discussion) : la i-ème carte EST le i-ème MEMBRE ASSI (sièges résolus dans
+    /// leur ordre, [`membres_assis`]) — le routage ouvre le membre d'index identique, jamais
+    /// deviné (story « Rail nu, invitation chez soi » : sièges d'état).
     #[test]
-    fn index_carte_eq_index_roster() {
+    fn index_carte_eq_index_siege() {
         let roster: Vec<bmad_core::Membre> = (0..15).map(|i| membre(&format!("a{i}"), &format!("A{i}"))).collect();
-        let cartes = cartes_table(&roster, &[], &[]);
+        let sieges = semis_sieges(&roster);
+        let cartes = cartes_table(&sieges, &roster, &[], &[]);
         for (i, c) in cartes.iter().enumerate() {
-            assert_eq!(c.nom, roster[i].name, "la i-ème carte est le i-ème membre");
+            assert_eq!(c.nom, roster[i].name, "la i-ème carte est le i-ème siège");
         }
+    }
+
+    /// Sièges d'état (story « Rail nu, invitation chez soi ») : semis = `roster.take(MAX_SEATS)`
+    /// au boot/reset (SEED_BOOT — apparence de démarrage inchangée) ; un membre QUITTÉ le roster
+    /// est écarté au rendu (siège absent ignoré, jamais inventé) ; l'assise suit la matrice.
+    #[test]
+    fn sieges_semis_pool_et_assise() {
+        let roster: Vec<bmad_core::Membre> = (0..15).map(|i| membre(&format!("a{i}"), &format!("A{i}"))).collect();
+        // Semis : 12 premiers codes, dans l'ordre du roster.
+        let sieges = semis_sieges(&roster);
+        assert_eq!(sieges.len(), MAX_SEATS);
+        assert_eq!(sieges[0], "a0");
+        assert_eq!(sieges[11], "a11", "take(MAX_SEATS) : les 12 premiers");
+        // Roster plus petit que la capacité : tous assis, pool vide (état vide honnête).
+        let petit = vec![membre("x", "X"), membre("y", "Y")];
+        let sieges_petit = semis_sieges(&petit);
+        assert_eq!(sieges_petit, vec!["x".to_string(), "y".to_string()]);
+        assert!(codes_candidats(&petit, &sieges_petit).is_empty(), "tous assis ⇒ pool vide");
+        // Pool = roster NON ASSI, ordre du roster (option A — jamais de guest inventé).
+        let pool = codes_candidats(&roster, &sieges);
+        assert_eq!(pool, vec!["a12".to_string(), "a13".to_string(), "a14".to_string()]);
+        // Assise sur table NON pleine : le candidat rejoint la table (tuile + ellipse +
+        // compteurs suivent au recompte — `cartes_table` recompte, `n` alimente l'ellipse).
+        let mut sieges2 = semis_sieges(&roster[..10]); // 10 sièges : la place existe.
+        assert!(asseoir(&mut sieges2, &roster, "a12"));
+        assert_eq!(sieges2.len(), 11);
+        assert!(codes_candidats(&roster, &sieges2).contains(&"a13".to_string()));
+        // Garde MAX_SEATS : table pleine ⇒ le geste ne passe pas (pill FAINT sans hit, doublure).
+        let mut pleins = semis_sieges(&roster); // 12 sièges = MAX_SEATS.
+        assert!(!asseoir(&mut pleins, &roster, "a12"), "pleine : bloque");
+        // Candidat inventé (hors roster) : jamais assis.
+        assert!(!asseoir(&mut sieges2, &roster, "fantome"));
+        // Déjà assis : un siège par membre.
+        assert!(!asseoir(&mut sieges2, &roster, "a12"));
+        // Membre absent du roster au rescan : siège ÉCARTÉ au rendu (jamais de tuile fantôme).
+        let assis = membres_assis(&["x".to_string(), "parti".to_string()], &petit);
+        assert_eq!(assis.len(), 1);
+        assert_eq!(assis[0].code, "x", "le siège absent est écarté, l'ordre des autres tenu");
+    }
+
+    /// État vide du popover d'invitation (matrice POPOVER_EMPTY, option A) : microcopy honnête
+    /// pinnée — aucune ligne candidat, aucun chiffre inventé. Roster VIDE (projet vide, table
+    /// 0/12) ⇒ microcopy DISTINCTE décrivant l'état du disque — `W_POPOVER_VIDE` y serait faux
+    /// (« déjà à la table » : mensonge à 0/12).
+    #[test]
+    fn popover_vide_microcopy_honnete() {
+        assert_eq!(
+            W_POPOVER_VIDE,
+            "Aucun candidat au siège pour l'instant — les agents du disque sont déjà à la table."
+        );
+        assert!(!W_POPOVER_VIDE.chars().any(|c| c.is_ascii_digit()), "aucun chiffre inventé");
+        assert_eq!(
+            W_POPOVER_ROSTER_VIDE,
+            "Aucun agent trouvé sur le disque pour l'instant."
+        );
+        assert!(!W_POPOVER_ROSTER_VIDE.contains("table"), "la description du disque ne prétend rien de la table");
+        assert_ne!(W_POPOVER_ROSTER_VIDE, W_POPOVER_VIDE, "les deux états vides sont distincts");
+    }
+
+    /// Churn rescan + capacité (revue) : un membre ASSI qui quitte le roster libère sa place —
+    /// la table RÉSOLUE compte < MAX_SEATS donc l'invitation passe (la pill affiche le compte
+    /// résolu, elle reste clickable à juste titre) ; symétriquement la peinture ne dépasse
+    /// JAMAIS la capacité (take(MAX_SEATS) dans `cartes_table`, garantie E14).
+    #[test]
+    fn sieges_churn_rescan_et_capacite_peinture() {
+        let tous: Vec<bmad_core::Membre> = (0..13).map(|i| membre(&format!("a{i}"), &format!("A{i}"))).collect();
+        // CAS 1 — « a0 » assis parti au rescan watcher : 12 sièges BRUTS mais compte RÉSOLU 11 →
+        // l'invitation d'un membre du roster DOIT passer (sinon blocage silencieux contredisant
+        // le « 11/12 » affiché).
+        let mut sieges: Vec<String> = (0..12).map(|i| format!("a{i}")).collect();
+        let roster: Vec<bmad_core::Membre> = tous.iter().filter(|m| m.code != "a0").cloned().collect();
+        assert_eq!(membres_assis(&sieges, &roster).len(), MAX_SEATS - 1, "résolu < 12 malgré 12 sièges bruts");
+        assert!(asseoir(&mut sieges, &roster, "a12"), "siège résolu libre : l'invitation passe");
+        // CAS 2 — peinture bornée : 13 sièges RÉSOLUS (sièges bruts au-delà du cap) → la table
+        // ne peint que MAX_SEATS cartes, jamais une tuile de trop.
+        let sieges_surcap: Vec<String> = (0..13).map(|i| format!("a{i}")).collect();
+        let cartes = cartes_table(&sieges_surcap, &tous, &[], &[]);
+        assert_eq!(cartes.len(), MAX_SEATS, "peinture bornée à MAX_SEATS même avec 13 sièges résolus");
+    }
+
+    /// Capacité de lignes du corps du popover : plancher de `h_dispo / h_row` — au-delà du corps
+    /// on s'arrête honnêtement (scroll en P4), aucune ligne peinte ni cliquable hors du popover.
+    #[test]
+    fn capacite_lignes_planche() {
+        assert_eq!(capacite_lignes(84.0, 42.0), 2);
+        assert_eq!(capacite_lignes(100.0, 42.0), 2, "plancher, pas d'arrondi vers le haut");
+        assert_eq!(capacite_lignes(41.0, 42.0), 0, "une place manquante : aucune ligne");
+        assert_eq!(capacite_lignes(0.0, 42.0), 0);
+        assert_eq!(capacite_lignes(-50.0, 42.0), 0, "espace négatif : aucune ligne");
+    }
+
+    /// P8 (DEMO #22, 2026-12-28) — le corps du popover porte la hauteur des lignes PEINTES
+    /// (candidats bornés à la capacité), jamais la capacité pleine : un seul candidat ouvrait un
+    /// corps de N lignes vides. Défaut attrapé par la preuve visuelle, pas par les pins texte —
+    /// le pin source garde l'invariant désormais.
+    #[test]
+    fn corps_popover_hauteur_des_candidats_non_de_la_capacite() {
+        const DASH: &str = include_str!("dashboard.rs");
+        assert!(
+            DASH.contains("(candidates.len().min(n_lignes) as f32) * h_row"),
+            "hauteur du corps = candidats bornés à la capacité, jamais la capacité pleine"
+        );
     }
 
     /// Table ronde : plafond 12 sièges (capacité DESIGN.md) ; l'ellipse grandit avec les sièges
@@ -1663,7 +1983,8 @@ mod tests {
     #[test]
     fn table_plafond_12() {
         let roster: Vec<bmad_core::Membre> = (0..15).map(|i| membre(&format!("a{i}"), &format!("A{i}"))).collect();
-        let cartes = cartes_table(&roster, &[], &[]);
+        let sieges = semis_sieges(&roster);
+        let cartes = cartes_table(&sieges, &roster, &[], &[]);
         assert_eq!(cartes.len(), MAX_SEATS, "capacité 12 max");
         let (rx, ry) = ellipse_rayons(20);
         assert!(rx <= 44.0 && ry <= 41.0, "rayons bornés DESIGN.md");
@@ -1712,18 +2033,34 @@ mod tests {
     /// 2026-12-28 (demande Gilles) — clic sur un agent de la table ronde → sa fenêtre de
     /// discussion. Le câblage peinture → dispatch est pinné sur les deux fichiers (même discipline
     /// que `chip_demo_absent_du_code` : la peinture ne s'exerce pas headless ici — polices + mise
-    /// en page complètes — ; le contrat d'index, lui, est testé pur par `index_carte_eq_index_roster`).
+    /// en page complètes — ; le contrat d'index, lui, est testé pur par `index_carte_eq_index_siege`).
     #[test]
     fn clic_carte_agent_cable_de_bout_en_bout() {
         const DASH: &str = include_str!("dashboard.rs");
         const MAIN: &str = include_str!("main.rs");
-        // 1. Peinture : chaque carte porte une cible clic (id par siège) et pose le geste.
+        // 1. Peinture : chaque carte porte une cible clic (id par siège) et pose le geste ; le
+        // popover d'invitation porte ses propres cibles (candidats, REQ-03).
         assert!(DASH.contains("Id::new((\"dash_carte_agent\", i))"), "la carte doit être interact() cliquable");
         assert!(DASH.contains("gestes.agent_clic = Some(i)"), "le clic doit poser le geste");
-        // 2. Dispatch : le geste se replie sur la surface RÉELLE partagée avec le sélecteur
-        // Sessions — définition + deux appels (table ronde + agent_choisi), zéro comportement parallèle.
+        assert!(DASH.contains("Id::new((\"dash_invopop_item\", i))"), "les candidats du popover sont cliquables");
+        assert!(DASH.contains("gestes.inviter_agent = Some(code.clone())"), "le choix d'un candidat pose le geste");
+        // 2. Dispatch : le geste se replie sur la surface RÉELLE du chat — définition + appel
+        // (table ronde), zéro comportement parallèle ; l'assise passe par la garde pure.
         assert!(MAIN.contains("gestes_dash.agent_clic.take()"), "le geste doit être consommé au dispatch");
-        assert!(MAIN.matches("ouvrir_discussion_agent(").count() >= 3, "surface partagée : définition + table ronde + sélecteur");
+        assert!(MAIN.contains("dashboard::asseoir(&mut dash.sieges"), "l'assise passe par la garde pure");
+        assert!(MAIN.matches("ouvrir_discussion_agent(").count() >= 2, "surface partagée : définition + table ronde");
+        // 3. SEED_BOOT (revue) : le semis suit le rescan AU BOOT ET AU RESET DE PROJET — l'ordre
+        // compte (un roster vide ne sème rien ; semer avant rescan sème le root précédent).
+        let boot = MAIN.find("dash.rescanner(&racine_projet);").expect("rescan au boot");
+        let semis_boot = MAIN.find("dash.semer_sieges();").expect("semis au boot");
+        assert!(semis_boot > boot, "boot : semer APRÈS rescanner");
+        let reset = MAIN.find("self.dash.rescanner(&self.racine_projet);").expect("rescan au reset");
+        let semis_reset = MAIN.find("self.dash.semer_sieges();").expect("semis au reset");
+        assert!(semis_reset > reset, "reset : semer APRÈS rescanner");
+        // 4. `agent_clic` résout les sièges via la MÊME fonction pure que la peinture — jamais
+        // `dash.roster.get(i)` en dur (index de siège ≠ index de roster après écart rescan).
+        assert!(MAIN.contains("dashboard::membres_assis(&dash.sieges"), "agent_clic résout via la fonction pure");
+        assert!(!MAIN.contains("dash.roster.get(i)"), "pas de résolution en dur du roster");
     }
 
     /// E14-REQ-03 — non-régression : le chip de DÉMO a disparu du code (Id + libellé pinnés).
@@ -1736,5 +2073,84 @@ mod tests {
         const MAIN: &str = include_str!("main.rs");
         assert!(!MAIN.contains("facepop_chip"), "l'Id du chip de démo doit avoir disparu");
         assert!(!MAIN.contains("Déclencher le face-pop"), "le libellé du chip de démo doit avoir disparu");
+    }
+
+    /// REQ-02 (story « Rail nu, invitation chez soi ») — le panneau Sessions et son sélecteur
+    /// inline sont RETIRÉS du code : plus aucun chemin mort ni référence résiduelle (Note du
+    /// ticket, risque high — « chercher dans le code les références résiduelles au panneau ou au
+    /// sélecteur Sessions »). Aucune vue (Documents, Sprint, Agents, Réglages, palette Ctrl+K)
+    /// ne peut plus lister de sessions ni proposer de sélecteur : les seules surfaces qui le
+    /// faisaient ont disparu. Pinné depuis dashboard.rs — rail.rs/main.rs inclus bruts (aucune
+    /// auto-référence), même idiome que `chip_demo_absent_du_code`.
+    #[test]
+    fn panneau_sessions_absent_du_code() {
+        const RAIL: &str = include_str!("rail.rs");
+        const MAIN: &str = include_str!("main.rs");
+        for identifiant in [
+            "peindre_panneau_sessions",
+            "peindre_lignes_sessions",
+            "peindre_selecteur",
+            "GestesSessions",
+            "entrer_selecteur",
+            "set_nouvelle_active",
+            "BoutonNouvelleConversation",
+            "W_SESSIONS_VIDE",
+            "W_RETOUR_SESSIONS",
+            "W_NOUVELLE_CONVERSATION",
+            "W_ROSTER_VIDE",
+            "decision_clic_ligne",
+            "chat_li_a_son_ledger",
+        ] {
+            assert!(!RAIL.contains(identifiant), "chemin mort résiduel dans rail.rs : {identifiant}");
+            assert!(!MAIN.contains(identifiant), "chemin mort résiduel dans main.rs : {identifiant}");
+        }
+        // Aucun texte user-facing du rail ne cite le panneau retiré (dont le repli carte Chat).
+        assert!(!RAIL.contains("au-dessus de Sessions"), "le repli carte Chat ne doit plus nommer le panneau retiré");
+    }
+
+    /// REQ-03 POPOVER_OPEN (matrice) — le popover s'ouvre au clic pill (toggle : re-clic =
+    /// fermeture), se ferme au clic HORS popover (position pointeur globale — les clics tuiles ne
+    /// sont pas avalés, pas de catcher : Design Notes), et la table pleine hit JAMAIS (pill FAINT
+    /// sans geste). La peinture du dashboard ne s'exerce pas headless (discipline du fichier —
+    /// polices + mise en page complètes) : le contrat est pinné sur les deux fichiers (même
+    /// idiome que `clic_carte_agent_cable_de_bout_en_bout`).
+    #[test]
+    fn invopop_toggle_et_fermeture_cables() {
+        const DASH: &str = include_str!("dashboard.rs");
+        const MAIN: &str = include_str!("main.rs");
+        // 1. Pill : geste posé seulement table NON pleine ; pleine ⇒ Sense::hover() (pas de clic).
+        assert!(DASH.contains("if complete { Sense::hover() } else { Sense::click() }"), "pill pleine : aucun hit (matrice)");
+        assert!(DASH.contains("if !complete && resp_inv.clicked()"), "le geste inviter ne part que table non pleine");
+        assert!(DASH.contains("gestes.inviter = true;"), "le clic pill pose le geste");
+        // 2. Toggle : re-clic pill = fermeture (dispatch shell — état seul, zéro moteur).
+        assert!(MAIN.contains("dash.invopop_ouvert = !dash.invopop_ouvert;"), "re-clic pill : toggle");
+        // 3. Clic HORS popover (ni popover ni pill) = fermeture ; geste brut, aucun widget capturé.
+        assert!(DASH.contains("let clic_hors = ui.input(|i| i.pointer.primary_clicked())"), "fermeture par position pointeur globale");
+        assert!(DASH.contains("!rect_pop.contains(pt) && !rect_inv.contains(pt)"), "hors = ni popover ni pill");
+        assert!(DASH.contains("etat.invopop_ouvert = false;"), "le clic hors referme l'état");
+        // 4. Géométrie comp `.invopop` (cockpit-flux-conversation.html) : 250 px, radius 13, pad 9.
+        assert!(DASH.contains("let w_pop = 250.0 * p;"), "largeur comp 250 px");
+        assert!(DASH.contains("CornerRadius::same((13.0 * p).round() as u8)"), "radius comp 13");
+        assert!(DASH.contains("let pad_pop = 9.0 * p;"), "pad comp 9");
+    }
+
+    /// INV-1 ZERO_TOKEN (matrice) — les clics pill + lignes popover n'émettent AUCUNE requête
+    /// modèle : le dispatch d'invitation ne fait que basculer l'état local (toggle, assise par la
+    /// garde PURE `asseoir`, fermeture). Le périmètre est pinné entre les marqueurs du dispatch :
+    /// aucune émission ni commande moteur entre le bras `inviter` et le bras `agent_clic`. Les
+    /// clics rail sont de même nature par construction — `NavState::ouvrir_couche` ne pousse
+    /// qu'une couche de pile (zéro accès moteur), exercé headless par les tests nav.
+    /// Preuve empirique jointe : journal moteur muet (`_bmad-output/evidence-rail-nu/`).
+    #[test]
+    fn invitation_zero_emission_moteur() {
+        const MAIN: &str = include_str!("main.rs");
+        let debut = MAIN.find("if gestes_dash.inviter {").expect("bras inviter présent au dispatch");
+        let fin = MAIN.find("gestes_dash.agent_clic.take()").expect("bras agent_clic après l'invitation");
+        assert!(fin > debut, "ordre du dispatch : inviter puis inviter_agent puis agent_clic");
+        let zone = &MAIN[debut..fin];
+        assert!(!zone.contains("engine_tx"), "zéro requête modèle : aucune émission dans les bras d'invitation");
+        assert!(!zone.contains("EngineCommand"), "aucune commande moteur construite dans les bras d'invitation");
+        assert!(zone.contains("dash.invopop_ouvert = !dash.invopop_ouvert;"), "toggle d'état seul");
+        assert!(zone.contains("dashboard::asseoir(&mut dash.sieges"), "assise par la garde pure");
     }
 }
