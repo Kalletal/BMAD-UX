@@ -1948,6 +1948,14 @@ impl eframe::App for BmaStudioApp {
             .is_some_and(|a| a.complet);
         let chat_au_dessus = self.nav.couches.last() == Some(&rail::Couche::Chat);
         self.nav.set_approbation_attendue(attente_approbation && chat_au_dessus);
+        // Bug 6 — câblage shell↔stop Tab de « ＋ Nouvelle conversation » par frame : le bouton
+        // n'existe QUE quand le corps du panneau Sessions LE PEINT (couche Sessions AU-DESSUS et
+        // sélecteur inactif — même borne que le clic `actif && !selecteur`) ; l'anneau est
+        // relâché à la disparition (idiome `set_approbation_attendue`).
+        self.nav.set_nouvelle_active(
+            self.nav.couches.last() == Some(&rail::Couche::Attente(rail::SESSIONS))
+                && !self.sessions.selecteur,
+        );
 
         // E08 S4 (finding F7 — réconciliation des deux systèmes de focus) : le composeur focusé
         // egui EST la saisie réelle. L'anneau ne reste jamais sur un bouton de décision pendant
@@ -2306,6 +2314,23 @@ impl eframe::App for BmaStudioApp {
         traduire_gestes_mcp(reglages, &mut gestes, |commande| {
             let _ = engine_tx.send(commande);
         });
+        // Bug 6 — activation EXPLICITE de « ＋ Nouvelle conversation » : `Entrée` sur l'anneau
+        // (même idiom que les boutons de décision — geste délibéré, jamais un raccourci global) ;
+        // mêmes bornes que le clic : corps du panneau affiché (Sessions AU-DESSUS), sélecteur
+        // inactif. La pile [Chat, Attente(SESSIONS)] existe (auto-ouverture en fin de tour ;
+        // `Entrée` clavier sur une icône rail avec Chat au-dessus) — donc, comme `decision_entree`,
+        // le garde composeur focusé reste la seconde serrure (F7) : tant que le composeur egui
+        // détient le focus, `Entrée` lui appartient ; l'anneau sur ce stop n'y cohabite qu'après un
+        // Tab qui a relâché le composeur (`tab_cycle_anneau`), focus non repris avant l'activation
+        // (pincé par `approcher_via_tab`).
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter))
+            && nav.focus == Some(rail::Stop::BoutonNouvelleConversation)
+            && nav.couches.last() == Some(&rail::Couche::Attente(rail::SESSIONS))
+            && !sessions.selecteur
+            && !composeur_engage
+        {
+            gestes.nouvelle_conversation = true;
+        }
         if gestes.nouvelle_conversation {
             sessions.entrer_selecteur(racine_projet); // scan live du roster (INV-3) + corps en place.
             ctx.request_repaint();

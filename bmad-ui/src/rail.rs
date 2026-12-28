@@ -163,6 +163,12 @@ pub enum Stop {
     BoutonApprouver,
     /// E08 S4 (ligne clavier V8) — bouton de décision « Refuser » du bandeau d'approbation.
     BoutonRefuser,
+    /// Bug 6 — bouton « ＋ Nouvelle conversation » du panneau Sessions : n'entre dans le cycle
+    /// Tab QUE pendant que le corps du panneau affiche le bouton (champ shell
+    /// `sessions_nouvelle_active` — même borne que le clic : l'anneau ne siège jamais sur un
+    /// bouton non peint). Activation explicite par `Entrée` sur focusé (routée par le shell),
+    /// même idiom que les boutons de décision — aucun raccourci global.
+    BoutonNouvelleConversation,
 }
 
 #[derive(Clone, Copy)]
@@ -219,6 +225,11 @@ pub struct NavState {
     /// au-dessus ? Posé par le shell chaque frame ; les deux stops de décision n'entrent dans le
     /// cycle QUE pendant cette attente (jamais de stop fantôme sur un bandeau invisible).
     approbation_attendue: bool,
+    /// Bug 6 — le bouton « ＋ Nouvelle conversation » est affiché par le corps du panneau cette
+    /// frame (couche Sessions présente ET sélecteur inactif) ? Posé par le shell chaque frame ;
+    /// le stop Tab et son anneau suivent ce champ (relâchement à la disparition, idiom des
+    /// boutons de décision — jamais de stop fantôme sur un bouton non peint).
+    sessions_nouvelle_active: bool,
 }
 
 impl NavState {
@@ -378,17 +389,22 @@ impl NavState {
     }
 
     /// Ordre des éléments-focus pour Tab/cycles : icônes rail (si le rail est visible — cible,
-    /// pas l'animation), puis les deux boutons de décision du bandeau d'approbation (UNIQUEMENT
-    /// pendant l'attente pendante et panneau chat au-dessus — même borne que le clic : on ne
-    /// décide jamais à l'aveugle d'un geste couvert), puis le champ de la palette ouverte (en
-    /// dernier). Les placeholders texte n'apportent AUCUN stop : aucune action clavier attachée
-    /// (Design Notes du plan).
+    /// pas l'animation), puis le bouton « ＋ Nouvelle conversation » du panneau Sessions
+    /// (UNIQUEMENT pendant que le corps du panneau le peint — champ shell `sessions_nouvelle_active`,
+    /// même borne que le clic : l'anneau ne siège jamais sur un bouton non peint), puis les deux
+    /// boutons de décision du bandeau d'approbation (UNIQUEMENT pendant l'attente pendante et
+    /// panneau chat au-dessus — même borne que le clic : on ne décide jamais à l'aveugle d'un geste
+    /// couvert), puis le champ de la palette ouverte (en dernier). Les placeholders texte
+    /// n'apportent AUCUN stop : aucune action clavier attachée (Design Notes du plan).
     pub fn ordre_stops(&self) -> Vec<Stop> {
         let mut stops = Vec::new();
         if !self.rail_cachee {
             for i in 0..NB_ITEMS {
                 stops.push(Stop::Rail(i));
             }
+        }
+        if self.sessions_nouvelle_active {
+            stops.push(Stop::BoutonNouvelleConversation);
         }
         if self.approbation_attendue && self.couches.last() == Some(&Couche::Chat) {
             stops.push(Stop::BoutonApprouver);
@@ -426,6 +442,16 @@ impl NavState {
         self.approbation_attendue = attendu;
         if !attendu {
             self.relacher_focus_decision();
+        }
+    }
+
+    /// Bug 6 — branchement shell↔bouton « ＋ Nouvelle conversation » par frame : à la disparition
+    /// du bouton (couche poppée, sélecteur ouvert), le focus posé sur le stop est LIBÉRÉ —
+    /// même idiom que [`NavState::set_approbation_attendue`] (jamais de focus périmé).
+    pub fn set_nouvelle_active(&mut self, active: bool) {
+        self.sessions_nouvelle_active = active;
+        if !active && self.focus == Some(Stop::BoutonNouvelleConversation) {
+            self.focus = None;
         }
     }
 
@@ -1166,7 +1192,13 @@ pub const W_RETOUR_SESSIONS: &str = "← Sessions";
 /// Bouton d'entrée du flux (contrat E06-REQ-01).
 pub const W_NOUVELLE_CONVERSATION: &str = "+ Nouvelle conversation";
 
-fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect, etat: &mut EtatSessions, actif: bool) -> GestesSessions {
+fn peindre_panneau_sessions(
+    ui: &egui::Ui,
+    rect: Rect,
+    etat: &mut EtatSessions,
+    actif: bool,
+    focus: Option<Stop>,
+) -> GestesSessions {
     let mut gestes = GestesSessions::default();
     let p = ui.pixels_per_point();
 
@@ -1211,6 +1243,16 @@ fn peindre_panneau_sessions(ui: &egui::Ui, rect: Rect, etat: &mut EtatSessions, 
             g_btn,
             super::TEXT,
         );
+        // Bug 6 — anneau clavier sur le bouton focusé (idiome rail/chat : expand `FOCUS_RING_W`,
+        // accent 2 px) — l'activation `Entrée` est routée par le shell (même idiom que le bandeau).
+        if focus == Some(Stop::BoutonNouvelleConversation) {
+            ui.painter().rect_stroke(
+                rect_btn.expand(FOCUS_RING_W * p),
+                CornerRadius::same(((rect_btn.height() / 2.0) + FOCUS_RING_W * p).round() as u8),
+                Stroke::new(FOCUS_RING_W * p, super::ACCENT),
+                egui::StrokeKind::Middle,
+            );
+        }
         if resp.clicked() {
             gestes.nouvelle = true;
         }
@@ -1632,7 +1674,7 @@ pub fn dessiner_couches(
                 // corps placeholder survit INTACT ; « ＋ Nouvelle conversation » + sélecteur
                 // inline s'ajoutent (boundary de la story S1) — gestes remontés au shell.
                 Couche::Attente(SESSIONS) => {
-                    let retours = peindre_panneau_sessions(ui, rect, sessions, actif);
+                    let retours = peindre_panneau_sessions(ui, rect, sessions, actif, nav.focus);
                     if retours.nouvelle {
                         gestes.nouvelle_conversation = true;
                     }
@@ -3171,6 +3213,26 @@ mod tests_glue_pures {
         let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
         lier_panneau_vivant(&mut etat, &[], true);
         assert!(matches!(etat.phase, Phase::Repos), "handle mort → jamais d'Attente même si ledger muet");
+    }
+
+    /// Bug 6 — « ＋ Nouvelle conversation » rejoint le cycle Tab UNIQUEMENT pendant que le corps
+    /// du panneau l'affiche (champ shell posé par frame), et le focus posé sur l'anneau est
+    /// LIBÉRÉ à la disparition du bouton — jamais de focus périmé (idiome décision).
+    #[test]
+    fn ordre_stops_inclut_nouvelle_conversation_si_actif() {
+        let mut nav = NavState::default();
+        assert!(
+            !nav.ordre_stops().contains(&Stop::BoutonNouvelleConversation),
+            "absent sans le champ shell"
+        );
+        nav.set_nouvelle_active(true);
+        assert!(
+            nav.ordre_stops().contains(&Stop::BoutonNouvelleConversation),
+            "présent avec le champ shell"
+        );
+        nav.focus = Some(Stop::BoutonNouvelleConversation);
+        nav.set_nouvelle_active(false);
+        assert_eq!(nav.focus, None, "anneau périmé jamais laissé");
     }
 
     /// E09-REQ-08 : une session détient un handle ouverte → SEUL son dot s'allume ; l'autre
