@@ -358,6 +358,12 @@ pub struct GestesDashboard {
     pub kanban: bool,
     /// Clic pill « Inviter un agent · N/12 » → sélecteur Sessions (`sessions.entrer_selecteur`).
     pub inviter: bool,
+    /// Clic sur une carte agent de la table ronde → SA fenêtre de discussion (panneau chat de
+    /// l'agent — surface RÉELLE E14-REQ-02). Index du siège TEL QUE PEINT (même ordre que
+    /// [`cartes_table`] : la i-ème carte est le i-ème membre du roster). Contrats : comp
+    /// `.tile` cliquable (`dashboard-native.html` — `cursor:pointer` + onclick) + demande
+    /// Gilles 2026-12-28 (« clic sur un agent → sa fenêtre de discussion »).
+    pub agent_clic: Option<usize>,
     /// Clic « Continuer » du hero → couche Sprint au niveau de LA story (init, épic).
     pub hero_continuer: Option<(u32, u32)>,
     /// Clic « Copier la commande » du hero → presse-papier `bmad-build-auto <ref>`.
@@ -871,22 +877,40 @@ fn peindre_table(
     painter.circle_filled(pos2(x0 + r_puce, y_stat + g_stat.size().y * 0.5), r_puce, couleur_stat);
     galley_gras(ui, pos2(x0 + r_puce * 2.0 + jour, y_stat), &stat, 10.8, couleur_stat);
 
-    // Cartes agents autour (comp `.tile` 182 px ; working = liseré accent).
+    // Cartes agents autour (comp `.tile` 182 px ; working = liseré accent). Les cartes sont
+    // CLIQUABLES (comp `.tile` : `cursor:pointer` + onclick, `dashboard-native.html`) — clic →
+    // geste `agent_clic` replié sur la surface RÉELLE du chat (E14-REQ-02 ; demande Gilles
+    // 2026-12-28). Hover du comp : lift −3 px + bordure `#465066` (`.tile:hover`) ; le hit-test
+    // garde le rect de BASE — le lift ne déplace que la peinture, donc la bande de 3 px reste
+    // cliquable (leçon backlog-15 : jamais de zone peinte hors du hit). Les sièges « En cours »
+    // gardent leur liseré accent au survol (`.tile.working` écrit après `:hover` dans le comp —
+    // spécificité égale, la dernière règle gagne).
     let w_tile = 182.0 * p;
     let h_tile = 84.0 * p;
     for (i, carte) in cartes.iter().enumerate() {
         let a = angle_siege(i, n);
         let cx = centre.x + rx * a.cos();
         let cy = centre.y + ry * a.sin();
-        let tile = Rect::from_center_size(pos2(cx, cy), vec2(w_tile, h_tile));
+        let tile_hit = Rect::from_center_size(pos2(cx, cy), vec2(w_tile, h_tile));
+        let resp = ui.interact(tile_hit, Id::new(("dash_carte_agent", i)), Sense::click());
+        if resp.clicked() {
+            gestes.agent_clic = Some(i);
+        }
+        let tile = if resp.hovered() {
+            Rect::from_center_size(pos2(cx, cy - 3.0 * p), vec2(w_tile, h_tile))
+        } else {
+            tile_hit
+        };
         let r_tile = CornerRadius::same((13.0 * p).round() as u8);
         painter.rect_filled(tile, r_tile, super::PANEL);
-        painter.rect_stroke(
-            tile,
-            r_tile,
-            Stroke::new(p, if carte.vivante { super::ACCENT.gamma_multiply(0.6) } else { super::LINE }),
-            egui::StrokeKind::Middle,
-        );
+        let bordure = if carte.vivante {
+            super::ACCENT.gamma_multiply(0.6)
+        } else if resp.hovered() {
+            super::TILE_HOVER_BORDER
+        } else {
+            super::LINE
+        };
+        painter.rect_stroke(tile, r_tile, Stroke::new(p, bordure), egui::StrokeKind::Middle);
         // Avatar hue + initiale (couleur-data FNV-1a — même source que le sélecteur Sessions).
         let c_av = pos2(tile.left() + 29.0 * p, tile.top() + 27.0 * p);
         painter.circle_filled(c_av, 15.0 * p, carte.couleur);
@@ -1315,6 +1339,18 @@ mod tests {
         assert_eq!(agents_en_cours(&lignes2, &viv2), 1);
     }
 
+    /// Contrat de `gestes.agent_clic` (demande Gilles 2026-12-28 — clic sur un agent → sa
+    /// fenêtre de discussion) : la i-ème carte EST le i-ème membre du roster (peint en ordre,
+    /// `take(MAX_SEATS)`) — le routage ouvre le membre d'index identique, jamais deviné.
+    #[test]
+    fn index_carte_eq_index_roster() {
+        let roster: Vec<bmad_core::Membre> = (0..15).map(|i| membre(&format!("a{i}"), &format!("A{i}"))).collect();
+        let cartes = cartes_table(&roster, &[], &[]);
+        for (i, c) in cartes.iter().enumerate() {
+            assert_eq!(c.nom, roster[i].name, "la i-ème carte est le i-ème membre");
+        }
+    }
+
     /// Table ronde : plafond 12 sièges (capacité DESIGN.md) ; l'ellipse grandit avec les sièges
     /// dans ses bornes.
     #[test]
@@ -1364,6 +1400,23 @@ mod tests {
     fn hub_stat_wording() {
         assert_eq!(hub_stat(3, 9), "3 travaillent · 9 à la table");
         assert_eq!(hub_stat(0, 12), "0 travaillent · 12 à la table — complète");
+    }
+
+    /// 2026-12-28 (demande Gilles) — clic sur un agent de la table ronde → sa fenêtre de
+    /// discussion. Le câblage peinture → dispatch est pinné sur les deux fichiers (même discipline
+    /// que `chip_demo_absent_du_code` : la peinture ne s'exerce pas headless ici — polices + mise
+    /// en page complètes — ; le contrat d'index, lui, est testé pur par `index_carte_eq_index_roster`).
+    #[test]
+    fn clic_carte_agent_cable_de_bout_en_bout() {
+        const DASH: &str = include_str!("dashboard.rs");
+        const MAIN: &str = include_str!("main.rs");
+        // 1. Peinture : chaque carte porte une cible clic (id par siège) et pose le geste.
+        assert!(DASH.contains("Id::new((\"dash_carte_agent\", i))"), "la carte doit être interact() cliquable");
+        assert!(DASH.contains("gestes.agent_clic = Some(i)"), "le clic doit poser le geste");
+        // 2. Dispatch : le geste se replie sur la surface RÉELLE partagée avec le sélecteur
+        // Sessions — définition + deux appels (table ronde + agent_choisi), zéro comportement parallèle.
+        assert!(MAIN.contains("gestes_dash.agent_clic.take()"), "le geste doit être consommé au dispatch");
+        assert!(MAIN.matches("ouvrir_discussion_agent(").count() >= 3, "surface partagée : définition + table ronde + sélecteur");
     }
 
     /// E14-REQ-03 — non-régression : le chip de DÉMO a disparu du code (Id + libellé pinnés).

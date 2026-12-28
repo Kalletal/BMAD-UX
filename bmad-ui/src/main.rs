@@ -117,6 +117,10 @@ const RED: Color32 = Color32::from_rgb(0xe0, 0x7a, 0x7a); // red (DESIGN.md)
 // Hover du bouton close : `.wbtn.close:hover` du comp.
 const CLOSE_HOVER_BG: Color32 = Color32::from_rgb(0x5a, 0x2b, 0x2b);
 const CLOSE_HOVER_TEXT: Color32 = Color32::from_rgb(0xff, 0xd9, 0xd9);
+// Hover d'une carte agent de la table ronde : `.tile:hover` du comp `dashboard-native.html`
+// (`border-color:#465066`) — valeur transposée telle quelle, même discipline que CLOSE_HOVER_BG
+// (bordure de survol du comp, pas un token inventé).
+const TILE_HOVER_BORDER: Color32 = Color32::from_rgb(0x46, 0x50, 0x66);
 
 // Scrollbar overlay contractuelle (comp `::-webkit-scrollbar`) : fente 8 px,
 // rail transparent, thumb pilule `--line` (= LINE) avec la bordure 2 px `--bg`
@@ -714,6 +718,46 @@ fn requalifier_palette(
             palette.marquer_indisponible(err.to_string(), version);
         }
     }
+}
+
+/// Surface RÉELLE de la discussion d'un agent (E14-REQ-02 — chaque geste se replie sur une
+/// surface existante) : source de vérité UNIQUE partagée par le sélecteur Sessions (« agent
+/// choisi », E06-REQ-01) et le clic sur une carte de la table ronde (demande Gilles
+/// 2026-12-28 — « clic sur un agent → sa fenêtre de discussion »). Zéro comportement parallèle.
+///
+/// Sémantique CONTINUE E06 conservée (E09) : une NOUVELLE conversation porte la clé
+/// `SESSION_CLE` — un panneau déjà ouvert CONTINUE la conversation (le clic le ramène au
+/// premier plan sans le recréer) ; l'état (et le handle moteur au premier envoi) ne naît qu'à
+/// la première ouverture. Le skill présent sur disque est vérifié honnêtement (carte
+/// conditionnelle), même si le filtre roster P3 le garantit.
+fn ouvrir_discussion_agent(
+    chat: &mut Option<chat::EtatChat>,
+    nav: &mut rail::NavState,
+    modele: &str,
+    engine_tx: &std::sync::mpsc::Sender<EngineCommand>,
+    racine_projet: &std::path::Path,
+    membre: &bmad_core::Membre,
+) {
+    if chat.is_none() {
+        let skill_sur_disque = racine_projet.join(".agents").join("skills").join(&membre.skill).is_dir();
+        *chat = Some(chat::EtatChat::nouveau(
+            &membre.code,
+            &membre.name,
+            &membre.title,
+            skill_sur_disque,
+            chat::SESSION_CLE,
+        ));
+        let _ = engine_tx.send(EngineCommand::OuvrirSession {
+            session: chat::SESSION_CLE.to_owned(),
+            agent: membre.code.to_string(),
+            modele: modele.to_owned(),
+            reprise: None, // nouvelle conversation (le fichier naît au premier envoi).
+            selection_mcp: None, // E12 S1 : pas de surface override UI (S2) — défaut miroité seul.
+        });
+    }
+    // E14-REQ-04 — l'ouverture du chat suit la signature face-pop comme toute couche :
+    // l'horodatage vit dans `NavState` (push centralisé), plus de tween propre à E06.
+    nav.pousser_si_absent(rail::Couche::Chat);
 }
 
 impl BmaStudioApp {
@@ -2055,6 +2099,18 @@ impl eframe::App for BmaStudioApp {
             nav.pousser_si_absent(rail::Couche::Attente(rail::SESSIONS));
             ctx.request_repaint();
         }
+        if let Some(i) = gestes_dash.agent_clic.take() {
+            // Gilles 2026-12-28 — clic sur une carte agent de la table ronde → SA fenêtre de
+            // discussion. Le geste se replie sur la surface RÉELLE du chat (E14-REQ-02) via le
+            // chemin partagé `ouvrir_discussion_agent` (sémantique CONTINUE E06/E09, zéro
+            // comportement parallèle avec le sélecteur Sessions). L'index est celui du roster
+            // DONT LA CARTE A ÉTÉ PEINTE (`dash.roster` — rescanné aux événements watcher,
+            // INV-3) : siège i = membre i, rien de deviné.
+            if let Some(m) = dash.roster.get(i) {
+                ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m);
+            }
+            ctx.request_repaint();
+        }
         if let Some(cmd) = gestes_dash.hero_copier.take() {
             // « Copier la commande » : presse-papier `bmad-build-auto <ref>` + pied de
             // confirmation temporaire sur le dashboard (~1,5 s, même idiome que la palette).
@@ -2160,35 +2216,8 @@ impl eframe::App for BmaStudioApp {
             ctx.request_repaint();
         }
         if let Some(i) = gestes.agent_choisi {
-            let infos = sessions.roster.get(i).map(|m| (m.code.clone(), m.name.clone(), m.title.clone(), m.skill.clone()));
-            if let Some((code, name, title, skill)) = infos {
-                // Sémantique CONTINUE E06 conservée (E09) : une NOUVELLE conversation porte la
-                // clé `SESSION_CLE` — un panneau déjà ouvert CONTINUE la conversation ; l'état
-                // (et le handle moteur au premier envoi) ne naît qu'à la première ouverture.
-                // Le skill présent sur disque est vérifié honnêtement (carte conditionnelle),
-                // même si le filtre roster P3 le garantit.
-                if chat.is_none() {
-                    let skill_sur_disque = racine_projet.join(".agents").join("skills").join(&skill).is_dir();
-                    let modele = reglages.modele.clone();
-                    *chat = Some(chat::EtatChat::nouveau(
-                        &code,
-                        &name,
-                        &title,
-                        skill_sur_disque,
-                        chat::SESSION_CLE,
-                    ));
-                    let _ = engine_tx.send(EngineCommand::OuvrirSession {
-                        session: chat::SESSION_CLE.to_owned(),
-                        agent: code.to_string(),
-                        modele,
-                        reprise: None, // nouvelle conversation (le fichier naît au premier envoi).
-                        selection_mcp: None, // E12 S1 : pas de surface override UI (S2) — défaut miroité seul.
-                    });
-                }
-                // E14-REQ-04 — l'ouverture du chat suit la signature face-pop comme toute
-                // couche : l'horodatage vit dans `NavState` (push centralisé), plus de tween
-                // propre à E06.
-                nav.pousser_si_absent(rail::Couche::Chat);
+            if let Some(m) = sessions.roster.get(i) {
+                ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m);
                 sessions.selecteur = false;
             }
             ctx.request_repaint();
