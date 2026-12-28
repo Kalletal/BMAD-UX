@@ -57,3 +57,4 @@ references = [
   "design — _bmad-output/prototypes/bmad-studio-native/mockups/cockpit-flux-conversation.html, notes de validation",
 ]
 context = ["_bmad-output/program-bmastudio-cockpit/tickets/initiative-engine-text-chat/tickets/epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md"]
+notes = ["S1 approuvée Gilles 2026-12-28 (option A REQ-03) : popover d'invitation = roster non assis + sièges d'état, état vide honnête si tous assis ; wordings intérimaires REQ-09 « suivie/relisible dans/depuis le ledger » — S3 doit replier cette sémantique et ces wordings dans les sections E06 d'EXPERIENCE.md."]
