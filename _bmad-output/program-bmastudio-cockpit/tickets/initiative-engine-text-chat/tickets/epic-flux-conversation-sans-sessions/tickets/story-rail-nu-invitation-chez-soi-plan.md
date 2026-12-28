@@ -3,7 +3,7 @@ title: 'Rail nu, invitation chez soi'
 type: feature
 ticket: '1'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '1b15681bcf001223cf9dbc55741b0253c2b0a65e'
 route: full
 route_source: auto
