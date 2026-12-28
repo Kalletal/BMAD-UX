@@ -3,7 +3,7 @@ title: 'Contrats E06 alignés sur le flux validé'
 type: chore
 ticket: '3'
 created: '2026-12-29'
-status: built
+status: done
 baseline_revision: 'acdf8c157b0802ad0bc678646299e944992d5d4d'
 route: oneshot
 route_source: pinned
