@@ -685,6 +685,19 @@ struct BmaStudioApp {
     /// fermeture de la couche — le handle moteur vit tant que `Quitter` (AD-5), la conversation
     /// reste relisible à la réouverture du panneau.
     chat: Option<chat::EtatChat>,
+    /// Bug 14 v2 (décision produit Gilles 2026-12-28, révisée) — mémoire TEMPORAIRE des
+    /// commentaires non envoyés (brouillons), par code d'agent : au moment où la fenêtre de A
+    /// se ferme pour ouvrir B (ou où A est reconstruit du ledger), le brouillon de A y est
+    /// posé ; y revenir (roster ou ligne) le préremplit — aucun brouillon perdu. RAM
+    /// uniquement, vidée au changement de racine. UN seul agent à la fois : aucun chat tenu en
+    /// mémoire en parallèle (« croisement de commit » — le processus cadrage → … → Rétro
+    /// implémente une fonctionnalité à la fois, sans paralléliser).
+    brouillons: std::collections::HashMap<String, String>,
+    /// Bug 14 v2 — clé moteur émise par conversation neuve, en ordre (la première =
+    /// `SESSION_CLE`, puis principale-2, principale-3…) : le moteur traite `session` comme clé
+    /// opaque ; réutiliser « principale » tant qu'un ancien handle vit dessous ferait appendre
+    /// le premier envoi du nouvel agent au ledger de l'ancien.
+    compteur_cles: usize,
     /// E06 — état du panneau Sessions (sélecteur inline, roster P3 scanné en direct à l'ouverture,
     /// lignes relues du ledger + vivacité moteur — E06-REQ-03 S2).
     sessions: rail::EtatSessions,
@@ -784,8 +797,9 @@ fn requalifier_palette(
 /// choisi », E06-REQ-01) et le clic sur une carte de la table ronde (demande Gilles
 /// 2026-12-28 — « clic sur un agent → sa fenêtre de discussion »). Zéro comportement parallèle.
 ///
-/// Sémantique CONTINUE E06 conservée (E09) : une NOUVELLE conversation porte la clé
-/// `SESSION_CLE` — un panneau déjà ouvert CONTINUE la conversation (le clic le ramène au
+/// Sémantique CONTINUE E06 conservée (E09) : une NOUVELLE conversation porte une clé UNIQUE en
+/// ordre (`SESSION_CLE` la première, puis `principale-2`… — bug 14 v2, jamais de croisement de
+/// ledger) — un panneau déjà ouvert CONTINUE la conversation (le clic le ramène au
 /// premier plan sans le recréer) ; l'état (et le handle moteur au premier envoi) ne naît qu'à
 /// la première ouverture. Le skill présent sur disque est vérifié honnêtement (carte
 /// conditionnelle), même si le filtre roster P3 le garantit.
@@ -796,27 +810,96 @@ fn ouvrir_discussion_agent(
     engine_tx: &std::sync::mpsc::Sender<EngineCommand>,
     racine_projet: &std::path::Path,
     membre: &bmad_core::Membre,
+    brouillons: &mut std::collections::HashMap<String, String>,
+    compteur_cles: &mut usize,
 ) {
-    if chat.is_none() {
-        let skill_sur_disque = racine_projet.join(".agents").join("skills").join(&membre.skill).is_dir();
-        *chat = Some(chat::EtatChat::nouveau(
-            &membre.code,
-            &membre.name,
-            &membre.title,
-            skill_sur_disque,
-            chat::SESSION_CLE,
-        ));
-        let _ = engine_tx.send(EngineCommand::OuvrirSession {
-            session: chat::SESSION_CLE.to_owned(),
-            agent: membre.code.to_string(),
-            modele: modele.to_owned(),
-            reprise: None, // nouvelle conversation (le fichier naît au premier envoi).
-            selection_mcp: None, // E12 S1 : pas de surface override UI (S2) — défaut miroité seul.
-        });
+    // Bug 14 v2 (Gilles 2026-12-28 révisé) — UN seul agent à la fois : demander un AUTRE agent
+    // alors qu'une fenêtre est ouverte LA FERME d'abord (brouillon sauvegardé dans la mémoire
+    // temporaire de cet agent), puis ouvre la cible. Même agent = CONTINUE E06 : le clic ramène
+    // au premier plan sans recréation (brouillon intact).
+    if chat.as_ref().is_some_and(|c| c.agent_code != membre.code) {
+        remplacer_fenetre(chat, brouillons);
+    }
+    match chat {
+        Some(_) => {} // CONTINUE E06 — rien à faire.
+        None => {
+            let skill_sur_disque = racine_projet.join(".agents").join("skills").join(&membre.skill).is_dir();
+            let mut etat = chat::EtatChat::nouveau(
+                &membre.code,
+                &membre.name,
+                &membre.title,
+                skill_sur_disque,
+                &cle_conversation_index(*compteur_cles),
+            );
+            restaurer_brouillon(&mut etat, brouillons); // brouillon de l'agent en place dès l'ouverture.
+            let cle = etat.session_cle.clone();
+            *compteur_cles += 1;
+            *chat = Some(etat);
+            let _ = engine_tx.send(EngineCommand::OuvrirSession {
+                session: cle,
+                agent: membre.code.to_string(),
+                modele: modele.to_owned(),
+                reprise: None, // nouvelle conversation (le fichier naît au premier envoi).
+                selection_mcp: None, // E12 S1 : pas de surface override UI (S2) — défaut miroité seul.
+            });
+        }
     }
     // E14-REQ-04 — l'ouverture du chat suit la signature face-pop comme toute couche :
     // l'horodatage vit dans `NavState` (push centralisé), plus de tween propre à E06.
     nav.pousser_si_absent(rail::Couche::Chat);
+}
+
+/// Bug 14 v2 — fermeture (ou remplacement) d'une fenêtre d'agent : le commentaire non envoyé,
+/// s'il y en a, est sauvegardé dans la mémoire temporaire au nom de cet agent ; un composeur
+/// vide efface un brouillon périmé (jamais de texte mort servi plus tard).
+fn fermer_garder_brouillon(
+    ancienne: chat::EtatChat,
+    brouillons: &mut std::collections::HashMap<String, String>,
+) {
+    if ancienne.composer.trim().is_empty() {
+        brouillons.remove(&ancienne.agent_code);
+    } else {
+        brouillons.insert(ancienne.agent_code.clone(), ancienne.composer.clone());
+    }
+}
+
+/// Bug 14 v2 (revue quick) — remplacer la fenêtre ouverte (choix d'un AUTRE agent au roster,
+/// Relier/Reprendre depuis le ledger) : la fermeture passe TOUJOURS par
+/// [`fermer_garder_brouillon`], pour que le commentaire non envoyé survive au remplacement
+/// (décision v2 : « au moment de sa fermeture, il est sauvegardé temporairement »).
+fn remplacer_fenetre(
+    chat: &mut Option<chat::EtatChat>,
+    brouillons: &mut std::collections::HashMap<String, String>,
+) {
+    if let Some(ancienne) = chat.take() {
+        fermer_garder_brouillon(ancienne, brouillons);
+    }
+}
+
+/// Bug 14 v2 — le brouillon restauré est CONSOMMÉ : une fois « en place » dans la fenêtre, la
+/// mémoire temporaire ne doit pas resservir un texte déjà envoyé ou édité à la prochaine
+/// ouverture (la ré-ouverture de la fenêtre re-sauvegardera l'état courant au prochain
+/// remplacement — le cycle complet vit dans `fermer_garder_brouillon`).
+fn restaurer_brouillon(
+    etat: &mut chat::EtatChat,
+    brouillons: &mut std::collections::HashMap<String, String>,
+) {
+    if let Some(d) = brouillons.remove(&etat.agent_code) {
+        etat.composer = d;
+    }
+}
+
+/// Bug 14 v2 — clé moteur par conversation neuve, en ordre : la première = `SESSION_CLE`, puis
+/// clés dérivées uniques (principale-2, principale-3…). Le moteur traite `session` comme clé de
+/// registre OPAQUE (bmad-engine lib.rs:134 et 595-620) ; réutiliser « principale » tant qu'un
+/// ancien handle vit dessous ferait appendre le premier envoi du nouvel agent au ledger de
+/// l'ancien — le « croisement de commit » que la décision v2 interdit.
+fn cle_conversation_index(i: usize) -> String {
+    if i == 0 {
+        chat::SESSION_CLE.to_owned()
+    } else {
+        format!("{}-{}", chat::SESSION_CLE, i + 1)
+    }
 }
 
 impl BmaStudioApp {
@@ -899,6 +982,8 @@ impl BmaStudioApp {
             engine_fini,
             pending_events,
             chat: None,
+            brouillons: std::collections::HashMap::new(),
+            compteur_cles: 0,
             sessions: rail::EtatSessions::default(),
             sessions_ouverte_avant: false,
             sessions_a_rescanner: false,
@@ -1095,6 +1180,8 @@ impl BmaStudioApp {
         //    l'ancien root), états de panneaux, palette, gate, ping, dashboard (rescan du NOUVEAU
         //    root — INV-3). Les files pending de l'ancien moteur sont déjà orphelins (étape 5).
         self.chat = None;
+        self.brouillons.clear(); // Bug 14 v2 — les brouillons appartiennent à l'ANCIEN root.
+        self.compteur_cles = 0;
         self.sessions = rail::EtatSessions::default();
         self.sessions_ouverte_avant = false;
         self.sessions_a_rescanner = false;
@@ -2070,7 +2157,7 @@ impl eframe::App for BmaStudioApp {
         }
 
         let screen = ctx.screen_rect();
-        let Self { scroll_offset, tip, catalog, catalog_version, nav, arbres, sprint, dash, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, sessions, gate, gate_rx, etat_apercu, palette, panneau_projet, projet_ouvert, .. } = self;
+        let Self { scroll_offset, tip, catalog, catalog_version, nav, arbres, sprint, dash, docs, etat_docs, racine_projet, reglages, ping, ping_tx, ping_snapshot, docs_version, engine_tx, chat, brouillons, compteur_cles, sessions, gate, gate_rx, etat_apercu, palette, panneau_projet, projet_ouvert, .. } = self;
         // E14-REQ-01 — la vue de base est le dashboard au comp : peinture sur données réelles
         // (arbres vN, roster + lignes rescannés, sessions vivantes). Le catalogue skills réel a
         // quitté cette surface pour la couche `SKILLS` du rail (E14-REQ-03).
@@ -2210,7 +2297,7 @@ impl eframe::App for BmaStudioApp {
             // DONT LA CARTE A ÉTÉ PEINTE (`dash.roster` — rescanné aux événements watcher,
             // INV-3) : siège i = membre i, rien de deviné.
             if let Some(m) = dash.roster.get(i) {
-                ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m);
+                ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m, brouillons, compteur_cles);
             }
             ctx.request_repaint();
         }
@@ -2337,7 +2424,7 @@ impl eframe::App for BmaStudioApp {
         }
         if let Some(i) = gestes.agent_choisi {
             if let Some(m) = sessions.roster.get(i) {
-                ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m);
+                ouvrir_discussion_agent(chat, nav, &reglages.modele, engine_tx, racine_projet, m, brouillons, compteur_cles);
                 sessions.selecteur = false;
             }
             ctx.request_repaint();
@@ -2382,6 +2469,9 @@ impl eframe::App for BmaStudioApp {
                     // stream montre l'état committed du disque, les Delta suivants s'ajoutent à
                     // l'arrivée (règle d'or). Zéro appel moteur (INV-1).
                     rail::DecisionClicLigne::Relier { cle } => {
+                        // Bug 14 v2 (revue quick) — la reconstruction REMPLACE la fenêtre ouverte :
+                        // le commentaire non envoyé y est sauvegardé au moment de la fermeture.
+                        remplacer_fenetre(chat, brouillons);
                         let roster =
                             bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
                         let (mut etat_chat, lignes) = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
@@ -2389,6 +2479,7 @@ impl eframe::App for BmaStudioApp {
                         // dernière ligne ledger = message utilisateur (aucune terminale) ⇒
                         // Attente (« ■ Arrêter »), jamais de Repos silencieux en plein tour.
                         rail::lier_panneau_vivant(&mut etat_chat, &sessions.vivantes, bmad_core::tour_non_termine(&lignes));
+                        restaurer_brouillon(&mut etat_chat, brouillons); // Bug 14 v2 — brouillon de l'agent en place.
                         *chat = Some(etat_chat);
                         nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
                     }
@@ -2397,9 +2488,13 @@ impl eframe::App for BmaStudioApp {
                     // commande porte l'id de SON ledger. Zéro appel avant `Envoyer` (INV-1) —
                     // `OuvrirSession` ne crée rien, seul le moteur ré-attache au premier envoi.
                     rail::DecisionClicLigne::Reprendre { cle, commande } => {
+                        // Bug 14 v2 (revue quick) — la reconstruction REMPLACE la fenêtre ouverte :
+                        // le commentaire non envoyé y est sauvegardé au moment de la fermeture.
+                        remplacer_fenetre(chat, brouillons);
                         let roster =
                             bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
-                        let (etat_chat, _lignes) = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
+                        let (mut etat_chat, _lignes) = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
+                        restaurer_brouillon(&mut etat_chat, brouillons); // Bug 14 v2 — brouillon de l'agent en place.
                         *chat = Some(etat_chat);
                         let _ = engine_tx.send(commande);
                         nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
@@ -5001,5 +5096,99 @@ mod tests_backlog16 {
         );
         assert!(fenetre.contains("egui::ViewportCommand::Close"), "Close viewport après acquit");
         }
+    }
+}
+
+/// Bug 14 — tests de l'échange d'agent au roster/gare de la table ronde : le chat courant est
+/// GARÉ avec son brouillon (mémoire temporaire), la cible gagée est restituée à l'identique.
+#[cfg(test)]
+mod tests_bug14 {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// Décision v2 (Gilles 2026-12-28) : un seul agent à la fois — choisir B ferme A (brouillon
+    /// sauvegardé), B s'ouvre avec sa clé propre ; le retour à A préremplit le brouillon
+    /// (consommé) ; même agent = CONTINUE E06 (rien d'émis, composeur intact).
+    #[test]
+    fn un_agent_a_la_fois_brouillon_sauvegarde_a_la_fermeture() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let racine = std::path::Path::new("/tmp/bug14-harnais-inexistant"); // skill absent → carte honnête, zéro disque
+        let a = bmad_core::Membre { code: "agent-a".into(), name: "A".into(), title: "".into(), skill: "skill-a".into() };
+        let b = bmad_core::Membre { code: "agent-b".into(), name: "B".into(), title: "".into(), skill: "skill-b".into() };
+        let mut nav = rail::NavState::default();
+        let mut brouillons: HashMap<String, String> = HashMap::new();
+        let mut compteur_cles = 0;
+        let mut chat: Option<chat::EtatChat> = None;
+
+        // Première conversation : clé conventionnelle, commande émise.
+        ouvrir_discussion_agent(&mut chat, &mut nav, "m", &tx, racine, &a, &mut brouillons, &mut compteur_cles);
+        assert_eq!(chat.as_ref().unwrap().session_cle, chat::SESSION_CLE);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(EngineCommand::OuvrirSession { session, .. }) if session == chat::SESSION_CLE
+        ));
+
+        // Commentaire non envoyé dans A.
+        chat.as_mut().unwrap().composer = "mon brouillon A".into();
+
+        // B demandé : A est FERMÉ (brouillon sauvegardé), B neuf avec clé unique.
+        ouvrir_discussion_agent(&mut chat, &mut nav, "m", &tx, racine, &b, &mut brouillons, &mut compteur_cles);
+        assert_eq!(chat.as_ref().unwrap().agent_code, "agent-b");
+        assert_eq!(chat.as_ref().unwrap().session_cle, "principale-2", "clé propre — pas de croisement de ledger");
+        assert_eq!(brouillons.get("agent-a").unwrap(), "mon brouillon A", "brouillon sauvegardé à la fermeture de A");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(EngineCommand::OuvrirSession { session, .. }) if session == "principale-2"
+        ));
+
+        // Retour à A : conversation neuve pour A, brouillon préremplacé et CONSOMMÉ.
+        ouvrir_discussion_agent(&mut chat, &mut nav, "m", &tx, racine, &a, &mut brouillons, &mut compteur_cles);
+        assert_eq!(chat.as_ref().unwrap().agent_code, "agent-a");
+        assert_eq!(chat.as_ref().unwrap().session_cle, "principale-3");
+        assert_eq!(chat.as_ref().unwrap().composer, "mon brouillon A", "brouillon en place au retour");
+        assert!(brouillons.is_empty(), "brouillon consommé — jamais reservi");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(EngineCommand::OuvrirSession { session, .. }) if session == "principale-3"
+        ));
+
+        // Même agent : CONTINUE E06 — pas de recréation, composeur intact, aucune commande.
+        ouvrir_discussion_agent(&mut chat, &mut nav, "m", &tx, racine, &a, &mut brouillons, &mut compteur_cles);
+        assert_eq!(chat.as_ref().unwrap().composer, "mon brouillon A");
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// Helper pur : première clé = SESSION_CLE, puis dérivées uniques en ordre.
+    #[test]
+    fn cle_conversation_index_en_ordre() {
+        assert_eq!(cle_conversation_index(0), chat::SESSION_CLE);
+        assert_eq!(cle_conversation_index(1), "principale-2");
+        assert_eq!(cle_conversation_index(5), "principale-6");
+    }
+
+    /// Composeur vide à la fermeture : aucun brouillon périmé laissé en mémoire.
+    #[test]
+    fn fermer_sans_commentaire_efface_le_brouillon_perime() {
+        let mut brouillons: HashMap<String, String> = HashMap::new();
+        brouillons.insert("agent-a".into(), "vieux".into());
+        let vide = chat::EtatChat::nouveau("agent-a", "A", "", false, chat::SESSION_CLE);
+        fermer_garder_brouillon(vide, &mut brouillons);
+        assert!(brouillons.is_empty());
+    }
+
+    /// Revue quick ticket 14 — la reconstruction depuis le ledger (Relier/Reprendre) remplace la
+    /// fenêtre ouverte comme le roster : la fermeture passe par la mémoire des brouillons.
+    #[test]
+    fn remplacer_fenetre_sauvegarde_le_brouillon() {
+        let mut brouillons: HashMap<String, String> = HashMap::new();
+        let mut chat = Some(chat::EtatChat::nouveau("agent-a", "A", "", false, chat::SESSION_CLE));
+        chat.as_mut().unwrap().composer = "brouillon en place".to_owned();
+        remplacer_fenetre(&mut chat, &mut brouillons);
+        assert!(chat.is_none(), "la fenêtre ouverte est retirée avant remplacement");
+        assert_eq!(
+            brouillons.get("agent-a").unwrap(),
+            "brouillon en place",
+            "composeur non envoyé sauvegardé à la fermeture"
+        );
     }
 }

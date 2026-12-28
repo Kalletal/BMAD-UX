@@ -20,8 +20,10 @@ use egui::{pos2, Color32, CornerRadius, Id, Rect, Sense, Stroke};
 // parseur PUR + peinture egui partagée avec l'aperçu Documents.
 use crate::{markdown, md_peinture};
 
-/// Clé des NOUVELLES conversations (E09 — sémantique CONTINUE E06 conservée) : un chat né de
-/// « ＋ Nouvelle conversation » porte cette clé, un seul handle dessous (né au premier envoi).
+/// Clé de la PREMIÈRE conversation nouvelle de chaque racine (E09 — sémantique CONTINUE E06
+/// conservée) : un chat né de « ＋ Nouvelle conversation » porte cette clé une fois par racine,
+/// les suivants dérivent `principale-2`, `principale-3`… (bug 14 v2 — clés uniques, jamais de
+/// croisement de ledger) ; un seul handle dessous (né au premier envoi).
 /// Ce n'est PLUS la « clé de panneau unique » (EXPERIENCE § Sessions honnêtes, P3) : une ligne
 /// REPRISE adopte l'id de SON ledger comme clé (E09-REQ-11 — [`crate::rail::SessionVivante`]).
 pub const SESSION_CLE: &str = "principale";
@@ -274,7 +276,8 @@ pub struct EtatChat {
 impl EtatChat {
     /// `session_cle` : la clé DE CE PANNEAU (E09 — V8 généralisée). `appliquer` ne consomme que
     /// les événements portant CETTE clé ; le pont émet que des commandes sur cette clé.
-    /// Nouvelle conversation = [`SESSION_CLE`] (CONTINUE E06) ; ligne reprise = l'id de son ledger.
+    /// Nouvelle conversation = clé unique en ordre ([`SESSION_CLE`], puis `principale-2`… — bug
+    /// 14 v2) ; ligne reprise = l'id de son ledger.
     pub fn nouveau(
         agent_code: &str,
         agent_name: &str,
