@@ -132,6 +132,16 @@ image copy failure → the turn does not start (no partial ledger line); model e
   reference only; conversation deletion removes ledger and image directory together.
 - **Why:** inherited from AD-8's v2 trajectory.
 
+### AD-41 — Rich composer, paste reads images — [ADOPTED]
+- **Binds:** `bmad-ui` composer, `bmad-engine` paste path, UX contract (Sally, 2026-12-29).
+- **Prevents:** a plain `TextEdit` silently dropping pasted images (today's `W_COLLAGE_MUTE`
+  detection, `chat.rs:935-945`) and a Wayland clipboard that never delivers image bytes.
+- **Rule:** the composer becomes a rich text+image editor (inline thumbnails at the caret);
+  Ctrl+V inserts text natively and images at the caret when vision is proven. Image bytes are
+  read via arboard with the `wayland-data-control` feature promoted; when the clipboard
+  delivers no image, the honest muted line fires exactly as today.
+- **Why:** Gilles, 2026-12-29 — insertion inline in the prompt, Bionic-style; validated comp.
+
 ### AD-40 — Images only in this epic — [ADOPTED]
 - **Binds:** epic scope.
 - **Prevents:** video durations, frame extraction and budget work with no proven image path.
