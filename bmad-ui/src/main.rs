@@ -5077,8 +5077,8 @@ mod tests_bug14 {
     fn un_agent_a_la_fois_brouillon_sauvegarde_a_la_fermeture() {
         let (tx, rx) = std::sync::mpsc::channel();
         let racine = std::path::Path::new("/tmp/bug14-harnais-inexistant"); // skill absent → carte honnête, zéro disque
-        let a = bmad_core::Membre { code: "agent-a".into(), name: "A".into(), title: "".into(), skill: "skill-a".into() };
-        let b = bmad_core::Membre { code: "agent-b".into(), name: "B".into(), title: "".into(), skill: "skill-b".into() };
+        let a = bmad_core::Membre { code: "agent-a".into(), name: "A".into(), title: "".into(), skill: "skill-a".into(), module: "mod-test".into(), module_installe: true };
+        let b = bmad_core::Membre { code: "agent-b".into(), name: "B".into(), title: "".into(), skill: "skill-b".into(), module: "mod-test".into(), module_installe: true };
         let mut nav = rail::NavState::default();
         let mut brouillons: HashMap<String, String> = HashMap::new();
         let mut compteur_cles = 0;

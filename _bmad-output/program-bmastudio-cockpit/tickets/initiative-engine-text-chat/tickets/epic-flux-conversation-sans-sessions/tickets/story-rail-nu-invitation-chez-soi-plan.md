@@ -119,6 +119,13 @@ raccourci clavier nouveau.
   `_bmad-output/evidence-cast-gilles/`. Si Gilles voulait plutôt les 3 en CANDIDATS invitable avec
   9 assis (forme du comp), c'est une décision produit sur le semis (matrice gelée `take(MAX_SEATS)`) —
   à tracer explicitement, pas inventée ici.
+- **2026-12-28 (semis raffiné — décision Gilles, clarifiée)** : « 9 par défaut, les 3 autres via
+  le menu Inviter un agent » — le semis au boot ne sème plus `roster.take(MAX_SEATS)` mais les
+  membres des modules INSTALLÉS (`bmod.toml` à côté du `roster.toml`, sémantique roster.py) ; les
+  membres de modules sans record (`bmod-cast-gilles`) attendent dans le POOL d'invitation. Code :
+  `Membre.module`/`module_installe` (bmad-core `roster.rs`), `semis_sieges` filtré (dashboard.rs) +
+  tests `parse_module_non_installe_flag` / `semis_installe_seul_pool_custom`. Suite 317 + core verts.
+  Preuve live : boot 9 assis → popover 3 candidats → assise 10/12 (`evidence-cast-gilles/`).
 
 ## Review Triage Log
 

@@ -785,6 +785,8 @@ mod tests {
             name: name.to_owned(),
             title: title.to_owned(),
             skill: skill_slug.to_owned(),
+            module: "mod-test".into(),
+            module_installe: true,
         }
     }
 
@@ -1012,6 +1014,8 @@ mod tests_peinture {
             name: "Sofia".to_owned(),
             title: "Product Owner".to_owned(),
             skill: "bmad-agent-po".to_owned(),
+            module: "bmod-method".into(),
+            module_installe: true,
         }];
         etat.reconstruire(&skills, &roster, 1);
         etat // lignes figées : Agents (Sofia, sélection 0) puis Skills (bmad-build).

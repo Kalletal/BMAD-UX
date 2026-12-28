@@ -1713,6 +1713,8 @@ mod tests_nav {
             name: "Winston".into(),
             title: "System Architect".into(),
             skill: "bmad-agent-architect".into(),
+            module: "bmod-method".into(),
+            module_installe: true,
         }];
         let lignes = rescanner_ledgers(&racine, &roster);
         assert_eq!(lignes.len(), 2, ".txt ignoré");

@@ -30,6 +30,13 @@ pub struct Membre {
     pub title: String,
     /// Slug du skill de l'agent (jamais vide ici : les invités sans `skill` sont exclus).
     pub skill: String,
+    /// Dossier du module dont le `roster.toml` porte le membre (nom du répertoire).
+    pub module: String,
+    /// Le module porte un `bmod.toml` à côté du `roster.toml` — c'est un module INSTALLÉ
+    /// (sémantique roster.py : le roster vit dans le dossier du module record). Un module sans
+    /// `bmod.toml` (cast custom, roster jeté) n'est pas « installé » : ses membres rejoignent
+    /// la table par l'invitation, jamais au semis du boot (décision Gilles 2026-12-28).
+    pub module_installe: bool,
 }
 
 /// Erreur typée de parsing d'un `roster.toml` — portée par module dans [`RosterScan`], jamais
@@ -58,7 +65,7 @@ pub struct RosterScan {
 /// Parse un `roster.toml` au sous-ensemble contractuel : rend les membres À `skill` dans
 /// l'ordre du fichier (les invités sans `skill` sont exclus — règle roster.py : un invité
 /// n'est jamais dans la room par défaut). Erreur typée sur structure réellement invalide.
-pub fn parser_roster(brut: &str) -> Result<Vec<Membre>, RosterError> {
+pub fn parser_roster(brut: &str, module: &str, installe: bool) -> Result<Vec<Membre>, RosterError> {
     let mut membres = Vec::new();
     let mut dans_members = false;
     let mut courant: Option<MembreBrut> = None;
@@ -70,7 +77,7 @@ pub fn parser_roster(brut: &str) -> Result<Vec<Membre>, RosterError> {
         if ligne.starts_with("[[") {
             // Nouvelle table : le membre en cours (s'il y en a un) se clôture d'abord.
             if let Some(m) = courant.take() {
-                if let Some(retenu) = finaliser(m)? {
+                if let Some(retenu) = finaliser(m, module, installe)? {
                     membres.push(retenu);
                 }
             }
@@ -100,7 +107,7 @@ pub fn parser_roster(brut: &str) -> Result<Vec<Membre>, RosterError> {
         match cle {
             "code" => {
                 if let Some(m) = courant.take() {
-                    if let Some(retenu) = finaliser(m)? {
+                    if let Some(retenu) = finaliser(m, module, installe)? {
                         membres.push(retenu);
                     }
                 }
@@ -120,7 +127,7 @@ pub fn parser_roster(brut: &str) -> Result<Vec<Membre>, RosterError> {
         }
     }
     if let Some(m) = courant {
-        if let Some(retenu) = finaliser(m)? {
+        if let Some(retenu) = finaliser(m, module, installe)? {
             membres.push(retenu);
         }
     }
@@ -154,7 +161,7 @@ struct MembreBrut {
 /// Clôture un membre brut : `code` requis non vide ; `skill` absent/vide = invité — EXCLU du
 /// roster P3 silencieusement (règle roster.py : l'invité n'est jamais dans la room par défaut),
 /// d'où le `Option` ; `name` par défaut le code.
-fn finaliser(m: MembreBrut) -> Result<Option<Membre>, RosterError> {
+fn finaliser(m: MembreBrut, module: &str, installe: bool) -> Result<Option<Membre>, RosterError> {
     if m.code.is_empty() {
         return Err(RosterError { chemin: String::new(), cause: "membre sans `code`".to_owned() });
     }
@@ -166,6 +173,8 @@ fn finaliser(m: MembreBrut) -> Result<Option<Membre>, RosterError> {
         name: m.name.filter(|s| !s.is_empty()).unwrap_or_else(|| m.code.clone()),
         title: m.title.unwrap_or_default(),
         skill,
+        module: module.to_owned(),
+        module_installe: installe,
     }))
 }
 
@@ -233,7 +242,10 @@ pub fn scanner_roster(skills_dir: &Path) -> RosterScan {
                 continue;
             }
         };
-        match parser_roster(&brut) {
+        // Module INSTALLÉ ⇔ `bmod.toml` à côté du `roster.toml` (sémantique roster.py) —
+        // les membres d'un module sans record attendent dans le pool d'invitation (semis).
+        let installe = chemin.parent().is_some_and(|d| d.join("bmod.toml").is_file());
+        match parser_roster(&brut, &nom.to_string_lossy(), installe) {
             Ok(membres) => {
                 for m in membres {
                     // Filtre installed : le répertoire du skill doit exister sur disque.
@@ -281,7 +293,7 @@ memory = true
 
     #[test]
     fn parse_membres_a_skill_seuls() {
-        let membres = parser_roster(ROSTER_FIXTURE).unwrap();
+        let membres = parser_roster(ROSTER_FIXTURE, "bmod-method", true).unwrap();
         assert_eq!(
             membres,
             vec![Membre {
@@ -289,14 +301,31 @@ memory = true
                 name: "Mary".to_owned(),
                 title: "Business Analyst".to_owned(),
                 skill: "bmad-agent-analyst".to_owned(),
+                module: "bmod-method".to_owned(),
+                module_installe: true,
             }]
         );
+    }
+
+    /// Module sans `bmod.toml` (cast custom) : les membres portent `module_installe = false`
+    /// — ils rejoindront la table par l'invitation, jamais au semis (décision Gilles 2026-12-28).
+    #[test]
+    fn parse_module_non_installe_flag() {
+        let membres = parser_roster(
+            "[[members]]\ncode = \"quinn\"\nskill = \"quinn\"\n",
+            "bmod-cast-gilles",
+            false,
+        )
+        .unwrap();
+        assert_eq!(membres.len(), 1);
+        assert_eq!(membres[0].module, "bmod-cast-gilles");
+        assert!(!membres[0].module_installe, "sans bmod.toml ⇒ non installé");
     }
 
     #[test]
     fn name_par_defaut_le_code() {
         let brut = "[[members]]\ncode = \"solo\"\nskill = \"skill-solo\"\n";
-        let membres = parser_roster(brut).unwrap();
+        let membres = parser_roster(brut, "mod-test", true).unwrap();
         assert_eq!(membres[0].name, "solo");
         assert_eq!(membres[0].title, "");
     }
@@ -304,9 +333,9 @@ memory = true
     /// Roster corrompu → erreur typée (le scanner l'isolera ; le parseur refuse poliment).
     #[test]
     fn corrompu_erreur_typed() {
-        assert!(parser_roster("[[members]]\ncode = 42\n").is_err(), "valeur non-chaîne hors contrat");
-        assert!(parser_roster("ligne sans structure = bizarre !\n").is_ok(), "hors [[members]] : ignoré proprement");
-        assert!(parser_roster("[[members]]\nname = \"sans code\"\nskill = \"x\"\n").is_err(), "champ hors bloc code");
+        assert!(parser_roster("[[members]]\ncode = 42\n", "m", true).is_err(), "valeur non-chaîne hors contrat");
+        assert!(parser_roster("ligne sans structure = bizarre !\n", "m", true).is_ok(), "hors [[members]] : ignoré proprement");
+        assert!(parser_roster("[[members]]\nname = \"sans code\"\nskill = \"x\"\n", "m", true).is_err(), "champ hors bloc code");
     }
 
     /// Hue avatar : FNV-1a déterministe, toujours dans [0,360), stable d'une session à l'autre.

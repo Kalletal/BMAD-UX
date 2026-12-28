@@ -1,30 +1,27 @@
 # Preuves — cast Gilles « Quinn / Rita / Leo » (décision Gilles 2026-12-28)
 
-Contexte : la story S1 « Rail nu, invitation chez soi » était construite avec un roster de 9
-membres. Gilles a tranché le 2026-12-28 : les candidats « (démo) » du comp
-(`cockpit-flux-conversation.html`) ne sont pas des démos — ce sont ses agents. Ils sont donc
-dé-tagués au comp ET réifiés en vrais agents du produit :
+Décision Gilles (clarifiée 2026-12-28) : le cockpit affiche les **9 agents des modules installés**
+par défaut et propose les **3 autres** (Quinn, Rita, Leo — vrais agents, dé-tagués du comp) via le
+menu « Inviter un agent » (pill bas-gauche). Implémentation : le semis au boot ne sème que les
+membres de modules portant un `bmod.toml` à côté de leur `roster.toml` (module installé,
+sémantique roster.py) ; les membres du module `bmod-cast-gilles` (sans record) attendent dans le
+pool d'invitation.
 
-- module `.agents/skills/bmod-cast-gilles/roster.toml` (membres `quinn`, `rita`, `leo` à `skill`) ;
+- Module `.agents/skills/bmod-cast-gilles/roster.toml` (membres `quinn`, `rita`, `leo` à `skill`) ;
 - skill-dirs `.agents/skills/{quinn,rita,leo}/SKILL.md` (personas minimaux honnêtes — rôle du comp) ;
 - comp : tag « (démo) » retiré des trois rôles.
 
-## Capture
+## Captures (état final)
 
 | Fichier | Preuve |
 |---|---|
-| `01-table-12-complete.png` | Boot propre sur le disque : table 12/12 — les 9 du roster existant + Quinn (QA Engineer), Rita (Data Analyst), Leo (Growth / Marketing) ; hub « 0 travaillent · 12 à la table — complète » ; pill FAINT « — Table complète · 12/12 » (contrat : table pleine = pill sans hit). Rôles peints SANS tag « démo ». |
+| `02-boot-9-assis.png` | Boot propre : 9 tuiles du cast installé, pill « + Inviter un agent · 9/12 » |
+| `03-popover-3-candidats.png` | Clic pill → « Candidats au siège » : Quinn (QA Engineer), Rita (Data Analyst), Leo (Growth / Marketing) — rôles SANS tag « démo » |
+| `04-quinn-assis-10.png` | Clic sur un candidat → tuile ajoutée (ici Rita), hub « 10 à la table », pill « 10/12 », popover fermé |
 
-## Notes
+## Historique
 
-- **Semis au boot** : `SEED_BOOT` (matrice gelée S1) sème `roster.take(MAX_SEATS)` — roster 12 ⇒
-  12 assis, pool d'invitation vide par contrat. L'invitation redevient le chemin d'entrée pour tout
-  futur module installé (pool = roster non assis).
-- **État transitoire observé** (non capturé proprement) : un premier run avait booté avant que le
-  module ne soit vu ; un rescan live (watcher arbres) l'avait alors montré comme 3 CANDIDATS au
-  popover, rôles dé-tagués — les agents sont bien réels et non tagués dans les deux formes.
-- **Nuance rescan différée** (voir `deferred-work.md`, entrée « roster dashboard rescan ») : une
-  installation en cours de run n'arme pas le rescan du roster (seuls les snapshots arbres + fin de
-  tour le font) — un boot propre, lui, sème les 12.
-- Vérification visuelle via computer-use-linux (règle AGENTS.md) ; fenêtre laissée ouverte pour
-  Gilles.
+- `01-table-12-complete.png` : état transitoire d'un run précédent (semis complet `take(MAX_SEATS)`
+  ⇒ table 12/12) — remplacé par le semis raffiné ci-dessus.
+- Vérification : `cargo test -p bmad-core -p bmad-ui` verts (317 + core), `cargo build` propre ;
+  preuve visuelle via computer-use-linux (règle AGENTS.md).

@@ -308,12 +308,20 @@ pub fn membres_assis(sieges: &[String], roster: &[bmad_core::Membre]) -> Vec<bma
         .collect()
 }
 
-/// Semis des sièges au boot/reset du projet (matrice SEED_BOOT) : `roster.take(MAX_SEATS)` —
-/// l'apparence de démarrage est inchangée (les 12 premiers membres sèment la table). Un module
-/// installé EN COURS DE run ne sème PAS : il rejoint la table par l'invitation (Design Notes,
-/// conséquence assumée de l'option A). Pure.
+/// Semis des sièges au boot/reset du projet (matrice SEED_BOOT, raffinée décision Gilles
+/// 2026-12-28) : seuls les membres de modules INSTALLÉS (`bmod.toml` à côté du `roster.toml`)
+/// sèment la table — `take(MAX_SEATS)` sur ce sous-ensemble. Les membres de modules sans
+/// record (cast custom, roster jeté) attendent dans le POOL d'invitation : la table démarre
+/// avec le cast installé (ici 9), les 3 custom rejoignent la table par l'invitation — forme
+/// du comp (9 assis + 3 candidats). Un module installé EN COURS DE run ne sème pas non plus :
+/// l'invitation reste le chemin d'entrée (Design Notes, conséquence assumée de l'option A). Pure.
 pub fn semis_sieges(roster: &[bmad_core::Membre]) -> Vec<String> {
-    roster.iter().take(MAX_SEATS).map(|m| m.code.clone()).collect()
+    roster
+        .iter()
+        .filter(|m| m.module_installe)
+        .take(MAX_SEATS)
+        .map(|m| m.code.clone())
+        .collect()
 }
 
 /// Pool du popover d'invitation (option A, Gilles 2026-12-28) : les membres du roster NON ASSIS,
@@ -1727,6 +1735,16 @@ mod tests {
             name: name.to_owned(),
             title: "Rôle".into(),
             skill: "skill".into(),
+            module: "mod-test".into(),
+            module_installe: true, // cast installé par défaut : le semis historique.
+        }
+    }
+
+    /// Membre d'un module SANS record (cast custom) : non installé ⇒ jamais semé au boot.
+    fn membre_custom(code: &str, name: &str) -> bmad_core::Membre {
+        bmad_core::Membre {
+            module_installe: false,
+            ..membre(code, name)
         }
     }
 
@@ -1912,6 +1930,31 @@ mod tests {
         let assis = membres_assis(&["x".to_string(), "parti".to_string()], &petit);
         assert_eq!(assis.len(), 1);
         assert_eq!(assis[0].code, "x", "le siège absent est écarté, l'ordre des autres tenu");
+    }
+
+    /// Semis raffiné (décision Gilles 2026-12-28) : seuls les membres de modules INSTALLÉS
+    /// (bmod.toml) sèment la table ; les membres d'un module sans record (cast custom —
+    /// Quinn/Rita/Leo) attendent dans le POOL : 9 assis + 3 candidats, forme du comp.
+    #[test]
+    fn semis_installe_seul_pool_custom() {
+        let mut roster: Vec<bmad_core::Membre> = (0..9).map(|i| membre(&format!("a{i}"), &format!("A{i}"))).collect();
+        roster.extend([
+            membre_custom("quinn", "Quinn"),
+            membre_custom("rita", "Rita"),
+            membre_custom("leo", "Leo"),
+        ]);
+        let sieges = semis_sieges(&roster);
+        assert_eq!(sieges.len(), 9, "seuls les 9 installés sèment");
+        assert!(!sieges.contains(&"quinn".to_string()), "custom non semé");
+        // Le pool porte exactement les 3 custom, dans l'ordre du roster.
+        assert_eq!(
+            codes_candidats(&roster, &sieges),
+            vec!["quinn".to_string(), "rita".to_string(), "leo".to_string()]
+        );
+        // L'invitation les assied (la place existe) — l'assise n'exige pas `module_installe`.
+        let mut sieges2 = sieges.clone();
+        assert!(asseoir(&mut sieges2, &roster, "quinn"));
+        assert_eq!(sieges2.len(), 10);
     }
 
     /// État vide du popover d'invitation (matrice POPOVER_EMPTY, option A) : microcopy honnête
