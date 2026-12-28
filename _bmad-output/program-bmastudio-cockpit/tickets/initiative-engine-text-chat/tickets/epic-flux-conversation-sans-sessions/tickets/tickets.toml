@@ -6,9 +6,9 @@
 id = 1
 type = "story"
 title = "Rail nu, invitation chez soi"
-description = "Le rail ne porte plus Sessions et l'invitation d'agents trouve son popover sur la table ronde : plus aucun bouton mort ni panneau orphelin une fois le change livré."
-verify = "Sans panneau Sessions ni bouton au rail, « Inviter un agent » asseoit un agent depuis son popover et l'ellipse grandit ; aucune vue ne liste de sessions."
-covers = ["REQ-01", "REQ-02", "REQ-03"]
+description = "Le rail ne porte plus Sessions et l'invitation d'agents trouve son popover sur la table ronde ; la ligne d'honnêteté ne nomme plus le panneau retiré : plus aucun état shipped ne ment."
+verify = "Sans panneau Sessions ni bouton au rail, « Inviter un agent » asseoit un agent depuis son popover et l'ellipse grandit ; aucune vue ne liste de sessions ; l'en-tête d'un fil vivant ou clos ne dit plus « Sessions »."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-09"]
 invariants = ["INV-1", "INV-2"]
 after = []
 hitl = false
@@ -43,10 +43,10 @@ context = ["bmad-ui/src/chat.rs", "bmad-ui/src/main.rs", "bmad-ui/src/pont.rs"]
 [[entry]]
 id = 3
 type = "story"
-title = "Contrats et ligne d'honnêteté alignés"
-description = "La ligne d'honnêteté de l'en-tête ne nomme plus le panneau retiré et les sections E06 du contrat décrivent le flux validé, pas l'ancien passage par Sessions."
-verify = "L'en-tête d'un fil vivant ou clos ne cite plus Sessions ; les sections Flux, Sélecteur et Sessions P3 d'EXPERIENCE.md E06 racontent le nouveau flux."
-covers = ["REQ-09"]
+title = "Contrats E06 alignés sur le flux validé"
+description = "Les sections du contrat E06 décrivent le flux validé — table ronde et bouton en en-tête — au lieu de l'ancien passage par le panneau Sessions."
+verify = "Les sections Flux, Sélecteur inline et Sessions P3 d'EXPERIENCE.md E06 racontent le nouveau flux ; aucune section ne renvoie plus au panneau retiré comme point d'entrée."
+covers = []
 invariants = ["INV-1", "INV-2"]
 after = [2]
 hitl = false

@@ -63,9 +63,9 @@ un panneau d'historique — et ne perd jamais un fichier généré quand il effa
 
 | Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
 | --- | --- | --- | --- | --- |
-| **S1 — Rail nu, invitation chez soi** | bouton Sessions et panneau disparaissent ; l'invitation ouvre son popover et asseoit un agent | REQ-01, REQ-02, REQ-03 | INV-1, INV-2 | — |
+| **S1 — Rail nu, invitation chez soi** | bouton Sessions et panneau disparaissent ; l'invitation ouvre son popover et asseoit un agent ; ligne d'honnêteté sans « Sessions » | REQ-01, REQ-02, REQ-03, REQ-09 | INV-1, INV-2 | — |
 | **S2 — Nouvelle conversation dans la fenêtre agent** | bouton en en-tête, bandeau de confirmation, effacement du fil seul, session vierge | REQ-04, REQ-05, REQ-06, REQ-07, REQ-08, REQ-10 | INV-1, INV-2, INV-4, INV-5 | — |
-| **S3 — Contrats et ligne d'honnêteté alignés** | wording de la ligne sans « Sessions », sections E06 repliées | REQ-09 | INV-1, INV-2 | — |
+| **S3 — Contrats E06 alignés** | sections E06 repliées sur le flux validé (docs seules) | — (alignement docs) | INV-1, INV-2 | — |
 
 ## Done when
 
@@ -95,10 +95,10 @@ un panneau d'historique — et ne perd jamais un fichier généré quand il effa
 
 - Decision: 2026-12-28 — Gilles valide le comp : variante A (confirmation avant effacement) retenue ; popover d'invitation validé avec le comp.
 - Decision: 2026-12-28 — le slot fantôme du rail n'est qu'un marqueur de validation, jamais un pixel shipped.
-- Open question: wording de la ligne d'honnêteté vivante/clos sans « Sessions » — Sally tranche, puis S3 peut se détailler.
+- Open question: wording final de la ligne d'honnêteté vivante/clos — Sally tranche ; non bloquant pour S1 (contrat négatif : pas de « Sessions »).
 - Open question: raccourci clavier de « ＋ Nouvelle conversation » (aucun au comp) — Sofia + Sally.
 - Parked: réimplanter ailleurs les infos utiles du panneau retiré, « le temps voulu » (Gilles 2026-12-28).
-- Waits on: S3 attend le wording de la ligne d'honnêteté parce que REQ-09 nomme la règle mais pas la phrase.
+- Waits on: plus rien — REQ-09 dans S1 avec contrat négatif ; le wording exact (Open question Sally) n'attend personne pour bloquer le build.
 - Decision: 2026-12-28 — découpe S1/S2/S3 et ordre validés verbatim par Gilles ; aucune suggestion déclinée.
 - Decision: 2026-12-28 — epic hébergé dans initiative-engine-text-chat (capacité close le 2026-12-22) : réouverture documentée, brief et contrat E06 restent en place.
-- Open question: interim de la ligne d'honnêteté — dès S1 livré l'app dirait « suivie dans Sessions » d'un panneau qui n'existe plus ; replier REQ-09 dans S1 ou accepter l'interim, Gilles tranche.
+- Decision: 2026-12-28 — interim replié : REQ-09 passe dans S1 (plus aucun état shipped ne ment) ; S3 garde l'alignement docs E06. Le wording exact reste une Open question Sally, non bloquante : le contrat est négatif (la ligne ne doit pas contenir « Sessions »).
