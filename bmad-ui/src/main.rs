@@ -610,7 +610,9 @@ struct BmaStudioApp {
     /// catalogue reste figé sur son scan de boot : dot ambre « Watcher inactif » à l'écran (INV-2).
     watcher_armed: bool,
     /// Slice E03-REQ-03 — instant de PRISE des données affichées (la fraîcheur horodatée fait
-    /// foi) : scan de boot tant qu'aucun snapshot n'a été appliqué, puis `taken_at` du dernier vN.
+    /// foi) : scan de boot tant qu'aucun snapshot n'a été appliqué, puis `taken_at` du dernier
+    /// vN APPLIQUÉ — catalogue, arbres ou documents (bug 7 : la fraîcheur suit TOUTES les rafales
+    /// du watcher, pas seulement celles du catalogue).
     data_taken_at: std::time::SystemTime,
     /// E03-REQ-04..06 — état du chrome de navigation (rail, pile Esc, focus clavier) ; la
     /// sémantique vit dans `rail::NavState` (testée), le shell ne fait que câbler et peindre.
@@ -1655,7 +1657,14 @@ impl eframe::App for BmaStudioApp {
                 // Slice E03-REQ-03 — la fraîcheur affichée est celle du snapshot APPLIQUÉ :
                 // elle avance à chaque rafale live (l'AC exige l'horodatage des données
                 // réellement affichées, jamais un horloge murale déconnectée).
-                self.data_taken_at = snapshot.taken_at;
+                // Bug 7 revue F1 — MONOTONE entre watchers : chaque watcher tamponne son
+                // `taken_at` à son scan ; sans garde, un snapshot DIFFÉRÉ d'un autre watcher
+                // (plus ancien) appliqué après un plus frais ferait REGRESSER l'horodatage
+                // affiché (« données du 12:00 » → « 11:59 »). La barre affiche la fraîcheur
+                // LA PLUS FRAÎCHE appliquée — jamais un retour arrière visible.
+                if snapshot.taken_at > self.data_taken_at {
+                    self.data_taken_at = snapshot.taken_at;
+                }
             }
         }
 
@@ -1671,6 +1680,14 @@ impl eframe::App for BmaStudioApp {
             if snapshot.version > self.arbres_version {
                 self.arbres = snapshot.state;
                 self.arbres_version = snapshot.version;
+                // Bug 7 — la fraîcheur affichée est celle du DERNIER snapshot appliqué, quel que
+                // soit le watcher : une rafale ARBRES seule (chaîne de tickets qui bouge) doit
+                // faire meutir l'horodatage de la barre (S5-F9 : le compteur mue, la barre
+                // restait figée sur la fraîcheur du catalogue). Monotone (revue F1) : jamais de
+                // retour arrière si un snapshot différé d'un autre watcher est plus ancien.
+                if snapshot.taken_at > self.data_taken_at {
+                    self.data_taken_at = snapshot.taken_at;
+                }
                 // E14 — le dashboard se rescanne à CHAQUE snapshot vN (INV-3 : roster + ledger
                 // relus du disque, jamais un store) — les compteurs et dots suivent le réel.
                 self.dash.rescanner(&self.racine_projet);
@@ -1689,6 +1706,13 @@ impl eframe::App for BmaStudioApp {
             if snapshot.version > self.docs_version {
                 self.docs = snapshot.state;
                 self.docs_version = snapshot.version;
+                // Bug 7 — même idiome que le bras catalogue : les artefacts de `_bmad-output`
+                // ne produisent QUE des snapshots DOCUMENTS (watcher dédié) — sans ce bras la
+                // barre restait figée pendant que le compteur Documents mue (S5-F9 nominallement).
+                // Monotone (revue F1) : jamais de retour arrière entre watchers.
+                if snapshot.taken_at > self.data_taken_at {
+                    self.data_taken_at = snapshot.taken_at;
+                }
             }
         }
 
