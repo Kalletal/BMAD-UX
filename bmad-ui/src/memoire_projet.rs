@@ -6,9 +6,11 @@
 //! disque acceptent un chemin injecté (tests sur répertoire temporaire zéro-dépendance —
 //! règle bmad-ui : pas de crate tempfile, idiome `std::env::temp_dir()` + compteur comme
 //! `documents_view`). Le RÉUTOIRE de base est celui des Réglages (`reglages::base_config`) —
-//! PAS le serializer plat de `config.toml` : il cite les valeurs et son parser ne strippe pas
-//! les guillemets (bug backlog 5) — un chemin y serait corrompu ; et un `enregistrer()` des
-//! Réglages réécrirait `config.toml` sans le champ root (Design Notes du plan).
+//! PAS le serializer plat de `config.toml` : un `enregistrer()` des Réglages réécrirait
+//! `config.toml` sans le champ root (Design Notes du plan). (Historique : ce module citait
+//! l'asymétrie guillemets du parser config comme deuxième raison — clause fausse depuis le
+//! correctif du bug backlog 5, 2026-12-28 : le serializer n'a jamais quoté les valeurs et le
+//! parser strippe désormais une paire de guillemets identiques environnants.)
 
 use std::path::{Path, PathBuf};
 

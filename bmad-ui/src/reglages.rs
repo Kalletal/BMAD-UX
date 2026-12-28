@@ -305,6 +305,10 @@ pub fn serialiser(etat: &EtatReglages) -> String {
 
 /// Parser défensif : ligne inconnue, champ absent ou valeur invalide → repli sur le défaut figé
 /// DE CE CHAMP (matrice EDGE_CORRUPT_FILE — jamais de panique, jamais d'écrasage silencieux).
+/// Une paire de guillemets identiques environnants est strippée à la lecture (bug backlog 5) :
+/// une config écrite à la main emploie l'idiome TOML (`url = "http://…"` dans un fichier
+/// `.toml`) — lu littéral, la valeur serait corrompue (F4 E08 S4 : URL invalide, « LM Studio
+/// semble éteint » sans connexion TCP). L'écriture n'quote JAMAIS ([`serialiser`]).
 pub fn parser(brut: &str) -> EtatReglages {
     let mut etat = EtatReglages::default();
     for ligne in brut.lines() {
@@ -313,7 +317,10 @@ pub fn parser(brut: &str) -> EtatReglages {
             continue;
         }
         let Some((cle, valeur)) = ligne.split_once('=') else { continue };
-        let valeur = valeur.trim();
+        // Bug backlog 5 — strip défensif d'une paire de guillemets identiques environnants,
+        // appliqué UNIFORMÉMENT aux scalaires avant interprétation : un fichier quoté se charge
+        // exactement comme un fichier non quoté (BUG-04 — no-op sans guillemets).
+        let valeur = strip_guillemets(valeur.trim());
         match cle.trim() {
             "url" if !valeur.is_empty() => etat.url = valeur.to_owned(),
             "cle_api" => etat.cle = valeur.to_owned(),
@@ -371,6 +378,28 @@ pub fn parser(brut: &str) -> EtatReglages {
         }
     }
     etat
+}
+
+/// Strippe une paire de guillemets identiques environnants (`"x"` → `x`) — défensif LECTURE
+/// seule ; l'écriture n'quote JAMAIS ([`serialiser`]). Volontairement identique à
+/// `memoire_projet::strip_guillemets` (même format plat, même esprit de lecture défensive —
+/// duplication plutôt que couplage inter-modules). Guillemets non appariés : la valeur reste
+/// littérale — jamais de réparation à moitié.
+///
+/// Limite documentée (famille scalaire brut, E13 S2) : une valeur qui COMMENCE ET FINIT par le
+/// même guillemet est indissociable d'une chaîne quotée — l'écriture brute + le strip à la
+/// lecture acceptent cette limite (l'alternative, citation à l'écriture + escaping, changerait
+/// le contrat documenté du `config.toml`).
+fn strip_guillemets(v: &str) -> &str {
+    if v.len() >= 2 {
+        let bytes = v.as_bytes();
+        let premier = bytes[0];
+        let dernier = bytes[bytes.len() - 1];
+        if (premier == b'"' && dernier == b'"') || (premier == b'\'' && dernier == b'\'') {
+            return &v[1..v.len() - 1];
+        }
+    }
+    v
 }
 
 /// Base de config utilisateur (`$XDG_CONFIG_HOME` ou `~/.config`) ; `None` si aucune base
@@ -2422,6 +2451,71 @@ mod tests {
         let defaut = EtatReglages::default();
         assert!(defaut.url_searxng.is_empty());
         assert_eq!(parser(&serialiser(&defaut)).url_searxng, "", "empty round-trip");
+    }
+
+    /// Bug backlog 5 (BUG-01) — config ÉCRITE entre guillemets (idiome TOML écrit à la main dans
+    /// un fichier `.toml`) : les valeurs se chargent SANS guillemets littéraux. Échoue sans le
+    /// correctif : `"http://…"` lu littéral → URL invalide → « LM Studio semble éteint » sans
+    /// connexion TCP (F4 revue visuelle E08 S4, captures v5-21/23/24).
+    #[test]
+    fn guillemets_strippes_au_chargement() {
+        let brut = "url = \"http://127.0.0.1:1234/v1\"\ncle_api = \"sk-locale-42\"\nmodele = 'qwen4-14b'\nurl_searxng = \"http://pc-fixe:8888\"\n";
+        let e = parser(brut);
+        assert_eq!(e.url, "http://127.0.0.1:1234/v1", "BUG-01 : aucun guillemet littéral");
+        assert_eq!(e.cle, "sk-locale-42");
+        assert_eq!(e.modele, "qwen4-14b", "guillemets simples strippés pareil");
+        assert_eq!(e.url_searxng, "http://pc-fixe:8888");
+    }
+
+    /// Bug backlog 5 (BUG-02/BUG-03) — round-trip APRÈS chargement quoté : parsing (strip) →
+    /// sérialisation (BRUTE, n'quote jamais) → re-parsing = identité des valeurs. La première
+    /// édition en Réglages normalise le fichier en forme brute sans corrompre les valeurs ;
+    /// l'identité brute→brut des écritures app est déjà pincée par `aller_retour_persistance`
+    /// (url) et `url_searxng_aller_retour` (BUG-04 — non-régression).
+    #[test]
+    fn round_trip_apres_chargement_quote() {
+        let charge = parser("url = \"http://192.168.1.50:1234/v1\"\nmodele = \"qwen4-14b\"\n");
+        assert_eq!(charge.url, "http://192.168.1.50:1234/v1", "prémisse : chargement strippé");
+        let relu = parser(&serialiser(&charge));
+        assert_eq!(relu.url, charge.url, "relecture après réécriture = identité");
+        assert_eq!(relu.modele, charge.modele);
+    }
+
+    /// Bug backlog 5 — limites défensives du strip (esprit EDGE_CORRUPT_FILE) : guillemets
+    /// non appariés littéraux, `""` → valeur vide, espaces internes préservés, scalaires quotés
+    /// interprétés après strip (domaines inchangés), non quoté = no-op (BUG-04).
+    #[test]
+    fn strip_guillemets_limites_defensives() {
+        // Guillemets non appariés : valeur littérale — jamais de réparation à moitié.
+        assert_eq!(parser("url = \"http://x\n").url, "\"http://x");
+        assert_eq!(parser("url = http://x\"\n").url, "http://x\"");
+        // Paire vide → valeur vide (jamais les deux caractères `""` — ancienne cle corrompue).
+        assert_eq!(parser("cle_api = \"\"\n").cle, "");
+        // Espaces internes préservés : le strip ne retire que la paire environnante (sémantique valeur).
+        assert_eq!(parser("cle_api = \" sk \"\n").cle, " sk ");
+        // Scalaire quoté : interprété après strip ; domaines inchangés (0 toujours refusé).
+        assert_eq!(parser("timeout_s = \"45\"\n").timeout_s, 45);
+        assert_eq!(parser("timeout_s = \"0\"\n").timeout_s, 30, "0 refusé → défaut du contrat");
+        assert!(parser("searxng = \"1\"\n").searxng);
+        // BUG-04 : valeur non quotée strictement inchangée (strip no-op sans guillemets).
+        assert_eq!(parser("url = http://127.0.0.1:1234/v1\n").url, "http://127.0.0.1:1234/v1");
+        // Guillemets MIXÉS (`"x'`) : paire non identique → littéral (même garde que non appariés).
+        assert_eq!(parser("url = \"http://x'\n").url, "\"http://x'");
+        // BUG-04 — garde complète : la sérialisation du défaut, re-parsée, = l'état par défaut.
+        assert!(parser(&serialiser(&EtatReglages::default())).est_defaut());
+    }
+
+    /// Bug backlog 5 — la ligne `mcp_serveur = {json}` échappe au strip par construction : sa
+    /// valeur commence par `{` (jamais une paire de guillemets identiques) — le JSON miroir des
+    /// serveurs MCP survit au chargement tel quel. Claim « no-op » pincé en test, pas seulement
+    /// prose (revue thorough bug 5).
+    #[test]
+    fn mcp_serveur_json_intouché_par_strip() {
+        let brut = "mcp_serveur = {\"nom\":\"sonde\",\"commande\":\"/bin/true\"}\n";
+        let e = parser(brut);
+        assert_eq!(e.serveurs.len(), 1, "ligne JSON chargée malgré le strip uniforme");
+        assert_eq!(e.serveurs[0].nom, "sonde");
+        assert_eq!(e.serveurs[0].commande, "/bin/true");
     }
 
     /// E06-REQ-04 / AD-6 — `budget_calibre` OPTIONNEL : absent du fichier par défaut (le
