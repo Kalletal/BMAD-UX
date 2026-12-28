@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BMAStudio v2 · Comp — flux conversation (rail sans Sessions + « Nouvelle conversation » dans la fenêtre agent)</title>
+<!--
+  Comp Sally 2026-12-28 — VALIDÉ par Gilles 2026-12-28. Transfert Sofia :
+  tickets/initiative-engine-text-chat/sally-brief-flux-conversation.md.
+  Ce que ce comp porte (décisions Gilles 2026-12-28, verbatim de la discussion) :
+    1. Rail : seul le bouton « Sessions » est retiré (l'emplacement fantôme ne marque le retrait que dans ce comp).
+       Le reste du rail est intact. « Si des informations sont supprimées et qu'elles sont vraiment utiles on les
+       réimplantera ailleurs le temps voulu. »
+    2. « Inviter un agent » est conservé pour son rôle d'origine : ajouter des agents autour de la table ronde.
+    3. « Nouvelle conversation » vit dans la fenêtre de chat de chaque agent : seul clic = reprise sur session vierge ;
+       seuls les fichiers générés par l'agent sont conservés, la conversation est supprimée.
+  Géométries soures : chrome/table ronde = dashboard-native.html ; panneau chat = contrat E06
+  (epic-chat-streaming-fenetre/ux-epic-chat-natif/EXPERIENCE.md — 720 × min(600, 84vh), radius 14, PAS de face-pop,
+  tween 120–180 ms) ; idiome confirmation = modal-confirmation-dossier-non-vide.html (AD-36 : bouton accent + Annuler
+  fantôme, Échap annule). Tokens = DESIGN.md.
+  Décision ouverte portée par ce comp : confirmation avant effacement OU clic nu — voir « Notes de validation »
+  (commutateur en barre de comp, ou ?conf=0 / ?conf=1 ; défaut = confirmation activée).
+  Remplace : sessions-panel-filtres.html (supprimé — filtres/scroll devenus sans objet quand le panneau disparaît).
+-->
+<style>
+:root{
+  --bg:#0F1115;--soft:#14171D;--panel:#1A1E26;--p2:#20242E;--line:#2A2F3B;
+  --text:#E8EBF0;--muted:#9AA3B2;--faint:#5F6878;
+  --accent:#5AA2FF;--deep:#3D7FE8;--glow:#6ED4F5;--softacc:rgba(90,162,255,.13);
+  --green:#7ECF8E;--blue:#6DB3F2;--purple:#B98CF0;--amber:#E5C07B;--red:#E07A7A;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-font-smoothing:antialiased}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font-family:'Inter','Segoe UI',Roboto,sans-serif;font-size:.84rem;line-height:1.5;user-select:none}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:99px;border:2px solid var(--bg)}
+.micro{font-size:.63rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.key{font-family:inherit;background:linear-gradient(180deg,var(--p2),#1a1d25);border:1px solid var(--line);border-bottom:2.5px solid #23272f;border-radius:6px;padding:2.5px 7px;font-size:.64rem;color:var(--muted);font-weight:600}
+
+/* ---- titlebar ---- */
+.titlebar{height:40px;background:var(--soft);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 8px 0 16px;position:relative;z-index:30}
+.logo-mark{width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,var(--deep),var(--glow));box-shadow:0 0 14px rgba(90,162,255,.45);flex-shrink:0}
+.tb-name{margin-left:10px;font-weight:800;font-size:.85rem;letter-spacing:.01em}
+.tb-sub{color:var(--faint);font-size:.72rem;margin-left:6px}
+.wctl{margin-left:auto;display:flex;gap:2px;z-index:1}
+.wbtn{width:42px;height:28px;border-radius:7px;background:none;border:none;color:var(--faint);cursor:pointer;display:grid;place-items:center;transition:.12s}
+.wbtn:hover{background:var(--p2);color:var(--text)}
+.wbtn.close:hover{background:#5a2b2b;color:#ffd9d9}
+.wbtn svg{width:11px;height:11px;stroke:currentColor;stroke-width:1.4;fill:none}
+
+/* ---- app : rail + cockpit ---- */
+.app{display:grid;grid-template-columns:64px 1fr;height:calc(100% - 66px)}
+.rail{background:var(--soft);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:5px}
+.ritem{position:relative;width:42px;height:42px;border-radius:11px;display:grid;place-items:center;color:var(--muted);cursor:pointer;text-decoration:none;transition:.13s;background:none;border:none}
+.ritem svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7;fill:none}
+.ritem:hover{background:var(--p2);color:var(--text)}
+.ritem.on{background:var(--softacc);color:var(--accent)}
+.ritem.on::after{content:'';position:absolute;bottom:-5px;left:50%;transform:translateX(-50%);width:14px;height:3px;border-radius:99px;background:linear-gradient(90deg,var(--deep),var(--glow))}
+.rspacer{flex:1}
+/* emplacement fantôme du bouton Sessions retiré — marqueur de comp, pas un pixel shipped */
+.ghost-slot{border:1.5px dashed var(--line);color:#3d4552;opacity:.5}
+.ghost-slot:hover{opacity:.95;background:none;color:var(--faint)}
+[data-tip]{position:relative}
+[data-tip]:hover::before{content:attr(data-tip);position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);background:var(--p2);border:1px solid var(--line);color:var(--text);font-size:.68rem;font-weight:600;padding:5px 11px;border-radius:8px;white-space:nowrap;z-index:60;box-shadow:0 14px 30px rgba(0,0,0,.4);pointer-events:none}
+
+.main{overflow-y:auto;position:relative;background:radial-gradient(900px 420px at 75% -8%,rgba(90,162,255,.07),transparent 60%),var(--bg)}
+.topbar{display:flex;align-items:center;gap:16px;padding:20px 34px 8px}
+.hello{font-size:1.3rem;font-weight:800;letter-spacing:-.01em}
+.livedot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:pulse 1.6s infinite;margin-right:6px;vertical-align:2px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.hello-sub{color:var(--muted);font-size:.8rem;font-weight:400}
+.searchbox{margin-left:auto;display:flex;align-items:center;gap:9px;width:290px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;color:var(--faint);font-size:.76rem;cursor:text;transition:.15s}
+.searchbox:hover{border-color:#39404f;color:var(--muted)}
+.searchbox .key{margin-left:auto}
+
+.ribbon{display:flex;align-items:center;padding:14px 34px 6px;flex-wrap:wrap}
+.phase{display:flex;align-items:center;gap:7px;font-size:.72rem;color:var(--faint);white-space:nowrap;cursor:pointer;padding:3px 8px;border-radius:99px;transition:.13s}
+.phase:hover{background:var(--p2);color:var(--text)}
+.pdot{width:8px;height:8px;border-radius:50%;background:#333a47;flex-shrink:0}
+.phase.done .pdot{background:var(--green)}
+.phase.done{color:var(--muted)}
+.phase.now{color:var(--text);font-weight:700}
+.phase.now .pdot{background:var(--accent);box-shadow:0 0 10px var(--accent);animation:pulse 1.6s infinite}
+.pconn{flex:0 0 26px;height:1.5px;background:#2b3140;margin:0 4px;border-radius:2px}
+.pconn.done{background:linear-gradient(90deg,rgba(126,207,142,.7),#2b3140)}
+
+.heros{display:grid;grid-template-columns:1.15fr 1fr;gap:16px;padding:16px 34px 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:20px 22px;position:relative;overflow:hidden;transition:.16s}
+.hero-a{cursor:pointer}
+.hero-a:hover{transform:translateY(-2px);border-color:rgba(90,162,255,.5)}
+.hero-a::before{content:'';position:absolute;left:0;top:12%;bottom:12%;width:3px;background:linear-gradient(180deg,var(--deep),var(--glow));border-radius:0 3px 3px 0}
+.card h3{font-size:.98rem;font-weight:800;margin-top:6px;letter-spacing:-.01em}
+.card .sub{color:var(--muted);font-size:.78rem;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.actions{display:flex;align-items:center;gap:9px;margin-top:16px;flex-wrap:wrap}
+.btn-primary{background:linear-gradient(135deg,var(--deep),var(--accent));color:#F4FAFF;font-weight:700;font-size:.8rem;padding:9px 20px;border:none;border-radius:9px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 18px rgba(74,140,240,.35);transition:.14s}
+.btn-primary:hover{filter:brightness(1.08)}
+.btn-primary:active{transform:scale(.97)}
+.pillbtn{background:var(--p2);border:1px solid var(--line);color:var(--muted);font-size:.73rem;padding:6px 15px;border-radius:99px;cursor:pointer;transition:.14s}
+.pillbtn:hover{color:var(--text);border-color:#3a4250}
+.pillbtn:active{transform:scale(.97)}
+.track{height:6px;background:var(--p2);border-radius:99px;margin-top:14px;overflow:hidden}
+.fill{height:100%;width:45%;border-radius:99px;background:linear-gradient(90deg,var(--deep),#6DB3F2)}
+.sprint-meta{display:flex;gap:14px;margin-top:9px;color:var(--muted);font-size:.73rem}
+.sprint-meta b{color:var(--text)}
+
+/* ---- table ronde ---- */
+.stage{position:relative;height:560px;margin:8px 24px 18px;border-radius:16px;overflow:hidden}
+.ringsvg{position:absolute;inset:0;width:100%;height:100%}
+.hub{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:218px;height:218px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:radial-gradient(circle at 35% 30%,#222734,var(--panel) 70%);border:1px solid var(--line);box-shadow:0 0 60px rgba(90,162,255,.12),inset 0 0 40px rgba(0,0,0,.35);cursor:pointer}
+.hub .n{font-size:1.35rem;font-weight:800;letter-spacing:-.02em}
+.hub .d{color:var(--accent);font-weight:700;font-size:.68rem;text-align:center;padding:0 24px}
+.tile{position:absolute;width:182px;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:10px 12px;cursor:pointer;transition:border-color .16s,box-shadow .16s,transform .16s;transform:translate(-50%,-50%)}
+.tile:hover{transform:translate(-50%,calc(-50% - 3px));border-color:#465066}
+.tile.working{border-color:rgba(90,162,255,.6);box-shadow:0 0 22px rgba(90,162,255,.18)}
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#14171D;font-size:.78rem;flex-shrink:0}
+.tile .row{display:flex;align-items:center;gap:10px}
+.tname{font-size:.96rem;font-weight:800;line-height:1.25}
+.task{color:var(--muted);font-size:.7rem;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tstat{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:.64rem;color:var(--faint)}
+.pdotx{width:6px;height:6px;border-radius:50%}
+.tstat.work{color:var(--accent);font-weight:700}
+
+.invitebtn{position:absolute;left:16px;bottom:20px;z-index:6;display:flex;align-items:center;gap:9px;background:var(--panel);border:1.5px dashed rgba(90,162,255,.45);color:var(--accent);font:inherit;font-size:.74rem;font-weight:700;padding:9px 16px;border-radius:99px;cursor:pointer;transition:.16s}
+.invitebtn:hover{background:var(--softacc);border-style:solid;transform:translateY(-2px)}
+.invitebtn:active{transform:scale(.97)}
+.invitebtn.full{color:var(--faint);border-color:var(--line);cursor:default}
+.invopop{position:absolute;left:16px;bottom:66px;z-index:8;width:250px;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:9px;display:none;box-shadow:0 30px 60px rgba(0,0,0,.45)}
+.invopop.show{display:block;animation:seatin .28s cubic-bezier(.22,1.4,.36,1)}
+.invopop .micro{padding:5px 9px 7px}
+.invitemp{display:flex;align-items:center;gap:10px;padding:8px 9px;border-radius:9px;cursor:pointer;transition:.12s;width:100%;background:none;border:none;color:var(--text);font:inherit;text-align:left}
+.invitemp:hover{background:var(--softacc)}
+.invitemp .role{color:var(--muted);font-size:.68rem;display:block}
+.invitemp .demo-tag{margin-left:auto;font-size:.56rem;color:#4a5260;letter-spacing:.1em;text-transform:uppercase;border:1px solid var(--line);border-radius:99px;padding:1px 7px}
+@keyframes seatin{0%{transform:translate(-50%,-50%) scale(.55);opacity:0}84%{transform:translate(-50%,-50%) scale(1.03)}100%{transform:translate(-50%,-50%) scale(1)}}
+.ringsvg ellipse{transition:rx .45s cubic-bezier(.4,0,.2,1),ry .45s cubic-bezier(.4,0,.2,1)}
+.tile.seatmove{transition:left .45s cubic-bezier(.4,0,.2,1),top .45s cubic-bezier(.4,0,.2,1),border-color .16s,box-shadow .16s}
+
+/* ---- barre de statut ---- */
+.statusbar{height:26px;background:var(--soft);border-top:1px solid var(--line);display:flex;align-items:center;padding:0 14px;gap:8px;font-size:.66rem;color:var(--muted)}
+.sdot{width:7px;height:7px;border-radius:50%;background:var(--green)}
+.statusbar .sp{flex:1}
+.comptag{color:#3d4552;letter-spacing:.1em;font-size:.6rem;text-transform:uppercase}
+
+/* ---- panneau chat — contrat E06 : 720 × min(600, 84vh), radius 14, PAS de face-pop ---- */
+.ovl{position:fixed;inset:0;background:rgba(8,10,14,.55);backdrop-filter:blur(3px);z-index:70;display:none;align-items:center;justify-content:center}
+.ovl.show{display:flex}
+.chatpanel{width:min(720px,94vw);height:min(600px,84vh);background:var(--panel);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;box-shadow:0 50px 100px rgba(0,0,0,.5);animation:chatin .16s ease-out}
+@keyframes chatin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.chat-head{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);flex:none}
+.av34{width:34px;height:34px;flex:0 0 34px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:14px;color:#0B1220}
+.hname{font-size:15px;font-weight:800;line-height:1.2}
+.hrole{font-size:11px;color:var(--muted);margin-top:1px}
+.hrole .honesty{color:var(--accent)}
+.hright{margin-left:auto;display:flex;align-items:center;gap:10px}
+.tok{font-size:10.5px;color:var(--faint)}
+.newconv-btn{display:inline-flex;align-items:center;gap:6px;background:var(--p2);border:1px solid var(--line);color:var(--muted);font-family:inherit;font-size:.7rem;font-weight:700;padding:5.5px 13px;border-radius:99px;cursor:pointer;transition:.14s;white-space:nowrap}
+.newconv-btn:hover{color:var(--text);border-color:rgba(90,162,255,.55);background:var(--softacc)}
+.newconv-btn:active{transform:scale(.97)}
+.newconv-btn .plus{color:var(--accent);font-size:.8rem;line-height:1}
+.xbtn{width:28px;height:28px;border-radius:8px;border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:13px}
+.xbtn:hover{background:var(--p2);color:var(--text)}
+
+/* bandeau de confirmation (variante A) — idiome AD-36 : bouton accent + Annuler fantôme, Échap annule */
+.cfirm{display:none;align-items:center;gap:14px;padding:10px 18px;background:var(--soft);border-bottom:1px solid var(--line);flex:none}
+.cfirm.show{display:flex}
+.cfirm-txt{font-size:.75rem;color:var(--muted);line-height:1.45}
+.cfirm-txt b{color:var(--text)}
+.cfirm-txt .draft{color:var(--faint);font-style:italic}
+.cfirm-act{margin-left:auto;display:flex;gap:8px;flex:none}
+.cf-ok{background:linear-gradient(135deg,var(--deep),var(--accent));color:#F4FAFF;border:none;border-radius:8px;padding:7px 16px;font-family:inherit;font-size:.74rem;font-weight:700;cursor:pointer}
+.cf-ok:hover{filter:brightness(1.08)}
+.cf-no{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 13px;font-family:inherit;font-size:.74rem;cursor:pointer}
+.cf-no:hover{background:var(--p2);border-color:var(--faint)}
+
+.cbody{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.cbody::-webkit-scrollbar{width:8px}
+.cbody::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px;border:2px solid var(--panel)}
+.bub{max-width:78%;padding:10px 14px;border-radius:12px;font-size:13px;line-height:1.55}
+.bub.ai{background:var(--p2);border:1px solid var(--line);align-self:flex-start;color:var(--muted)}
+.bub.me{background:linear-gradient(135deg,rgba(61,127,232,.28),rgba(90,162,255,.12));border:1px solid rgba(90,162,255,.4);align-self:flex-end}
+.optcards{display:flex;flex-direction:column;gap:8px;align-self:stretch;margin-top:2px}
+.ocard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer;transition:.13s}
+.ocard:hover{border-color:var(--accent);transform:translateY(-1px)}
+.ocard .t{font-size:12.5px;font-weight:700}
+.ocard .d{font-size:11px;color:var(--muted);margin-top:2px}
+.typing{align-self:flex-start;background:var(--p2);border:1px solid var(--line);border-radius:13px;padding:10px 16px;display:none}
+.typing.show{display:block}
+.typing i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:4px;animation:pulse 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+
+.composer{display:flex;gap:10px;align-items:flex-end;padding:12px 18px;border-top:1px solid var(--line);flex:none}
+.composer textarea{flex:1;background:var(--p2);border:1px solid var(--line);border-radius:99px;padding:9px 16px;color:var(--text);font-family:inherit;font-size:12.5px;outline:none;resize:none;line-height:1.5;min-height:38px;max-height:150px;overflow-y:auto;transition:border-color .15s}
+.composer textarea:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(90,162,255,.14)}
+.composer textarea::placeholder{color:var(--faint)}
+.send{background:linear-gradient(135deg,var(--deep),var(--accent));color:#F4FAFF;border:none;border-radius:8px;padding:8px 18px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.send:hover{filter:brightness(1.08)}
+.chatpanel .pfoot{text-align:right;padding:0 18px 10px;font-size:10.5px;color:var(--faint);flex:none}
+
+.toast{position:fixed;bottom:38px;left:50%;transform:translateX(-50%) translateY(90px);background:var(--p2);border:1px solid var(--accent);color:var(--text);padding:11px 20px;border-radius:11px;font-size:.79rem;transition:.3s;z-index:95;box-shadow:0 50px 60px rgba(0,0,0,.4);max-width:80vw}
+.toast.show{transform:translateX(-50%) translateY(0)}
+
+/* ---- barre de comp + notes de validation ---- */
+.compbar{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:99;background:rgba(15,17,21,.88);border:1px solid var(--line);backdrop-filter:blur(6px);border-radius:99px;padding:4px;display:flex;gap:3px;align-items:center;opacity:.35;transition:.2s}
+.compbar:hover{opacity:1}
+.compbar a{color:var(--muted);font-size:.64rem;text-decoration:none;padding:4px 12px;border-radius:99px;cursor:pointer}
+.compbar a.on{background:var(--softacc);color:var(--text);font-weight:700}
+.confsw{display:flex;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:2px;margin-left:6px}
+.confsw button{background:none;border:none;color:var(--faint);font-family:inherit;font-size:.62rem;font-weight:700;padding:3px 10px;border-radius:99px;cursor:pointer}
+.confsw button.on{background:var(--softacc);color:var(--accent)}
+.notesbtn .dotmark{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:5px;vertical-align:1px}
+
+.notes{position:fixed;top:46px;right:0;bottom:32px;width:390px;max-width:92vw;background:var(--panel);border-left:1px solid var(--line);z-index:85;padding:20px 22px;overflow-y:auto;transform:translateX(100%);transition:transform .25s cubic-bezier(.4,0,.2,1);box-shadow:-30px 0 60px rgba(0,0,0,.35)}
+.notes.show{transform:translateX(0)}
+.notes h2{font-size:.95rem;font-weight:800;margin-bottom:2px}
+.notes .nsub{font-size:.68rem;color:var(--faint);margin-bottom:14px}
+.notes h4{font-size:.63rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin:16px 0 7px}
+.notes p,.notes li{font-size:.75rem;color:var(--muted);line-height:1.55}
+.notes ol,.notes ul{margin-left:16px;display:flex;flex-direction:column;gap:6px}
+.notes b{color:var(--text)}
+.notes code{background:var(--p2);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:.7rem;color:var(--muted)}
+.notes .rec{display:inline-block;background:var(--softacc);border:1px solid var(--accent);color:var(--accent);border-radius:99px;padding:0 8px;font-size:.58rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;vertical-align:1px}
+.notes .warnbox{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 13px;margin-top:8px}
+</style>
+</head>
+<body>
+
+<div class="compbar">
+  <a class="on">Comp · flux conversation — draft validation</a>
+  <a class="notesbtn" id="notesBtn" onclick="toggleNotes()"><span class="dotmark"></span>Notes de validation</a>
+  <span class="confsw" title="Décision ouverte : confirmation avant effacement ou clic nu">
+    <button id="confOn" class="on" onclick="setConf(true)">Confirmation</button>
+    <button id="confOff" onclick="setConf(false)">Clic nu</button>
+  </span>
+</div>
+
+<header class="titlebar">
+  <span class="logo-mark"></span>
+  <span class="tb-name">BMAStudio</span>
+  <span class="tb-sub">BMad Method cockpit · BMAD-UX</span>
+  <div class="wctl">
+    <button class="wbtn" title="Réduire"><svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6"/></svg></button>
+    <button class="wbtn" title="Agrandir"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5"/></svg></button>
+    <button class="wbtn close" title="Fermer"><svg viewBox="0 0 12 12"><line x1="3" y1="3" x2="9" y2="9"/><line x1="9" y1="3" x2="3" y2="9"/></svg></button>
+  </div>
+</header>
+
+<div class="app" id="app">
+  <!-- rail : bouton Sessions RETIRÉ (seul changement) — le fantôme ne marque le trou que dans ce comp -->
+  <aside class="rail" id="rail">
+    <a class="ritem on" data-tip="Table ronde — clic sur un agent : sa fenêtre de discussion s'ouvre"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.4"/><circle cx="3" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/><circle cx="8" cy="3" r="1.5"/><circle cx="8" cy="13" r="1.5"/></svg></a>
+    <a class="ritem" data-tip="Skills & Workflows · écran à venir dans ce comp" onclick="toast('Skills & Workflows — écran à venir dans ce comp ; ici : la palette Ctrl K')"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><path d="M9 11.5h5M11.5 9v5"/></svg></a>
+    <a class="ritem" data-tip="Agents · roster complet — écran à venir dans ce comp" onclick="toast('Vue Agents — écran à venir dans ce comp')"><svg viewBox="0 0 16 16"><circle cx="5.5" cy="5.5" r="2.3"/><path d="M1.8 13c.4-2.5 2-3.8 3.7-3.8S9 10.5 9.4 13"/><circle cx="11.5" cy="6" r="1.8"/></svg></a>
+    <a class="ritem" data-tip="Sprint · Epics — écran à venir dans ce comp" onclick="toast('Kanban Sprint · Epics — écran à venir dans ce comp')"><svg viewBox="0 0 16 16"><rect x="1.5" y="2" width="3.4" height="9" rx="1"/><rect x="6.3" y="2" width="3.4" height="12" rx="1"/><rect x="11.1" y="2" width="3.4" height="7" rx="1"/></svg></a>
+    <a class="ritem ghost-slot" data-tip="Sessions — bouton RETIRÉ (décision Gilles 2026-12-28)" onclick="toast('Le bouton Sessions est retiré : la valeur vit dans les fichiers générés, pas dans l\\'historique des conversations.')"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.4"/></svg></a>
+    <a class="ritem" data-tip="Documents — écran à venir dans ce comp" onclick="toast('Documents — écran à venir dans ce comp')"><svg viewBox="0 0 16 16"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5V5.8z"/><path d="M9 1.8V6h4"/></svg></a>
+    <span class="rspacer"></span>
+    <a class="ritem" data-tip="Réglages" onclick="toast('Réglages — inchangé dans ce comp')"><svg viewBox="0 0 16 16"><path d="M2 5h7M13 5h1M2 8h1M7 8h7M2 11h4M10 11h4"/><circle cx="11" cy="5" r="1.8"/><circle cx="5" cy="8" r="1.8"/><circle cx="8" cy="11" r="1.8"/></svg></a>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="topbar">
+      <div>
+        <span class="hello">Bonsoir, Gilles</span><br>
+        <span class="hello-sub"><span class="livedot"></span><b id="workCount">3</b> agents en cours de travail · Sprint 1 à 45 %</span>
+      </div>
+      <div class="searchbox" onclick="toast('Palette Ctrl K — hors périmètre de ce comp')"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#5F6878" stroke-width="1.8"><circle cx="7" cy="7" r="4.5"/><line x1="10.5" y1="10.5" x2="14" y2="14"/></svg>Rechercher skills, agents…<span class="key">Ctrl K</span></div>
+    </div>
+
+    <div class="ribbon" id="ribbon"></div>
+
+    <section class="heros">
+      <div class="card hero-a" onclick="toast('Story 3.2 — hors périmètre de ce comp')">
+        <div class="micro">Prochaine action · state machine</div>
+        <h3>Story 3.2 — Watcher live sur _bmad-output</h3>
+        <div class="sub">Sofia a découpé l'épic « Sessions » — la suite est prête.</div>
+        <div class="actions">
+          <button class="btn-primary" onclick="event.stopPropagation();toast('Story 3.2 — hors périmètre de ce comp')"><svg width="10" height="10" viewBox="0 0 10 10"><polygon points="2,1 9,5 2,9" fill="#F4FAFF"/></svg>Continuer</button>
+          <button class="pillbtn" onclick="event.stopPropagation();toast('Copier la commande — hors périmètre de ce comp')">Copier la commande</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="micro">Sprint courant · 45 %</div>
+        <h3>Sprint 1 — 7 / 16 stories</h3>
+        <div class="track"><div class="fill"></div></div>
+        <div class="sprint-meta"><span><b>2</b> en review</span><span><b>5</b> à faire</span><span>QA free ✓</span></div>
+      </div>
+    </section>
+
+    <section class="stage" id="stage">
+      <svg class="ringsvg" viewBox="0 0 1200 600" preserveAspectRatio="none">
+        <defs><radialGradient id="hglow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#5AA2FF" stop-opacity=".14"/><stop offset="1" stop-color="#5AA2FF" stop-opacity="0"/></radialGradient></defs>
+        <ellipse cx="600" cy="300" rx="590" ry="350" fill="none" stroke="#232937" stroke-dasharray="4 6"/>
+        <ellipse cx="600" cy="300" rx="330" ry="195" fill="url(#hglow)"/>
+      </svg>
+      <div class="hub" onclick="toast('Vue Agents — écran à venir dans ce comp')"><span class="n">Table ronde</span><span class="d" id="hubStat">● — travaillent · — à la table</span></div>
+    </section>
+  </main>
+</div>
+
+<footer class="statusbar">
+  <span class="sdot"></span>Watcher actif — données à l'instant
+  <span class="sp"></span>
+  <span><span class="key">Esc</span>&nbsp;referme la fenêtre de discussion</span>&nbsp;
+  <span class="comptag">comp validé Gilles 2026-12-28 · transfert Sofia</span>
+</footer>
+
+<!-- panneau chat — géométrie et pile : contrat E06 (pas de face-pop) -->
+<div class="ovl" id="ovl" onclick="if(event.target===this)closeChat()">
+  <div class="chatpanel" id="chatpanel">
+    <div class="chat-head">
+      <span class="av34" id="hAv">W</span>
+      <span>
+        <span class="hname" id="hName">Winston</span>
+        <div class="hrole"><span id="hRole">System Architect</span> · <span class="honesty" id="hHonesty">rien n'est envoyé avant ton premier message</span></div>
+      </span>
+      <span class="hright">
+        <span class="tok" id="hTok" style="display:none"></span>
+        <button class="newconv-btn" onclick="newConversationClick()" title="Repartir d'une session vierge avec cet agent — seuls les fichiers générés sont conservés"><span class="plus">＋</span>Nouvelle conversation</button>
+        <button class="xbtn" onclick="closeChat()">✕</button>
+      </span>
+    </div>
+    <div class="cfirm" id="cfirm">
+      <div class="cfirm-txt" id="cfirmTxt"></div>
+      <div class="cfirm-act">
+        <button class="cf-ok" onclick="doErase()">Effacer la conversation</button>
+        <button class="cf-no" onclick="hideCfirm()">Annuler</button>
+      </div>
+    </div>
+    <div class="cbody" id="cbody"></div>
+    <div class="composer">
+      <textarea id="composer" rows="1" placeholder="Pose ta question…"></textarea>
+      <button class="send" id="sendBtn" onclick="sendMsg()">Envoyer</button>
+    </div>
+    <div class="pfoot">Échap referme · clic hors panneau</div>
+  </div>
+</div>
+
+<div class="toast" id="toastEl"></div>
+
+<!-- notes de validation — le texte qui accompagne le comp pour Gilles (et amène le ticket Sofia) -->
+<aside class="notes" id="notes">
+  <h2>Notes de validation — flux conversation</h2>
+  <div class="nsub">Sally · 2026-12-28 — VALIDÉ par Gilles 2026-12-28, transféré à Sofia (<code>sally-brief-flux-conversation.md</code>). Sources : décisions Gilles de la discussion du jour + contrats E06 / DESIGN.md / AD-36.</div>
+
+  <h4>Ce qui change (décisions Gilles)</h4>
+  <ol>
+    <li><b>Rail : seul le bouton « Sessions » est retiré.</b> Le reste du rail est intact (l'emplacement fantôme ne marque le trou que dans ce comp). Les infos utiles du panneau seront réimplantées ailleurs « le temps voulu » si besoin.</li>
+    <li><b>Table ronde : clic sur un agent → sa fenêtre de discussion s'ouvre directement</b> (déjà le cas dans l'app depuis 2026-12-28 — <code>agent_clic</code>). C'est maintenant le seul point d'entrée des conversations.</li>
+    <li><b>Fenêtre agent : bouton « ＋ Nouvelle conversation »</b> en en-tête — reprend sur une session vierge avec le même agent. Seuls les fichiers générés par l'agent sont conservés (ils vivent sur disque, indépendamment du fil) ; la conversation est supprimée.</li>
+    <li><b>« Inviter un agent » reste</b>, pour son rôle d'origine : ajouter des agents autour de la table (le sélecteur de roster vit ici, plus besoin du panneau Sessions).</li>
+  </ol>
+
+  <h4>Décision ouverte — confirmation ou clic nu ?</h4>
+  <div class="warnbox">
+    <p><span class="rec">Recommandé</span> <b>Variantes A — avec confirmation</b> (défaut de ce comp) : un clic sur « ＋ Nouvelle conversation » avec un fil non vide déploie un bandeau sous l'en-tête — <b>Effacer</b> (bouton accent, idiome AD-36) / <b>Annuler</b>, Échap annule. Appui sur DESIGN.md : « <i>No destructive action on bare click</i> ».</p>
+    <p style="margin-top:8px"><b>Variante B — clic nu</b> : effacement immédiat + toast. Plus rapide, mais contredit la règle DESIGN.md ci-dessus — à acter seulement si Gilles lève explicitement la règle pour ce geste (le fichier étant la vraie valeur, l'enjeu reste faible).</p>
+    <p style="margin-top:8px">Le commutateur en barre de comp bascule d'une variante à l'autre (ou URL <code>?conf=0</code> / <code>?conf=1</code>). À noter dans les deux cas : un fil vide ne déclenche rien — « conversation déjà vierge » (le ledger ne naît qu'au premier envoi) ; et si le composer contient du texte, le bandeau signale que le brouillon est aussi effacé.</p>
+    <p style="margin-top:8px"><b>Tranché par la validation (Gilles 2026-12-28) : variante A — confirmation retenue.</b> DESIGN.md respecté (« no destructive action on bare click »).</p>
+  </div>
+
+  <h4>Impacts contrats — à tracer au ticket (Sofia)</h4>
+  <ul>
+    <li><b>E06 EXPERIENCE.md</b> : le flux d'entrée « Sessions → ＋ Nouvelle conversation → sélecteur d'agent » disparaît, remplacé par table ronde + bouton dans la fenêtre chat ; la spec du panneau Sessions (680×540) et son sélecteur inline ne sont plus portées.</li>
+    <li><b>Ligne d'honnêteté</b> : « session en cours · suivie dans Sessions » / « relisible depuis Sessions » citent le panneau retiré — wording à retravailler (le comp affiche encore le texte du contrat en vigueur).</li>
+    <li><b>Dot du rail Sessions</b> (E06-REQ-03) : sans objet, le bouton n'existe plus.</li>
+    <li><b>Rail shipped</b> : aucun emplacement fantôme — le bouton Sessions disparaît purement et simplement (le slot pointillé de ce comp n'est qu'un marqueur de validation, jamais un pixel shipped).</li>
+    <li><b>En-tête du chat</b> : le contrat place « micro-caption tokens + ✕ » à droite — le nouveau bouton s'insère entre les deux, géométrie d'en-tête à re-pinnner au ticket.</li>
+    <li><b>Anciens ledgers</b> : les vieilles conversations restent sur disque, simplement non listées ; seule la conversation ouverte par « ＋ Nouvelle conversation » est supprimée.</li>
+    <li>Le comp <code>chat-natif.html</code> (E06) garde sa géométrie 720 × min(600, 84vh), radius 14, pas de face-pop — reprise telle quelle ici.</li>
+  </ul>
+
+  <h4>Ce que ce comp remplace</h4>
+  <p><code>sessions-panel-filtres.html</code> (supprimé) — les filtres statut/agents/recherche + le scroll qu'il portait deviennent sans objet dès lors que le panneau Sessions disparaît. C'est ce questionnement — « est-ce que ce panneau est utile ? » — qui a mené aux décisions ci-dessus.</p>
+</aside>
+
+<script>
+/* ---- roster réel du repo (.agents/skills) — mêmes données que dashboard-native.html ---- */
+const AGENTS=[
+ {n:'Mary',   c:'#B98CF0', t:'Marché & concurrents',        w:false, role:'Business Analyst', skills:['deep-recon','market research','PRD input']},
+ {n:'John',   c:'#E5C07B', t:'PRD cockpit — relecture',     w:true,  role:'Product Manager',  skills:['prd','pitch','prototype-plan']},
+ {n:'Winston',c:'#5AA2FF', t:'Arbitrage rendu natif egui/slint', w:true, role:'System Architect', skills:['solution-design','architecture','ADR']},
+ {n:'Sofia',  c:'#7ECF8E', t:'Stories prêtes à découper',   w:false, role:'Product Owner',    skills:['story-slicing','epic-split','board-run']},
+ {n:'Sally',  c:'#6ED4F5', t:'Écran Réglages — comp v2',    w:true,  role:'UX Designer',      skills:['ux-quick','design-direction','ui-audit']},
+ {n:'Amelia', c:'#9AA3B2', t:'Watcher filesystem live',     w:false, role:'Developer',        skills:['bmad-build','code-review']},
+ {n:'Clio',   c:'#F0A6C8', t:'Direction créative — marque', w:false, role:'Creative Director',skills:['brand-identity','voice-bible']},
+ {n:'Nadia',  c:'#C9A2FF', t:'Kit fondateur prêt à relire', w:false, role:'Founder Advisor',  skills:['lean-canvas','pitch-rehearsal']},
+ {n:'Smithy', c:'#D98E5F', t:'Nouveau skill « ingest »',    w:false, role:'Toolsmith',        skills:['build-skill','skill-eval']}
+];
+const CANDIDATES=[{n:'Quinn',c:'#7BD9CF',role:'QA Engineer (démo)'},{n:'Rita',c:'#E88EA6',role:'Data Analyst (démo)'},{n:'Leo',c:'#A9C47F',role:'Growth / Marketing (démo)'}];
+const MAX_SEATS=12;
+/* toastT déclaré tôt : toast() est appelé dès le chargement (setConf). Déclaré plus bas, sa zone
+   mortelle tuait le script au load — et openChat plantait en silence sur chaque clic (bug 2026-12-28). */
+let toastT;
+
+/* ---- ribbon ---- */
+const PHASES=[['Cadrage','done'],['Planification','done'],['Solution','now'],['Implémentation','todo'],['QA','todo'],['Rétro','todo']];
+document.getElementById('ribbon').innerHTML=PHASES.map((p,i)=>{
+  const seg=`<span class="phase ${p[1]}" onclick="toast('Palette pré-filtrée « ${p[0]} » — hors périmètre de ce comp')"><span class="pdot"></span>${p[0]}</span>`;
+  return (i?`<span class="pconn${PHASES[i-1][1]==='done'?' done':''}"></span>`:'')+seg;
+}).join('');
+
+/* ---- table ronde : clic sur une carte = fenêtre de discussion de cet agent ---- */
+const stage=document.getElementById('stage');
+const rings=[...document.querySelectorAll('.ringsvg ellipse')];
+const seats=[];
+let invited=0;
+function makeTile(a){
+  const el=document.createElement('div');
+  el.className='tile'+(a.w?' working':'');
+  el.innerHTML=`<div class="row"><span class="av" style="background:${a.c};box-shadow:0 0 0 2px ${a.c}33">${a.n[0]}</span><div class="tname">${a.n}</div></div>
+    <div class="task">${esc(a.t)}</div>
+    <div class="tstat${a.w?' work':''}"><span class="pdotx" style="${a.w?'background:var(--accent);box-shadow:0 0 6px var(--accent)':'background:#3d4552'}"></span>${a.w?'En cours':'Dispo'}</div>`;
+  el.onclick=()=>openChat(a);
+  stage.appendChild(el);
+  return el;
+}
+function ellipse(n){return { rx:Math.min(26.5+n*.88,44), ry:Math.min(23.5+n*1.02,41) };}
+function layout(newEl){
+  const n=seats.length,{rx,ry}=ellipse(n);
+  rings[0].setAttribute('rx',(rx+7)*12); rings[0].setAttribute('ry',(ry+8)*6);
+  rings[1].setAttribute('rx',Math.max(rx-8,20)*12); rings[1].setAttribute('ry',Math.max(ry-7,14)*6);
+  seats.forEach((s,i)=>{
+    const ang=-Math.PI/2+i*2*Math.PI/n;
+    if(s.el!==newEl)s.el.classList.add('seatmove');
+    s.el.style.left=(50+rx*Math.cos(ang))+'%'; s.el.style.top=(50+ry*Math.sin(ang))+'%';
+  });
+  updateHub();
+}
+function updateHub(){
+  const work=seats.filter(s=>s.a.w).length;
+  document.getElementById('workCount').textContent=work;
+  document.getElementById('hubStat').textContent=`● ${work} travaillent · ${seats.length} à la table${seats.length>=MAX_SEATS?' — complète':''}`;
+}
+AGENTS.forEach(a=>seats.push({a,el:makeTile(a)}));
+layout();
+
+/* ---- « Inviter un agent » — conservé tel quel (rôle d'origine : ajouter des agents à la table) ---- */
+const invBtn=document.createElement('button'); invBtn.className='invitebtn'; stage.appendChild(invBtn);
+const invPop=document.createElement('div'); invPop.className='invopop'; stage.appendChild(invPop);
+function refreshInvite(){
+  const n=seats.length;
+  if(n>=MAX_SEATS){ invBtn.classList.add('full'); invBtn.innerHTML=`<span style="font-size:1rem">—</span> Table complète · ${n}/${MAX_SEATS}`; return }
+  invBtn.classList.remove('full');
+  invBtn.innerHTML='<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7" cy="7" r="6"/><line x1="7" y1="4.2" x2="7" y2="9.8"/><line x1="4.2" y1="7" x2="9.8" y2="7"/></svg>Inviter un agent · '+n+'/'+MAX_SEATS;
+}
+function renderInvPop(){
+  const remaining=CANDIDATES.filter(c=>!seats.some(s=>s.a.n===c.n));
+  invPop.innerHTML='<div class="micro">Candidats au siège</div>'+(remaining.length? remaining.map((c,i)=>
+    `<button class="invitemp" onclick='invite(${i})'><span class="av" style="background:${c.c};width:26px;height:26px;font-size:.7rem">${c.n[0]}</span><span>${c.n}<span class="role">${esc(c.role)}</span></span><span class="demo-tag">démo</span></button>`).join('')
+    : '<div style="padding:8px 12px;font-size:.7rem;color:#4a5260">Tous les candidats de ce comp sont à la table.</div>');
+}
+function invite(i){
+  const c=CANDIDATES.filter(x=>!seats.some(s=>s.a.n===x.n))[i]; if(!c)return;
+  invPop.classList.remove('show');
+  c.t='Vient d\u2019arriver à la table'; c.w=false;
+  c.skills=c.skills||['à découvrir']; /* sans skills, cardsFor plantait à l'ouverture (bug Gilles 2026-12-28) */
+  seats.push({a:c,el:null}); seats[seats.length-1].el=makeTile(c);
+  layout(seats[seats.length-1].el); refreshInvite();
+  toast(`${c.n} a rejoint la table — l'ellipse s'agrandit tout seul`);
+}
+invBtn.onclick=e=>{ e.stopPropagation(); if(invBtn.classList.contains('full'))return; renderInvPop(); invPop.classList.toggle('show'); };
+document.addEventListener('click',e=>{ if(!invPop.contains(e.target)&&!invBtn.contains(e.target))invPop.classList.remove('show') });
+refreshInvite();
+
+/* ---- panneau chat (contrat E06) + « Nouvelle conversation » ---- */
+const ovl=document.getElementById('ovl'), cbody=document.getElementById('cbody');
+const hAv=document.getElementById('hAv'), hName=document.getElementById('hName'), hRole=document.getElementById('hRole'),
+      hHonesty=document.getElementById('hHonesty'), hTok=document.getElementById('hTok'),
+      composer=document.getElementById('composer'), sendBtn=document.getElementById('sendBtn'),
+      cfirm=document.getElementById('cfirm'), cfirmTxt=document.getElementById('cfirmTxt');
+let cur=null;                       /* {a, mode:'idle'|'active', sent, toks} */
+let confOn=new URLSearchParams(location.search).get('conf')!=='0'; /* défaut : confirmation (DESIGN.md « pas d'action destructive au clic nu ») */
+
+function setConf(on){ confOn=on; document.getElementById('confOn').classList.toggle('on',on); document.getElementById('confOff').classList.toggle('on',!on);
+  toast(on?'Variante A — confirmation avant effacement (recommandée, DESIGN.md)':'Variante B — clic nu : effacement immédiat (contredit DESIGN.md — à acter explicitement)'); }
+setConf(confOn); document.getElementById('confOff').classList.toggle('on',!confOn); document.getElementById('confOn').classList.toggle('on',confOn);
+
+const HONESTY_EMPTY="rien n'est envoyé avant ton premier message";
+const HONESTY_LIVE='session en cours · suivie dans Sessions'; /* wording du contrat E06 en vigueur — cite le panneau retiré, à retravailler au ticket */
+
+function cardsFor(a){
+  return `<div class="optcards">
+    <div class="ocard" onclick="prefill('${esc(a.skills[0])}')"><div class="t">▶ Lancer ton skill habituel</div><div class="d">${esc(a.skills[0])} — pré-remplit le composer, jamais d'envoi automatique.</div></div>
+    <div class="ocard" onclick="prefill('statut')"><div class="t">Où en es-tu exactement ?</div><div class="d">Je résume ma progression et mes blocages.</div></div>
+    <div class="ocard" onclick="composer.focus()"><div class="t">Faire autre chose…</div><div class="d">Le composer est à toi.</div></div>
+  </div>`;
+}
+function renderIdle(a){
+  hHonesty.textContent=HONESTY_EMPTY; hTok.style.display='none';
+  composer.placeholder=`Pose ta question à ${a.n}…`;
+  cbody.innerHTML=`<div class="bub ai">Bonsoir Gilles — ${a.n} est là. Pose ta question ou choisis une carte ci-dessous.</div>${cardsFor(a)}`;
+  cbody.scrollTop=0;
+}
+function renderActive(a){
+  hHonesty.textContent=HONESTY_LIVE;
+  hTok.style.display=''; hTok.textContent=`${cur.toks} tok`;
+  composer.placeholder=`Pose ta question à ${a.n}…`;
+  cbody.innerHTML=`
+    <div class="bub me">Arbitrage egui vs slint : où en est-on ?</div>
+    <div class="bub ai">Les deux tiennent la charge pour le cockpit v2. egui garde le tween manuel déjà validé ; slint apporterait un threading propre mais redemande tout le chrome. Mon arbitrage : egui pour P3, réévaluation en P4 avec les mesures réelles.</div>
+    <div class="bub me">Et le streaming dans les bulles ?</div>
+    <div class="bub ai">Caret accent en fin de texte, compteur de tokens dans l'en-tête — contrat E06-REQ-02, déjà couvert. Le texte partiel ne disparaît jamais.</div>`;
+  cbody.scrollTop=cbody.scrollHeight;
+}
+function openChat(a){
+  cur={a, mode:(a.n==='Winston'?'active':'idle'), sent:a.n==='Winston', toks:1240}; /* Winston = exemple de fil en cours (il travaille à la table) */
+  hideCfirm();
+  hAv.textContent=a.n[0]; hAv.style.background=a.c; hAv.style.boxShadow=`0 0 0 2px ${a.c}33`;
+  hName.textContent=a.n; hRole.textContent=a.role;
+  if(cur.mode==='active')renderActive(a); else renderIdle(a);
+  ovl.classList.add('show');
+  setTimeout(()=>composer.focus(),60);
+}
+function closeChat(){ ovl.classList.remove('show'); hideCfirm(); }
+
+function newConversationClick(){
+  if(!cur)return;
+  if(!cur.sent){ toast(`Conversation déjà vierge — rien à effacer. Le fichier ne naît qu'au premier envoi.`); return; }
+  if(confOn){
+    const draft=composer.value.trim();
+    cfirmTxt.innerHTML=`Effacer cette conversation avec <b>${esc(cur.a.n)}</b> ? Le fil est supprimé — les fichiers générés restent sur disque.`+(draft?` <span class="draft">Ton brouillon en cours sera aussi effacé.</span>`:'');
+    cfirm.classList.add('show');
+  } else doErase();
+}
+function hideCfirm(){ cfirm.classList.remove('show'); }
+function doErase(){
+  if(!cur)return;
+  const a=cur.a;
+  cur.mode='idle'; cur.sent=false; cur.toks=0;
+  composer.value='';
+  hideCfirm(); renderIdle(a);
+  toast(`Conversation effacée — les fichiers générés par ${a.n} sont conservés.`);
+}
+
+/* ---- envoi simulé (chaîne de gestes réelle : Entrée envoie, Maj+Entrée saut de ligne) ---- */
+function prefill(s){ composer.value = s==='statut' ? 'Où en es-tu exactement ?' : s; composer.focus(); }
+function sendMsg(){
+  const v=composer.value.trim(); if(!v||!cur)return;
+  composer.value=''; growComposer();
+  hideCfirm();
+  const me=document.createElement('div'); me.className='bub me'; me.textContent=v; cbody.appendChild(me);
+  const t=document.createElement('div'); t.className='typing show'; t.innerHTML='<i></i><i></i><i></i>'; cbody.appendChild(t);
+  cbody.scrollTop=cbody.scrollHeight;
+  if(!cur.sent){ cur.sent=true; hHonesty.textContent=HONESTY_LIVE; }
+  setTimeout(()=>{
+    t.remove();
+    const ai=document.createElement('div'); ai.className='bub ai';
+    ai.textContent = cur.a.n==='Winston'
+      ? 'Bien reçu — je poursuis l\'arbitrage. Le résultat vivra dans les fichiers générés, pas dans ce fil.'
+      : 'Reçu — je regarde ça tout de suite. Ce qui compte vivra dans les fichiers générés.';
+    cbody.appendChild(ai);
+    cur.toks+=120+Math.floor(Math.random()*90); hTok.style.display=''; hTok.textContent=`${cur.toks} tok`;
+    cbody.scrollTop=cbody.scrollHeight;
+  },1100);
+}
+function growComposer(){ composer.style.height='auto'; composer.style.height=Math.min(composer.scrollHeight,150)+'px'; }
+composer.addEventListener('input',growComposer);
+composer.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendMsg(); } });
+
+/* ---- notes + utilitaires ---- */
+function toggleNotes(){ document.getElementById('notes').classList.toggle('show'); }
+function toast(msg){const t=document.getElementById('toastEl'); t.textContent=msg; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),3200)}
+/* toute erreur JS restante devient visible au lieu de mourir en silence */
+window.addEventListener('error',e=>toast('Erreur JS : '+(e.message||'')));
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if(cfirm.classList.contains('show')){ hideCfirm(); return }          /* Échap annule la confirmation — idiome AD-36 */
+    if(document.getElementById('notes').classList.contains('show')){ toggleNotes(); return }
+    if(ovl.classList.contains('show'))closeChat();
+  }
+});
+/* démo QA : ?demo=chat ouvre Winston en fil actif ; ?demo=idle ouvre Mary vierge */
+const demo=new URLSearchParams(location.search).get('demo');
+if(demo==='chat')openChat(AGENTS[2]);
+if(demo==='idle')openChat(AGENTS[0]);
+if(demo==='notes')toggleNotes();
+</script>
+</body>
+</html>
