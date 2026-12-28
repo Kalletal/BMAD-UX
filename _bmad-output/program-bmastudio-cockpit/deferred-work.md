@@ -97,3 +97,4 @@
 - source_plan: `_bmad-output/backlog/bug-parser-config-guillemets-url-invalide-plan.md`
   summary: Lecteur frère non corrigé : `bmad-engine/src/gate.rs::lire_config_plate` lit le même `config.toml` en LECTURE seule (binaire gate-capacité) sans strip — une config quotée à la main y casse encore l'URL (même famille que le bug 5).
   evidence: revue thorough bug 5 (lens intent-alignment R1b ; vérifié : `lire_config_plate` ne fait que trim, aucun strip, aucun test config quotée) ; hors périmètre du ticket (context = `reglages.rs` uniquement) — ticket backlog dédié si Gilles le veut.
+  résolution: 2026-12-28 — RÉSOLU par le ticket 18 (plan `_bmad-output/backlog/bug-gate-capacite-config-quotee-lue-litterale-plan.md`) : `strip_guillemets` porté dans `gate.rs::lire_config_plate` + tests de régression `bmad-engine/tests/gate.rs`. Texte d'origine préservé ; cette slice clos l'entrée — elle ne désigne plus un état réel.

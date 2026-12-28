@@ -475,6 +475,44 @@ fn lecteur_config_plate_format_e05() {
     assert_eq!(mixte.url, URL_DEFAUT);
 }
 
+/// Ticket 18 (GATE-01/GATE-03) — config ÉCRITE entre guillemets (idiome TOML écrit à la main dans
+/// un fichier `.toml`) : le reader gate charge les valeurs SANS guillemets littéraux, exactement
+/// comme l'app depuis `e672a07` (bug 5). Échoue sans le correctif : `"http://…"` lu littéral →
+/// sonde sur URL corrompue → verdict faux « Injoignable » côté binaire gate-capacité.
+#[test]
+fn guillemets_strippes_au_chargement_gate() {
+    let brut = "url = \"http://127.0.0.1:1234/v1\"\ncle_api = \"sk-locale-42\"\ntimeout_s = \"45\"\nmodele = 'qwen4-35b-a3b'\n";
+    let config = lire_config_plate(brut);
+    assert_eq!(config.url, "http://127.0.0.1:1234/v1", "GATE-01 : aucun guillemet littéral");
+    assert_eq!(config.cle_api, "sk-locale-42");
+    assert_eq!(config.timeout_s, 45, "scalaire quoté → même domaine de repli ensuite");
+    assert_eq!(config.modele, "qwen4-35b-a3b", "guillemets simples strippés pareil");
+}
+
+/// Ticket 18 (GATE-02/GATE-04 + limites) — non-régression du strip : valeurs NON quotées
+/// strictement inchangées ; paires mixées/non appariées → littéral ; clés ignorées (GATE-04)
+/// jamais écrasées, même quotées ; `url` vide quotée → défaut du contrat (même domaine que
+/// `url =`).
+#[test]
+fn limites_strip_guillemets_gate() {
+    // GATE-02 : non quoté strictement inchangé (strip no-op sans guillemets).
+    let c = lire_config_plate("url = http://100.122.213.77:1234/v1\nmodele = qwen4-35b-a3b\n");
+    assert_eq!(c.url, "http://100.122.213.77:1234/v1");
+    assert_eq!(c.modele, "qwen4-35b-a3b");
+    // Guillemets MIXÉS (`"x'`) : paire non identique → littéral (jamais de réparation à moitié).
+    let c = lire_config_plate("url = \"http://x'\n");
+    assert_eq!(c.url, "\"http://x'");
+    // GATE-04 : clés ignorées (searxng, mcp_serveur JSON, future) jamais écrasées — même quotées.
+    let c = lire_config_plate(
+        "searxng = 1\nmcp_serveur = {\"nom\":\"sonde\"}\nfuture_cle = \"x\"\nurl = http://127.0.0.1:1234/v1\n",
+    );
+    assert_eq!(c.url, "http://127.0.0.1:1234/v1");
+    // `url` vide quotée (`""`) → strip → vide → défaut du contrat (comme `url =` débrayé).
+    assert_eq!(lire_config_plate("url = \"\"\n").url, URL_DEFAUT);
+    // `timeout_s` quoté invalide → défaut figé (même domaine que le non quoté).
+    assert_eq!(lire_config_plate("timeout_s = \"0\"\n").timeout_s, TIMEOUT_DEFAUT_S);
+}
+
 // --- Régression corpus (E07-REQ-01) ---------------------------------------------------------------------
 
 /// Le corpus versionné tient son contrat : doc ≥ 32k tokens estimés (`est_tokens`), needles

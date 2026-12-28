@@ -71,8 +71,12 @@ impl Default for ConfigGate {
 
 /// Lecteur PUR du format plat E05 (`clé = valeur`, une par ligne, `#` = commentaire) — esprit
 /// EDGE_CORRUPT_FILE de `reglages::parser` : ligne inconnue, champ absent ou valeur invalide ⇒
-/// repli sur le défaut FIGÉ DE CE CHAMP, jamais de panique. Les clés `searxng` / `budget_calibre`
-/// du fichier app sont ignorées (le gate n'en a rien à faire — compatibilité forward).
+/// repli sur le défaut FIGÉ DE CE CHAMP, jamais de panique. Les clés `searxng` / `mcp_serveur` /
+/// `budget_calibre` (ou toute clé future) du fichier app sont ignorées (le gate n'en a rien à
+/// faire — compatibilité forward, GATE-04).
+/// Ticket 18 (famille bug 5) : une paire de guillemets identiques environnants est strippée
+/// ([`strip_guillemets`]) — une config écrite quotée à la main (idiome TOML) se charge
+/// exactement comme une config non quotée, comme l'app depuis `e672a07`.
 pub fn lire_config_plate(brut: &str) -> ConfigGate {
     let mut config = ConfigGate::default();
     for ligne in brut.lines() {
@@ -81,7 +85,9 @@ pub fn lire_config_plate(brut: &str) -> ConfigGate {
             continue;
         }
         let Some((cle, valeur)) = ligne.split_once('=') else { continue };
-        let valeur = valeur.trim();
+        // Ticket 18 — strip défensif d'une paire de guillemets identiques environnants, appliqué
+        // UNIFORMÉMENT aux valeurs après trim avant interprétation (GATE-02 : no-op sans guillemets).
+        let valeur = strip_guillemets(valeur.trim());
         match cle.trim() {
             "url" if !valeur.is_empty() => config.url = valeur.to_owned(),
             "cle_api" => config.cle_api = valeur.to_owned(),
@@ -97,6 +103,29 @@ pub fn lire_config_plate(brut: &str) -> ConfigGate {
         }
     }
     config
+}
+
+/// Strippe une paire de guillemets identiques environnants (`"x"` → `x`) — défensif LECTURE
+/// seule ; côté gate il n'y a AUCUNE écriture (le binaire ne fait que lire la config app).
+/// Volontairement identique à `reglages::strip_guillemets` et `memoire_projet::strip_guillemets`
+/// (même format plat, même esprit de lecture défensive — duplication module-local plutôt que
+/// couplage inter-crates, décision du ticket 18). Guillemets non appariés ou mixés (`"x'`) :
+/// la valeur reste littérale — jamais de réparation à moitié.
+///
+/// Limites documentées (héritées du bug 5) : UNE paire de guillemets identiques environnants,
+/// ASCII (`"`/`'`) — une valeur qui COMMENCE ET FINIT par le même guillemet est indissociable
+/// d'une chaîne quotée ; commentaires en ligne, échappements internes et guillemets non-ASCII
+/// hors contrat (le format plat n'est pas un vrai lecteur TOML — consigné `deferred-work.md`).
+fn strip_guillemets(v: &str) -> &str {
+    if v.len() >= 2 {
+        let bytes = v.as_bytes();
+        let premier = bytes[0];
+        let dernier = bytes[bytes.len() - 1];
+        if (premier == b'"' && dernier == b'"') || (premier == b'\'' && dernier == b'\'') {
+            return &v[1..v.len() - 1];
+        }
+    }
+    v
 }
 
 /// Lit la config app en LECTURE seule (`$XDG_CONFIG_HOME/bma-studio/config.toml`, repli
