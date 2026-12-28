@@ -386,7 +386,9 @@ const AGENTS=[
  {n:'Nadia',  c:'#C9A2FF', t:'Kit fondateur prêt à relire', w:false, role:'Founder Advisor',  skills:['lean-canvas','pitch-rehearsal']},
  {n:'Smithy', c:'#D98E5F', t:'Nouveau skill « ingest »',    w:false, role:'Toolsmith',        skills:['build-skill','skill-eval']}
 ];
-const CANDIDATES=[{n:'Quinn',c:'#7BD9CF',role:'QA Engineer (démo)'},{n:'Rita',c:'#E88EA6',role:'Data Analyst (démo)'},{n:'Leo',c:'#A9C47F',role:'Growth / Marketing (démo)'}];
+/* décision Gilles 2026-12-28 : Quinn/Rita/Leo ne sont pas des démos — ce sont de vrais agents
+   du cast, réifiés dans l'app via `bmod-cast-gilles` (roster + skill-dirs). Tag « (démo) » retiré. */
+const CANDIDATES=[{n:'Quinn',c:'#7BD9CF',role:'QA Engineer'},{n:'Rita',c:'#E88EA6',role:'Data Analyst'},{n:'Leo',c:'#A9C47F',role:'Growth / Marketing'}];
 const MAX_SEATS=12;
 /* toastT déclaré tôt : toast() est appelé dès le chargement (setConf). Déclaré plus bas, sa zone
    mortelle tuait le script au load — et openChat plantait en silence sur chaque clic (bug 2026-12-28). */

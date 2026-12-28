@@ -111,7 +111,14 @@ raccourci clavier nouveau.
 
 ## Plan Change Log
 
-(empty)
+- **2026-12-28 (post-build — décision Gilles)** : Quinn/Rita/Leo réifiés en VRAIS agents — module
+  `.agents/skills/bmod-cast-gilles/roster.toml` + skill-dirs `quinn`/`rita`/`leo` — et dé-tagués au
+  comp (`cockpit-flux-conversation.html`, tag « (démo) » retiré des trois rôles). Roster 9 → 12 :
+  `SEED_BOOT` sème `take(MAX_SEATS)` ⇒ table 12/12 « complète » au boot, pill FAINT, pool vide par
+  contrat (l'invitation reste le chemin d'entrée des futurs modules). Preuve + notes :
+  `_bmad-output/evidence-cast-gilles/`. Si Gilles voulait plutôt les 3 en CANDIDATS invitable avec
+  9 assis (forme du comp), c'est une décision produit sur le semis (matrice gelée `take(MAX_SEATS)`) —
+  à tracer explicitement, pas inventée ici.
 
 ## Review Triage Log
 
