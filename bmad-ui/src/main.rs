@@ -449,7 +449,59 @@ fn ligaturer_racine(racine: std::path::PathBuf) -> LiaisonRacine {
     }
 }
 
+// --- Garde SIGTERM (bug 11 — trace de clôture) ---------------------------------------------------------------
+
+/// Posé par le thread gardien à la réception d'un SIGTERM ; `update()` le lit et performe la
+/// fermeture gracieuse. Statique car le signal arrive HORS boucle d'évènements (aucun évènement
+/// winit sur lequel le pister).
+static SIGTERM_RECU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Contexte UI rangé à la construction de l'app — la garde s'en sert pour réveiller `update()`
+/// par `request_repaint` (même idiome que les pumps de réveil). `None` avant construction :
+/// le drapeau suffit, la première peinture le lira quand même.
+static CTX_UI: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+/// Bloque SIGTERM process-wide (appelé en tête de `main()`, AVANT tout spawn de thread — les
+/// threads suivants héritent du masque). Bug 11 : SIGTERM tuait le processus par défaut SANS que
+/// le moteur n'écrive `session_end`. Un signal bloqué est consommé atomiquement par le `sigwait`
+/// de la garde — aucun gestionnaire de signal, rien d'asynchrone à faire en contexte signal.
+fn bloquer_sigterm() {
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+    }
+}
+
+/// Thread gardien (bug 11) : bloqué sur `sigwait` pour SIGTERM ; à réception, pose le drapeau et
+/// réveille `update()` (fermeture gracieuse → `session_end{raison:"app_exit"}` par session ouverte
+/// → Close viewport). Le premier signal gagne ; les suivants restent pendants (masque persistant)
+/// — pas de double fermeture. Hors périmètre (ticket muet) : SIGINT.
+fn demarrer_garde_sigterm() {
+    std::thread::spawn(|| {
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, libc::SIGTERM);
+            let mut sig: libc::c_int = 0;
+            if libc::sigwait(&set, &mut sig) == 0 && sig == libc::SIGTERM {
+                SIGTERM_RECU.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(ctx) = CTX_UI.get() {
+                    ctx.request_repaint();
+                }
+            }
+        }
+    });
+}
+
 fn main() -> eframe::Result {
+    // Bug 11 — SIGTERM n'est plus une mort silencieuse : bloqué process-wide avant tout spawn
+    // (threads héritiers du masque) ; la garde réveille `update()` qui performe la fermeture
+    // gracieuse (`Quitter` + acquit borné → le moteur écrit `session_end` AVANT son arrêt).
+    bloquer_sigterm();
+    demarrer_garde_sigterm();
+
     // Backlog 16 (REQ-02/03 + décision Gilles 2026-12-27) — la mémoire gagne toujours :
     // `argv[1]` et le repli cwd disparaissent de la résolution racine (l'argument en ligne de
     // commande n'existait que pendant le dev ; le produit final se lance par double-clic ou au
@@ -482,6 +534,8 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native("BMAStudio", options, Box::new(|cc| {
+        // Bug 11 — contexte UI rangé pour la garde SIGTERM (réveil de `update()` par repaint).
+        let _ = CTX_UI.set(cc.egui_ctx.clone());
         // E02-REQ-06 : LE style/Visuals unique du cockpit, posé UNE fois au démarrage et nourri
         // exclusivement des tokens DESIGN.md — cf. `transplanted_visuals`. Aucun rendu écran ne
         // change (tout est peint à la main depuis les mêmes tokens) ; c'est le verrou structurel.
@@ -645,6 +699,9 @@ struct BmaStudioApp {
     /// édition MCP (chips, ajout, retrait, switch web) — même discipline d'identité que
     /// `config_envoyee`/`cle_config` (AD-21), trace distincte de l'écriture disque.
     mcp_envoyee: String,
+    /// Bug 11 — SIGTERM déjà routé vers la fermeture gracieuse (one-shot : les signaux suivants
+    /// restent pendants, le masque process-wide persiste).
+    sigterm_traite: bool,
     /// E10-REQ-01 — cache d'affichage de la couche `Couche::Aperçu` (preview partagée empilée
     /// au-dessus du chat après un clic de lien de bulle). L'état vit dans le module Documents
     /// (relu du disque à chaque vN strictement supérieur — INV-3) ; le shell ne fait que le
@@ -809,6 +866,7 @@ impl BmaStudioApp {
         dash.rescanner(&racine_projet);
         let mut app = Self {
             scroll_offset: 0.0,
+            sigterm_traite: false,
             tip: TipState::default(),
             dash,
             catalog,
@@ -1497,6 +1555,16 @@ struct FacePopPose {
 
 impl eframe::App for BmaStudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Bug 11 — SIGTERM reçu (garde : drapeau + request_repaint) : fermeture gracieuse, MÊME
+        // idiom que ✕/Drop (`Quitter` + acquit borné 3 s — le moteur écrit `session_end` par
+        // session ouverte AVANT son arrêt, E06-REQ-02), puis Close viewport. One-shot
+        // (`sigterm_traite`) ; le Drop qui suit renvoie un second `Quitter` inoffensif.
+        if SIGTERM_RECU.load(std::sync::atomic::Ordering::SeqCst) && !self.sigterm_traite {
+            self.sigterm_traite = true;
+            let _ = self.engine_tx.send(EngineCommand::Quitter);
+            let _ = self.engine_fini.recv_timeout(std::time::Duration::from_secs(3));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         // Backlog 16 — drainage des gestes du panneau projet : stashiés par la peinture du
         // frame PRÉCÉDENT (le shell déstructure `self` APRÈS la peinture — les gestes ne
         // peuvent plus y être routés directement), consommés ici par `std::mem::take`
@@ -2301,6 +2369,13 @@ impl eframe::App for BmaStudioApp {
 /// Drop EST le mécanisme : la fenêtre fermée drop l'app.
 impl Drop for BmaStudioApp {
     fn drop(&mut self) {
+        // Bug 11 (revue quick QR-3) — si le chemin SIGTERM a déjà posté `Quitter` + acquit
+        // (one-shot `sigterm_traite`), ne PAS enchaîner un second wait borné : sur la pathologie
+        // « moteur bloqué > 3 s », la borne totale serait ≈ 6 s sans écrire `session_end` de toute
+        // façon. Le moteur a déjà reçu son Quitter ; le chemin ✕/Drop normal reste inchangé.
+        if self.sigterm_traite {
+            return;
+        }
         let _ = self.engine_tx.send(EngineCommand::Quitter);
         let _ = self.engine_fini.recv_timeout(std::time::Duration::from_secs(3));
     }
@@ -4799,5 +4874,77 @@ mod tests_backlog16 {
             p.erreur
         );
         std::fs::remove_dir_all(&config_ro).ok();
+    }
+
+    /// Bug 11 — garde SIGTERM : module dédié (placement organisationnel, revue quick QR-5).
+    mod bug11_garde_sigterm {
+        use super::*;
+
+        /// Bug 11 — plumbing libc behavior : après `bloquer_sigterm()`, le bit SIGTERM est posé dans
+        /// le masque du thread appelant (interrogé par un `pthread_sigmask` no-op qui rend l'ancien).
+        #[test]
+        fn bloquer_sigterm_pose_le_masque() {
+        bloquer_sigterm();
+        unsafe {
+            let mut vieux: libc::sigset_t = std::mem::zeroed();
+            let mut vide: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut vide);
+            // SIG_BLOCK avec ensemble vide = no-op qui rend le masque courant.
+            libc::pthread_sigmask(libc::SIG_BLOCK, &vide, &mut vieux);
+            assert_eq!(
+                libc::sigismember(&vieux, libc::SIGTERM),
+                1,
+                "SIGTERM dans le masque du thread appelant — le blocage process-wide vient du site \
+                 d'appel en tête de main() avant tout spawn (pinné par le pinning ci-dessous)"
+            );
+            // Hermeticité (revue quick QR-4) : restauration du masque — `--test-threads=1`
+            // réutilise le thread du harnais d'un test à l'autre.
+            libc::pthread_sigmask(libc::SIG_SETMASK, &vieux, std::ptr::null_mut());
+        }
+    }
+
+        /// Bug 11 — glue pinnée en texte source (idiome dépôt `include_str!` — cf. dashboard.rs) :
+        /// le boot bloque + spawnne la garde AVANT `eframe::run_native` ; la garde sigwait puis pose
+        /// le drapeau + repaint ; `update()` route `Quitter` + acquit borné + Close ; le contexte UI
+        /// est rangé. Le guarantee côté moteur est behavioré par integration.rs
+        /// (`shutdown_ecrire_session_end_avant_arret` — handle idle → `session_end{app_exit}`).
+        #[test]
+        fn pinning_sigterm_ritourne_vers_quitter_avec_acquit() {
+        const MAIN: &str = include_str!("main.rs");
+        let i_main = MAIN.find("fn main() -> eframe::Result").expect("main présent");
+        let i_bloque = MAIN.find("bloquer_sigterm();").expect("blocage au boot");
+        let i_garde = MAIN.find("demarrer_garde_sigterm();").expect("garde spawnée au boot");
+        let i_native = MAIN.find("eframe::run_native(").expect("run_native");
+        assert!(i_bloque > i_main && i_bloque < i_native, "blocage SIGTERM avant run_native");
+        assert!(i_garde > i_main && i_garde < i_native, "garde SIGTERM avant run_native");
+        assert!(MAIN.contains("libc::sigwait(&set, &mut sig)"), "sigwait dans la garde");
+        assert!(MAIN.contains("SIGTERM_RECU.store(true"), "la garde pose le drapeau");
+        // Revue quick QR-2 : pin SCOPÉ à la fenêtre de la garde — `ctx.request_repaint();` existe
+        // aussi dans les pumps de réveil ; un assert global ne pourrait pas échouer sur une
+        // régression du câblage garde→repaint.
+        let i_garde_fn = MAIN.find("fn demarrer_garde_sigterm()").expect("garde présente");
+        let fenetre_garde = &MAIN[i_garde_fn..i_garde_fn.saturating_add(1200)];
+        assert!(
+            fenetre_garde.contains("if let Some(ctx) = CTX_UI.get()") && fenetre_garde.contains("ctx.request_repaint();"),
+            "la garde réveille update() (fenêtre gardien)"
+        );
+        assert!(
+            MAIN.contains("let _ = CTX_UI.set(cc.egui_ctx.clone());"),
+            "contexte UI rangé à la construction"
+        );
+        // Le routage vit en tête d'`update()` — fenêtre bornée pour ne pas matcher le module tests.
+        let i_update = MAIN.find("fn update(&mut self, ctx: &egui::Context").expect("update présent");
+        let fenetre = &MAIN[i_update..i_update.saturating_add(4000)];
+        assert!(
+            fenetre.contains("if SIGTERM_RECU.load(std::sync::atomic::Ordering::SeqCst) && !self.sigterm_traite"),
+            "update lit le drapeau (one-shot)"
+        );
+        assert!(fenetre.contains("EngineCommand::Quitter"), "update route Quitter");
+        assert!(
+            fenetre.contains("recv_timeout(std::time::Duration::from_secs(3))"),
+            "acquit borné 3 s (idiome ✕/Drop)"
+        );
+        assert!(fenetre.contains("egui::ViewportCommand::Close"), "Close viewport après acquit");
+        }
     }
 }
