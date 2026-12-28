@@ -28,10 +28,3 @@ dé-tagués au comp ET réifiés en vrais agents du produit :
   tour le font) — un boot propre, lui, sème les 12.
 - Vérification visuelle via computer-use-linux (règle AGENTS.md) ; fenêtre laissée ouverte pour
   Gilles.
-
-## Retrait (même journée, demande Gilles)
-
-Gilles a demandé le retrait des trois agents le même jour (2026-12-28) : module
-`bmod-cast-gilles` et skill-dirs `quinn`/`rita`/`leo` supprimés du disque — le roster repasse à 9,
-table 9/12 au boot (`02-post-retrait-9.png`). Le comp reste dé-tagué (intention de cast, pas un tag
-« démo »). La capture `01` est conservée comme historique du run 12/12.
