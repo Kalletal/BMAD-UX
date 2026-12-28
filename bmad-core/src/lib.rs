@@ -38,7 +38,7 @@ pub mod ticket_tree;
 pub mod wire;
 
 pub use ledger::{
-    ecrire_ligne, kind, lire_lignes, relire_fil, resume_session, Cloture, Details, Ligne,
+    ecrire_ligne, kind, lire_lignes, relire_fil, resume_session, tour_non_termine, Cloture, Details, Ligne,
     NoteRelecture, RelectureLigne, ResumeSession, Usage as UsageLedger, VERSION as LEDGER_VERSION,
 };
 pub use roster::{hue_avatar, parser_roster, scanner_roster, Membre, RosterError, RosterScan};

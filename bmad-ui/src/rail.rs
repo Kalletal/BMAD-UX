@@ -3030,8 +3030,21 @@ pub fn decision_clic_ligne(
 /// SUR PREUVE — vrai ssi `vivantes` prouve un handle ouverte pour LA clé du panneau (E09-REQ-11/12,
 /// Design Notes « clic ligne vivante »). Pur : le shell ne fige JAMAIS `true` ici (AD-19 — gardé
 /// par `lier_panneau_vivant_possession_creee_sur_preuve`).
-pub fn lier_panneau_vivant(etat: &mut super::chat::EtatChat, vivantes: &[SessionVivante]) {
+///
+/// Bug 13 — la glu porte aussi la phase : handle vivant PROUVÉ ET tour non terminé au ledger
+/// (`bmad_core::tour_non_termine` — dernière ligne commitée = message utilisateur, aucune ligne
+/// terminale) ⇒ le panneau reprend en `Phase::Attente` (trois points pulsés + « ■ Arrêter », le
+/// MÊME état qu'après un envoi) ; les Deltas suivants basculent en `Streaming`. Jamais de Repos
+/// silencieux pendant un tour vivant (F-DEMO-09) ; sans preuve handle, Repos conservé.
+pub fn lier_panneau_vivant(
+    etat: &mut super::chat::EtatChat,
+    vivantes: &[SessionVivante],
+    tour_non_termine: bool,
+) {
     etat.session_creee = vivantes.iter().any(|v| v.cle == etat.session_cle);
+    if etat.session_creee && tour_non_termine {
+        etat.phase = super::chat::Phase::Attente;
+    }
 }
 
 #[cfg(test)]
@@ -3122,16 +3135,42 @@ mod tests_glue_pures {
         let vivantes = vec![SessionVivante { cle: "principale".to_owned(), id: "id-a".to_owned() }];
         // Panneau lié à la clé prouvée → session_creee posé.
         let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
-        lier_panneau_vivant(&mut etat, &vivantes);
+        lier_panneau_vivant(&mut etat, &vivantes, false);
         assert!(etat.session_creee, "preuve présente → session_creee posé");
         // Panneau lié à une clé SANS preuve → jamais posé (jamais de faux « en cours »).
         let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "autre");
-        lier_panneau_vivant(&mut etat, &vivantes);
+        lier_panneau_vivant(&mut etat, &vivantes, false);
         assert!(!etat.session_creee, "pas de preuve → pas de session_creee");
         // Aucune vivante → jamais posé.
         let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
-        lier_panneau_vivant(&mut etat, &[]);
+        lier_panneau_vivant(&mut etat, &[], false);
         assert!(!etat.session_creee);
+    }
+
+    /// Bug 13 (finding F-DEMO-09) — discriminant relink-mid-stream : preuve handle + tour non
+    /// terminé ⇒ Attente (« ■ Arrêter » disponible, jamais de Repos silencieux pendant un tour
+    /// vivant). Contrat pinné sur les cas négatifs (revue bug 13 F6) : sans DOUBLE preuve, le
+    /// relink ne pose JAMAIS `Attente` — la phase reste celle que la relecture du ledger laisse
+    /// (`EtatChat::nouveau` ⇒ `Repos`) ; ce que le test pinne est l'absence d'`Attente` non
+    /// prouvé, jamais une « conservation » d'une phase préexistante (flux réel : le bras
+    /// `Relier` recreate toujours l'état frais — INV-2, le handle prouve).
+    #[test]
+    fn lier_panneau_vivant_phase_sur_deux_preuves() {
+        use super::super::chat::Phase;
+        let vivantes = vec![SessionVivante { cle: "principale".to_owned(), id: "id-a".to_owned() }];
+        // Relink pendant un tour vivant : les DEUX preuves ⇒ Attente (pas de Repos silencieux).
+        let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
+        lier_panneau_vivant(&mut etat, &vivantes, true);
+        assert!(matches!(etat.phase, Phase::Attente), "tour vivant prouvé → Attente");
+        // Relink sur handle idle : tour terminé ⇒ jamais d'Attente (faux « en cours » refusé).
+        let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
+        lier_panneau_vivant(&mut etat, &vivantes, false);
+        assert!(matches!(etat.phase, Phase::Repos), "idle prouvé → jamais d'Attente");
+        // Ledger « tour non terminé » MAIS handle mort : pas de preuve ⇒ jamais d'Attente
+        // (le ledger seul ne prouve rien — crash = lignes sans terminale, handle disparu).
+        let mut etat = super::super::chat::EtatChat::nouveau("a", "A", "", false, "principale");
+        lier_panneau_vivant(&mut etat, &[], true);
+        assert!(matches!(etat.phase, Phase::Repos), "handle mort → jamais d'Attente même si ledger muet");
     }
 
     /// E09-REQ-08 : une session détient un handle ouverte → SEUL son dot s'allume ; l'autre

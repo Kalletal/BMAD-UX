@@ -1,0 +1,5 @@
+{"v":1,"ts":"2026-12-28T09:53:06+01:00","kind":"session_start","agent":"sonde","modele":"sonde-e11"}
+{"v":1,"ts":"2026-12-28T09:53:06+01:00","kind":"message","role":"user","contenu":"tour long preuve bug 13","tour":1,"tentative":1}
+{"v":1,"ts":"2026-12-28T09:53:34+01:00","kind":"message","role":"assistant","contenu":"mot de flux pour prouver le creux d'appel outil ","tour":1,"tentative":1}
+{"v":1,"ts":"2026-12-28T09:53:34+01:00","kind":"turn_done","tokens_est":16,"ttft_ms":10002,"budget":16384,"appels":1}
+{"v":1,"ts":"2026-12-28T09:54:02+01:00","kind":"session_end","raison":"app_exit"}

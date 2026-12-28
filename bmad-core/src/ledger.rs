@@ -171,6 +171,27 @@ pub fn kind(ligne: &serde_json::Value) -> Option<&str> {
     ligne.get("kind").and_then(|k| k.as_str())
 }
 
+/// Bug 13 — lecture déterministe « le tour vit-il encore sur ce handle ? » : la DERNIÈRE ligne
+/// commitée est une ligne de TOUR NON CLOS — message utilisateur (tour démarré, aucune ligne
+/// terminale), OU ligne commitée EN PLEIN tour avant sa terminale : `tool_call` (écrit AVANT le
+/// dispatch, E08-REQ-19), `tool_result` (après exécution), `compactage` (milieu de tour).
+/// Les terminales `turn_done`/`turn_abort`/`turn_error`/`session_end` ne s'écrivent qu'à FIN de
+/// tour : leur absence (handle vivant) = tour vivant — y compris dans le creux d'appel d'outil
+/// que F-DEMO-09 cite nominallement (revue bug 13 F1 : le prédicat initial « user seul »
+/// retombait en Repos silencieux dès qu'une ligne tool/compactage secommittait entre-temps).
+/// Pure et défensive (mêmes garde `kind`/`as_str` que le parser) : sert de PREUVE au relink
+/// d'un panneau sur une ligne vivante (jamais de Repos silencieux pendant un tour vivant).
+pub fn tour_non_termine(lignes: &[serde_json::Value]) -> bool {
+    match lignes.last() {
+        Some(v) => match kind(v) {
+            Some("message") => v.get("role").and_then(|r| r.as_str()) == Some("user"),
+            Some("tool_call") | Some("tool_result") | Some("compactage") => true,
+            _ => false,
+        },
+        None => false,
+    }
+}
+
 // --- E06-REQ-03 : résumé de session PUR + reconstruction du fil (relecture INV-3) --------------------
 //
 // Deux sources, deux rôles (Design Notes du plan S2) : le ledger prouve le PASSÉ (terminée /
@@ -526,6 +547,47 @@ mod tests {
 
     fn v(json: &str) -> serde_json::Value {
         serde_json::from_str(json).unwrap()
+    }
+
+    /// Bug 13 — `tour_non_termine` : dernière ligne commitée = message utilisateur ⇒ tour non
+    /// clos (relink-mid-stream) ; toute ligne terminale (`turn_done`/`turn_abort`/`turn_error`),
+    /// une ligne assistant (partiel), `session_end` ou liste vide ⇒ clos. Discriminant du relink.
+    #[test]
+    fn tour_non_termine_preuve_relink() {
+        let user = v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"q","tour":1}"#);
+        let done = v(r#"{"v":1,"ts":"t","kind":"turn_done","tokens_est":1,"ttft_ms":0,"budget":16384}"#);
+        let abort = v(r#"{"v":1,"ts":"t","kind":"turn_abort","texte_recu":0}"#);
+        let erreur = v(r#"{"v":1,"ts":"t","kind":"turn_error","cause":"x","texte_recu":0}"#);
+        let assistant = v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"a","tour":1}"#);
+        let partiel = v(r#"{"v":1,"ts":"t","kind":"message","role":"assistant","contenu":"p","tour":1,"partiel":true}"#);
+        let end = v(r#"{"v":1,"ts":"t","kind":"session_end","raison":"app_exit"}"#);
+        assert!(tour_non_termine(&[user.clone()]), "user seul = tour démarré non clos");
+        assert!(tour_non_termine(&[assistant.clone(), user.clone()]), "le dernier fait gagne");
+        assert!(!tour_non_termine(&[user.clone(), done]), "turn_done clos le tour");
+        assert!(!tour_non_termine(&[user.clone(), abort]), "turn_abort clos le tour");
+        assert!(!tour_non_termine(&[user.clone(), erreur]), "turn_error clos le tour");
+        assert!(!tour_non_termine(&[user.clone(), partiel]), "partiel assistant = commit en FIN de tour (annulation/erreur) ⇒ clos");
+        assert!(!tour_non_termine(&[user.clone(), end.clone()]), "session_end après user ⇒ handle clos (crash AE-2) ⇒ pas preuve");
+        assert!(!tour_non_termine(&[]), "vide ⇒ pas de tour");
+    }
+
+    /// Bug 13 revue F1 — le creux d'appel d'outil (F-DEMO-09 nominallement) : entre deux rondes
+    /// modèle le moteur committe `tool_call` (AVANT dispatch) puis `tool_result`, et le
+    /// compactage se commit en plein tour — ces lignes en DERNIÈRE position prouvent tout aussi
+    /// un tour vivant (handle prouvé séparément). Sans ce bras, le relink retombait en Repos
+    /// silencieux exactement dans le scénario que le ticket cite.
+    #[test]
+    fn tour_non_termine_lignes_mi_tour() {
+        let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let user = v(r#"{"v":1,"ts":"t","kind":"message","role":"user","contenu":"q","tour":1}"#);
+        let tool_call = v(r#"{"v":1,"ts":"t","kind":"tool_call","tour":1,"appel":1,"nom":"read_file","cible":"x"}"#);
+        let tool_result = v(r#"{"v":1,"ts":"t","kind":"tool_result","tour":1,"appel":1,"nom":"read_file","statut":"ok","extrait":"","octets":1}"#);
+        let compactage = v(r#"{"v":1,"ts":"t","kind":"compactage","tour":1,"appel":2,"methode":"resume","avant_est":100,"apres_est":40,"tokens_gagnes":60}"#);
+        let start = v(r#"{"v":1,"ts":"t","kind":"session_start","agent":"a","modele":"m"}"#);
+        assert!(tour_non_termine(&[user.clone(), tool_call.clone()]), "tool_call en dernier = creux d'appel, tour vivant");
+        assert!(tour_non_termine(&[tool_call, tool_result.clone()]), "tool_result entre deux rondes = tour vivant");
+        assert!(tour_non_termine(&[user.clone(), compactage.clone()]), "compactage en plein tour = tour vivant");
+        assert!(!tour_non_termine(&[start]), "session_start seul = aucun tour jamais lancé");
     }
 
     /// Résumé nominal : agent/modèle/date du premier `session_start`, messages (partials compris),

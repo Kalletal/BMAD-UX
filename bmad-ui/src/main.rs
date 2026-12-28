@@ -1276,16 +1276,19 @@ impl BmaStudioApp {
 /// (INV-3 : lecture directe, jamais de store) : fil relu en K4 (3e temps de l'arc, composer
 /// actif). Utilisé par la reprise (`Reprendre`, clé = l'id du ledger) et par la réouverture
 /// d'une ligne vivante dont le panneau est lié ailleurs (`Rouvrir`, Design Notes du plan).
+/// Renvoie en second les lignes BRUTES relues : le bras `Relier` en tire la preuve « tour non
+/// terminé » (`bmad_core::tour_non_termine`, bug 13) ; `Reprendre` les ignore (ligne morte).
 fn chat_li_a_son_ledger(
     racine_projet: &std::path::Path,
     roster: &[bmad_core::Membre],
     id: &str,
     agent: &str,
     cle: &str,
-) -> chat::EtatChat {
+) -> (chat::EtatChat, Vec<serde_json::Value>) {
     let chemin = racine_projet.join("_bmad-output").join("chat").join(format!("{id}.jsonl"));
     let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
-    let fil = bmad_core::relire_fil(&bmad_core::lire_lignes(&brut));
+    let lignes = bmad_core::lire_lignes(&brut);
+    let fil = bmad_core::relire_fil(&lignes);
     let membre = roster.iter().find(|m| m.code == agent);
     let skill_sur_disque = membre
         .map(|m| racine_projet.join(".agents").join("skills").join(&m.skill).is_dir())
@@ -1294,7 +1297,7 @@ fn chat_li_a_son_ledger(
     let role_affiche = membre.map(|m| m.title.clone()).unwrap_or_default();
     let mut etat_chat = chat::EtatChat::nouveau(agent, &nom_affiche, &role_affiche, skill_sur_disque, cle);
     chat::appliquer_relecture(&mut etat_chat, &fil, id);
-    etat_chat
+    (etat_chat, lignes)
 }
 
 /// E06 — identité de la config d'inférence envoyée au moteur (`Configurer`) : url/clé/timeout_s
@@ -2332,8 +2335,11 @@ impl eframe::App for BmaStudioApp {
                     rail::DecisionClicLigne::Relier { cle } => {
                         let roster =
                             bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
-                        let mut etat_chat = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
-                        rail::lier_panneau_vivant(&mut etat_chat, &sessions.vivantes);
+                        let (mut etat_chat, lignes) = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
+                        // Bug 13 — relink pendant un tour vivant : handle vivant PROUVÉ ET
+                        // dernière ligne ledger = message utilisateur (aucune terminale) ⇒
+                        // Attente (« ■ Arrêter »), jamais de Repos silencieux en plein tour.
+                        rail::lier_panneau_vivant(&mut etat_chat, &sessions.vivantes, bmad_core::tour_non_termine(&lignes));
                         *chat = Some(etat_chat);
                         nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
                     }
@@ -2344,7 +2350,7 @@ impl eframe::App for BmaStudioApp {
                     rail::DecisionClicLigne::Reprendre { cle, commande } => {
                         let roster =
                             bmad_core::scanner_roster(&racine_projet.join(".agents").join("skills")).membres;
-                        let etat_chat = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
+                        let (etat_chat, _lignes) = chat_li_a_son_ledger(racine_projet, &roster, &id, &agent, &cle);
                         *chat = Some(etat_chat);
                         let _ = engine_tx.send(commande);
                         nav.pousser_si_absent(rail::Couche::Chat); // E14-REQ-04 — push horodaté.
