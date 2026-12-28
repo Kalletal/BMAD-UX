@@ -119,6 +119,10 @@ raccourci clavier nouveau.
   `_bmad-output/evidence-cast-gilles/`. Si Gilles voulait plutôt les 3 en CANDIDATS invitable avec
   9 assis (forme du comp), c'est une décision produit sur le semis (matrice gelée `take(MAX_SEATS)`) —
   à tracer explicitement, pas inventée ici.
+- **2026-12-28 (retrait — demande Gilles)** : Quinn/Rita/Leo retirés du disque le même jour
+  (module `bmod-cast-gilles` + skill-dirs `quinn`/`rita`/`leo` supprimés) — roster 9, table 9/12 au
+  boot ; l'invitation reste le chemin d'entrée des futurs modules. Comp dé-tagué conservé (intention
+  de cast). Preuve : `_bmad-output/evidence-cast-gilles/`.
 
 ## Review Triage Log
 
