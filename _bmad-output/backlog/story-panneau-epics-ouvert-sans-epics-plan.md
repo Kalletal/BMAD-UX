@@ -1,6 +1,6 @@
 ---
 title: "Le panneau épics s'ouvre et reste ouvert même sans épic ni projet en cours"
-type: story
+type: feature
 ticket: '15'
 created: '2026-12-28'
 status: done
