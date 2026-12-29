@@ -62,3 +62,12 @@ au profit du widget enregistré en dernier (« In tie, pick last = topmost »,
 croix ensuite. Preuve : `18-pastille-avant-croix.png` → `19-apres-clic-croix-fix.png`
 (pastille supprimée, hint revenu) et `20-saisie-apres-croix.png` (clic champ +
 saisie toujours OK).
+
+## Correctif suivant — vignette dépassant le liseré (2026-12-29)
+
+La vignette occupait toute la hauteur de la pastille et était dessinée après le
+liseré : elle le recouvrait en haut et en bas. Correctif (unique site de
+peinture des pastilles, valable pour toutes les images) : vignette réduite de
+4 px sur tous les côtés et liseré retracé après la vignette. Preuve :
+`21-pastille-lisere.png` et zoom `21b-zoom-pastille.png` — liseré visible sur
+les quatre côtés.

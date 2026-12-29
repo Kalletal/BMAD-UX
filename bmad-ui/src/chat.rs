@@ -2070,13 +2070,17 @@ fn peindre_composer(
                 // TOUJOURS enregistré (jamais sous `hovered()`).
                 let rect_pastille = Rect::from_min_size(pos2(x, y_centre - taille_vig * 0.5), egui::vec2(taille_vig + 28.0 * p, taille_vig));
                 ui.painter().rect_filled(rect_pastille, CornerRadius::same(6), teinte(super::P2, alpha));
-                ui.painter().rect_stroke(rect_pastille, CornerRadius::same(6), Stroke::new(1.2 * p, teinte(super::BLANC_DOUX, alpha)), egui::StrokeKind::Inside);
-                let rect_vig = Rect::from_min_size(pos2(rect_pastille.min.x + 4.0 * p, rect_pastille.min.y), egui::vec2(taille_vig, taille_vig));
+                // Vignette RÉDUITE de 4 px sur TOUS les côtés (demande Gilles
+                // 2026-12-29) : avant, elle touchait le haut et le bas de la
+                // pastille et recouvrait le liseré blanc. Le liseré est retracé
+                // APRÈS la vignette pour qu'il reste visible sur tout le contour.
+                let rect_vig = Rect::from_min_size(pos2(rect_pastille.min.x + 4.0 * p, rect_pastille.min.y + 4.0 * p), egui::vec2((taille_vig - 8.0 * p).max(8.0 * p), (taille_vig - 8.0 * p).max(8.0 * p)));
                 if let Some(tex) = vignette_texture(ui.ctx(), &img_clone) {
                     ui.painter().image(tex.id(), rect_vig, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 } else {
                     ui.painter().rect_filled(rect_vig, CornerRadius::same(4), teinte(super::SOFT, alpha));
                 }
+                ui.painter().rect_stroke(rect_pastille, CornerRadius::same(6), Stroke::new(1.2 * p, teinte(super::BLANC_DOUX, alpha)), egui::StrokeKind::Inside);
                 let rect_x = Rect::from_min_size(pos2(rect_pastille.min.x + 4.0 * p + taille_vig + 4.0 * p, rect_pastille.min.y + (taille_vig - 18.0 * p) * 0.5), egui::vec2(18.0 * p, 18.0 * p));
                 let c = teinte(super::BLANC_DOUX, alpha);
                 ui.painter().line_segment([rect_x.min + egui::vec2(4.0 * p, 4.0 * p), rect_x.max - egui::vec2(4.0 * p, 4.0 * p)], Stroke::new(1.4 * p, c));
