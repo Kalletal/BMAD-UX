@@ -1773,13 +1773,25 @@ fn peindre_bulle(
     }
 }
 
+/// Cache des textures décodées : sans lui, chaque cadre redécode le PNG depuis
+/// les octets (mesuré 2026-12-29 : 14,1 ms/cadre avec une pastille contre
+/// 0,7 ms sans — la latence de frappe venait de là). Clé = (hash octets,
+/// variante de taille) ; le `TextureHandle` garde la texture en vie.
+fn cache_textures() -> &'static std::sync::Mutex<std::collections::HashMap<(u64, u32), egui::TextureHandle>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(u64, u32), egui::TextureHandle>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
 fn vignette_texture_grande(ctx: &egui::Context, img: &ImageJointe, max_w: f32) -> Option<egui::TextureHandle> {
+    let cle = (fnv(&img.octets), max_w.to_bits());
+    if let Some(tex) = cache_textures().lock().ok()?.get(&cle) { return Some(tex.clone()); }
     let decoded = image::load_from_memory(&img.octets).ok()?;
     let scale = (max_w / decoded.width() as f32).min(240.0 / decoded.height() as f32).min(1.0);
     let w = ((decoded.width() as f32 * scale).max(1.0)) as u32; let h = ((decoded.height() as f32 * scale).max(1.0)) as u32;
     let rgba = decoded.resize(w, h, image::imageops::FilterType::Triangle).to_rgba8();
     let pixels: Vec<egui::Color32> = rgba.pixels().map(|px| egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], px[3])).collect();
-    Some(ctx.load_texture(&format!("bulle_image-{:x}", fnv(&img.octets)), egui::ColorImage { size: [w as usize, h as usize], pixels }, Default::default()))
+    let tex = ctx.load_texture(&format!("bulle_image-{:x}-{max_w}", fnv(&img.octets)), egui::ColorImage { size: [w as usize, h as usize], pixels }, Default::default());
+    if let Ok(mut c) = cache_textures().lock() { c.insert(cle, tex.clone()); }
+    Some(tex)
 }
 
 /// Fin du fil : salutation canned + cartes (K0), trois points pulsés (K1), ligne rouge +
@@ -2096,9 +2108,14 @@ fn peindre_composer(
         ui.painter().galley(pos2(x0, y_centre - g.size().y * 0.5), g, teinte(super::FAINT, alpha));
     }
     if focus {
-        ui.ctx().request_repaint(); // clignotement du curseur
+        // Clignotement à 1,1 s : repeindre au prochain basculement seulement —
+        // un request_repaint() inconditionnel forçait un cadre complet en
+        // continu (latence de frappe, diagnostic 2026-12-29). Les événements
+        // clavier réveillent l'app immédiatement, sans attendre le délai.
         let t = ui.ctx().input(|i| i.time);
-        if t % 1.1 < 0.55 {
+        let phase = t % 1.1;
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(if phase < 0.55 { 0.55 - phase } else { 1.1 - phase }));
+        if phase < 0.55 {
             ui.painter().line_segment([pos2(curseur_x, y_centre - 8.0 * p), pos2(curseur_x, y_centre + 8.0 * p)], Stroke::new(1.5 * p, teinte(super::TEXT, alpha)));
         }
     }
@@ -2201,10 +2218,14 @@ fn lire_image_presse_papiers() -> Option<ImageJointe> {
 }
 fn fnv(b: &[u8]) -> u64 { let mut h: u64 = 0xcbf29ce484222325; for x in b { h ^= *x as u64; h = h.wrapping_mul(0x100000001b3); } h }
 fn vignette_texture(ctx: &egui::Context, img: &ImageJointe) -> Option<egui::TextureHandle> {
+    let cle = (fnv(&img.octets), 0u32); // variante « pastille 32 px »
+    if let Some(tex) = cache_textures().lock().ok()?.get(&cle) { return Some(tex.clone()); }
     let decoded = image::load_from_memory(&img.octets).ok()?.resize(32, 32, image::imageops::FilterType::Triangle).to_rgba8();
     let (w, h) = decoded.dimensions();
     let pixels: Vec<egui::Color32> = decoded.pixels().map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])).collect();
-    Some(ctx.load_texture(&format!("vignette-{:x}", fnv(&img.octets)), egui::ColorImage { size: [w as usize, h as usize], pixels }, Default::default()))
+    let tex = ctx.load_texture(&format!("vignette-{:x}", fnv(&img.octets)), egui::ColorImage { size: [w as usize, h as usize], pixels }, Default::default());
+    if let Ok(mut c) = cache_textures().lock() { c.insert(cle, tex.clone()); }
+    Some(tex)
 }
 fn envoyer_segments(etat: &mut EtatChat, gestes: &mut GestesChat) {
     let parts = parts_des_segments(&etat.segments);
@@ -3472,13 +3493,41 @@ mod tests {
         assert!(matches!(&parts[2], bmad_engine::PartEnvoyee::Texte(t) if t == "B"));
         assert!(matches!(&parts[3], bmad_engine::PartEnvoyee::Image(i) if i.mime == "image/jpeg"));
     }
+    /// Banc de latence du cadre (diagnostic Gilles 2026-12-29) : temps moyen
+    /// d'un cadre peindre_chat avec une pastille image vs sans. Ignoré par
+    /// défaut (mesure, pas une assertion de seuil) : `cargo test -- --ignored
+    /// bench_cadre_composer --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_cadre_composer() {
+        let octets = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bmad-engine/tests/fixtures/gate-capacite/probe-vision.png")).unwrap();
+        let mesure = |avec_image: bool| {
+            let ctx = egui::Context::default();
+            let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 700.0));
+            let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
+            let mut etat = EtatChat::nouveau("w", "Winston", "", true, SESSION_CLE);
+            etat.segments = vec![Segment::Texte("Analyse cette image".into())];
+            if avec_image { etat.segments.push(Segment::Image(ImageJointe { octets: octets.clone(), mime: "image/png".into() })); etat.segments.push(Segment::Texte(String::new())); }
+            let run = |ctx: &egui::Context, etat: &mut EtatChat| {
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events: vec![], ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| { let _ = peindre_chat(ui, rect, etat, "modele-test", true, 1.0, None, None, false); });
+                });
+            };
+            for _ in 0..20 { run(&ctx, &mut etat); }
+            let t0 = std::time::Instant::now();
+            for _ in 0..100 { run(&ctx, &mut etat); }
+            t0.elapsed().as_secs_f64() * 10.0 // ms par cadre (100 cadres)
+        };
+        println!("cadre SANS image : {:.3} ms/cadre", mesure(false));
+        println!("cadre AVEC pastille : {:.3} ms/cadre", mesure(true));
+    }
     #[test]
     fn budget_refuse_sans_geste_et_conserve_segments() {
         let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         etat.segments = vec![Segment::Image(ImageJointe { octets: vec![1], mime: "image/png".into() })];
         // budget 100 < 1024 (image) : la garde pure du refus
         assert!(estimation_segments(&etat.segments) > 100);
-        let mut gestes = GestesChat::default();
+        let gestes = GestesChat::default();
         if estimation_segments(&etat.segments) > 100 { etat.ligne_mutee = Some(W_BUDGET_IMAGES.to_owned()); }
         assert!(gestes.envoyer.is_none() && gestes.envoyer_parts.is_empty());
         assert_eq!(etat.ligne_mutee.as_deref(), Some(W_BUDGET_IMAGES));

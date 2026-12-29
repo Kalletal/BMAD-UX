@@ -71,3 +71,13 @@ peinture des pastilles, valable pour toutes les images) : vignette réduite de
 4 px sur tous les côtés et liseré retracé après la vignette. Preuve :
 `21-pastille-lisere.png` et zoom `21b-zoom-pastille.png` — liseré visible sur
 les quatre côtés.
+
+## Correctif suivant — latence de frappe (2026-12-29)
+
+Oui, introduite par les modifications : `vignette_texture` redédecodait le PNG
+depuis les octets à chaque cadre. Banc headless `bench_cadre_composer` :
+**14,15 ms/cadre avec une pastille contre 0,73 ms sans**. Correctif : cache des
+textures décodées (clé = hash des octets + variante de taille, pastilles et
+bulles) et `request_repaint_after` cadencé sur le clignotement au lieu d'un
+repaint continu. Après : **0,76 ms/cadre avec pastille**. Preuve visuelle :
+`22-saisie-fluide.png`.
