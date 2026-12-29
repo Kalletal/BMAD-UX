@@ -38,7 +38,8 @@ pub mod ticket_tree;
 pub mod wire;
 
 pub use ledger::{
-    ecrire_ligne, kind, lire_lignes, relire_fil, resume_session, tour_non_termine, Cloture, Details, Ligne,
+    ecrire_ligne, kind, lire_lignes, relire_fil, resume_session, tour_non_termine, Cloture, ContenuLedger,
+    Details, Ligne, PartLedger,
     NoteRelecture, RelectureLigne, ResumeSession, Usage as UsageLedger, VERSION as LEDGER_VERSION,
 };
 pub use roster::{hue_avatar, parser_roster, scanner_roster, Membre, RosterError, RosterScan};
@@ -46,8 +47,8 @@ pub use skill::{parse_skill, read_skill, scan_skills_dir, EntryScan, ParseError,
 pub use sse::{Frame, ParseurSse};
 pub use ticket_tree::{load_ticket_tree, Epic, Initiative, TicketEntry, TicketKind, TicketState, TicketTree, TreeError};
 pub use wire::{
-    erreur_depuis_payload, fusionner_tool_calls, ChunkFlux, ErreurFluxWire, FonctionDeltaWire, FonctionWire,
-    MessageFonctionWire, MessageToolCallWire, MessageWire, OptionsFlux, RequeteGate, RequeteResume,
-    RequeteTour,
-    ToolCallAccumule, ToolCallDeltaWire, ToolSpecWire, Usage,
+    erreur_depuis_payload, fusionner_tool_calls, ContenuWire, ChunkFlux, ErreurFluxWire, FonctionDeltaWire,
+    FonctionWire, ImageUrlWire, MessageFonctionWire, MessageToolCallWire, MessageWire, OptionsFlux,
+    PartWire, RequeteGate, RequeteResume, RequeteTour, ToolCallAccumule, ToolCallDeltaWire, ToolSpecWire,
+    Usage,
 };

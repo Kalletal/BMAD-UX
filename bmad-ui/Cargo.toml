@@ -28,7 +28,9 @@ libc = "0.2"
 # décodage PNG/JPEG pour la texture d'aperçu — même précédent que libc : le crate EST déjà dans
 # l'arbre verrouillé (tiré par eframe/arboard), on ne fait qu'en promouvoir les features utiles.
 # default-features désactivées : ni rayon, ni pile default-formats complète — png + jpeg seulement.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+rfd = "0.17.2"
+arboard = { version = "3", features = ["wayland-data-control"] }
 
 # Slice S2 (E05-REQ-03/04/05) — ping GET /v1/models côté Rust (cibles http LAN : LM Studio
 # local / LM Link). E15 S1 (AD-27) — feature `rustls-tls` ADDITIVE : HTTPS pur Rust pour le

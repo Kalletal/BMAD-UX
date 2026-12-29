@@ -872,10 +872,10 @@ fn fermer_garder_brouillon(
     ancienne: chat::EtatChat,
     brouillons: &mut std::collections::HashMap<String, String>,
 ) {
-    if ancienne.composer.trim().is_empty() {
+    if chat::segments_vides(&ancienne.segments) {
         brouillons.remove(&ancienne.agent_code);
     } else {
-        brouillons.insert(ancienne.agent_code.clone(), ancienne.composer.clone());
+        brouillons.insert(ancienne.agent_code.clone(), ancienne.texte_composer());
     }
 }
 
@@ -901,7 +901,7 @@ fn restaurer_brouillon(
     brouillons: &mut std::collections::HashMap<String, String>,
 ) {
     if let Some(d) = brouillons.remove(&etat.agent_code) {
-        etat.composer = d;
+        etat.segments = chat::segments_depuis_texte(&d);
     }
 }
 
@@ -985,11 +985,20 @@ fn effacer_ledger_courant(racine: &std::path::Path, session_id: Option<&str>) ->
             format!("session_id invalide comme nom de fichier de ledger : {id:?}"),
         ));
     }
-    match std::fs::remove_file(chemin_ledger_conversation(racine, id)) {
+    let res = match std::fs::remove_file(chemin_ledger_conversation(racine, id)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
+    };
+    if res.is_ok() {
+        // INV-4 : dossier d'images du même session_id, ensemble.
+        match std::fs::remove_dir_all(racine.join("_bmad-output").join("chat").join(id)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
     }
+    res
 }
 
 /// Reset sur une session vierge — miroir de la branche `None` d'`ouvrir_discussion_agent`
@@ -2537,7 +2546,7 @@ impl eframe::App for BmaStudioApp {
         if let Some(texte) = gestes.prefill.take() {
             // Clic carte-suggestion = PRÉ-REMPLIT + focus du composer, JAMAIS d'envoi auto (INV-1).
             if let Some(etat_chat) = chat.as_mut() {
-                etat_chat.composer = texte;
+                etat_chat.segments = chat::segments_depuis_texte(&texte);
                 etat_chat.focus_composer = true;
             }
         }
@@ -5266,7 +5275,7 @@ mod tests_bug14 {
         ));
 
         // Commentaire non envoyé dans A.
-        chat.as_mut().unwrap().composer = "mon brouillon A".into();
+        chat.as_mut().unwrap().segments = chat::segments_depuis_texte("mon brouillon A");
 
         // B demandé : A est FERMÉ (brouillon sauvegardé), B neuf avec clé unique.
         ouvrir_discussion_agent(&mut chat, &mut nav, "m", &tx, racine, &b, &mut brouillons, &mut compteur_cles);
@@ -5282,7 +5291,7 @@ mod tests_bug14 {
         ouvrir_discussion_agent(&mut chat, &mut nav, "m", &tx, racine, &a, &mut brouillons, &mut compteur_cles);
         assert_eq!(chat.as_ref().unwrap().agent_code, "agent-a");
         assert_eq!(chat.as_ref().unwrap().session_cle, "principale-3");
-        assert_eq!(chat.as_ref().unwrap().composer, "mon brouillon A", "brouillon en place au retour");
+        assert_eq!(chat::texte_des_segments(&chat.as_ref().unwrap().segments), "mon brouillon A", "brouillon en place au retour");
         assert!(brouillons.is_empty(), "brouillon consommé — jamais reservi");
         assert!(matches!(
             rx.try_recv(),
@@ -5291,7 +5300,7 @@ mod tests_bug14 {
 
         // Même agent : CONTINUE E06 — pas de recréation, composeur intact, aucune commande.
         ouvrir_discussion_agent(&mut chat, &mut nav, "m", &tx, racine, &a, &mut brouillons, &mut compteur_cles);
-        assert_eq!(chat.as_ref().unwrap().composer, "mon brouillon A");
+        assert_eq!(chat::texte_des_segments(&chat.as_ref().unwrap().segments), "mon brouillon A");
         assert!(rx.try_recv().is_err());
     }
 
@@ -5319,7 +5328,7 @@ mod tests_bug14 {
     fn remplacer_fenetre_sauvegarde_le_brouillon() {
         let mut brouillons: HashMap<String, String> = HashMap::new();
         let mut chat = Some(chat::EtatChat::nouveau("agent-a", "A", "", false, chat::SESSION_CLE));
-        chat.as_mut().unwrap().composer = "brouillon en place".to_owned();
+        chat.as_mut().unwrap().segments = chat::segments_depuis_texte("brouillon en place");
         remplacer_fenetre(&mut chat, &mut brouillons);
         assert!(chat.is_none(), "la fenêtre ouverte est retirée avant remplacement");
         assert_eq!(
@@ -5354,8 +5363,16 @@ mod tests_nouvelle_conversation {
         std::fs::write(&cible, "{\"session_start\"}\n").unwrap();
         std::fs::write(&autre, "autre\n").unwrap();
         std::fs::write(&genere, "fichier généré\n").unwrap();
+        let dir_courant = racine.join("_bmad-output").join("chat").join("20261228-120000-ab12");
+        let dir_autre = racine.join("_bmad-output").join("chat").join("20261228-110000-cd34");
+        std::fs::create_dir_all(&dir_courant).unwrap();
+        std::fs::create_dir_all(&dir_autre).unwrap();
+        std::fs::write(dir_courant.join("a.png"), b"img").unwrap();
+        std::fs::write(dir_autre.join("b.png"), b"img").unwrap();
         effacer_ledger_courant(&racine, Some("20261228-120000-ab12")).unwrap();
         assert!(!cible.exists(), "le seul ledger courant disparaît");
+        assert!(!dir_courant.exists(), "le dossier d'images du courant disparaît ensemble");
+        assert!(dir_autre.exists(), "le dossier d'images de l'autre session survit");
         assert!(autre.exists(), "l'autre conversation est intacte");
         assert!(genere.exists(), "les fichiers générés survivent (INV-4)");
         // Absent = repart vierge quand même (REQ-05) ; aucun envoi = rien à supprimer.
@@ -5379,11 +5396,11 @@ mod tests_nouvelle_conversation {
         let mut chat = Some(chat::EtatChat::nouveau("agent-a", "A", "rôle", true, chat::SESSION_CLE));
         {
             let etat = chat.as_mut().unwrap();
-            etat.bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+            etat.bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 });
             etat.session_id = Some("20261228-120000-ab12".into());
             etat.session_creee = true;
             etat.tokens_affiches = Some(42);
-            etat.composer = "brouillon effacé".into();
+            etat.segments = chat::segments_depuis_texte("brouillon effacé");
             etat.confirmation_effacement = true;
         }
         assert_eq!(effacer_conversation_confirmee(&mut chat, &racine, &tx, "m", &mut brouillons, &mut compteur_cles).unwrap(), true);
@@ -5393,7 +5410,7 @@ mod tests_nouvelle_conversation {
         assert!(etat.bulles.is_empty() && !etat.session_creee && etat.session_id.is_none(), "session vierge (REQ-08)");
         assert_eq!(etat.tokens_affiches, None, "aucun compteur de tokens (INV-2)");
         assert_eq!(etat.phase, chat::Phase::Repos, "aucune pulsation accent (INV-2)");
-        assert!(etat.composer.is_empty() && brouillons.is_empty(), "brouillon effacé et purgé (REQ-07)");
+        assert!(chat::segments_vides(&etat.segments) && brouillons.is_empty(), "brouillon effacé et purgé (REQ-07)");
         assert_eq!(etat.honnetete(), chat::W_RIEN_ENVOYE, "ligne d'honnêteté pré-premier-message");
         assert!(matches!(
             rx.try_recv(),
@@ -5451,11 +5468,11 @@ mod tests_nouvelle_conversation {
     #[test]
     fn traiter_nouvelle_conversation_applique_la_decision() {
         let mut etat = chat::EtatChat::nouveau("agent-a", "A", "", true, chat::SESSION_CLE);
-        etat.composer = "brouillon".into();
+        etat.segments = chat::segments_depuis_texte("brouillon");
         traiter_nouvelle_conversation(&mut etat);
         assert!(etat.signal_deja_vierge && !etat.confirmation_effacement, "vierge → signal");
-        assert_eq!(etat.composer, "brouillon", "brouillon préservé sur fil vierge (REQ-06)");
-        etat.bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+        assert_eq!(chat::texte_des_segments(&etat.segments), "brouillon", "brouillon préservé sur fil vierge (REQ-06)");
+        etat.bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 });
         traiter_nouvelle_conversation(&mut etat);
         assert!(etat.confirmation_effacement && !etat.signal_deja_vierge, "fil non vide → bandeau");
         etat.phase = chat::Phase::Streaming;

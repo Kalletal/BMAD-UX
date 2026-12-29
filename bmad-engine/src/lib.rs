@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bmad_core::{
-    ecrire_ligne, erreur_depuis_payload, fusionner_tool_calls, read_skill, ParseurSse, ChunkFlux, Details,
+    ecrire_ligne, erreur_depuis_payload, fusionner_tool_calls, read_skill, ParseurSse, ChunkFlux, ContenuLedger, ContenuWire, Details, PartLedger, PartWire,
     Frame, Ligne, MessageToolCallWire, MessageWire, RequeteResume, RequeteTour, ToolCallDeltaWire,
     Usage,
 };
@@ -155,7 +155,7 @@ pub enum EngineCommand {
     RetirerServeurMcp { serveur: String },
     /// Un tour : assemblage → gate budget → POST SSE. `texte: None` = « Réessayer » le tour en
     /// cours (même `tour`, `tentative`+1, message utilisateur jamais dupliqué — AD-3).
-    Envoyer { session: String, texte: Option<String> },
+    Envoyer { session: String, texte: Option<String>, parts: Vec<PartEnvoyee> },
     /// Demande d'arrêt ; agit sur le stream (AD-3) ; acquitté par [`EngineEvent::TourAnnule`].
     Annuler { session: String },
     /// E08 S4 (AD-13) — décision explicite sur une sortie destructrice en attente. `approbation`
@@ -170,6 +170,70 @@ pub enum EngineCommand {
     Quitter,
 }
 
+/// Une part d'envoi UI -> moteur (ordre d'insertion conservé).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartEnvoyee { Texte(String), Image(ImageEnvoyee) }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageEnvoyee { pub octets: Vec<u8>, pub mime: String }
+/// Coût budget fixe par image (décision 2026-12-29, avant facteur de sécurité).
+pub const COUT_IMAGE_TOKENS: usize = 1024;
+const VERSION_LEDGER: u8 = 1;
+fn extension_mime(mime: &str) -> Option<&'static str> { match mime { "image/png" => Some("png"), "image/jpeg" => Some("jpg"), "image/webp" => Some("webp"), _ => None } }
+pub fn reference_image(octets: &[u8], mime: &str) -> Option<String> {
+    let ext = extension_mime(mime)?;
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new(); h.update(octets);
+    Some(format!("{:x}.{ext}", h.finalize()))
+}
+fn encode_base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        out.push(T[(b[0] >> 2) as usize] as char);
+        out.push(T[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 { T[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(b[2] & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+pub const MAX_IMAGE_OCTETS: usize = 16 * 1024 * 1024;
+fn nom_plat_ok(n: &str) -> bool { !n.is_empty() && !n.contains('/') && !n.contains('\\') && !n.contains("..") }
+fn mime_sniffe(o: &[u8]) -> Option<&'static str> {
+    if o.starts_with(&[0x89, b'P', b'N', b'G']) { Some("image/png") }
+    else if o.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("image/jpeg") }
+    else if o.len() >= 12 && &o[0..4] == b"RIFF" && &o[8..12] == b"WEBP" { Some("image/webp") }
+    else { None }
+}
+/// Copie les images sous `_bmad-output/chat/<session-id>/<ref>` ; échec = Err (tour non démarré).
+pub fn copier_images(racine: &std::path::Path, session_id: &str, parts: &[PartEnvoyee]) -> Result<Vec<PartLedger>, String> {
+    if !nom_plat_ok(session_id) { return Err(format!("session_id invalide : {session_id:?}")); }
+    let dir = racine.join("_bmad-output").join("chat").join(session_id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("dossier images inaccessible : {e}"))?;
+    let mut out = Vec::new();
+    let mut ecrites: Vec<std::path::PathBuf> = Vec::new();
+    let res = (|| -> Result<Vec<PartLedger>, String> {
+        for part in parts {
+            match part {
+                PartEnvoyee::Texte(t) => out.push(PartLedger::text(t.clone())),
+                PartEnvoyee::Image(img) => {
+                    if img.octets.len() > MAX_IMAGE_OCTETS { return Err("image trop lourde (16 Mo max)".to_owned()); }
+                    let Some(sniff) = mime_sniffe(&img.octets) else { return Err("octets image non reconnus (PNG/JPEG/WebP)".to_owned()); };
+                    if sniff != img.mime { return Err(format!("MIME déclaré {} ≠ octets sniffés {sniff}", img.mime)); }
+                    let Some(r) = reference_image(&img.octets, &img.mime) else { return Err(format!("format image non supporté : {}", img.mime)); };
+                    if !nom_plat_ok(&r) { return Err("référence image invalide".to_owned()); }
+                    let dest = dir.join(&r);
+                    std::fs::write(&dest, &img.octets).map_err(|e| format!("copie image impossible : {e}"))?;
+                    ecrites.push(dest);
+                    out.push(PartLedger::image(r));
+                }
+            }
+        }
+        Ok(out)
+    })();
+    if res.is_err() { for f in &ecrites { let _ = std::fs::remove_file(f); } }
+    res
+}
 /// Cause d'échec typée d'un tour — famille `CasEchec` de `ping.rs` étendue par le moteur
 /// (+`ErreurFlux`, +`CoupeInattendue`) ; le code est citable au ledger et à l'écran.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -507,8 +571,9 @@ impl LedgerWriter {
         Ok(Self { fichier })
     }
 
-    fn ecrire(&mut self, ts: String, details: Details) {
-        let ligne = ecrire_ligne(&Ligne::nouvelle(ts, details));
+    fn ecrire(&mut self, ts: String, details: Details) { self.ecrire_v(ts, VERSION_LEDGER, details); }
+    fn ecrire_v(&mut self, ts: String, v: u8, details: Details) {
+        let ligne = ecrire_ligne(&Ligne::nouvelle_avec_version(ts, v, details));
         if ligne.is_empty() {
             return;
         }
@@ -722,9 +787,9 @@ async fn boucle_commandes(
                     pousser_etats_mcp(&registre, &evt_tx);
                 });
             }
-            EngineCommand::Envoyer { session, texte } => {
+            EngineCommand::Envoyer { session, texte, parts } => {
                 let bornes = mcp::McpBornes::depuis(&options);
-                let Some(state) = preparer_envoi(&registre, &session, texte, &evt_tx, &bornes).await else { continue };
+                let Some(state) = preparer_envoi(&registre, &session, texte, parts, &evt_tx, &bornes).await else { continue };
                 let config = registre.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 // AD-15 — watch FRAIS par tour : créé ici, synchronement, avant le premier poll
                 // possible de la tâche — un `Annuler` drainé avant ce poll ne peut plus être
@@ -825,7 +890,7 @@ async fn shutdown(registre: &Registre, evt_tx: &mpsc::Sender<EngineEvent>, borne
 /// lignes `message` SEULES, dans l'ordre du fichier (le system prompt est EXCLU — assemblé à
 /// chaque tour) ; `tour_max` = dernier tour vu (le prochain envoi continue la numérotation).
 /// Lignes corrompues déjà écartées par `lire_lignes` ; message sans rôle écarté isolément.
-fn charger_historique(lignes: &[serde_json::Value]) -> (Vec<MessageWire>, u32) {
+fn charger_historique_racine(lignes: &[serde_json::Value], racine: Option<&std::path::Path>, session_id: &str) -> (Vec<MessageWire>, u32) {
     let mut historique = Vec::new();
     let mut tour_max = 0u32;
     for ligne in lignes {
@@ -840,12 +905,35 @@ fn charger_historique(lignes: &[serde_json::Value]) -> (Vec<MessageWire>, u32) {
         if !matches!(role, "user" | "assistant") {
             continue;
         }
-        // E2 : ignorer lignes sans contenu textuel.
-        let contenu = ligne.get("contenu").and_then(|c| c.as_str()).unwrap_or("");
-        if contenu.is_empty() {
+        if let Some(arr) = ligne.get("contenu").and_then(|c| c.as_array()) {
+            let mut parts = Vec::new();
+            let mut texte_concat = String::new();
+            for part in arr {
+                match part.get("type").and_then(|t| t.as_str()) {
+                    Some("text") => { if let Some(t) = part.get("text").and_then(|t| t.as_str()) { texte_concat.push_str(t); if !t.is_empty() { parts.push(PartWire::text(t)); } } }
+                    Some("image") => {
+                        let mime = part.get("ref").and_then(|r| r.as_str()).and_then(|r| match r.rsplit('.').next() { Some("png") => Some("image/png"), Some("jpg") => Some("image/jpeg"), Some("webp") => Some("image/webp"), _ => None });
+                        if let (Some(r), Some(root), Some(mime)) = (part.get("ref").and_then(|r| r.as_str()), racine, mime) {
+                            if nom_plat_ok(r) {
+                                if let Ok(octets) = std::fs::read(root.join("_bmad-output").join("chat").join(session_id).join(r)) {
+                                    parts.push(PartWire::image_url(format!("data:{mime};base64,{}", encode_base64(&octets))));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if role == "user" && parts.iter().any(|x| x.image_url.is_some()) {
+                historique.push(MessageWire::user_parts(parts));
+            } else if !texte_concat.is_empty() {
+                historique.push(MessageWire { role: role.to_owned(), content: ContenuWire::Texte(texte_concat), tool_calls: None, tool_call_id: None });
+            }
             continue;
         }
-        historique.push(MessageWire { role: role.to_owned(), content: contenu.to_owned(), tool_calls: None, tool_call_id: None });
+        let contenu = ligne.get("contenu").and_then(|c| c.as_str()).unwrap_or("");
+        if contenu.is_empty() { continue; }
+        historique.push(MessageWire { role: role.to_owned(), content: ContenuWire::Texte(contenu.to_owned()), tool_calls: None, tool_call_id: None });
     }
     (historique, tour_max)
 }
@@ -881,6 +969,7 @@ async fn preparer_envoi(
     registre: &Registre,
     session: &str,
     texte: Option<String>,
+    parts_envoyees: Vec<PartEnvoyee>,
     evt_tx: &mpsc::Sender<EngineEvent>,
     bornes: &mcp::McpBornes,
 ) -> Option<Arc<Session>> {
@@ -933,7 +1022,7 @@ async fn preparer_envoi(
             Some(fid) => {
                 let chemin = registre.racine.join("_bmad-output").join("chat").join(format!("{fid}.jsonl"));
                 let brut = std::fs::read_to_string(&chemin).unwrap_or_default();
-                let (historique, tour_init) = charger_historique(&bmad_core::lire_lignes(&brut));
+                let (historique, tour_init) = charger_historique_racine(&bmad_core::lire_lignes(&brut), Some(&registre.racine), &fid);
                 (fid, historique, tour_init)
             }
             None => (nouveau_session_id(registre), Vec::new(), 0),
@@ -995,8 +1084,34 @@ async fn preparer_envoi(
     }
 
     let state = registre.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(session)?.clone();
+    // Images : copie AVANT tout ledger message / tour — échec = tour non démarré.
+    let a_images = parts_envoyees.iter().any(|p| matches!(p, PartEnvoyee::Image(_)));
+    let ledger_parts: Option<Vec<PartLedger>> = if a_images && texte.is_some() {
+        match copier_images(&registre.racine, &state.id, &parts_envoyees) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                publier(evt_tx, EngineEvent::TourErreur { session: session.to_owned(), tour: *state.tour.lock().unwrap_or_else(|e| e.into_inner()) + 1, cause: CauseEchec::ErreurFlux { code: "image_copie".to_owned(), message: e } });
+                return None;
+            }
+        }
+    } else { None };
+    let wire_parts: Vec<PartWire> = if a_images {
+        parts_envoyees.iter().map(|p| match p {
+            PartEnvoyee::Texte(t) => PartWire::text(t.clone()),
+            PartEnvoyee::Image(img) => PartWire::image_url(format!("data:{};base64,{}", img.mime, encode_base64(&img.octets))),
+        }).collect()
+    } else { Vec::new() };
 
     match texte {
+        Some(texte) if ledger_parts.is_some() => {
+            let tour = { let mut t = state.tour.lock().unwrap_or_else(|e| e.into_inner()); *t += 1; *t };
+            *state.tentative.lock().unwrap_or_else(|e| e.into_inner()) = 1;
+            state.historique.lock().unwrap_or_else(|e| e.into_inner()).push(MessageWire::user_parts(wire_parts));
+            let (ts, _) = maintenant_local();
+            state.ledger.lock().unwrap_or_else(|e| e.into_inner()).ecrire_v(ts, 2, Details::Message {
+                role: "user".to_owned(), contenu: ContenuLedger::Parts(ledger_parts.unwrap()), tour, tentative: Some(1), partiel: None, interrompu: None,
+            });
+        }
         Some(texte) => {
             let tour = {
                 let mut t = state.tour.lock().unwrap_or_else(|e| e.into_inner());
@@ -1010,7 +1125,7 @@ async fn preparer_envoi(
                 ts,
                 Details::Message {
                     role: "user".to_owned(),
-                    contenu: texte,
+                    contenu: ContenuLedger::Texte(texte),
                     tour,
                     tentative: Some(1),
                     partiel: None,
@@ -1076,7 +1191,7 @@ fn est_message(m: &MessageWire) -> usize {
         .as_ref()
         .map(|calls| calls.iter().map(|c| est_tokens(&c.function.arguments)).sum())
         .unwrap_or(0);
-    est_tokens(&m.content) + args
+    est_tokens(&m.content.texte()) + m.nb_images() * COUT_IMAGE_TOKENS + args
 }
 
 /// AD-21 point 4 — compte CORRIGÉ du contexte envoyé : (messages assemblés + specs outils) ×
@@ -1279,7 +1394,7 @@ fn appliquer_resume(contexte: &[MessageWire], coupe: usize, texte: &str) -> Vec<
     }
     nouveau.push(MessageWire {
         role: "system".to_owned(),
-        content: format!("résumé compacté de l'historique ancien :\n{texte}"),
+        content: ContenuWire::Texte(format!("résumé compacté de l'historique ancien :\n{texte}")),
         tool_calls: None,
         tool_call_id: None,
     });
@@ -1499,7 +1614,7 @@ async fn tour(
         // éventuellement compacté : les appels suivants repartent du contexte compacté (état
         // LOCAL au tour — `session.historique` et le ledger restent intacts, INV-3).
         if !travail_charge {
-            travail.push(MessageWire { role: "system".to_owned(), content: system.clone(), tool_calls: None, tool_call_id: None });
+            travail.push(MessageWire { role: "system".to_owned(), content: ContenuWire::Texte(system.clone()), tool_calls: None, tool_call_id: None });
             travail.extend(historique.iter().cloned());
             travail_charge = true;
         }
@@ -1556,7 +1671,7 @@ async fn tour(
                     let debut_old = debut_compactable(&travail);
                     let mut msgs_resume = vec![MessageWire {
                         role: "system".to_owned(),
-                        content: INSTRUCTIONS_RESUME.to_owned(),
+                        content: ContenuWire::Texte(INSTRUCTIONS_RESUME.to_owned()),
                         tool_calls: None,
                         tool_call_id: None,
                     }];
@@ -2001,7 +2116,7 @@ async fn tour(
         ts.clone(),
         Details::Message {
             role: "assistant".to_owned(),
-            contenu: texte_tour.clone(),
+            contenu: ContenuLedger::Texte(texte_tour.clone()),
             tour,
             tentative: Some(tentative),
             partiel: None,
@@ -2098,7 +2213,7 @@ async fn echouer(
             ts.clone(),
             Details::Message {
                 role: "assistant".to_owned(),
-                contenu: partiel.clone(),
+                contenu: ContenuLedger::Texte(partiel.clone()),
                 tour,
                 tentative: Some(tentative),
                 partiel: Some(true),
@@ -2137,7 +2252,7 @@ async fn acquitter_annulation(
             ts.clone(),
             Details::Message {
                 role: "assistant".to_owned(),
-                contenu: partiel.clone(),
+                contenu: ContenuLedger::Texte(partiel.clone()),
                 tour,
                 tentative: Some(tentative),
                 partiel: Some(true),
@@ -2231,7 +2346,7 @@ mod tests {
     /// (`assistant{tool_calls}` + `role:"tool"`) ne sont ni coupés ni retirés.
     #[test]
     fn delestage_paires_anciennes_echanges_intacts() {
-        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        let system = MessageWire { role: "system".to_owned(), content: ContenuWire::Texte("sys".to_owned()), tool_calls: None, tool_call_id: None };
         let echange = vec![
             MessageWire::assistant_outils("", vec![MessageToolCallWire::fonction("c1", "read_file", "{}")]),
             MessageWire::tool_result("c1", "R".repeat(30)),
@@ -2245,10 +2360,10 @@ mod tests {
         contexte.push(MessageWire::user("question courante".to_owned()));
         let atteint = delestage(&mut contexte, 0, 100, 2.5, false);
         assert!(atteint, "la cible est atteinte par le délestage seul");
-        assert_eq!(contexte[0].content, "sys", "tête system jamais lâchée");
-        assert_eq!(contexte.last().unwrap().content, "question courante", "message courant jamais lâché");
+        assert_eq!(contexte[0].texte(), "sys", "tête system jamais lâchée");
+        assert_eq!(contexte.last().unwrap().texte(), "question courante", "message courant jamais lâché");
         assert!(
-            !contexte.iter().any(|m| m.content.starts_with('A') || m.content.starts_with('B') || m.content.starts_with('C') || m.content.starts_with('D')),
+            !contexte.iter().any(|m| m.texte().starts_with('A') || m.texte().starts_with('B') || m.texte().starts_with('C') || m.texte().starts_with('D')),
             "les paires anciennes sont lâchées"
         );
         assert!(contexte.iter().any(|m| m.role == "tool"), "échange en vol conservé ENTIER (AD-20)");
@@ -2259,7 +2374,7 @@ mod tests {
     /// sur un cœur épuisé est un no-op (jamais de boucle).
     #[test]
     fn progression_monotone_delestage() {
-        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        let system = MessageWire { role: "system".to_owned(), content: ContenuWire::Texte("sys".to_owned()), tool_calls: None, tool_call_id: None };
         let mut contexte = vec![system];
         for i in 0..50 {
             contexte.push(MessageWire::user(format!("u{i}{}", "x".repeat(3_000))));
@@ -2281,7 +2396,7 @@ mod tests {
     /// `tool_calls`/`tool` ; pas de partie ancienne → `None` (rien à résumer).
     #[test]
     fn point_de_coupe_echanges_entiers() {
-        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        let system = MessageWire { role: "system".to_owned(), content: ContenuWire::Texte("sys".to_owned()), tool_calls: None, tool_call_id: None };
         // 9 messages : system + 3 paires + échange OUTIL — la coupe brute (len-6 = 3) tomberait
         // AU MILIEU de l'échange (index 3 = assistant{tool_calls}).
         let mut contexte = vec![system.clone()];
@@ -2311,7 +2426,7 @@ mod tests {
     /// d'historique aveugle) ; le durcissement non gardé, lui, l'épuise jusqu'au cœur.
     #[test]
     fn delestage_garde_partie_ancienne_pour_resume() {
-        let system = MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None };
+        let system = MessageWire { role: "system".to_owned(), content: ContenuWire::Texte("sys".to_owned()), tool_calls: None, tool_call_id: None };
         let mut contexte = vec![system];
         // Deux petites paires anciennes + une GROSSE paire ancienne + queue de 6 messages.
         contexte.push(MessageWire::user("petit-u1".to_owned()));
@@ -2326,8 +2441,8 @@ mod tests {
         // Mode gardé, cible inatteignable : les petites paires sautent, la GROSSE paire est
         // PRÉSERVÉE (dernière unité ancienne) — le résumé aura quelque chose à résumer.
         assert!(!delestage(&mut contexte, 0, 10, 2.5, true));
-        assert!(contexte.iter().any(|m| m.content.starts_with("GG") || m.content.len() == 3_000), "grosse paire préservée");
-        assert!(!contexte.iter().any(|m| m.content.contains("petit")), "petites paires lâchées");
+        assert!(contexte.iter().any(|m| m.texte().starts_with("GG") || m.texte().len() == 3_000), "grosse paire préservée");
+        assert!(!contexte.iter().any(|m| m.texte().contains("petit")), "petites paires lâchées");
         // Durcissement (non gardé), cible inatteignable : épuise jusqu'au cœur — terminaison
         // bornée (le résumé a eu son unité ; le durcissement, lui, ne ménage plus rien).
         assert!(!delestage(&mut contexte, 0, 2, 2.5, false));
@@ -2339,7 +2454,7 @@ mod tests {
     /// préservé intact (l'arrêt typé `budget` leur est réservé).
     #[test]
     fn noyau_incompactable() {
-        let system_geant = MessageWire { role: "system".to_owned(), content: "x".repeat(30_000), tool_calls: None, tool_call_id: None };
+        let system_geant = MessageWire { role: "system".to_owned(), content: ContenuWire::Texte("x".repeat(30_000)), tool_calls: None, tool_call_id: None };
         // System seul au-dessus du budget.
         let mut contexte = vec![system_geant, MessageWire::user("q".repeat(30))];
         assert!(!delestage(&mut contexte, 0, 100, 2.5, false), "cible inatteignable — rien de retiretable");
@@ -2348,18 +2463,18 @@ mod tests {
         // Message courant seul au-dessus du budget : préservé par le délestage, le cœur sera
         // détecté par l'appelant (compte corrigé > budget → arrêt typé).
         let mut contexte2 = vec![
-            MessageWire { role: "system".to_owned(), content: "sys".to_owned(), tool_calls: None, tool_call_id: None },
+            MessageWire { role: "system".to_owned(), content: ContenuWire::Texte("sys".to_owned()), tool_calls: None, tool_call_id: None },
             MessageWire::user("x".repeat(30_000)),
         ];
         assert!(!delestage(&mut contexte2, 0, 100, 2.5, false));
         assert_eq!(contexte2.len(), 2, "le message courant n'est JAMAIS lâché");
         // Le résumé préserve le prompt system de l'agent et libelle le résumé.
         let resume = appliquer_resume(&contexte2, 1, "MON-RÉSUMÉ");
-        assert_eq!(resume[0].content, "sys");
+        assert_eq!(resume[0].texte(), "sys");
         assert_eq!(resume[1].role, "system");
-        assert!(resume[1].content.contains("résumé compacté de l'historique ancien"));
-        assert!(resume[1].content.contains("MON-RÉSUMÉ"));
-        assert_eq!(resume[2].content, "x".repeat(30_000), "queue verbatim intacte");
+        assert!(resume[1].texte().contains("résumé compacté de l'historique ancien"));
+        assert!(resume[1].texte().contains("MON-RÉSUMÉ"));
+        assert_eq!(resume[2].texte(), "x".repeat(30_000), "queue verbatim intacte");
     }
 
     /// Session-id : format `<YYYYMMDD-HHMMSS>-<4hex>`, unique au sein du process (compteur).
@@ -2449,5 +2564,62 @@ mod tests {
         assert_eq!(decalage.len(), 6, "±HH:MM — {ts}");
         assert_eq!(brut.len(), 15, "<YYYYMMDD-HHMMSS> — {brut}");
     }
-}
 
+    #[test]
+    fn reference_image_deterministe_et_copie_par_reference() {
+        let dir = std::env::temp_dir().join(format!("bmad-img-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = reference_image(&[0x89, b'P', b'N', b'G', 1, 2, 3], "image/png").unwrap();
+        assert!(r.ends_with(".png") && r.len() == 64 + 4);
+        let parts = copier_images(&dir, "sess1", &[PartEnvoyee::Texte("x".into()), PartEnvoyee::Image(ImageEnvoyee { octets: vec![0x89, b'P', b'N', b'G', 1, 2, 3], mime: "image/png".into() })]).unwrap();
+        assert_eq!(parts[1].reference.as_deref(), Some(r.as_str()));
+        assert!(dir.join("_bmad-output/chat/sess1").join(&r).exists());
+        assert!(copier_images(&dir, "sess1", &[PartEnvoyee::Image(ImageEnvoyee { octets: vec![], mime: "video/mp4".into() })]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn est_message_compte_image_1024() {
+        let m = MessageWire::user_parts(vec![PartWire::text("abc"), PartWire::image_url("data:image/png;base64,AA")]);
+        assert!(est_message(&m) >= COUT_IMAGE_TOKENS);
+    }
+    #[test]
+    fn encode_base64_vecteurs_mod_3() {
+        assert_eq!(encode_base64(&[]), "");
+        assert_eq!(encode_base64(&[0x41]), "QQ==");
+        assert_eq!(encode_base64(&[0x41, 0x42]), "QUI=");
+        assert_eq!(encode_base64(&[0x41, 0x42, 0x43]), "QUJD");
+        assert_eq!(encode_base64(&[0x41, 0x42, 0x43, 0x44]), "QUJDRA==");
+    }
+    #[test]
+    fn copier_images_bornes_et_traversal() {
+        let dir = std::env::temp_dir().join(format!("bmad-img-borne-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let png = vec![0x89, b'P', b'N', b'G', 1];
+        // mismatch MIME/octets
+        assert!(copier_images(&dir, "s", &[PartEnvoyee::Image(ImageEnvoyee { octets: png.clone(), mime: "image/jpeg".into() })]).is_err());
+        // traversal session_id
+        assert!(copier_images(&dir, "../evil", &[PartEnvoyee::Image(ImageEnvoyee { octets: png.clone(), mime: "image/png".into() })]).is_err());
+        // trop lourde
+        let mut gros = png.clone(); gros.resize(MAX_IMAGE_OCTETS + 1, 0);
+        assert!(copier_images(&dir, "s", &[PartEnvoyee::Image(ImageEnvoyee { octets: gros, mime: "image/png".into() })]).is_err());
+        // rollback: première OK, seconde invalide -> aucune fichier orphelin
+        assert!(copier_images(&dir, "s", &[PartEnvoyee::Image(ImageEnvoyee { octets: png.clone(), mime: "image/png".into() }), PartEnvoyee::Image(ImageEnvoyee { octets: vec![1], mime: "image/png".into() })]).is_err());
+        assert!(!dir.join("_bmad-output/chat/s").exists() || std::fs::read_dir(dir.join("_bmad-output/chat/s")).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn charger_historique_parts_role_et_image_absente() {
+        let dir = std::env::temp_dir().join(format!("bmad-hist-{}", std::process::id()));
+        let d = dir.join("_bmad-output/chat/s1"); std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.png"), vec![0x89, b'P', b'N', b'G']).unwrap();
+        let lignes = vec![
+            serde_json::json!({"kind":"message","role":"user","contenu":[{"type":"text","text":"regarde"},{"type":"image","ref":"a.png"},{"type":"image","ref":"absent.png"}],"tour":1}),
+            serde_json::json!({"kind":"message","role":"assistant","contenu":[{"type":"text","text":"vu"},{"type":"image","ref":"a.png"}],"tour":1}),
+        ];
+        let (hist, _) = charger_historique_racine(&lignes, Some(&dir), "s1");
+        assert_eq!(hist.len(), 2);
+        assert_eq!(hist[0].role, "user"); assert_eq!(hist[0].nb_images(), 1); assert_eq!(hist[0].texte(), "regarde");
+        assert_eq!(hist[1].role, "assistant"); assert_eq!(hist[1].texte(), "vu"); assert_eq!(hist[1].nb_images(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

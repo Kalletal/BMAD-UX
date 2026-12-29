@@ -34,6 +34,7 @@ libc = "0.2"
 # déjà dans l'arbre verrouillé (tiré par l'écosystème futures de reqwest/hyper) ; promu en
 # dépendance directe, aucun paquet neuf introduit (même arbitrage que libc/serde ci-dessus).
 futures-util = { version = "0.3", default-features = false }
+sha2 = "0.10"
 # E12 S1 (AD-22 point 1) — SDK MCP officiel : client stdio UNIQUEMENT, features `client` +
 # `transport-child-process` (pas de machinerie serveur, pas de macros, pas de TLS). La feature
 # `transport-child-process` tire `process-wrap` + `tokio`/`process` déjà actifs (AD-12).

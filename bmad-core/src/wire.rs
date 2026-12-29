@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MessageWire {
     pub role: String,
-    pub content: String,
+    pub content: ContenuWire,
     /// `tool_calls` d'un message assistant (E08 S3) — présent uniquement sur un assistant qui
     /// appelle des outils ; absent (jamais `null`) sur un message texte.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -33,22 +33,61 @@ pub struct MessageWire {
 
 impl MessageWire {
     pub fn user(contenu: impl Into<String>) -> Self {
-        Self { role: "user".to_owned(), content: contenu.into(), tool_calls: None, tool_call_id: None }
+        Self { role: "user".to_owned(), content: ContenuWire::Texte(contenu.into()), tool_calls: None, tool_call_id: None }
+    }
+    pub fn user_parts(parts: Vec<PartWire>) -> Self {
+        Self { role: "user".to_owned(), content: ContenuWire::Parts(parts), tool_calls: None, tool_call_id: None }
     }
     pub fn assistant(contenu: impl Into<String>) -> Self {
-        Self { role: "assistant".to_owned(), content: contenu.into(), tool_calls: None, tool_call_id: None }
+        Self { role: "assistant".to_owned(), content: ContenuWire::Texte(contenu.into()), tool_calls: None, tool_call_id: None }
     }
+    /// Texte concaténé des parts textuelles (lecture existante des `.content`).
+    pub fn texte(&self) -> String { self.content.texte() }
+    pub fn nb_images(&self) -> usize { self.content.nb_images() }
     /// Assistant E08 S3 porteur d'appels d'outils (AD-9) : le texte éventuel du pas interne
     /// (souvent vide) + les tool calls fusionnés (E07) sérialisés au format OpenAI.
     pub fn assistant_outils(contenu: impl Into<String>, tool_calls: Vec<MessageToolCallWire>) -> Self {
-        Self { role: "assistant".to_owned(), content: contenu.into(), tool_calls: Some(tool_calls), tool_call_id: None }
+        Self { role: "assistant".to_owned(), content: ContenuWire::Texte(contenu.into()), tool_calls: Some(tool_calls), tool_call_id: None }
     }
     /// Résultat d'outil rendu au modèle (E08-REQ-09 : le refus comme le succès sont des
     /// résultats d'outils — jamais un silence) : `role:"tool"` + `tool_call_id` de l'appel.
     pub fn tool_result(tool_call_id: impl Into<String>, contenu: impl Into<String>) -> Self {
-        Self { role: "tool".to_owned(), content: contenu.into(), tool_calls: None, tool_call_id: Some(tool_call_id.into()) }
+        Self { role: "tool".to_owned(), content: ContenuWire::Texte(contenu.into()), tool_calls: None, tool_call_id: Some(tool_call_id.into()) }
     }
 }
+
+/// Contenu d'un message : texte seul (sérialisé byte-identique) ou parts (image présente).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ContenuWire {
+    Texte(String),
+    Parts(Vec<PartWire>),
+}
+impl ContenuWire {
+    pub fn texte(&self) -> String {
+        match self { Self::Texte(t) => t.clone(), Self::Parts(p) => p.iter().filter_map(|x| x.text.clone()).collect() }
+    }
+    pub fn nb_images(&self) -> usize {
+        match self { Self::Texte(_) => 0, Self::Parts(p) => p.iter().filter(|x| x.image_url.is_some()).count() }
+    }
+    pub fn est_texte_seul(&self) -> bool { matches!(self, Self::Texte(_)) }
+}
+/// Une part OpenAI-compatible : `{type:"text",text}` ou `{type:"image_url",image_url:{url}}`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PartWire {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub image_url: Option<ImageUrlWire>,
+}
+impl PartWire {
+    pub fn text(t: impl Into<String>) -> Self { Self { kind: "text".into(), text: Some(t.into()), image_url: None } }
+    pub fn image_url(url: impl Into<String>) -> Self { Self { kind: "image_url".into(), text: None, image_url: Some(ImageUrlWire { url: url.into() }) } }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImageUrlWire { pub url: String }
 
 /// Un tool call complet d'un message assistant sérialisé (E08 S3, additif) — le format OpenAI
 /// `tool_calls[i] = {id, type:"function", function:{name, arguments}}`.
@@ -525,6 +564,15 @@ mod tests {
         assert_eq!(json["model"], "qwen4");
     }
 
+    #[test]
+    fn parts_image_forme_openai_et_texte_extrait() {
+        let m = MessageWire::user_parts(vec![PartWire::text("regarde"), PartWire::image_url("data:image/png;base64,AAA"), PartWire::text(" puis")]);
+        assert_eq!(serde_json::to_string(&m).unwrap(), r#"{"role":"user","content":[{"type":"text","text":"regarde"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAA"}},{"type":"text","text":" puis"}]}"#);
+        assert_eq!(m.texte(), "regarde puis");
+        assert_eq!(m.nb_images(), 1);
+        let relu: MessageWire = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(relu, m);
+    }
     /// Frame d'erreur milieu de flux : code citable (chaîne OU nombre) + message.
     #[test]
     fn erreur_flux_extraite() {

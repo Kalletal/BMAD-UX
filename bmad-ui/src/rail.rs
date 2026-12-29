@@ -951,6 +951,8 @@ pub struct GestesPile {
     pub clic_evaluer: bool,
     /// « Envoyer » du chat : texte du composer.
     pub envoyer: Option<String>,
+    pub envoyer_parts: Vec<bmad_engine::PartEnvoyee>,
+    pub envoyer_images: Vec<super::chat::ImageJointe>,
     /// « ■ Arrêter » du chat.
     pub annuler: bool,
     /// « Réessayer » du chat — même tour.
@@ -1175,6 +1177,8 @@ pub fn dessiner_couches(
                         );
                         if retours.envoyer.is_some() {
                             gestes.envoyer = retours.envoyer;
+                            gestes.envoyer_parts = retours.envoyer_parts;
+                            gestes.envoyer_images = retours.envoyer_images;
                         }
                         gestes.annuler |= retours.annuler;
                         gestes.reessayer |= retours.reessayer;
@@ -2595,7 +2599,7 @@ mod tests_glue_pures {
     /// sortie (pas de dépendance `tempfile`).
     #[test]
     fn rescanner_ledgers_comptes_frais_partiel_et_erreur() {
-        use bmad_core::ledger::{ecrire_ligne, Details, Ligne};
+        use bmad_core::ledger::{ecrire_ligne, ContenuLedger, Details, Ligne};
         let base = std::env::temp_dir().join(format!(
             "bmad-ui-rescan-{}-{}",
             std::process::id(),
@@ -2606,10 +2610,10 @@ mod tests_glue_pures {
         let id = "20261222-210000-ab12";
         let lignes = [
             Ligne::nouvelle("2026-12-22T21:00:00", Details::SessionStart { agent: "winston".to_owned(), modele: "m".to_owned() }),
-            Ligne::nouvelle("2026-12-22T21:00:01", Details::Message { role: "user".to_owned(), contenu: "un".to_owned(), tour: 1, tentative: None, partiel: None, interrompu: None }),
-            Ligne::nouvelle("2026-12-22T21:00:02", Details::Message { role: "assistant".to_owned(), contenu: "deux".to_owned(), tour: 1, tentative: Some(1), partiel: Some(true), interrompu: Some("user".to_owned()) }),
+            Ligne::nouvelle("2026-12-22T21:00:01", Details::Message { role: "user".to_owned(), contenu: ContenuLedger::Texte("un".to_owned()), tour: 1, tentative: None, partiel: None, interrompu: None }),
+            Ligne::nouvelle("2026-12-22T21:00:02", Details::Message { role: "assistant".to_owned(), contenu: ContenuLedger::Texte("deux".to_owned()), tour: 1, tentative: Some(1), partiel: Some(true), interrompu: Some("user".to_owned()) }),
             Ligne::nouvelle("2026-12-22T21:00:03", Details::TurnAbort { texte_recu: 4 }),
-            Ligne::nouvelle("2026-12-22T21:00:04", Details::Message { role: "user".to_owned(), contenu: "trois".to_owned(), tour: 2, tentative: None, partiel: None, interrompu: None }),
+            Ligne::nouvelle("2026-12-22T21:00:04", Details::Message { role: "user".to_owned(), contenu: ContenuLedger::Texte("trois".to_owned()), tour: 2, tentative: None, partiel: None, interrompu: None }),
             Ligne::nouvelle("2026-12-22T21:00:05", Details::TurnError { cause: "timeout".to_owned(), texte_recu: 0 }),
         ];
         let brut: String = lignes.iter().map(ecrire_ligne).collect();

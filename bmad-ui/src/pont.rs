@@ -76,10 +76,11 @@ pub fn traduire_gestes_chat(
         // des effets ; l'entrelacement bulle→commande n'est pas observable depuis un port —
         // revue quick S2, finding 3). « Réessayer » n'entre JAMAIS ici : geste distinct
         // (`texte: None` côté moteur).
-        etat.bulles.push(chat::Bulle { moi: true, texte: texte.clone(), note: None, note_resume: false });
+        etat.bulles.push(chat::Bulle { moi: true, texte: texte.clone(), note: None, note_resume: false, images: gestes.envoyer_images.clone(), images_perdues: 0 });
         portee.emettre(EngineCommand::Envoyer {
             session: etat.session_cle.clone(),
             texte: Some(texte.clone()),
+            parts: gestes.envoyer_parts.clone(),
         });
     }
     if gestes.annuler {
@@ -93,7 +94,7 @@ pub fn traduire_gestes_chat(
         // `texte: None` = MÊME tour, `tentative`+1 (AD-3) : AUCUNE bulle poussée — le message
         // utilisateur n'est jamais dupliqué au ledger ni à l'écran. Gardé par
         // `reessayer_aucune_bulle_puis_envoyer_none`.
-        portee.emettre(EngineCommand::Envoyer { session: etat.session_cle.clone(), texte: None });
+        portee.emettre(EngineCommand::Envoyer { session: etat.session_cle.clone(), texte: None, parts: Vec::new() });
     }
     // E08 S4 (AD-13/V8) — décisions du bandeau d'approbation : `RepondreApprobation` avec
     // l'id ÉMIS par le moteur (jamais fabriqué ici — INV-2) et LA clé du panneau (V8
@@ -221,7 +222,7 @@ mod tests_pont {
         assert_eq!(etat.bulles[0].texte, "salut");
         assert_eq!(portee.envoyees.len(), 1);
         match &portee.envoyees[0] {
-            EngineCommand::Envoyer { session, texte } => {
+            EngineCommand::Envoyer { session, texte, .. } => {
                 assert_eq!(session, chat::SESSION_CLE);
                 assert_eq!(texte.as_deref(), Some("salut"));
             }
@@ -236,7 +237,7 @@ mod tests_pont {
     #[test]
     fn reessayer_aucune_bulle_puis_envoyer_none() {
         let mut chat = chat_ouvert();
-        chat.as_mut().unwrap().bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+        chat.as_mut().unwrap().bulles.push(chat::Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 });
         let mut portee = PorteeTest::default();
         traduire_gestes_chat(&gestes(None, false, true), &mut chat, &mut portee);
         assert_eq!(chat.as_ref().unwrap().bulles.len(), 1, "réessayer ne pousse aucune bulle");
@@ -294,14 +295,14 @@ mod tests_pont {
         traduire_gestes_chat(&rail::GestesPile { approuver: true, ..Default::default() }, &mut chat, &mut portee);
         assert_eq!(portee.envoyees.len(), 3);
         match &portee.envoyees[0] {
-            EngineCommand::Envoyer { session, texte } => {
+            EngineCommand::Envoyer { session, texte, .. } => {
                 assert_eq!(session, cle, "Envoyer sur LA clé du panneau");
                 assert_eq!(texte.as_deref(), Some("salut"));
             }
             autre => panic!("commande attendue Envoyer, reçu : {autre:?}"),
         }
         match &portee.envoyees[1] {
-            EngineCommand::Envoyer { session, texte } => {
+            EngineCommand::Envoyer { session, texte, .. } => {
                 assert_eq!(session, cle);
                 assert!(texte.is_none());
             }

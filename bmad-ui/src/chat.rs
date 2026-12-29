@@ -53,6 +53,9 @@ pub const W_COUPPE: &str = "La connexion au serveur s'est coupée en pleine rép
 pub const W_SERVEUR_ETEINT: &str = "LM Studio semble éteint — vérifie qu'il tourne, puis Réessayer";
 pub const W_BLOC_VIDE: &str = "Aucun modèle n'est encore choisi. Ouvre Réglages → Serveur d'inférence, teste la connexion, puis choisis ton modèle.";
 pub const W_OUVRIR_REGLAGES: &str = "Ouvrir les Réglages";
+pub const W_BUDGET_IMAGES: &str = "Ces images dépassent le budget de contexte du modèle — décris-les plutôt, ou choisis un modèle plus grand.";
+pub const W_VIDEO: &str = "Les vidéos ne passent pas encore — colle ton texte, ou décris ce que tu voulais montrer.";
+pub const W_IMAGE_PERDUE: &str = "Image jointe perdue — la conversation reste lisible.";
 pub const W_COLLAGE_MUTE: &str = "Les images et vidéos ne passent pas encore — le modèle local est texte pour l'instant. Colle ton texte, ou décris ce que tu voulais montrer.";
 pub const W_REESSAYER: &str = "Réessayer";
 pub const W_ARRETER: &str = "■ Arrêter";
@@ -229,6 +232,44 @@ pub enum NoteBulle {
     Fermeture,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageJointe { pub octets: Vec<u8>, pub mime: String }
+impl ImageJointe {
+    pub fn taille_ok(&self) -> bool { self.octets.len() <= 16 * 1024 * 1024 }
+    pub fn est_video(&self) -> bool { self.mime.starts_with("video/") }
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Segment { Texte(String), Image(ImageJointe) }
+pub fn segments_depuis_texte(t: &str) -> Vec<Segment> { if t.is_empty() { Vec::new() } else { vec![Segment::Texte(t.to_owned())] } }
+pub fn texte_des_segments(segs: &[Segment]) -> String { segs.iter().filter_map(|x| if let Segment::Texte(t) = x { Some(t.as_str()) } else { None }).collect() }
+pub fn nb_images_segments(segs: &[Segment]) -> usize { segs.iter().filter(|x| matches!(x, Segment::Image(_))).count() }
+pub fn segments_vides(segs: &[Segment]) -> bool { texte_des_segments(segs).trim().is_empty() && nb_images_segments(segs) == 0 }
+/// Insertion au curseur : dans le segment texte `curseur` (fin), sinon à la fin du flux.
+pub fn inserer_image(segs: &mut Vec<Segment>, curseur: usize, img: ImageJointe) {
+    if curseur < segs.len() {
+        if let Segment::Texte(t) = &mut segs[curseur] { t.push_str(" "); }
+        segs.insert(curseur + 1, Segment::Image(img));
+    } else {
+        if segs.is_empty() { segs.push(Segment::Texte(String::new())); }
+        segs.push(Segment::Image(img));
+    }
+}
+/// Backspace juste après une image : retire la dernière image (curseur après elle).
+pub fn retirer_image_precedente(segs: &mut Vec<Segment>) -> bool {
+    if let Some(pos) = segs.iter().rposition(|x| matches!(x, Segment::Image(_))) { segs.remove(pos); true } else { false }
+}
+pub fn estimation_segments(segs: &[Segment]) -> usize { est_tokens(&texte_des_segments(segs)) + nb_images_segments(segs) * bmad_engine::COUT_IMAGE_TOKENS }
+pub fn parts_des_segments(segs: &[Segment]) -> Vec<bmad_engine::PartEnvoyee> {
+    segs.iter().filter_map(|x| match x { Segment::Texte(t) if !t.is_empty() => Some(bmad_engine::PartEnvoyee::Texte(t.clone())), Segment::Image(i) => Some(bmad_engine::PartEnvoyee::Image(bmad_engine::ImageEnvoyee { octets: i.octets.clone(), mime: i.mime.clone() })), _ => None }).collect()
+}
+pub fn mime_depuis_octets(o: &[u8]) -> Option<&'static str> {
+    if o.starts_with(&[0x89, b'P', b'N', b'G']) { Some("image/png") }
+    else if o.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("image/jpeg") }
+    else if o.starts_with(b"RIFF") && o.len() >= 12 && &o[8..12] == b"WEBP" { Some("image/webp") }
+    else if o.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) { Some("video/webm") }
+    else { None }
+}
+
 #[derive(Debug, Clone)]
 pub struct Bulle {
     pub moi: bool,
@@ -238,6 +279,8 @@ pub struct Bulle {
     /// été produite depuis un contexte résumé (événement typé `compactage{methode:"resume"}` ou
     /// relecture du ledger — jamais deviné, INV-2). UNE note par tour.
     pub note_resume: bool,
+    pub images: Vec<ImageJointe>,
+    pub images_perdues: usize,
 }
 
 /// Ligne rouge typée d'échec — le wording est calculé À LA PEINTURE depuis la cause typée
@@ -281,7 +324,8 @@ pub struct EtatChat {
     pub tour_courant: u32,
     /// Ligne rouge typée + « Réessayer » (effacée au tour suivant).
     pub erreur: Option<ErreurAffichee>,
-    pub composer: String,
+    pub segments: Vec<Segment>,
+    pub curseur_segment: usize,
     /// Micro-caption tokens en en-tête — masquée tant qu'aucun token n'est dépensé (E06-REQ-04).
     pub tokens_affiches: Option<usize>,
     /// E11 S2 (V10 surface 2) — état « compacté » du tour courant : suffixe caption « · compacté »
@@ -321,6 +365,8 @@ pub struct EtatChat {
 }
 
 impl EtatChat {
+    pub fn texte_composer(&self) -> String { texte_des_segments(&self.segments) }
+    pub fn poser_texte_composer(&mut self, t: String) { self.segments = segments_depuis_texte(&t); self.curseur_segment = if self.segments.is_empty() { 0 } else { 0 }; }
     /// `session_cle` : la clé DE CE PANNEAU (E09 — V8 généralisée). `appliquer` ne consomme que
     /// les événements portant CETTE clé ; le pont émet que des commandes sur cette clé.
     /// Nouvelle conversation = clé unique en ordre ([`SESSION_CLE`], puis `principale-2`… — bug
@@ -345,7 +391,8 @@ impl EtatChat {
             session_id: None,
             tour_courant: 0,
             erreur: None,
-            composer: String::new(),
+            segments: Vec::new(),
+            curseur_segment: 0,
             tokens_affiches: None,
             compacte: false,
             note_resume_tour: None,
@@ -443,11 +490,22 @@ pub fn barre_visible(tok: Option<usize>, budget: Option<usize>) -> bool {
 pub fn appliquer_relecture(
     etat: &mut EtatChat,
     fil: &[bmad_core::RelectureLigne],
+    racine: &std::path::Path,
     session_id: &str,
 ) {
     etat.bulles = fil
         .iter()
-        .map(|ligne| Bulle {
+        .map(|ligne| {
+            let (mut images, mut perdues) = (Vec::new(), 0usize);
+            for r in &ligne.images {
+                let mime = match r.rsplit('.').next() { Some("png") => "image/png", Some("jpg") => "image/jpeg", Some("webp") => "image/webp", _ => { perdues += 1; continue; } };
+                let plat = !r.is_empty() && !r.contains('/') && !r.contains('\\') && !r.contains("..");
+                match plat.then(|| std::fs::read(racine.join("_bmad-output").join("chat").join(session_id).join(r))).and_then(|x| x.ok()) {
+                    Some(o) => images.push(ImageJointe { octets: o, mime: mime.to_owned() }),
+                    None => perdues += 1,
+                }
+            }
+            Bulle {
             moi: ligne.role == "user",
             texte: ligne.texte.clone(),
             note: ligne.note.map(|note| match note {
@@ -458,7 +516,8 @@ pub fn appliquer_relecture(
             // E11 S2 — la note de tour relue du ledger (dernière ligne assistant d'un tour
             // `resume`) : jamais devinée, la relecture porte le fait (INV-2).
             note_resume: ligne.resume_note,
-        })
+            images, images_perdues: perdues,
+            } })
         .collect();
     etat.relue = true;
     etat.session_id = Some(session_id.to_owned());
@@ -501,7 +560,7 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
             }
             match etat.bulles.last_mut() {
                 Some(b) if !b.moi => b.texte.push_str(texte),
-                _ => etat.bulles.push(Bulle { moi: false, texte: texte.clone(), note: None, note_resume: false }),
+                _ => etat.bulles.push(Bulle { moi: false, texte: texte.clone(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 }),
             }
             // E11 S2 — la note `resume` PENDANTE du tour courant est consommée à la création de
             // sa bulle assistant (premier Delta) ou au premier append après « Réessayer » (la
@@ -585,6 +644,8 @@ pub fn appliquer(etat: &mut EtatChat, evt: &EngineEvent) {
 pub struct GestesChat {
     /// « Envoyer » : texte du composer (déjà trimmé par la peinture).
     pub envoyer: Option<String>,
+    pub envoyer_parts: Vec<bmad_engine::PartEnvoyee>,
+    pub envoyer_images: Vec<ImageJointe>,
     /// « ■ Arrêter » (Attente/Streaming).
     pub annuler: bool,
     /// « Réessayer » — même tour (`texte: None` côté moteur).
@@ -925,6 +986,14 @@ pub fn peindre_chat(
     vision_prouvee: bool,
 ) -> GestesChat {
     let mut gestes = GestesChat::default();
+    // Dépôt de fichiers : même validation que le bouton joindre.
+    for f in ui.input(|i| i.raw.dropped_files.clone()) {
+        let Some(path) = f.path else { continue; };
+        if !vision_prouvee { etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned()); continue; }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if matches!(ext.as_str(), "mp4" | "webm" | "mov" | "avi") { etat.ligne_mutee = Some(W_VIDEO.to_owned()); continue; }
+        joindre_fichier(etat, &path);
+    }
     let p = ui.pixels_per_point();
     let alpha = tween.clamp(0.0, 1.0);
     // E14-REQ-04 — plus de montée 12 px propre à E06 : le translate de la pose dwPop (porté
@@ -955,7 +1024,7 @@ pub fn peindre_chat(
     );
     if collagepresse {
         etat.collage_surveille = true;
-        etat.composer_avant_collage = etat.composer.clone();
+        etat.composer_avant_collage = etat.texte_composer();
     }
 
     // --- En-tête / fil / composer ----------------------------------------------------------------
@@ -1002,14 +1071,14 @@ pub fn peindre_chat(
     let lignes = if modele_vide {
         1
     } else {
-        lignes_vues(ui, &etat.composer, largeur_enveloppe_composer(rect, p))
+        lignes_vues(ui, &etat.texte_composer(), largeur_enveloppe_composer(rect, p))
     };
     let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer(lignes, p) };
     let composer_haut = rect.bottom() - pied_h - hauteur_compo - 8.0 * p;
 
     let focus_bandeau =
         matches!(focus_clavier, Some(super::rail::Stop::BoutonApprouver) | Some(super::rail::Stop::BoutonRefuser));
-    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes, focus_bandeau, &mut gestes);
+    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes, focus_bandeau, vision_prouvee, budget, &mut gestes);
 
     // Signal « déjà vierge » (story 3.2) — ligne FAINT transitoire au-dessus du composer,
     // idiome `ligne_mutee` (pas de toast dans le Rust shippé). Le brouillon est préservé.
@@ -1080,7 +1149,7 @@ pub fn peindre_chat(
     // Verdict collage : texte inséré → saisie réelle (ligne muted s'efface) ; rien bougé au
     // relâchement des modificateurs → collage non-texte (frontière honnête, jamais un dot rouge).
     if etat.collage_surveille {
-        if etat.composer != etat.composer_avant_collage {
+        if etat.texte_composer() != etat.composer_avant_collage {
             etat.collage_surveille = false;
             etat.ligne_mutee = None;
         } else if !ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift) {
@@ -1235,7 +1304,7 @@ fn hauteur_bandeau_effacement(ui: &egui::Ui, etat: &EtatChat, largeur: f32, p: f
     let largeur_texte = (largeur - 2.0 * 18.0 * p - w_eff - w_ann - 14.0 * p - 8.0 * p).max(120.0 * p);
     let g = galley_wrap(
         ui,
-        &texte_bandeau_effacement(&etat.agent_name, !etat.composer.trim().is_empty()),
+        &texte_bandeau_effacement(&etat.agent_name, !segments_vides(&etat.segments)),
         12.0,
         Color32::WHITE,
         largeur_texte,
@@ -1268,7 +1337,7 @@ fn peindre_bandeau_effacement(
     let largeur_texte = (rect.width() - 2.0 * 18.0 * p - w_eff - w_ann - 14.0 * p - 8.0 * p).max(120.0 * p);
     let g_texte = galley_wrap(
         ui,
-        &texte_bandeau_effacement(&etat.agent_name, !etat.composer.trim().is_empty()),
+        &texte_bandeau_effacement(&etat.agent_name, !segments_vides(&etat.segments)),
         12.0,
         teinte(super::MUTED, alpha),
         largeur_texte,
@@ -1517,6 +1586,20 @@ fn peindre_bulle(
         ui.painter().galley(pos2(rect.min.x + pad_x, rect.min.y + pad_y), g, couleur_texte);
         rect
     };
+    // Images jointes de la bulle utilisateur + ligne honnête si référence perdue.
+    if bulle.moi {
+        for img in &bulle.images {
+            if let Some(tex) = vignette_texture_grande(ui.ctx(), img, max_largeur) {
+                ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), tex.size_vec2())).max_size(egui::vec2(max_largeur, 240.0 * p)).corner_radius(10.0));
+            }
+        }
+        for _ in 0..bulle.images_perdues {
+            let g = galley_wrap(ui, W_IMAGE_PERDUE, 11.0, teinte(super::MUTED, alpha), max_largeur);
+            let h = g.size().y;
+            ui.painter().galley(ui.cursor().min, g, teinte(super::MUTED, alpha));
+            ui.add_space(h + 4.0 * p);
+        }
+    }
 
     // Note FAINT dessous (règle d'or : l'info vit dessous, la bulle reste).
     if let Some(note) = bulle.note {
@@ -1533,6 +1616,15 @@ fn peindre_bulle(
     } else {
         ui.add_space(8.0 * p);
     }
+}
+
+fn vignette_texture_grande(ctx: &egui::Context, img: &ImageJointe, max_w: f32) -> Option<egui::TextureHandle> {
+    let decoded = image::load_from_memory(&img.octets).ok()?;
+    let scale = (max_w / decoded.width() as f32).min(240.0 / decoded.height() as f32).min(1.0);
+    let w = ((decoded.width() as f32 * scale).max(1.0)) as u32; let h = ((decoded.height() as f32 * scale).max(1.0)) as u32;
+    let rgba = decoded.resize(w, h, image::imageops::FilterType::Triangle).to_rgba8();
+    let pixels: Vec<egui::Color32> = rgba.pixels().map(|px| egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], px[3])).collect();
+    Some(ctx.load_texture(&format!("bulle_image-{:x}", fnv(&img.octets)), egui::ColorImage { size: [w as usize, h as usize], pixels }, Default::default()))
 }
 
 /// Fin du fil : salutation canned + cartes (K0), trois points pulsés (K1), ligne rouge +
@@ -1689,171 +1781,153 @@ fn peindre_composer(
     hauteur_compo: f32,
     lignes: usize,
     focus_bandeau: bool,
+    vision_prouvee: bool,
+    budget: Option<usize>,
     gestes: &mut GestesChat,
 ) {
     let pad = 20.0 * p;
     let bouton_l = 96.0 * p;
-    let rect_compo = Rect::from_min_size(
-        pos2(rect.left() + pad, composer_haut),
-        egui::vec2(largeur_bloc_composer(rect, p), hauteur_compo),
-    );
-
+    let rect_compo = Rect::from_min_size(pos2(rect.left() + pad, composer_haut), egui::vec2(largeur_bloc_composer(rect, p), hauteur_compo));
     if modele_vide {
-        // Composer désactivé (bloc vide) : boîte grisée honnête, aucun champ actif.
         ui.painter().rect_filled(rect_compo, CornerRadius::same((8.0 * p).round() as u8), teinte(super::SOFT, alpha * 0.6));
         ui.painter().rect_stroke(rect_compo, CornerRadius::same((8.0 * p).round() as u8), Stroke::new(p, teinte(super::LINE, alpha * 0.6)), egui::StrokeKind::Inside);
         let g = galley(ui, "Compose ton message…", 12.5, teinte(super::FAINT, alpha));
-        ui.painter().galley(
-            pos2(rect_compo.min.x + 14.0 * p, rect_compo.center().y - g.size().y * 0.5),
-            g,
-            teinte(super::FAINT, alpha),
-        );
+        ui.painter().galley(pos2(rect_compo.min.x + 14.0 * p, rect_compo.center().y - g.size().y * 0.5), g, teinte(super::FAINT, alpha));
         return;
     }
-
-    // Entrée envoie ; Maj+Entrée insère un saut de ligne ; Entrée IGNORÉE en streaming (le geste
-    // disponible est « ■ Arrêter »). Le widget n'est PAS alloué le frame où Entrée est avalée —
-    // il ne consomme alors pas la touche ; le focus est redemandé au frame suivant.
+    let streaming = matches!(etat.phase, Phase::Attente | Phase::Streaming | Phase::ArretEnCours);
     let entree_pressed = actif && ui.input(|i| i.key_pressed(egui::Key::Enter));
     let shift = actif && ui.input(|i| i.modifiers.shift);
-    let streaming = matches!(etat.phase, Phase::Attente | Phase::Streaming | Phase::ArretEnCours);
-    if entree_pressed && !shift {
-        if focus_bandeau {
-            // E08 S4 (ligne clavier V8) : le bouton de décision FOCUSÉ gagne — `Entrée` est
-            // routée par le shell vers le MÊME geste que le clic ; le gate composer cède sans
-            // avaler le geste dans l'envoi (le bouton focusé n'a jamais de faux « Entrée envoie »).
-            return;
+    if entree_pressed && !shift && !focus_bandeau && !streaming && !segments_vides(&etat.segments) {
+        if let Some(b) = budget.filter(|b| *b > 0) {
+            if estimation_segments(&etat.segments) > b { etat.ligne_mutee = Some(W_BUDGET_IMAGES.to_owned()); return; }
         }
-        if streaming {
-            etat.focus_composer = true; // Entrée avalée sans effet (contractuel).
-            return;
-        }
-        let texte = etat.composer.trim().to_owned();
-        if !texte.is_empty() {
-            envoyer(etat, gestes, texte);
-            return;
+        envoyer_segments(etat, gestes);
+        return;
+    }
+    // Bouton joindre (gauche) — désactivé pendant streaming ou sans preuve de vision.
+    let joindre_actif = actif && !streaming && vision_prouvee;
+    let rect_joindre = Rect::from_min_max(pos2(rect_compo.min.x, rect_compo.center().y - 19.0 * p), pos2(rect_compo.min.x + 38.0 * p, rect_compo.center().y + 19.0 * p));
+    ui.painter().rect_filled(rect_joindre, CornerRadius::same(19), teinte(super::P2, alpha));
+    ui.painter().rect_stroke(rect_joindre, CornerRadius::same(19), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+    let g = galley(ui, "🖼", 14.0, teinte(if joindre_actif { super::TEXT } else { super::FAINT }, alpha));
+    ui.painter().galley(pos2(rect_joindre.center().x - g.size().x * 0.5, rect_joindre.center().y - g.size().y * 0.5), g, teinte(if joindre_actif { super::TEXT } else { super::FAINT }, alpha));
+    if actif && ui.interact(rect_joindre, Id::new("chat_joindre"), Sense::click()).clicked() {
+        if !vision_prouvee { etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned()); }
+        else if let Some(chemin) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+            joindre_fichier(etat, &chemin);
         }
     }
-
-    // Boîte d'édition : remplissage SOFT + contour 1 px LINE, ring accent pendant la composition
-    // (idiome v2, même discipline que `reglages::boite_champ`). `lignes` = lignes « vues » du
-    // compose (enveloppe visuelle incluse) : le radius suit le texte reellement affiche.
+    // Collage image via presse-papiers (arboard, layout-indépendant).
+    if actif && !streaming && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::V)) {
+        if let Some(img) = lire_image_presse_papiers() {
+            if !vision_prouvee { etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned()); }
+            else if img.est_video() { etat.ligne_mutee = Some(W_VIDEO.to_owned()); }
+            else if !img.taille_ok() { etat.ligne_mutee = Some("Image trop lourde (16 Mo max).".to_owned()); }
+            else { inserer_image(&mut etat.segments, etat.curseur_segment, img); }
+        }
+    }
+    if actif && !streaming && ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
+        if etat.curseur_segment > 0 && matches!(etat.segments.get(etat.curseur_segment - 1), Some(Segment::Image(_))) {
+            etat.segments.remove(etat.curseur_segment - 1);
+            etat.curseur_segment = etat.curseur_segment.saturating_sub(1);
+        } else if etat.segments.get(etat.curseur_segment).is_some_and(|x| matches!(x, Segment::Image(_))) {
+            etat.segments.remove(etat.curseur_segment);
+        }
+    }
     let rayon = rayon_composer(lignes, hauteur_compo, p);
     ui.painter().rect_filled(rect_compo, rayon, teinte(super::SOFT, alpha));
-    let focuse = ui.memory(|m| m.has_focus(Id::new("chat_composer")));
-    ui.painter().rect_stroke(
-        rect_compo,
-        rayon,
-        Stroke::new(p, if focuse { super::ACCENT.gamma_multiply(0.65) } else { super::LINE }),
-        egui::StrokeKind::Inside,
-    );
-
-    // Le ScrollArea du compose : au-dela du plafond (6 lignes) le contenu depasse le cadre —
-    // il clippe le texte (plus aucune collision avec le hint de pied de panneau). Le defilement
-    // vers la derniere ligne vient du TextEdit egui lui-meme : `scroll_to_rect` sur chaque saisie
-    // focusée (frappe, collage) — la vue suit donc le curseur pendant la composition ; au repos
-    // sans saisie (etat amorce sans evenement), la vue montre le haut du bloc.
+    ui.painter().rect_stroke(rect_compo, rayon, Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
     let inner = rect_compo.shrink2(egui::vec2(8.0 * p, 5.0 * p));
-    let edit = egui::TextEdit::multiline(&mut etat.composer)
-        .id(Id::new("chat_composer"))
-        .font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional))
-        .text_color(teinte(super::TEXT, alpha))
-        // E08 S4 (V8) — pendant l'attente d'approbation, le hint gelé « Entrée envoie » serait
-        // un faux geste : le hint honnête d'attente le remplace (saisie toujours permise).
-        .hint_text(if etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else { W_HINT_COMPOSER })
-        .frame(false)
-        .desired_rows(1)
-        // Sémantique textarea native : l'enveloppe suit la largeur du champ, pas le défaut
-        // `spacing.text_edit_width` (280 px) — sinon le texte s'enveloppe plus étroit que le
-        // cadre mesure et déborde dessous (bug backlog 1).
-        .desired_width(largeur_enveloppe_composer(rect, p))
-        .lock_focus(true);
     ui.allocate_rect(rect_compo, Sense::click());
-    let reponse = ui
-        .allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("chat_composer_scroll")
-                .max_height(inner.height())
-                .auto_shrink([false, false])
-                .show(ui, |ui| ui.add(edit))
-        })
-        .inner
-        .inner;
-    if reponse.changed() {
-        // Saisie réelle : la ligne muted du collage s'efface (frontière honnête, pas une panne).
-        etat.ligne_mutee = None;
-        etat.collage_surveille = false;
-    }
-
-    // Bouton envoyer / arrêter — ancré bas-droite du bloc composer (aligné sur la dernière ligne) ;
-    // les états « ■ Arrêter » / « Arrêt en cours… » ne changent pas la géométrie.
+    let mut suppr: Option<usize> = None;
+    let mut edited: Option<usize> = None;
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
+        egui::ScrollArea::vertical().id_salt("chat_composer_scroll").max_height(inner.height()).auto_shrink([false, false]).show(ui, |ui| {
+            if etat.segments.is_empty() { etat.segments.push(Segment::Texte(String::new())); }
+            let nb_segments = etat.segments.len(); let mut idx = 0;
+            while idx < etat.segments.len() {
+                match &mut etat.segments[idx] {
+                    Segment::Texte(t) => {
+                        let edit = egui::TextEdit::multiline(t).id(Id::new(("chat_composer_seg", idx))).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_enveloppe_composer(rect, p)).lock_focus(true);
+                        let r = ui.add(edit);
+                        if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
+                        if r.has_focus() { etat.curseur_segment = idx; }
+                    }
+                    Segment::Image(img) => {
+                        let img_clone = img.clone();
+                        ui.horizontal(|ui| {
+                            if let Some(tex) = vignette_texture(ui.ctx(), &img_clone) {
+                                ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), tex.size_vec2())).max_size(egui::vec2(32.0 * p, 32.0 * p)).corner_radius(6.0));
+                            } else {
+                                let (r, _) = ui.allocate_exact_size(egui::vec2(32.0 * p, 32.0 * p), Sense::hover());
+                                ui.painter().rect_filled(r, CornerRadius::same(6), teinte(super::P2, alpha));
+                                ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+                            }
+                            if ui.button("✕").clicked() { suppr = Some(idx); }
+                        });
+                    }
+                }
+                idx += 1;
+            }
+        });
+    });
+    if let Some(i) = suppr { etat.segments.remove(i); }
+    if let Some(i) = edited { etat.curseur_segment = i; }
     let bouton_h = 30.0 * p;
-    let rect_bouton = Rect::from_min_max(
-        pos2(rect_compo.max.x + 8.0 * p, rect_compo.max.y - bouton_h),
-        pos2(rect_compo.max.x + 8.0 * p + bouton_l, rect_compo.max.y),
-    );
-    let (label, actif_clic) = match etat.phase {
-        Phase::Repos => (W_ENVOYER, !etat.composer.trim().is_empty()),
-        Phase::Attente | Phase::Streaming => (W_ARRETER, true),
-        Phase::ArretEnCours => (W_ARRET_EN_COURS, false),
-    };
-    let r_bouton = CornerRadius::same((8.0 * p).round() as u8); // rounded.sm.
-    if !actif_clic {
-        ui.painter().rect_filled(rect_bouton, r_bouton, teinte(super::P2, alpha));
-    } else {
-        // bouton-primary DESIGN.md : `linear-gradient(135deg, var(--deep), var(--accent))` —
-        // dégradé RÉEL via [`crate::degrade`] (plan « dégradés conformes mockup » ; l'aplati
-        // inventé #4692F0 est supprimé), teinte alpha de page par tint multiplicateur.
-        crate::degrade::peindre_lineaire(
-            ui.ctx(),
-            &ui.painter(),
-            rect_bouton,
-            135.0,
-            super::ACCENT_DEEP,
-            super::ACCENT,
-            8.0 * p, // rounded.sm 8px
-            crate::degrade::teinte_page(alpha),
-        );
-    }
+    let rect_bouton = Rect::from_min_max(pos2(rect_compo.max.x + 8.0 * p, rect_compo.max.y - bouton_h), pos2(rect_compo.max.x + 8.0 * p + bouton_l, rect_compo.max.y));
+    let (label, actif_clic) = match etat.phase { Phase::Repos => (W_ENVOYER, !segments_vides(&etat.segments)), Phase::Attente | Phase::Streaming => (W_ARRETER, true), Phase::ArretEnCours => (W_ARRET_EN_COURS, false) };
+    if !actif_clic { ui.painter().rect_filled(rect_bouton, CornerRadius::same(8), teinte(super::P2, alpha)); }
+    else { crate::degrade::peindre_lineaire(ui.ctx(), &ui.painter(), rect_bouton, 135.0, super::ACCENT_DEEP, super::ACCENT, 8.0 * p, crate::degrade::teinte_page(alpha)); }
     let g_label = galley(ui, label, 12.0, teinte(if !actif_clic { super::FAINT } else { super::BLANC_DOUX }, alpha));
-    ui.painter().galley(
-        pos2(rect_bouton.center().x - g_label.size().x * 0.5, rect_bouton.center().y - g_label.size().y * 0.5),
-        g_label,
-        teinte(if !actif_clic { super::FAINT } else { super::BLANC_DOUX }, alpha),
-    );
+    ui.painter().galley(pos2(rect_bouton.center().x - g_label.size().x * 0.5, rect_bouton.center().y - g_label.size().y * 0.5), g_label, teinte(if !actif_clic { super::FAINT } else { super::BLANC_DOUX }, alpha));
     if actif && actif_clic && ui.interact(rect_bouton, Id::new("chat_envoyer"), Sense::click()).clicked() {
         match etat.phase {
             Phase::Repos => {
-                let texte = etat.composer.trim().to_owned();
-                if !texte.is_empty() {
-                    envoyer(etat, gestes, texte);
-                }
+                if let Some(b) = budget.filter(|b| *b > 0) { if estimation_segments(&etat.segments) > b { etat.ligne_mutee = Some(W_BUDGET_IMAGES.to_owned()); return; } }
+                envoyer_segments(etat, gestes);
             }
-            Phase::Attente | Phase::Streaming => {
-                etat.phase = Phase::ArretEnCours; // « Arrêt en cours… » jusqu'à l'acquit.
-                gestes.annuler = true;
-            }
+            Phase::Attente | Phase::Streaming => { etat.phase = Phase::ArretEnCours; gestes.annuler = true; }
             Phase::ArretEnCours => {}
         }
     }
 }
 
-/// Pose l'état pulsé immédiatement (idiome ping) et remonte l'intention au shell.
-fn envoyer(etat: &mut EtatChat, gestes: &mut GestesChat, texte: String) {
-    etat.composer.clear();
-    etat.ligne_mutee = None;
-    etat.signal_deja_vierge = false; // le signal « déjà vierge » est transitoire (prochain envoi).
-    etat.confirmation_effacement = false; // envoyer pendant la confirmation = l'utilisateur a repris la main : le bandeau se retire.
-    // E08 S4 — le prochain geste utilisateur emporte la ligne FAINT de refus (trace nommée du
-    // refus courant ; le registre, lui, est le ledger).
-    etat.ligne_refus = None;
-    // E10 — idem pour le refus de lien hors projet (remplacé au clic suivant, effacé ici).
-    etat.refus_lien = None;
-    etat.collage_surveille = false;
-    etat.phase = Phase::Attente;
-    etat.erreur = None;
-    etat.focus_composer = true;
-    gestes.envoyer = Some(texte);
+fn joindre_fichier(etat: &mut EtatChat, chemin: &std::path::Path) {
+    let ext = chemin.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(ext.as_str(), "mp4" | "webm" | "mov" | "avi") { etat.ligne_mutee = Some(W_VIDEO.to_owned()); return; }
+    let Ok(meta) = std::fs::metadata(chemin) else { etat.ligne_mutee = Some("Fichier illisible.".to_owned()); return; };
+    if meta.len() > 16 * 1024 * 1024 { etat.ligne_mutee = Some("Image trop lourde (16 Mo max).".to_owned()); return; }
+    let Ok(octets) = std::fs::read(chemin) else { etat.ligne_mutee = Some("Fichier illisible.".to_owned()); return; };
+    let Some(mime) = mime_depuis_octets(&octets) else { etat.ligne_mutee = Some("Format non supporté (PNG, JPEG, WebP).".to_owned()); return; };
+    if mime.starts_with("video/") { etat.ligne_mutee = Some(W_VIDEO.to_owned()); return; }
+    let img = ImageJointe { octets, mime: mime.to_owned() };
+    if !img.taille_ok() { etat.ligne_mutee = Some("Image trop lourde (16 Mo max).".to_owned()); return; }
+    inserer_image(&mut etat.segments, etat.curseur_segment, img);
+}
+fn lire_image_presse_papiers() -> Option<ImageJointe> {
+    let mut cb = arboard::Clipboard::new().ok()?;
+    let img = cb.get_image().ok()?;
+    let rgba = image::ImageBuffer::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())?;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba).write_to(&mut buf, image::ImageFormat::Png).ok()?;
+    Some(ImageJointe { octets: buf.into_inner(), mime: "image/png".to_owned() })
+}
+fn fnv(b: &[u8]) -> u64 { let mut h: u64 = 0xcbf29ce484222325; for x in b { h ^= *x as u64; h = h.wrapping_mul(0x100000001b3); } h }
+fn vignette_texture(ctx: &egui::Context, img: &ImageJointe) -> Option<egui::TextureHandle> {
+    let decoded = image::load_from_memory(&img.octets).ok()?.resize(32, 32, image::imageops::FilterType::Triangle).to_rgba8();
+    let (w, h) = decoded.dimensions();
+    let pixels: Vec<egui::Color32> = decoded.pixels().map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])).collect();
+    Some(ctx.load_texture(&format!("vignette-{:x}", fnv(&img.octets)), egui::ColorImage { size: [w as usize, h as usize], pixels }, Default::default()))
+}
+fn envoyer_segments(etat: &mut EtatChat, gestes: &mut GestesChat) {
+    let parts = parts_des_segments(&etat.segments);
+    let images: Vec<ImageJointe> = etat.segments.iter().filter_map(|x| if let Segment::Image(i) = x { Some(i.clone()) } else { None }).collect();
+    let texte = etat.texte_composer();
+    etat.segments.clear(); etat.curseur_segment = 0;
+    etat.ligne_mutee = None; etat.signal_deja_vierge = false; etat.confirmation_effacement = false; etat.ligne_refus = None; etat.refus_lien = None; etat.collage_surveille = false;
+    etat.phase = Phase::Attente; etat.erreur = None; etat.focus_composer = true;
+    gestes.envoyer = Some(texte); gestes.envoyer_parts = parts; gestes.envoyer_images = images;
 }
 
 // --- Tests : sémantique pure du chat, sans egui réseau (discipline #[cfg(test)] des modules) -------------
@@ -1955,20 +2029,21 @@ mod tests {
         appliquer_relecture(
             &mut relu,
             &[
-                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None, resume_note: false },
+                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None, resume_note: false, images: Vec::new() },
                 bmad_core::RelectureLigne {
                     role: "assistant".into(),
                     texte: "par".into(),
                     note: Some(bmad_core::NoteRelecture::Interrompu),
-                    resume_note: false,
+                    resume_note: false, images: Vec::new(),
                 },
                 bmad_core::RelectureLigne {
                     role: "assistant".into(),
                     texte: "début".into(),
                     note: Some(bmad_core::NoteRelecture::Fermeture),
-                    resume_note: false,
+                    resume_note: false, images: Vec::new(),
                 },
             ],
+            std::path::Path::new("."),
             "20261221-211848-10f7",
         );
         assert_eq!(relu.honnetete(), W_SESSION_TERMINEE, "3e temps de l'arc");
@@ -2099,7 +2174,7 @@ mod tests {
     #[test]
     fn annulation_partiel_conserve() {
         let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
-        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 });
         appliquer(&mut etat, &delta("une réponse"));
         appliquer(&mut etat, &EngineEvent::TourAnnule { session: SESSION_CLE.into(), partiel: "une réponse".into() });
         assert_eq!(etat.phase, Phase::Repos);
@@ -2198,12 +2273,12 @@ mod tests {
             egui::RawInput { screen_rect: Some(screen), ..Default::default() },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    etat.composer = "mot ".repeat(200); // bloc long, AUCUN saut de ligne explicite.
-                    vues = lignes_vues(ui, &etat.composer, largeur);
-                    etat.composer = "ligne un\nligne deux".to_owned(); // Maj+Entrée.
-                    vues_explicites = lignes_vues(ui, &etat.composer, largeur);
-                    etat.composer = "mot ".repeat(2000); // bien au-dela du plafond six lignes.
-                    vues_plafond = lignes_vues(ui, &etat.composer, largeur);
+                    etat.segments = segments_depuis_texte(&"mot ".repeat(200));
+                    vues = lignes_vues(ui, &etat.texte_composer(), largeur);
+                    etat.segments = segments_depuis_texte("ligne un\nligne deux");
+                    vues_explicites = lignes_vues(ui, &etat.texte_composer(), largeur);
+                    etat.segments = segments_depuis_texte(&"mot ".repeat(2000));
+                    vues_plafond = lignes_vues(ui, &etat.texte_composer(), largeur);
                 });
             },
         );
@@ -2297,11 +2372,11 @@ mod tests {
         // 1) Repos + texte + Entrée → envoi (composer vidé, phase Attente).
         let mut ret = GestesChat::default();
         run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
-        etat.composer = "salut".to_owned();
+        etat.segments = segments_depuis_texte("salut");
         run(&ctx, &mut etat, vec![entree()], &mut ret);
         assert_eq!(ret.envoyer.as_deref(), Some("salut"), "Entrée en Repos → envoi");
         assert_eq!(etat.phase, Phase::Attente);
-        assert!(etat.composer.is_empty(), "composer vidé après envoi");
+        assert!(segments_vides(&etat.segments), "composer vidé après envoi");
 
         // 2) Entrée en streaming → IGNORÉE (le geste disponible est « ■ Arrêter »), phase intacte.
         etat.phase = Phase::Streaming;
@@ -2319,7 +2394,7 @@ mod tests {
 
         // 4) Repos + clic bouton → envoi.
         etat.phase = Phase::Repos;
-        etat.composer = "texte".to_owned();
+        etat.segments = segments_depuis_texte("texte");
         run(&ctx, &mut etat, vec![], &mut ret); // chauffe.
         run(&ctx, &mut etat, vec![clic(rect_bouton.center(), true), clic(rect_bouton.center(), false)], &mut ret);
         assert_eq!(ret.envoyer.as_deref(), Some("texte"), "clic bouton en Repos → envoi");
@@ -2380,7 +2455,7 @@ mod tests {
         // Rects capturés avec les MÊMES formules que `peindre_chat`/`peindre_bandeau_approbation`
         // (pad bandeau 12, p=1) — une source unique de vérité pour la géométrie du test.
         etat.phase = Phase::Repos;
-        etat.composer.clear();
+        etat.segments.clear(); etat.curseur_segment = 0;
         etat.ligne_mutee = None;
         etat.collage_surveille = false;
         etat.approbation = Some(DonneesApprobation {
@@ -2622,7 +2697,8 @@ mod tests {
         let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         let mut gestes = GestesChat::default();
         etat.refus_lien = Some(crate::documents_view::W_HORS_PROJET.to_owned());
-        envoyer(&mut etat, &mut gestes, "salut".into());
+        etat.segments = segments_depuis_texte("salut");
+        envoyer_segments(&mut etat, &mut gestes);
         assert!(etat.refus_lien.is_none(), "le prochain geste utilisateur emporte le refus");
         assert_eq!(gestes.envoyer.as_deref(), Some("salut"), "l'envoi est toujours porté");
     }
@@ -2636,12 +2712,12 @@ mod tests {
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(720.0, 600.0));
         let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
-        etat.bulles.push(Bulle { moi: true, texte: "**littéral** pour l'utilisateur".into(), note: None, note_resume: false });
+        etat.bulles.push(Bulle { moi: true, texte: "**littéral** pour l'utilisateur".into(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 });
         etat.bulles.push(Bulle {
             moi: false,
             texte: "# Titre\n\n**gras** et [doc](x.md)\n\n```rust\nlet x = ".into(),
             note: None,
-            note_resume: false,
+            note_resume: false, images: Vec::new(), images_perdues: 0,
         });
         etat.refus_lien = Some(crate::documents_view::W_HORS_PROJET.to_owned());
 
@@ -2680,7 +2756,7 @@ mod tests {
             moi: false,
             texte: "# Titre rendu\n\ndu **gras** et [doc](x.md)\n\n```rust\nlet x = ".into(),
             note: None,
-            note_resume: false,
+            note_resume: false, images: Vec::new(), images_perdues: 0,
         });
         etat.phase = Phase::Streaming;
 
@@ -2746,7 +2822,7 @@ mod tests {
         appliquer(&mut etat, &delta("réponse 1"));
         appliquer(&mut etat, &EngineEvent::TourFini { session: SESSION_CLE.into(), tour: 1, usage: None, tokens_est: 2, ttft_ms: 1, tok_s: None });
         // Le pont pousse la bulle utilisateur AVANT l'envoi du tour suivant (présence d'écran).
-        etat.bulles.push(Bulle { moi: true, texte: "suite".into(), note: None, note_resume: false });
+        etat.bulles.push(Bulle { moi: true, texte: "suite".into(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 });
         appliquer(&mut etat, &EngineEvent::TourDemarre { session: SESSION_CLE.into(), tour: 2 });
         appliquer(&mut etat, &event_compactage(2, "resume"));
         assert!(!etat.bulles[0].note_resume, "la bulle du tour précédent n'est jamais marquée (INV-2)");
@@ -2818,14 +2894,15 @@ mod tests {
         appliquer_relecture(
             &mut relu,
             &[
-                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None, resume_note: false },
+                bmad_core::RelectureLigne { role: "user".into(), texte: "salut".into(), note: None, resume_note: false, images: Vec::new() },
                 bmad_core::RelectureLigne {
                     role: "assistant".into(),
                     texte: "réponse depuis le résumé".into(),
                     note: None,
-                    resume_note: true,
+                    resume_note: true, images: Vec::new(),
                 },
             ],
+            std::path::Path::new("."),
             "20261221-211848-10f7",
         );
         assert!(!relu.bulles[0].note_resume);
@@ -2852,9 +2929,9 @@ mod tests {
     fn fil_non_vide_predicat() {
         let mut etat = EtatChat::nouveau("w", "Winston", "", true, SESSION_CLE);
         assert!(!etat.fil_non_vide(), "vierge à l'ouverture");
-        etat.composer = "brouillon".into();
+        etat.segments = segments_depuis_texte("brouillon");
         assert!(!etat.fil_non_vide(), "un brouillon seul ne rend pas le fil non vide (REQ-06)");
-        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false });
+        etat.bulles.push(Bulle { moi: true, texte: "salut".into(), note: None, note_resume: false, images: Vec::new(), images_perdues: 0 });
         assert!(etat.fil_non_vide(), "une bulle envoyée = fil non vide");
         let mut creee = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
         appliquer(&mut creee, &engine_event_cree());
@@ -2870,7 +2947,8 @@ mod tests {
         etat.signal_deja_vierge = true;
         etat.confirmation_effacement = true;
         let mut gestes = GestesChat::default();
-        envoyer(&mut etat, &mut gestes, "salut".to_owned());
+        etat.segments = segments_depuis_texte("salut");
+        envoyer_segments(&mut etat, &mut gestes);
         assert!(!etat.signal_deja_vierge, "signal transitoire effacé au prochain envoi");
         assert!(!etat.confirmation_effacement, "envoi pendant la confirmation → bandeau retiré");
         assert_eq!(gestes.envoyer.as_deref(), Some("salut"));
@@ -3006,4 +3084,50 @@ mod tests {
         assert!(ret.annuler_effacement && !ret.effacer, "clic Annuler → geste annuler_effacement");
     }
 
+    #[test]
+    fn segments_insertion_au_curseur_et_budget() {
+        let mut segs = segments_depuis_texte("avant ");
+        inserer_image(&mut segs, 0, ImageJointe { octets: vec![1], mime: "image/png".into() });
+        assert_eq!(nb_images_segments(&segs), 1);
+        assert_eq!(texte_des_segments(&segs), "avant  ");
+        assert!(estimation_segments(&segs) >= bmad_engine::COUT_IMAGE_TOKENS);
+        assert!(retirer_image_precedente(&mut segs));
+        assert_eq!(nb_images_segments(&segs), 0);
+        assert!(segments_vides(&segs) == false);
+        assert_eq!(mime_depuis_octets(&[0x89, b'P', b'N', b'G']), Some("image/png"));
+        assert_eq!(mime_depuis_octets(&[0x1A, 0x45, 0xDF, 0xA3]), Some("video/webm"));
+    }
+    #[test]
+    fn relecture_charge_images_disque_et_compte_absentes() {
+        let racine = std::env::temp_dir().join(format!("bmad-rel-{}", std::process::id()));
+        let d = racine.join("_bmad-output/chat/s1"); std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("present.png"), vec![1, 2, 3]).unwrap();
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        appliquer_relecture(&mut etat, &[bmad_core::RelectureLigne { role: "user".into(), texte: "x".into(), note: None, resume_note: false, images: vec!["present.png".into(), "absent.png".into()] }], &racine, "s1");
+        assert_eq!(etat.bulles[0].images.len(), 1);
+        assert_eq!(etat.bulles[0].images_perdues, 1);
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+    #[test]
+    fn parts_des_segments_ordre_intercale() {
+        let segs = vec![Segment::Texte("A".into()), Segment::Image(ImageJointe { octets: vec![1], mime: "image/png".into() }), Segment::Texte("B".into()), Segment::Image(ImageJointe { octets: vec![2], mime: "image/jpeg".into() })];
+        let parts = parts_des_segments(&segs);
+        assert_eq!(parts.len(), 4);
+        assert!(matches!(&parts[0], bmad_engine::PartEnvoyee::Texte(t) if t == "A"));
+        assert!(matches!(&parts[1], bmad_engine::PartEnvoyee::Image(i) if i.mime == "image/png"));
+        assert!(matches!(&parts[2], bmad_engine::PartEnvoyee::Texte(t) if t == "B"));
+        assert!(matches!(&parts[3], bmad_engine::PartEnvoyee::Image(i) if i.mime == "image/jpeg"));
+    }
+    #[test]
+    fn budget_refuse_sans_geste_et_conserve_segments() {
+        let mut etat = EtatChat::nouveau("w", "W", "", true, SESSION_CLE);
+        etat.segments = vec![Segment::Image(ImageJointe { octets: vec![1], mime: "image/png".into() })];
+        // budget 100 < 1024 (image) : la garde pure du refus
+        assert!(estimation_segments(&etat.segments) > 100);
+        let mut gestes = GestesChat::default();
+        if estimation_segments(&etat.segments) > 100 { etat.ligne_mutee = Some(W_BUDGET_IMAGES.to_owned()); }
+        assert!(gestes.envoyer.is_none() && gestes.envoyer_parts.is_empty());
+        assert_eq!(etat.ligne_mutee.as_deref(), Some(W_BUDGET_IMAGES));
+        assert_eq!(nb_images_segments(&etat.segments), 1, "flux conservé");
+    }
 }

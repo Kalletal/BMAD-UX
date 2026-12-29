@@ -292,8 +292,8 @@ fn deux_sessions_tours_outils_concurrents_ledgers_distincts() {
 
     configurer(&h.moteur, &url);
     ouvrir_session(&h.moteur, CLE_B);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — lis ta note")) });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — lis ta note")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — lis ta note")), parts: Vec::new() });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — lis ta note")), parts: Vec::new() });
 
     let mut col = Collecteur::nouveau();
     let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
@@ -395,12 +395,12 @@ fn annuler_l_une_l_autre_tour_intact() {
     configurer(&h.moteur, &url);
     ouvrir_session(&h.moteur, CLE_B);
     let mut col = Collecteur::nouveau();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")), parts: Vec::new() });
     let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
     let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, texte, .. } if session == CLE && texte == "alpha-début"));
 
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — lis ta note")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — lis ta note")), parts: Vec::new() });
     let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
     let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     // B tourne SON tour d'outils : l'appel d'outil de B prouve qu'il est en vol de front.
@@ -468,12 +468,12 @@ fn annuler_a_signal_ne_fuit_pas_vers_b() {
     configurer(&h.moteur, &url);
     ouvrir_session(&h.moteur, CLE_B);
     let mut col = Collecteur::nouveau();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")), parts: Vec::new() });
     let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
     let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE));
 
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")), parts: Vec::new() });
     let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
     let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     // B streame : premier fragment reçu — B est en train de streamer quand on annule A.
@@ -572,10 +572,10 @@ fn annulation_a_chaque_pas_flux_script_attente_concurrents() {
         configurer(&h.moteur, &url);
         ouvrir_session(&h.moteur, CLE_B);
         let mut col = Collecteur::nouveau();
-        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — lance")) });
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — lance")), parts: Vec::new() });
         let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
         let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
-        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")), parts: Vec::new() });
         let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
         let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
 
@@ -660,8 +660,8 @@ fn course_ec1_deux_tours_signal_non_perdu() {
     // `cmd_rx.recv()` entre les commandes et le runtime peut poller les tâches `tour` entre-temps).
     // Le discriminant vient du stub MUET : signal perdu ⇒ `TourErreur{Timeout}` (`timeout_s`=3)
     // au lieu d'acquit — l'attente d'acquit expirerait, le test serait rouge.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")), parts: Vec::new() });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")), parts: Vec::new() });
     envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
     envoyer(&h.moteur, EngineCommand::Annuler { session: CLE_B.to_owned() });
 
@@ -754,7 +754,7 @@ fn annulation_a_ne_declenche_aucun_appel_de_l_autre_session() {
     configurer(&h.moteur, &url);
     ouvrir_session(&h.moteur, CLE_B); // B ouverte, AUCUN geste sur B.
     let mut col = Collecteur::nouveau();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")), parts: Vec::new() });
     let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
     let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE)); // A tourne.
@@ -798,11 +798,11 @@ fn quitter_deux_sessions_tours_en_vol_acquit_serial_borne() {
     configurer(&h.moteur, &url);
     ouvrir_session(&h.moteur, CLE_B);
     let mut col = Collecteur::nouveau();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(format!("{MARQUEUR_A} — parles")), parts: Vec::new() });
     let creee_a = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE));
     let id_a = match creee_a { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE));
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE_B.to_owned(), texte: Some(format!("{MARQUEUR_B} — parles")), parts: Vec::new() });
     let creee_b = col.attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session, .. } if session == CLE_B));
     let id_b = match creee_b { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     col.attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { session, .. } if session == CLE_B));
@@ -852,7 +852,7 @@ fn flux_nominal_avec_usage() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee {
@@ -908,7 +908,7 @@ fn deux_tours_meme_handle() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question-du-tour-1".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question-du-tour-1".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee {
         EngineEvent::SessionCreee { id, .. } => id,
@@ -916,7 +916,7 @@ fn deux_tours_meme_handle() {
     };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
 
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question-du-tour-2".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question-du-tour-2".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
     assert_eq!(requetes.load(Ordering::Relaxed), 2, "deux gestes = deux appels (INV-1)");
 
@@ -986,7 +986,7 @@ fn annulation_en_plin_flux() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -1024,7 +1024,7 @@ fn timeout_par_frame() {
 
     let h = harnais(Some(Duration::from_millis(200)));
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -1051,7 +1051,7 @@ fn erreur_milieu_de_flux() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -1080,7 +1080,7 @@ fn http_hors_200() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     attendre(&h.moteur, est_session_creee);
     let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
@@ -1110,7 +1110,7 @@ fn reessayer_meme_tour_sans_duplication() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -1121,7 +1121,7 @@ fn reessayer_meme_tour_sans_duplication() {
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
 
     // « Réessayer » : même tour, texte None — le message utilisateur n'est jamais réécrit.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None, parts: Vec::new() });
     let tour1 = match attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. })) {
         EngineEvent::TourDemarre { tour, .. } => tour,
         _ => unreachable!(),
@@ -1155,7 +1155,7 @@ fn shutdown_ecrire_session_end_avant_arret() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -1188,7 +1188,7 @@ fn shutdown_en_plin_stream_ecrire_partiel_avant_session_end() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -1247,7 +1247,7 @@ fn shutdown_apres_spawn_immediat_ecrire_session_end_sans_partiel() {
     // Envoyer et Quitter envoyés dos-à-dos, sans attendre d'événement : la tâche `tour` est soit
     // pas encore pollée (verrou libre → aucune attente), soit en vol sans token (l'acquit écrit
     // au plus un `turn_abort`, jamais un message partiel).
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     envoyer(&h.moteur, EngineCommand::Quitter);
     h.moteur.fini.recv_timeout(Duration::from_secs(5)).expect("fermeture bornée — pas de hang (EDGE-1)");
 
@@ -1300,13 +1300,13 @@ fn shutdown_deux_sessions_partiel_de_la_streamee_seul() {
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE2.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
 
     // Session au repos : tour complet, puis elle est au repos (verrou libre au shutdown).
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE2.to_owned(), texte: Some("salut-rapide".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE2.to_owned(), texte: Some("salut-rapide".to_owned()), parts: Vec::new() });
     let creee2 = attendre(&h.moteur, |e| matches!(e, EngineEvent::SessionCreee { session: s, .. } if s.as_str() == CLE2));
     let id2 = match creee2 { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
     // Session streamée : « début » reçu, stream encore vivant.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut-lent".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut-lent".to_owned()), parts: Vec::new() });
     let creee1 = attendre(&h.moteur, est_session_creee);
     let id1 = match creee1 { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
@@ -1366,7 +1366,7 @@ fn shutdown_serveur_muet_fermeture_bornee() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     rx_arrivee.recv_timeout(Duration::from_secs(5)).expect("stub a reçu la requête — tour en vol");
 
     envoyer(&h.moteur, EngineCommand::Quitter);
@@ -1423,7 +1423,7 @@ fn serveur_eteint() {
     let port_libre = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let h = harnais(None);
     configurer(&h.moteur, &format!("http://127.0.0.1:{port_libre}/v1"));
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
     match erreur {
@@ -1450,7 +1450,7 @@ fn coupe_milieu_de_flux() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -1500,7 +1500,7 @@ fn vivacite_transitions_apres_session_creee() {
         EngineEvent::Vivacite { sessions } => assert!(sessions.is_empty(), "snapshot vide avant tout envoi"),
         _ => unreachable!(),
     }
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     match attendre(&h.moteur, |e| matches!(e, EngineEvent::Vivacite { .. })) {
         EngineEvent::Vivacite { sessions } => assert_eq!(sessions, vec![CLE.to_owned()], "vivacité après SessionCreee"),
@@ -1525,7 +1525,7 @@ fn annuler_sans_tour_pas_acquit_fantome() {
     envoyer(&h.moteur, EngineCommand::Annuler { session: "inconnue".to_owned() });
     envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let mut vu_annule = false;
@@ -1566,7 +1566,7 @@ fn configurer_url_et_bearer_appliques_au_tour_suivant() {
     envoyer(&h.moteur, EngineCommand::Configurer { url: url_ancienne, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: "cle-test".to_owned(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
@@ -1626,7 +1626,7 @@ fn reprise_meme_fichier_historique_charge() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(requetes.load(Ordering::Relaxed), 0, "zéro appel modèle avant Envoyer (INV-1)");
 
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
         EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_fichier, "le MÊME fichier est repris"),
@@ -1677,7 +1677,7 @@ fn reprise_sur_fichier_différent_relache_l_ancien() {
 
     // 1) Session vivante sur un fichier NEUF (handle ouvert).
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id_vivant = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
@@ -1688,7 +1688,7 @@ fn reprise_sur_fichier_différent_relache_l_ancien() {
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
         reprise: Some(id_nouveau.to_owned()), selection_mcp: None });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
         EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_nouveau),
@@ -1746,7 +1746,7 @@ fn reprise_pendant_tour_vivant_annule_sans_contamination() {
 
     // 1) Session vivante sur un fichier NEUF ; le tour stream (Delta observé = preuve).
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id_vivant = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. }));
@@ -1795,7 +1795,7 @@ fn reprise_pendant_tour_vivant_annule_sans_contamination() {
     assert_eq!(partiel.expect("partiel")["interrompu"], "user", "interruption imputée à l'user");
 
     // 5) Le premier envoi ré-attache le fichier repris (Q1 : MÊME ledger, pas un nouveau).
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
         EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_nouveau, "le fichier repris renaît"),
@@ -1828,7 +1828,7 @@ fn annuler_avant_premier_poll_acquit_sans_signal_ecrase() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     envoyer(&h.moteur, EngineCommand::Annuler { session: CLE.to_owned() });
 
     let creee = attendre(&h.moteur, est_session_creee);
@@ -1840,7 +1840,7 @@ fn annuler_avant_premier_poll_acquit_sans_signal_ecrase() {
     }
 
     // Aucun signal résiduel entre deux tours : le tour 2 est nominal.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
 
     let ledger = lire_ledger(&h.racine, &id);
@@ -1867,7 +1867,7 @@ fn annuler_session_vivante_sans_tour_puis_envoyer() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("premier".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
 
@@ -1887,7 +1887,7 @@ fn annuler_session_vivante_sans_tour_puis_envoyer() {
     }
 
     // Puis tour nominal — aucun signal résiduel.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("second".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("second".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
     let _ = std::fs::remove_dir_all(&h.racine);
 }
@@ -1907,7 +1907,7 @@ fn serveur_muet_en_tetes_connexion_bornee_timeout() {
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
 
     let t0 = std::time::Instant::now();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
@@ -1935,7 +1935,7 @@ fn annulation_avant_en_tetes_partiel_vide() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url); // timeout_s 3 : l'annulation doit gagner AVANT le timeout.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. }));
@@ -1974,7 +1974,7 @@ fn ledger_inaccessible_reessayer_rouvre_et_ecrit() {
     std::fs::write(h.racine.join("_bmad-output").join("chat"), b"pas-un-dossier").unwrap();
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("message-en-attente".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("message-en-attente".to_owned()), parts: Vec::new() });
     let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
     match erreur {
         EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "ledger_inaccessible"),
@@ -1987,7 +1987,7 @@ fn ledger_inaccessible_reessayer_rouvre_et_ecrit() {
     std::fs::create_dir_all(h.racine.join("_bmad-output").join("chat")).unwrap();
 
     // « Réessayer » (même intention, texte None) : réouverture puis écriture du message en attente.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None, parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     let tour = match attendre(&h.moteur, |e| matches!(e, EngineEvent::TourDemarre { .. })) {
@@ -2020,7 +2020,7 @@ fn ledger_inaccessible_retry_echec_repetable() {
     configurer(&h.moteur, &url);
     for i in 0..3 {
         let texte = if i == 0 { Some("x".to_owned()) } else { None }; // 1er envoi puis « Réessayer » ×2.
-        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte });
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte, parts: Vec::new() });
         let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
         match erreur {
             EngineEvent::TourErreur { cause: CauseEchec::ErreurFlux { code, .. }, .. } => assert_eq!(code, "ledger_inaccessible"),
@@ -2072,7 +2072,7 @@ fn reprise_fichier_corrompu_repli_sans_panne() {
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
         reprise: Some(id_fichier.to_owned()), selection_mcp: None });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
         EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_fichier, "le MÊME fichier est repris malgré les lignes corrompues"),
@@ -2103,7 +2103,7 @@ fn reprise_fichier_absent_repli_sans_panne() {
         agent: AGENT.to_owned(),
         modele: MODELE.to_owned(),
         reprise: Some(id_fichier.to_owned()), selection_mcp: None });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     match creee {
         EngineEvent::SessionCreee { id, .. } => assert_eq!(id, id_fichier),
@@ -2124,7 +2124,7 @@ fn branche_budget_tour_echoue_type() {
     let h = harnais(None);
     configurer(&h.moteur, &url);
     let gros = "x".repeat(60_000); // ≈ 20 000 tokens estimés (ceil/3) > 16 384.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(gros) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some(gros), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -2148,7 +2148,7 @@ fn branche_modele_non_choisi_tour_echoue_type() {
     let h = harnais(None);
     envoyer(&h.moteur, EngineCommand::Configurer { url, cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: String::new(), reprise: None, selection_mcp: None });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
@@ -2201,13 +2201,13 @@ fn second_envoyer_pendant_tour_pas_acquit_fantome() {
 
     let h = harnais(None);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("a".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("a".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::Delta { .. })); // tour 1 en vol : « début » reçu.
 
     // Second envoi pendant que le tour 1 stream : l'émetteur gen1 est remplacé par gen2.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("b".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("b".to_owned()), parts: Vec::new() });
     std::thread::sleep(Duration::from_millis(150)); // le loop de commandes a drainé le second envoi.
     tx1.send(()).unwrap(); // le stub achève la réponse du tour 1.
 
@@ -2340,7 +2340,7 @@ fn tour_outil_nominal_read_file() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis la note".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis la note".to_owned()), parts: Vec::new() });
 
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee {
@@ -2434,7 +2434,7 @@ fn matrice_refus_bout_en_bout() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -2505,7 +2505,7 @@ fn write_artifact_neuf_execite_sans_approbation() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écris".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écris".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -2553,7 +2553,7 @@ fn approbation_write_artifact_existant_suspension_puis_approbation() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
 
     // Suspension : événement émis AVANT toute décision — payload VERBATIM (repli honnête car
@@ -2626,7 +2626,7 @@ fn approbation_refus_resulte_au_modele_boucle_reprend() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
     // Décision B : le `resume` du modèle est reliné VERBATIM (jamais reformulé).
@@ -2682,7 +2682,7 @@ fn approbation_annulee_acquit_partiel_et_resultat_annule() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
 
@@ -2735,7 +2735,7 @@ fn update_state_approuve_argv_tickets_py_fixe() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("passe en done".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("passe en done".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
     match &suspendu {
@@ -2789,7 +2789,7 @@ fn update_state_approuve_sortie_non_nulle_erreur_pas_faux_vert() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("mark".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("mark".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
     envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: true });
@@ -2830,7 +2830,7 @@ fn approbation_resume_vide_ou_blanc_repli_synthese_honnete() {
         });
 
         configurer(&h.moteur, &url);
-        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()), parts: Vec::new() });
         attendre(&h.moteur, est_session_creee);
         let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
         match &suspendu {
@@ -2881,7 +2881,7 @@ fn update_state_approuve_garde_argv_pas_de_faux_vert() {
         });
 
         configurer(&h.moteur, &url);
-        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("mark".to_owned()) });
+        envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("mark".to_owned()), parts: Vec::new() });
         attendre(&h.moteur, est_session_creee);
         attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
         envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_1".to_owned(), decision: true });
@@ -2927,7 +2927,7 @@ fn repondre_approbation_id_inconnu_ignore() {
     configurer(&h.moteur, &url);
     // Id inconnu AVANT toute attente : no-op honnête.
     envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_fantome".to_owned(), decision: true });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("écrase".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
 
@@ -2977,7 +2977,7 @@ fn non_destructeurs_sans_approbation() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("liste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("liste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     // Le tour se termine — et TOUT ce qui reste dans le canal ne contient AUCUNE approbation
     // (un `ApprobationRequise` émis serait encore en attente : on ne filtre que `TourFini`).
@@ -3020,7 +3020,7 @@ fn plafond_lecture_marqueur_explicite() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3052,7 +3052,7 @@ fn borne_appels_arret_type_limite_outils() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
     match erreur {
@@ -3090,7 +3090,7 @@ fn budget_depassement_arret_type() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
     match erreur {
@@ -3152,7 +3152,7 @@ fn budget_echanges_en_vol_entiers_paires_anciennes_tronquees() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3191,7 +3191,7 @@ fn run_script_uv_run_sain() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3234,7 +3234,7 @@ fn annulation_en_plein_script_acquit_borne() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { .. }));
     // Preuve que le script a bien été spawné sous `uv run` : son marqueur (écrit avant le
@@ -3261,7 +3261,7 @@ fn commande_ui_hors_tour_geste_zero_outil() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3303,7 +3303,7 @@ fn plafond_glob_marqueur_explicite() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("liste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("liste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3346,7 +3346,7 @@ fn plafond_sortie_script_marqueur_explicite() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3393,7 +3393,7 @@ fn run_script_depassant_le_tube_tronque_pas_timeout() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
@@ -3438,7 +3438,7 @@ fn run_script_sortie_non_nulle_erreur_pas_faux_vert() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lance".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "erreur"));
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
@@ -3474,7 +3474,7 @@ fn run_script_dort_timeout_script_borne() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("dors".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("dors".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "timeout"));
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
@@ -3516,7 +3516,7 @@ fn reprise_ledger_portant_lignes_outil_ignores() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3550,16 +3550,16 @@ fn cycle_de_vie_compteur_appels_tours_consutatifs_et_reessai() {
 
     configurer(&h.moteur, &url);
     // Tour 1 — outil.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("un".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("un".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     // Tour 2 — outil : l'appel repart de 1 (compteur réinitialisé au nouveau tour).
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("deux".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("deux".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     // Tour 3 — outil puis « Réessayer » : appel continue de croître, tentative 2.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("trois".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("trois".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: None, parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
     let fichier = std::fs::read_dir(h.racine.join("_bmad-output/chat")).unwrap().map(|f| f.unwrap().path()).next().unwrap();
@@ -3614,7 +3614,7 @@ fn tool_call_sans_id_server_repli_deterministe() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -3704,7 +3704,7 @@ fn e11_tour_au_dela_du_seuil_acheve_via_compactage() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     // E11-REQ-01 : le tour ACHEVE — aucun arrêt `flux_budget` ne l'interrompt.
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
@@ -3800,7 +3800,7 @@ fn e11_compactage_a_chaque_appel_interne_au_dela_du_seuil() {
     std::thread::sleep(Duration::from_millis(150));
     assert_eq!(requetes.load(Ordering::Relaxed), 0, "INV-1 : aucun appel modèle hors tour lancé");
 
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
     // Listing APRÈS : exactement 6 appels internes (5 tours d'outils + texte final) — aucun autre.
@@ -3879,11 +3879,11 @@ fn e11_calibration_dans_bornes_jamais_en_deca_de_un() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question".to_owned()), parts: Vec::new() });
     let creee = attendre(&h.moteur, est_session_creee);
     let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question2".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("question2".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
     let _ = id;
 
@@ -3930,7 +3930,7 @@ fn e11_automatisme_desactive_pas_de_resume() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
 
@@ -3958,7 +3958,7 @@ fn e11_delestage_seul_incompactable_arret_type() {
     let (url, requetes) = stub(|_flux, _entetes, _corps| {});
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let erreur = attendre(&h.moteur, |e| matches!(e, EngineEvent::TourErreur { .. }));
     match erreur {
@@ -4005,7 +4005,7 @@ fn e11_resume_echoue_durcissement_jamais_mort() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     // E11-REQ-01 : le tour ACHEVE — l'échec du résumé ne tue JAMAIS le tour.
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
@@ -4067,7 +4067,7 @@ fn e11_resume_surdimensionnel_rejete_durcissement() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
     assert_eq!(requetes.load(Ordering::Relaxed), 2, "résumé (jeté) + POST principal");
@@ -4135,7 +4135,7 @@ fn e11_s2_knobs_configurer_effectifs_sans_redemarrage() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
     assert_eq!(requetes.load(Ordering::Relaxed), 1, "automatisme Éteint : zéro POST résumé");
@@ -4158,7 +4158,7 @@ fn e11_s2_knobs_configurer_effectifs_sans_redemarrage() {
             automatisme_compactage: Some(true),
         },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
     let evenement = attendre(
         &h.moteur,
         |e| matches!(e, EngineEvent::Compactage { session, .. } if session == CLE),
@@ -4261,7 +4261,7 @@ fn e11_s2_knobs_relus_a_chaque_appel_interne_du_meme_tour() {
         &h.moteur,
         EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: Some(fid.to_owned()), selection_mcp: None },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("boucle".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
 
@@ -4536,7 +4536,7 @@ fn zero_spawn_au_boot_configurer_seule() {
     });
     configurer_mcp(&h.moteur, vec![miroir_fixture("srv", &commande, &["echo"])]);
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "le redémarrage ne fait que RELIRE la config miroitée");
@@ -4580,7 +4580,7 @@ fn filtrage_selection_refus_outil_non_selectionne() {
     });
 
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -4634,7 +4634,7 @@ fn selection_effective_executable_marquage_double_et_cycle_de_vie() {
     // `OutilTermine` doivent être VUS avec leurs champs additifs — les événements voyagent
     // comme les lignes ledger (E12-REQ-06 — marquage double).
     let mut col = Collecteur::nouveau();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("passe un mot".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("passe un mot".to_owned()), parts: Vec::new() });
     let creee = col.attendre(&h.moteur, est_session_creee);
     let id = match creee {
         EngineEvent::SessionCreee { id, .. } => id,
@@ -4723,7 +4723,7 @@ fn collision_nommage_nom_reserve_tracé_sans_ombre() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -4786,7 +4786,7 @@ fn defaut_miroite_override_memoire_seule() {
             selection_mcp: Some([("srv".to_owned(), vec!["erreur".to_owned()])].into()),
         },
     );
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("override".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("override".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let ledger = premier_ledger(&h.racine);
@@ -4795,7 +4795,7 @@ fn defaut_miroite_override_memoire_seule() {
 
     // Second geste de la session A : l'outil DE l'override (`erreur`) s'exécute — l'override
     // n'est pas qu'une « exclusion ». Erreur d'arguments du serveur → typée, jamais un crash.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("override-bis".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("override-bis".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let ledger = premier_ledger(&h.racine);
     let execute = ledger.iter().filter(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).last().unwrap();
@@ -4810,7 +4810,7 @@ fn defaut_miroite_override_memoire_seule() {
 
     // Session SANS override (B) : suit le défaut miroité — `echo` exécute.
     ouvrir_session(&h.moteur, "sans-override");
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: "sans-override".to_owned(), texte: Some("défaut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: "sans-override".to_owned(), texte: Some("défaut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     // Le `echo` de B a bien EXÉCUTÉ (ok) — la session A ne l'a jamais exécuté (refus typé).
     let mut echo_ok = false;
@@ -4859,7 +4859,7 @@ fn taint_du_tour_approbation_puis_execution() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
 
     let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
@@ -4916,7 +4916,7 @@ fn taint_du_tour_refus_utilisateur() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
     envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: false });
@@ -4961,7 +4961,7 @@ fn taint_reinitialise_a_chaque_tour_utilisateur() {
     configurer(&h.moteur, &url);
 
     // Tour 1 — tainté : approbation puis exécution.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
     envoyer(&h.moteur, EngineCommand::RepondreApprobation { session: CLE.to_owned(), approbation: "appr_1_2".to_owned(), decision: true });
@@ -4969,7 +4969,7 @@ fn taint_reinitialise_a_chaque_tour_utilisateur() {
 
     // Tour 2 — NOUVEAU geste : aucun `ApprobationRequise` (collecteur : les événements sont VUS).
     let mut col = Collecteur::nouveau();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour deux".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour deux".to_owned()), parts: Vec::new() });
     col.attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     assert!(
         !col.vus.iter().any(|e| matches!(e, EngineEvent::ApprobationRequise { .. })),
@@ -4997,7 +4997,7 @@ fn bornes_arguments_256_kio_trop_gros_sans_spawn() {
         }
     });
     configurer_budget(&h.moteur, &url, 300_000);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("gros".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("gros".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let ledger = premier_ledger(&h.racine);
@@ -5027,7 +5027,7 @@ fn borne_resultat_64_kio_troncature_marqueur() {
         }
     });
     configurer_budget(&h.moteur, &url, 120_000);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("gros".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("gros".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "ok"));
     assert!(matches!(termine, EngineEvent::OutilTermine { .. }));
@@ -5068,7 +5068,7 @@ fn blocs_non_texte_notes_et_erreur_serveur_typee() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("image".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("image".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -5076,7 +5076,7 @@ fn blocs_non_texte_notes_et_erreur_serveur_typee() {
     assert!(vus[1].contains("[1 blocs non-texte ignorés]"), "note typée — jamais silencieuse");
 
     // Tour 2 (nouveau geste — taint réinitialisé) — erreur d'arguments du serveur : typée.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("erreur".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("erreur".to_owned()), parts: Vec::new() });
     let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, .. } if statut == "erreur"));
     assert!(matches!(termine, EngineEvent::OutilTermine { nom, .. } if nom == "srv__erreur"));
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }), );
@@ -5138,7 +5138,7 @@ fn annule_en_plin_appel_kill_tracé() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lent".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lent".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     // Attendre que le serveur soit EN PLEIN APPEL (marqueur écrit avant le sommeil du fixture).
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
@@ -5188,7 +5188,7 @@ fn taint_mcp_vers_mcp_chainage_sous_approbation() {
     // Le résultat borné de `gros` (64 KiB) dépasse le budget E11 défaut : calibre relevé pour
     // que le re-POST ait lieu (AD-20 — mécanisme budget inchangé).
     configurer_budget(&h.moteur, &url, 120_000);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("enchaine".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
 
     let suspendu = attendre(&h.moteur, |e| matches!(e, EngineEvent::ApprobationRequise { .. }));
@@ -5244,7 +5244,7 @@ fn session_release_stop_tracee_avec_pid() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -5287,7 +5287,7 @@ fn retrait_apres_spawn_stop_tracee() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let lignes = lire_serveurs_jsonl(&h.racine);
@@ -5318,7 +5318,7 @@ fn timeout_appel_mcp_kill_tracé() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lent".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lent".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     let termine = attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilTermine { statut, appel, .. } if statut == "timeout" && *appel == 1));
     assert!(matches!(termine, EngineEvent::OutilTermine { .. }));
@@ -5378,7 +5378,7 @@ fn ajouter_coche_tout_puis_execution() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let ledger = premier_ledger(&h.racine);
@@ -5406,7 +5406,7 @@ fn config_disque_non_reecrite_au_boot() {
     });
     envoyer(&h.moteur, EngineCommand::Configurer { url: url.to_owned(), cle: String::new(), timeout_s: 3, budget_calibre: None, seuil_compactage_pct: None, methode_compactage: None, automatisme_compactage: None });
     envoyer(&h.moteur, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -5445,13 +5445,13 @@ fn nouveau_moteur_defauts_honores_zero_spawn() {
     envoyer(&moteur2, EngineCommand::OuvrirSession { session: CLE.to_owned(), agent: AGENT.to_owned(), modele: MODELE.to_owned(), reprise: None, selection_mcp: None });
 
     // (1) Tour TEXTE SEUL → ZÉRO spawn (le redémarrage ne fait que relire).
-    envoyer(&moteur2, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&moteur2, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&moteur2, est_session_creee);
     attendre(&moteur2, |e| matches!(e, EngineEvent::TourFini { .. }));
     assert!(!h.racine.join("_bmad-output/mcp/serveurs.jsonl").exists(), "boot d'une instance fraîche = ZÉRO processus tiers");
 
     // (2) Défauts honorés : le `echo` coché EXÉCUTE sans geste de sélection.
-    envoyer(&moteur2, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("outil".to_owned()) });
+    envoyer(&moteur2, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("outil".to_owned()), parts: Vec::new() });
     attendre(&moteur2, |e| matches!(e, EngineEvent::TourFini { .. }));
     let ledger = premier_ledger(&h.racine);
     let resultat = ledger.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("tool_result")).unwrap();
@@ -5520,7 +5520,7 @@ fn arguments_non_objet_refus_sans_coercion() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let ledger = premier_ledger(&h.racine);
@@ -5553,7 +5553,7 @@ fn vg1_publication_specs_mcp_au_corps_du_post() {
         ecrire(&mut flux, &format!("{}{}", reponse_200(), reponse_texte("bonjour", None)));
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -5586,7 +5586,7 @@ fn vg2_relecture_selection_en_plein_tour() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     // m1 est EN COURT d'exécution (fixture « lent » : 5 s de sommeil) — re-miroir SANS la coche.
     attendre(&h.moteur, |e| matches!(e, EngineEvent::OutilAppele { appel, .. } if *appel == 1));
@@ -5637,7 +5637,7 @@ fn vg3_disparus_miroir_processus_vivant_stop_tracé() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("tour un".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     let lignes = lire_serveurs_jsonl(&h.racine);
@@ -5668,7 +5668,7 @@ fn vg4_ghost_outil_repli_coeur_zero_spawn() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -5705,7 +5705,7 @@ fn vg5_coche_perimee_inventaire_refus_sans_spawn() {
         }
     });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("teste".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -5808,13 +5808,13 @@ fn e13_niveau_1_specs_web_publiees_seulement_switch_actif() {
     // (1) Switch ÉTEINT (défaut) : aucune spec web publiée.
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: false, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
     // (2) Switch ACTIVÉ : publication POSITIVE au prochain tour (relecture à chaque assemblage).
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut encore".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("salut encore".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
     let corps = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -5862,7 +5862,7 @@ fn e13_niveaux_2_et_3_refus_recherche_desactivee_zero_connexion() {
     // Switch ÉTEINT mais instance URL configurée — le refus tient sur l'état du switch seul.
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: false, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -5908,7 +5908,7 @@ fn e13_switch_actif_sans_instance_refus_actionnable_zero_connexion() {
     // Switch activé, URL VIDE — l'instance n'est pas encore configurée.
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: String::new() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -5953,7 +5953,7 @@ fn e13_chemin_heureux_recherche_params_bornes_marqueurs() {
     });
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -6007,7 +6007,7 @@ fn e13_recherche_403_format_json_desactive_honnete() {
     });
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -6068,7 +6068,7 @@ fn e13_fetch_url_refus_scheme_type_redirections() {
     });
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -6121,7 +6121,7 @@ fn e13_fetch_url_chemin_heureux_redirections_suivies() {
     });
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -6165,7 +6165,7 @@ fn e13_fetch_url_content_type_json_accepte() {
     });
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -6219,7 +6219,7 @@ fn e13_fetch_url_corps_volumineux_borne_et_marqueur() {
     // Budget EXPLICITE au-dessus du résultat borné : le fil porte légitimement 256 KiB + marqueur
     // (idiom `configurer_budget` — sinon l'arrêt typé `budget` d'E11 masquerait la borne testée).
     configurer_budget(&h.moteur, &url, 512 * 1024);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("récupère".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
@@ -6263,7 +6263,7 @@ fn e13_taint_du_tour_approbation_pour_chaine() {
     });
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche puis lis".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche puis lis".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
 
     // L'enchaînement après contenu externe suspend : approbation V8 avec le resume CONTRACTÉ.
@@ -6315,7 +6315,7 @@ fn e13_taint_chaine_web_web_approbation_avant_connexion() {
     });
     envoyer(&h.moteur, EngineCommand::ConfigurerMcp { serveurs: vec![], recherche_web: true, url_searxng: url_searxng.clone() });
     configurer(&h.moteur, &url);
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("double recherche".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("double recherche".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
 
     // Le second appel web est SUSPENDU en approbation — et le compteur est FIGÉ à 1 : aucune
@@ -6372,13 +6372,13 @@ fn e13_taint_reinitialise_a_chaque_tour_utilisateur() {
     configurer(&h.moteur, &url);
 
     // Tour 1 : web_search (taint posé) puis texte.
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("cherche".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, est_session_creee);
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
 
     // Tour 2 (NOUVEAU geste) : read_file direct — AUCUNE approbation ne doit naître.
     let mut col = Collecteur::nouveau();
-    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis la note".to_owned()) });
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("lis la note".to_owned()), parts: Vec::new() });
     attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { .. }));
     col.vidanger(&h.moteur);
     assert!(
@@ -6393,5 +6393,41 @@ fn e13_taint_reinitialise_a_chaque_tour_utilisateur() {
         .map(|l| (l["nom"].as_str().unwrap().to_owned(), l["statut"].as_str().unwrap().to_owned()))
         .collect();
     assert_eq!(statuts, vec![("web_search".to_owned(), "ok".to_owned()), ("read_file".to_owned(), "ok".to_owned())]);
+    let _ = std::fs::remove_dir_all(&h.racine);
+}
+
+#[test]
+fn parts_image_deux_tours_ledger_v2_et_historique() {
+    let h = harnais(None);
+    let corps_vus: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let vus = Arc::clone(&corps_vus);
+    let (_url, requetes) = stub(move |mut flux, _entetes, corps| {
+        vus.lock().unwrap_or_else(|e| e.into_inner()).push(corps);
+        ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_sse(&[r#"{"choices":[{"index":0,"delta":{"content":"reponse-image"},"finish_reason":null}]}"#], Some(USAGE_FIXTURE))));
+    });
+    let url = _url;
+    configurer(&h.moteur, &url);
+    let png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("regarde".to_owned()), parts: vec![
+        bmad_engine::PartEnvoyee::Texte("regarde".into()),
+        bmad_engine::PartEnvoyee::Image(bmad_engine::ImageEnvoyee { octets: png, mime: "image/png".into() }),
+    ]});
+    let creee = attendre(&h.moteur, est_session_creee);
+    let id = match creee { EngineEvent::SessionCreee { id, .. } => id, _ => unreachable!() };
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 1, .. }));
+    envoyer(&h.moteur, EngineCommand::Envoyer { session: CLE.to_owned(), texte: Some("suite".to_owned()), parts: Vec::new() });
+    attendre(&h.moteur, |e| matches!(e, EngineEvent::TourFini { tour: 2, .. }));
+    assert_eq!(requetes.load(Ordering::Relaxed), 2);
+    let vus = corps_vus.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(vus[0].contains("image_url"), "tour 1 porte une part image_url");
+    assert!(vus[1].contains("regarde") && vus[1].contains("reponse-image"), "tour 2 : historique accumulé");
+    let brut = std::fs::read_to_string(h.racine.join("_bmad-output").join("chat").join(format!("{id}.jsonl"))).unwrap();
+    let lignes: Vec<serde_json::Value> = brut.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let msg = lignes.iter().find(|l| l.get("kind").and_then(|k| k.as_str()) == Some("message")).unwrap();
+    assert_eq!(msg["v"], 2);
+    assert_eq!(msg["contenu"][1]["type"], "image");
+    assert!(msg["contenu"][1]["ref"].as_str().unwrap().ends_with(".png"));
+    let dir_img = h.racine.join("_bmad-output").join("chat").join(&id);
+    assert!(std::fs::read_dir(&dir_img).unwrap().count() == 1, "une image stockée par référence");
     let _ = std::fs::remove_dir_all(&h.racine);
 }

@@ -31,6 +31,9 @@ impl Ligne {
     pub fn nouvelle(ts: impl Into<String>, details: Details) -> Self {
         Self { v: VERSION, ts: ts.into(), details }
     }
+    pub fn nouvelle_avec_version(ts: impl Into<String>, v: u8, details: Details) -> Self {
+        Self { v, ts: ts.into(), details }
+    }
 }
 
 /// Le détail typé d'une ligne — le `kind` est la clé tag de l'enum (snake_case = vocabulaire AD-4).
@@ -42,7 +45,7 @@ pub enum Details {
     /// Chaque message du fil ; l'assistant avec son partiel à `TourAnnule`/`TourErreur`.
     Message {
         role: String,
-        contenu: String,
+        contenu: ContenuLedger,
         tour: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
         tentative: Option<u32>,
@@ -138,6 +141,32 @@ pub enum Details {
         /// Tokens gagnés par le compactage (`avant_est - apres_est`, saturé à zéro).
         tokens_gagnes: usize,
     },
+}
+
+/// Contenu d'une ligne `message` : texte seul (v1, byte-identique) ou parts par référence (v2).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ContenuLedger {
+    Texte(String),
+    Parts(Vec<PartLedger>),
+}
+impl ContenuLedger {
+    pub fn texte(&self) -> String { match self { Self::Texte(t) => t.clone(), Self::Parts(p) => p.iter().filter_map(|x| x.text.clone()).collect() } }
+    pub fn refs_images(&self) -> Vec<String> { match self { Self::Texte(_) => Vec::new(), Self::Parts(p) => p.iter().filter_map(|x| x.reference.clone()).collect() } }
+    pub fn a_image(&self) -> bool { !self.refs_images().is_empty() }
+}
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PartLedger {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub text: Option<String>,
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none", default)]
+    pub reference: Option<String>,
+}
+impl PartLedger {
+    pub fn text(t: impl Into<String>) -> Self { Self { kind: "text".into(), text: Some(t.into()), reference: None } }
+    pub fn image(r: impl Into<String>) -> Self { Self { kind: "image".into(), text: None, reference: Some(r.into()) } }
 }
 
 /// Usage serveur du chunk final (contrat OpenAI `stream_options.include_usage`).
@@ -254,6 +283,8 @@ pub struct RelectureLigne {
     /// produite depuis un contexte résumé (surface 3 — relue du ledger, jamais devinée).
     /// UNE note par tour : les répétitions `resume` restent au ledger seulement.
     pub resume_note: bool,
+    /// Références d'images (v2, ordre d'insertion) — résolution disque côté lecteur.
+    pub images: Vec<String>,
 }
 
 /// Résumé pur d'un fichier ledger relu : `ResumeSession` depuis les lignes `lire_lignes`.
@@ -345,7 +376,21 @@ pub fn relire_fil(lignes: &[serde_json::Value]) -> Vec<RelectureLigne> {
             if role.is_empty() {
                 return None;
             }
-            let texte = l.get("contenu").and_then(|c| c.as_str()).unwrap_or("").to_owned();
+            let (texte, images) = match l.get("contenu") {
+                Some(c) if c.is_string() => (c.as_str().unwrap_or("").to_owned(), Vec::new()),
+                Some(c) if c.is_array() => {
+                    let mut t = String::new(); let mut refs = Vec::new();
+                    for part in c.as_array().unwrap() {
+                        match part.get("type").and_then(|x| x.as_str()) {
+                            Some("text") => { if let Some(x) = part.get("text").and_then(|x| x.as_str()) { t.push_str(x); } }
+                            Some("image") => { if let Some(x) = part.get("ref").and_then(|x| x.as_str()) { refs.push(x.to_owned()); } }
+                            _ => {}
+                        }
+                    }
+                    (t, refs)
+                }
+                _ => (String::new(), Vec::new()),
+            };
             let note = if l.get("partiel").and_then(|p| p.as_bool()).unwrap_or(false) {
                 match texte_opt(l, "interrompu").as_deref() {
                     Some("user") => Some(NoteRelecture::Interrompu),
@@ -362,7 +407,7 @@ pub fn relire_fil(lignes: &[serde_json::Value]) -> Vec<RelectureLigne> {
                     .and_then(|t| u32::try_from(t).ok())
                     .map(|t| tours_resumes.contains(&t) && derniere_assistant_par_tour.get(&t) == Some(&i))
                     .unwrap_or(false);
-            Some(RelectureLigne { role, texte, note, resume_note })
+            Some(RelectureLigne { role, texte, note, resume_note, images })
         })
         .collect()
 }
@@ -405,8 +450,8 @@ mod tests {
     #[test]
     fn kinds_ad4_vocabulaire() {
         let lignes = [
-            Details::Message { role: "user".to_owned(), contenu: "bonjour".to_owned(), tour: 1, tentative: None, partiel: None, interrompu: None },
-            Details::Message { role: "assistant".to_owned(), contenu: "par".to_owned(), tour: 1, tentative: Some(1), partiel: Some(true), interrompu: Some("user".to_owned()) },
+            Details::Message { role: "user".to_owned(), contenu: ContenuLedger::Texte("bonjour".to_owned()), tour: 1, tentative: None, partiel: None, interrompu: None },
+            Details::Message { role: "assistant".to_owned(), contenu: ContenuLedger::Texte("par".to_owned()), tour: 1, tentative: Some(1), partiel: Some(true), interrompu: Some("user".to_owned()) },
             Details::TurnDone { usage: Some(Usage { prompt: 27, completion: 5, total: 32 }), tokens_est: 4, ttft_ms: 21, tok_s: Some(148.9), budget: 16384, appels: None },
             Details::TurnDone { usage: None, tokens_est: 9, ttft_ms: 0, tok_s: None, budget: 16384, appels: None }, // estimation-seule : JAMAIS de faux usage.
             Details::TurnDone { usage: Some(Usage { prompt: 90, completion: 12, total: 102 }), tokens_est: 4, ttft_ms: 30, tok_s: None, budget: 16384, appels: Some(3) }, // E08 S3 : usage cumulé + appels.
@@ -742,5 +787,21 @@ mod tests {
         let assistant: Vec<&RelectureLigne> = fil.iter().filter(|l| l.role == "assistant").collect();
         assert_eq!(assistant[0].resume_note, false, "tour 1 sans compactage resume : aucune note");
         assert_eq!(assistant[1].resume_note, false, "tour hors u32 : ligne ignorée, aucune note");
+    }
+
+    #[test]
+    fn ledger_v2_parts_par_reference_et_v1_relu() {
+        let ligne = Ligne::nouvelle_avec_version("2026-12-29T10:00:00+01:00", 2, Details::Message { role: "user".into(), contenu: ContenuLedger::Parts(vec![PartLedger::text("regarde"), PartLedger::image("abc123.png")]), tour: 1, tentative: Some(1), partiel: None, interrompu: None });
+        let json = ecrire_ligne(&ligne);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["v"], 2);
+        assert_eq!(v["contenu"][1]["ref"], "abc123.png");
+        assert!(!json.contains("base64"));
+        let fil = relire_fil(&lire_lignes(&json));
+        assert_eq!(fil[0].texte, "regarde");
+        assert_eq!(fil[0].images, vec!["abc123.png".to_owned()]);
+        // v1 texte seul inchangé
+        let v1 = Ligne::nouvelle("2026-12-29T10:00:00+01:00", Details::Message { role: "user".into(), contenu: ContenuLedger::Texte("bonjour".into()), tour: 1, tentative: None, partiel: None, interrompu: None });
+        assert_eq!(ecrire_ligne(&v1), "{\"v\":1,\"ts\":\"2026-12-29T10:00:00+01:00\",\"kind\":\"message\",\"role\":\"user\",\"contenu\":\"bonjour\",\"tour\":1}\n");
     }
 }
