@@ -33,7 +33,7 @@ reçoit une réponse vision du modèle prouvé par la 4.1, relisible depuis le l
 - **REQ-08 — Vidéo refusée :** une vidéo collée ou déposée shall déclencher la ligne muted « Les vidéos ne passent pas encore… ».
 - **REQ-09 — Suppression conjointe :** la suppression d'une conversation shall retirer le ledger et son dossier d'images ensemble.
 - **REQ-10 — Collage texte et image :** Ctrl+V shall insérer le texte nativement et l'image au curseur, vision prouvée.
-- **Éditeur riche :** le composer shall porter texte et vignettes inline dans un seul flux, avec la croissance vers le haut jusqu'à 6 lignes puis scroll interne.
+- **Éditeur riche :** le composer shall porter texte et vignettes inline dans un seul flux, croissance vers le haut, scroll interne après 6 lignes.
 - **Lecture presse-papiers :** IF le presse-papiers ne livre pas d'image, THEN l'app shall afficher la ligne muted sans insérer de vignette factice.
 
 ## Invariants & Boundaries
