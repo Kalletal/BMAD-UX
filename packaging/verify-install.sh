@@ -11,7 +11,7 @@ ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 ARCH="$(dpkg --print-architecture 2>/dev/null || true)"
 [ -n "$ARCH" ] || { echo "verify-install: ÉCHEC — architecture introuvable (dpkg --print-architecture)" >&2; exit 1; }
 [ $# -le 1 ] || { echo "verify-install: ÉCHEC — un seul argument accepté (le .deb de base)" >&2; exit 1; }
-DEB="${1:-$ROOT/dist/bmadstudio_0.1.0_${ARCH}.deb}"
+DEB="${1:-$ROOT/dist/bmastudio_0.1.0_${ARCH}.deb}"
 UPGRADE_VERSION="0.1.1"
 CARGO_TOML="$ROOT/bmad-ui/Cargo.toml"
 DATA_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/bma-studio"
@@ -74,30 +74,32 @@ snapshot_data() { # snapshot_data <fichier de sortie> — échec bruyant, jamais
 }
 
 installed_version() {
-  dpkg-query -W -f='${Version}' bmadstudio 2>/dev/null || true
+  dpkg-query -W -f='${Version}' bmastudio 2>/dev/null || true
 }
 
 check_installed_files() { # check_installed_files <version attendue>
-  dpkg -s bmadstudio 2>/dev/null | grep -q '^Status: install ok installed' \
-    || fail "dpkg -s : bmadstudio non installé proprement"
+  dpkg -s bmastudio 2>/dev/null | grep -q '^Status: install ok installed' \
+    || fail "dpkg -s : bmastudio non installé proprement"
   assert_eq "$1" "$(installed_version)" "version installée"
   [ -x /usr/bin/bmad-ui ] || fail "/usr/bin/bmad-ui absent ou non exécutable"
   pass "binaire /usr/bin/bmad-ui exécutable"
-  assert_file /usr/share/applications/bmadstudio.desktop "raccourci GNOME"
-  assert_file /usr/share/metainfo/bmadstudio.metainfo.xml "métadonnées AppStream"
+  assert_file /usr/share/applications/bmastudio.desktop "raccourci GNOME"
+  assert_file /usr/share/metainfo/bmastudio.metainfo.xml "métadonnées AppStream"
   for size in 48 256 512; do
-    assert_file "/usr/share/icons/hicolor/${size}x${size}/apps/bmadstudio.png" "icône hicolor ${size}"
+    assert_file "/usr/share/icons/hicolor/${size}x${size}/apps/bmastudio.png" "icône hicolor ${size}"
   done
-  grep -qx 'Name=BMAStudio' /usr/share/applications/bmadstudio.desktop \
+  grep -qx 'Name=BMAStudio' /usr/share/applications/bmastudio.desktop \
     || fail "Name=BMAStudio absent du .desktop installé"
-  grep -qx 'Exec=/usr/bin/bmad-ui' /usr/share/applications/bmadstudio.desktop \
+  grep -qx 'Exec=/usr/bin/bmad-ui' /usr/share/applications/bmastudio.desktop \
     || fail "Exec=/usr/bin/bmad-ui absent du .desktop installé"
-  grep -qx 'Icon=bmadstudio' /usr/share/applications/bmadstudio.desktop \
-    || fail "Icon=bmadstudio absent du .desktop installé"
-  grep -qx 'Categories=Development;' /usr/share/applications/bmadstudio.desktop \
+  grep -qx 'Icon=bmastudio' /usr/share/applications/bmastudio.desktop \
+    || fail "Icon=bmastudio absent du .desktop installé"
+  grep -qx 'Categories=Development;' /usr/share/applications/bmastudio.desktop \
     || fail "Categories=Development; absent du .desktop installé"
-  pass "champs du .desktop installé conformes (Name/Exec/Icon/Categories)"
-  desktop-file-validate /usr/share/applications/bmadstudio.desktop \
+  grep -qx 'StartupWMClass=BMAStudio' /usr/share/applications/bmastudio.desktop \
+    || fail "StartupWMClass=BMAStudio absent du .desktop installé (dock/icône/épinglage)"
+  pass "champs du .desktop installé conformes (Name/Exec/Icon/Categories/StartupWMClass)"
+  desktop-file-validate /usr/share/applications/bmastudio.desktop \
     || fail "desktop-file-validate rejette le .desktop installé"
   pass "desktop-file-validate : .desktop installé valide"
 }
@@ -111,7 +113,7 @@ BASE_VERSION="$(dpkg-deb -f "$DEB" Version 2>/dev/null || true)"
 [ -n "$BASE_VERSION" ] || fail "version illisible dans $DEB"
 dpkg --compare-versions "$BASE_VERSION" lt "$UPGRADE_VERSION" \
   || fail "version de base $BASE_VERSION non inférieure à la version de mise à jour $UPGRADE_VERSION"
-[ -z "$(installed_version)" ] || fail "bmadstudio déjà installé (version $(installed_version)) : la preuve suppose un poste sans le paquet, désinstallez-le d'abord"
+[ -z "$(installed_version)" ] || fail "bmastudio déjà installé (version $(installed_version)) : la preuve suppose un poste sans le paquet, désinstallez-le d'abord"
 git -C "$ROOT" diff --quiet -- bmad-ui/Cargo.toml \
   || fail "bmad-ui/Cargo.toml modifié localement : le bump temporaire de la preuve refuserait de l'écraser"
 sudo -v || fail "sudo indisponible (mot de passe ? droits ?) — la preuve ne simule pas l'installation"
@@ -145,10 +147,10 @@ read -r -p "Gilles, recherche + lancement + dock + épinglage vérifiés ? Tapez
 pass "attestation visuelle de Gilles (recherche, lancement, dock, épinglage)"
 FAVORITES_AFTER_PIN="$(gsettings get org.gnome.shell favorite-apps)"
 case "$FAVORITES_AFTER_PIN" in
-  *bmadstudio.desktop*) ;;
-  *) fail "bmadstudio.desktop absent de favorite-apps après épinglage" ;;
+  *bmastudio.desktop*) ;;
+  *) fail "bmastudio.desktop absent de favorite-apps après épinglage" ;;
 esac
-[ "$(printf '%s' "$FAVORITES_AFTER_PIN" | grep -o 'bmadstudio\.desktop' | wc -l)" -eq 1 ] \
+[ "$(printf '%s' "$FAVORITES_AFTER_PIN" | grep -o 'bmastudio\.desktop' | wc -l)" -eq 1 ] \
   || fail "épinglage attendu une seule fois dans favorite-apps"
 pass "épinglage visible une seule fois dans favorite-apps (geste utilisateur)"
 
@@ -166,7 +168,7 @@ RESTORED=1
 git -C "$ROOT" diff --quiet -- bmad-ui/Cargo.toml \
   || fail "Cargo.toml non restauré après le bump temporaire"
 pass "Cargo.toml restauré (git diff vide)"
-UPGRADE_DEB="$ROOT/dist/bmadstudio_${UPGRADE_VERSION}_${ARCH}.deb"
+UPGRADE_DEB="$ROOT/dist/bmastudio_${UPGRADE_VERSION}_${ARCH}.deb"
 [ -f "$UPGRADE_DEB" ] || fail ".deb $UPGRADE_VERSION introuvable : $UPGRADE_DEB"
 echo "verify-install: installation par-dessus de $UPGRADE_DEB…"
 sudo dpkg -i "$UPGRADE_DEB" || fail "dpkg -i de la mise à jour a échoué"
@@ -189,8 +191,8 @@ assert_eq "$FAVORITES_AFTER_PIN" "$(gsettings get org.gnome.shell favorite-apps)
 
 # --- Désinstallation finale (décision 3 : données conservées) --------------
 echo "verify-install: désinstallation finale du paquet…"
-sudo dpkg -r bmadstudio || fail "dpkg -r bmadstudio a échoué"
-if dpkg-query -W bmadstudio >/dev/null 2>&1; then fail "paquet encore présent après dpkg -r"; fi
+sudo dpkg -r bmastudio || fail "dpkg -r bmastudio a échoué"
+if dpkg-query -W bmastudio >/dev/null 2>&1; then fail "paquet encore présent après dpkg -r"; fi
 if [ "$DATA_EXISTED_BEFORE" -eq 1 ] && [ ! -d "$DATA_DIR" ]; then
   fail "données $DATA_DIR supprimées par la désinstallation"
 fi

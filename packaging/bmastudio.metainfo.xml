@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>org.bmadstudio.BMAStudio</id>
+  <id>org.bmastudio.BMAStudio</id>
   <name>BMAStudio</name>
   <summary>Cockpit natif BMAStudio</summary>
   <description>
     <p>BMAStudio est le cockpit natif pour travailler avec les artefacts BMAD : il lit le disque, suit l'activité et présente les écrans du projet sans quitter l'application.</p>
   </description>
-  <launchable type="desktop-id">bmadstudio.desktop</launchable>
+  <launchable type="desktop-id">bmastudio.desktop</launchable>
   <categories>
     <category>Development</category>
   </categories>

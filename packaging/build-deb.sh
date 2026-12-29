@@ -20,14 +20,14 @@ for size in 48 256 512; do
 done
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
-  desktop-file-validate "$ROOT/packaging/bmadstudio.desktop"
+  desktop-file-validate "$ROOT/packaging/bmastudio.desktop"
 else
-  echo "build-deb: AVERTISSEMENT — desktop-file-validate absent, bmadstudio.desktop non validé" >&2
+  echo "build-deb: AVERTISSEMENT — desktop-file-validate absent, bmastudio.desktop non validé" >&2
 fi
 if command -v appstreamcli >/dev/null 2>&1; then
-  appstreamcli validate --override=url-homepage-missing=info "$ROOT/packaging/bmadstudio.metainfo.xml"
+  appstreamcli validate --override=url-homepage-missing=info "$ROOT/packaging/bmastudio.metainfo.xml"
 else
-  echo "build-deb: AVERTISSEMENT — appstreamcli absent, bmadstudio.metainfo.xml non validé" >&2
+  echo "build-deb: AVERTISSEMENT — appstreamcli absent, bmastudio.metainfo.xml non validé" >&2
 fi
 
 cargo build --release --manifest-path "$ROOT/Cargo.toml" -p bmad-ui
@@ -45,14 +45,22 @@ mkdir -p "$STAGE/usr/bin" \
   "$STAGE/DEBIAN"
 
 install -m 0755 "$ROOT/target/release/bmad-ui" "$STAGE/usr/bin/bmad-ui"
-install -m 0644 "$ROOT/packaging/bmadstudio.desktop" "$STAGE/usr/share/applications/bmadstudio.desktop"
-install -m 0644 "$ROOT/packaging/bmadstudio.metainfo.xml" "$STAGE/usr/share/metainfo/bmadstudio.metainfo.xml"
-install -m 0644 "$ROOT/packaging/icons/BMas_logo_48.png" "$STAGE/usr/share/icons/hicolor/48x48/apps/bmadstudio.png"
-install -m 0644 "$ROOT/packaging/icons/BMas_logo_256.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/bmadstudio.png"
-install -m 0644 "$ROOT/packaging/icons/BMas_logo_512.png" "$STAGE/usr/share/icons/hicolor/512x512/apps/bmadstudio.png"
+install -m 0644 "$ROOT/packaging/bmastudio.desktop" "$STAGE/usr/share/applications/bmastudio.desktop"
+install -m 0644 "$ROOT/packaging/bmastudio.metainfo.xml" "$STAGE/usr/share/metainfo/bmastudio.metainfo.xml"
+install -m 0644 "$ROOT/packaging/icons/BMas_logo_48.png" "$STAGE/usr/share/icons/hicolor/48x48/apps/bmastudio.png"
+install -m 0644 "$ROOT/packaging/icons/BMas_logo_256.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/bmastudio.png"
+install -m 0644 "$ROOT/packaging/icons/BMas_logo_512.png" "$STAGE/usr/share/icons/hicolor/512x512/apps/bmastudio.png"
+
+# Triggers : rafraîchissent les caches icônes/applications à l'installation
+# (sinon le dock peut afficher une icône générique après dpkg -i).
+cat > "$STAGE/DEBIAN/triggers" <<'TRIGGERS'
+interest-noawait /usr/share/icons/hicolor
+interest-noawait /usr/share/applications
+TRIGGERS
+chmod 0644 "$STAGE/DEBIAN/triggers"
 
 cat > "$STAGE/DEBIAN/control" <<EOF
-Package: bmadstudio
+Package: bmastudio
 Version: $VERSION
 Architecture: $ARCH
 Maintainer: BMAStudio
@@ -63,8 +71,8 @@ EOF
 chmod 0644 "$STAGE/DEBIAN/control"
 
 mkdir -p "$ROOT/dist"
-OUT="$ROOT/dist/bmadstudio_${VERSION}_${ARCH}.deb"
-rm -f "$ROOT"/dist/bmadstudio_*.deb "$OUT.tmp"
+OUT="$ROOT/dist/bmastudio_${VERSION}_${ARCH}.deb"
+rm -f "$ROOT"/dist/bmastudio_*.deb "$ROOT"/dist/bmadstudio_*.deb "$OUT.tmp"
 if ! dpkg-deb --build --root-owner-group "$STAGE" "$OUT.tmp"; then
   rm -f "$OUT.tmp"
   exit 1

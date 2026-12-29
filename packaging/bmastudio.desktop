@@ -2,6 +2,7 @@
 Type=Application
 Name=BMAStudio
 Exec=/usr/bin/bmad-ui
-Icon=bmadstudio
+Icon=bmastudio
+StartupWMClass=BMAStudio
 Categories=Development;
 Terminal=false
