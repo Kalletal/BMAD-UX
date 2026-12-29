@@ -14,6 +14,7 @@ sources:
 companions: []
 after: []
 refined: true
+status: done
 risk: medium   # premiers processus tiers de l'app + contenu externe dans la boucle outils ; garde-fou dur contracté par le run arch
 ---
 

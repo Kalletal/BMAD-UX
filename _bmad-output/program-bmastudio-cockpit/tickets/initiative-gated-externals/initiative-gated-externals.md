@@ -11,6 +11,7 @@ sources:
   - _bmad-output/prototypes/bmad-studio-native/mcp-settings-spec.md                       # contrat écran MCP — status final (validé Gilles 2026-12-16) : stdio local seul, sélection par session persistée
 companions: []
 after: [initiative-tool-loop-flows, initiative-native-views]
+status: done
 risk: medium   # garde-fous anti-injection durs (contenu externe jamais déclencheur sans confirmation) ; transport remote exclu
 ---
 

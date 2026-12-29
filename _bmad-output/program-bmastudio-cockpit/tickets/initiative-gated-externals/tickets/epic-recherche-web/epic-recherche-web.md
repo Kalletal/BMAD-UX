@@ -14,6 +14,7 @@ sources:
 companions: []
 after: [epic-mcp-stdio]
 refined: true
+status: done
 risk: medium   # première destination sortante de l'app (SearXNG) — mais opt-in strict : éteint par défaut, zéro émission prouvée
 ---
 
