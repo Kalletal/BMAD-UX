@@ -593,6 +593,10 @@ fn main() -> eframe::Result {
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false) // frameless : aucun chrome OS visible
         .with_title("BMAStudio")
+        // app_id Wayland = id du .desktop (packaging/bmastudio.desktop) : sans lui,
+        // GNOME Shell ne rattache pas la fenêtre au raccourci (dock sans icône,
+        // pas d'épinglage — bug HITL epic-packaging-deb, 2026-12-29).
+        .with_app_id("bmastudio")
         .with_inner_size([1280.0, 800.0]);
 
     let options = eframe::NativeOptions {

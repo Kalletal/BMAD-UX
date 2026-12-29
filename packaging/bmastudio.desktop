@@ -3,6 +3,6 @@ Type=Application
 Name=BMAStudio
 Exec=/usr/bin/bmad-ui
 Icon=bmastudio
-StartupWMClass=BMAStudio
+StartupWMClass=bmastudio
 Categories=Development;
 Terminal=false

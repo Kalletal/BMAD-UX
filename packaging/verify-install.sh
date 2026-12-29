@@ -96,8 +96,8 @@ check_installed_files() { # check_installed_files <version attendue>
     || fail "Icon=bmastudio absent du .desktop installé"
   grep -qx 'Categories=Development;' /usr/share/applications/bmastudio.desktop \
     || fail "Categories=Development; absent du .desktop installé"
-  grep -qx 'StartupWMClass=BMAStudio' /usr/share/applications/bmastudio.desktop \
-    || fail "StartupWMClass=BMAStudio absent du .desktop installé (dock/icône/épinglage)"
+  grep -qx 'StartupWMClass=bmastudio' /usr/share/applications/bmastudio.desktop \
+    || fail "StartupWMClass=bmastudio absent du .desktop installé (dock/icône/épinglage)"
   pass "champs du .desktop installé conformes (Name/Exec/Icon/Categories/StartupWMClass)"
   desktop-file-validate /usr/share/applications/bmastudio.desktop \
     || fail "desktop-file-validate rejette le .desktop installé"
