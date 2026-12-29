@@ -38,3 +38,7 @@ déclare `image: true` sans passer le probe reste texte seul (INV-2).
 
 - Un modèle prouvé vision passe le probe ; un modèle non vision échoue et le verdict le dit.
 - Le composer désactive l'insertion sans preuve, ligne muted E06 sur tentative.
+
+## Notes
+
+- Clôturée 2026-12-29 (validation Gilles).

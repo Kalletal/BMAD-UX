@@ -3,7 +3,7 @@ title: 'Le gate prouve la vision'
 type: feature
 ticket: '1'
 created: '2026-12-29'
-status: built
+status: done
 baseline_revision: 'e2ddb10'
 route: full
 route_source: auto
