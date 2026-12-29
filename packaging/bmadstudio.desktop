@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=BMAStudio
+Exec=/usr/bin/bmad-ui
+Icon=bmadstudio
+Categories=Development;
+Terminal=false
