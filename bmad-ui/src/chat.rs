@@ -1902,11 +1902,13 @@ fn peindre_composer(
                         // Largeur = celle du texte seul (mesurée) : le segment suivant
                         // (texte ou image) vient juste après, sur la même ligne.
                         let largeur_texte = galley(ui, t, TAILLE_COMPOSER, Color32::WHITE).size().x + 8.0 * p;
-                        // Minimum 180 px UNIQUEMENT pour le premier segment (hint complet +
-                        // cible de clic) : les segments suivants (découpage au curseur) ne
-                        // réservent que 12 px — sinon un segment vide pousse la vignette
-                        // loin du curseur (gros espace constaté Gilles 2026-12-29).
-                        let edit = egui::TextEdit::multiline(t).id(edit_id).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_texte.max(if idx == 0 { 180.0 * p } else { 12.0 * p })).lock_focus(true);
+                        // Largeurs minimales : 180 px si le champ n'a qu'UN segment
+                        // (hint complet) ; 120 px pour le DERNIER segment (cible de clic
+                        // pour continuer la saisie après une pastille) ; 12 px pour les
+                        // autres — sinon un segment vide pousse la pastille au milieu du
+                        // champ (gros espace constaté Gilles 2026-12-29, capture champ vide).
+                        let min_largeur = if nb_segments == 1 { 180.0 * p } else if idx + 1 == nb_segments { 120.0 * p } else { 12.0 * p };
+                        let edit = egui::TextEdit::multiline(t).id(edit_id).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_texte.max(min_largeur)).lock_focus(true);
                         let r = ui.add(edit);
                         if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
                         if r.has_focus() {
