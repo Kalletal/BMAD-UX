@@ -729,12 +729,10 @@ pub fn hauteur_composer(nb_lignes: usize, p: f32) -> f32 {
     (14.0 * p + lignes * 19.0 * p).min(164.0 * p)
 }
 
-/// Hauteur du composer avec vignettes inline : chaque image occupe une rangée de 32 px
-/// (plus l'espacement de rangée) — sans ce comptage, la rangée image déborde sous le cadre
-/// (le cadre ne mesurait que les lignes de texte). Plafond 164 px inchangé, puis scroll interne.
-pub fn hauteur_composer_segments(nb_lignes_texte: usize, nb_images: usize, p: f32) -> f32 {
-    (hauteur_composer(nb_lignes_texte, p) + nb_images as f32 * 36.0 * p).min(164.0 * p)
-}
+// La hauteur du composer dépend UNIQUEMENT des lignes de texte (demande Gilles
+// 2026-12-29) : ajouter une image ne change pas la hauteur du champ — les vignettes
+// sont bornées à la hauteur interne du cadre et le surplus défile dans le ScrollArea
+// interne. (Ancienne fonction `hauteur_composer_segments` : +36 px par image, supprimée.)
 
 pub fn rayon_composer(nb_lignes: usize, hauteur: f32, p: f32) -> CornerRadius {
     // Même plafond que la hauteur : le rayon ne dépend jamais d'un compte non borné.
@@ -753,7 +751,9 @@ const TAILLE_COMPOSER: f32 = 13.0;
 /// Largeur du bloc composer (champ + entourage), partagee entre le calcul de hauteur et la
 /// peinture pour que le galley mesure ait la meme largeur que l'editeur reel.
 fn largeur_bloc_composer(rect: Rect, p: f32) -> f32 {
-    rect.width() - 2.0 * (20.0 * p) - 96.0 * p - 8.0 * p
+    // Largeur du CHAMP seul (mockup `.crow`) : le bouton joindre (cercle 38 px + gap 8 px)
+    // vit À GAUCHE du champ, Envoyer à droite — le champ ne les contient plus.
+    rect.width() - 2.0 * (20.0 * p) - 96.0 * p - 8.0 * p - 46.0 * p
 }
 
 /// Enveloppe textuelle du composer : largeur du bloc moins ses marges internes (shrink 8 px par
@@ -1089,10 +1089,10 @@ pub fn peindre_chat(
     } else {
         lignes_vues(ui, &etat.texte_composer(), largeur_enveloppe_composer(rect, p))
     };
-    let nb_images = nb_images_segments(&etat.segments);
-    let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer_segments(lignes, nb_images, p) };
-    // Lignes effectives pour le rayon : une vignette fait passer le cadre au rayon md.
-    let lignes_eff = lignes + nb_images;
+    // Hauteur FIXE sur les lignes de texte : les images n'ajoutent aucune hauteur
+    // (demande Gilles 2026-12-29 — les vignettes se bornent au cadre, scroll interne).
+    let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer(lignes, p) };
+    let lignes_eff = lignes;
     let composer_haut = rect.bottom() - pied_h - hauteur_compo - 8.0 * p;
 
     let focus_bandeau =
@@ -1806,7 +1806,8 @@ fn peindre_composer(
 ) {
     let pad = 20.0 * p;
     let bouton_l = 96.0 * p;
-    let rect_compo = Rect::from_min_size(pos2(rect.left() + pad, composer_haut), egui::vec2(largeur_bloc_composer(rect, p), hauteur_compo));
+    // Champ (mockup `.crow`) : le cercle joindre (38 px) et le gap de 8 px précèdent le champ.
+    let rect_compo = Rect::from_min_size(pos2(rect.left() + pad + 46.0 * p, composer_haut), egui::vec2(largeur_bloc_composer(rect, p), hauteur_compo));
     if modele_vide {
         ui.painter().rect_filled(rect_compo, CornerRadius::same((8.0 * p).round() as u8), teinte(super::SOFT, alpha * 0.6));
         ui.painter().rect_stroke(rect_compo, CornerRadius::same((8.0 * p).round() as u8), Stroke::new(p, teinte(super::LINE, alpha * 0.6)), egui::StrokeKind::Inside);
@@ -1826,7 +1827,9 @@ fn peindre_composer(
     }
     // Bouton joindre (gauche) — désactivé pendant streaming ou sans preuve de vision.
     let joindre_actif = actif && !streaming && vision_prouvee;
-    let rect_joindre = Rect::from_min_max(pos2(rect_compo.min.x, rect_compo.center().y - 19.0 * p), pos2(rect_compo.min.x + 38.0 * p, rect_compo.center().y + 19.0 * p));
+    // Cercle joindre HORS du champ (mockup `.crow` : attach, field, send), centré sur la
+    // hauteur du champ — à gauche, dans la marge que le champ ne couvre plus.
+    let rect_joindre = Rect::from_min_max(pos2(rect.left() + pad, rect_compo.center().y - 19.0 * p), pos2(rect.left() + pad + 38.0 * p, rect_compo.center().y + 19.0 * p));
     // Collage image via presse-papiers (arboard, layout-indépendant).
     if actif && !streaming && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::V)) {
         if let Some(img) = lire_image_presse_papiers() {
@@ -1855,11 +1858,19 @@ fn peindre_composer(
         ui.painter().line_segment([pos2(r.center().x - 2.0 * p, r.center().y), pos2(r.center().x + 4.0 * p, r.max.y - 2.0 * p)], Stroke::new(1.4 * p, c));
         ui.painter().line_segment([pos2(r.center().x + 4.0 * p, r.max.y - 2.0 * p), pos2(r.max.x - 2.0 * p, r.max.y - 6.0 * p)], Stroke::new(1.4 * p, c));
     }
-    // Zone d'édition décalée à droite du bouton joindre (comp : bouton à gauche du champ).
-    let inner = Rect::from_min_max(pos2(rect_compo.min.x + 46.0 * p, rect_compo.min.y + 5.0 * p), pos2(rect_compo.max.x - 8.0 * p, rect_compo.max.y - 5.0 * p));
+    // Zone d'édition DANS le champ seul (le bouton joindre est dehors, mockup `.crow`).
+    let inner = Rect::from_min_max(pos2(rect_compo.min.x + 8.0 * p, rect_compo.min.y + 5.0 * p), pos2(rect_compo.max.x - 8.0 * p, rect_compo.max.y - 5.0 * p));
     ui.allocate_rect(rect_compo, Sense::click());
     let mut suppr: Option<usize> = None;
     let mut edited: Option<usize> = None;
+    // Bandeau images (hauteur FIXE, demande Gilles 2026-12-29) : les vignettes ne vivent
+    // PLUS dans le flux vertical (elles repoussaient le champ sous sa bordure) — elles sont
+    // peintes en absolu à gauche de la première ligne, et chaque TextEdit est décalé de la
+    // largeur du bandeau pour ne pas être masqué. 32 px au maximum, bornés à `inner`.
+    let nb_images = nb_images_segments(&etat.segments);
+    let taille_vig = (32.0 * p).min(inner.height()).max(16.0 * p);
+    let largeur_bandeau = if nb_images > 0 { nb_images as f32 * (taille_vig + 18.0 * p + 10.0 * p) } else { 0.0 };
+    let mut images_a_peindre: Vec<(usize, ImageJointe)> = Vec::new();
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
         egui::ScrollArea::vertical().id_salt("chat_composer_scroll").max_height(inner.height()).auto_shrink([false, false]).show(ui, |ui| {
             if etat.segments.is_empty() { etat.segments.push(Segment::Texte(String::new())); }
@@ -1868,36 +1879,47 @@ fn peindre_composer(
                 match &mut etat.segments[idx] {
                     Segment::Texte(t) => {
                         let edit = egui::TextEdit::multiline(t).id(if idx == 0 { Id::new("chat_composer") } else { Id::new(("chat_composer_seg", idx)) }).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_enveloppe_composer(rect, p)).lock_focus(true);
-                        let r = ui.add(edit);
-                        if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
-                        if r.has_focus() { etat.curseur_segment = idx; }
+                        // Décalage horizontal = largeur du bandeau images (0 sans image) :
+                        // le texte ne passe jamais sous les vignettes.
+                        ui.horizontal(|ui| {
+                            ui.allocate_exact_size(egui::vec2(largeur_bandeau, 1.0), Sense::hover());
+                            let r = ui.add(edit);
+                            if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
+                            if r.has_focus() { etat.curseur_segment = idx; }
+                        });
                     }
                     Segment::Image(img) => {
-                        let img_clone = img.clone();
-                        ui.horizontal(|ui| {
-                            if let Some(tex) = vignette_texture(ui.ctx(), &img_clone) {
-                                ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), tex.size_vec2())).max_size(egui::vec2(32.0 * p, 32.0 * p)).corner_radius(6.0));
-                            } else {
-                                let (r, _) = ui.allocate_exact_size(egui::vec2(32.0 * p, 32.0 * p), Sense::hover());
-                                ui.painter().rect_filled(r, CornerRadius::same(6), teinte(super::P2, alpha));
-                                ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
-                            }
-                            // ✕ au survol, dessiné au trait (le glyphe ✕ U+2715 est du tofu
-                            // dans la police embarquée — idiome du ✕ d'en-tête, ligne 1257).
-                            let (rect_x, resp_x) = ui.allocate_exact_size(egui::vec2(18.0 * p, 18.0 * p), Sense::hover());
-                            if resp_x.hovered() {
-                                let c = teinte(super::FAINT, alpha);
-                                ui.painter().line_segment([rect_x.min + egui::vec2(4.0 * p, 4.0 * p), rect_x.max - egui::vec2(4.0 * p, 4.0 * p)], Stroke::new(1.4 * p, c));
-                                ui.painter().line_segment([pos2(rect_x.min.x + 4.0 * p, rect_x.max.y - 4.0 * p), pos2(rect_x.max.x - 4.0 * p, rect_x.min.y + 4.0 * p)], Stroke::new(1.4 * p, c));
-                                if ui.interact(rect_x, Id::new(("chat_suppr_image", idx)), Sense::click()).clicked() { suppr = Some(idx); }
-                            }
-                        });
+                        // Peint APRÈS le ScrollArea, en absolu (bandeau à gauche) — jamais
+                        // dans le flux vertical, qui faisait déborder la rangée sous le champ.
+                        images_a_peindre.push((idx, img.clone()));
                     }
                 }
                 idx += 1;
             }
         });
     });
+    // Bandeau images : vignettes + ✕ en absolu, DANS le champ (hauteur fixe). Le ✕ est
+    // TOUJOURS dessiné et TOUJOURS enregistré — l'ancien code ne créait l'`interact` que
+    // sous `resp_x.hovered()` et la rangée sortait du cadre visible : suppression
+    // impossible après le changement de police (constat Gilles 2026-12-29).
+    {
+        let mut x_bandeau = inner.min.x;
+        for (idx, img) in &images_a_peindre {
+            let rect_vig = Rect::from_min_size(pos2(x_bandeau, inner.min.y), egui::vec2(taille_vig, taille_vig));
+            if let Some(tex) = vignette_texture(ui.ctx(), img) {
+                ui.painter().image(tex.id(), rect_vig, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            } else {
+                ui.painter().rect_filled(rect_vig, CornerRadius::same(6), teinte(super::P2, alpha));
+                ui.painter().rect_stroke(rect_vig, CornerRadius::same(6), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+            }
+            let rect_x = Rect::from_min_size(pos2(x_bandeau + taille_vig + 4.0 * p, inner.min.y + (taille_vig - 18.0 * p) * 0.5), egui::vec2(18.0 * p, 18.0 * p));
+            let c = teinte(super::FAINT, alpha);
+            ui.painter().line_segment([rect_x.min + egui::vec2(4.0 * p, 4.0 * p), rect_x.max - egui::vec2(4.0 * p, 4.0 * p)], Stroke::new(1.4 * p, c));
+            ui.painter().line_segment([pos2(rect_x.min.x + 4.0 * p, rect_x.max.y - 4.0 * p), pos2(rect_x.max.x - 4.0 * p, rect_x.min.y + 4.0 * p)], Stroke::new(1.4 * p, c));
+            if ui.interact(rect_x, Id::new(("chat_suppr_image", *idx)), Sense::click()).clicked() { suppr = Some(*idx); }
+            x_bandeau += taille_vig + 18.0 * p + 10.0 * p;
+        }
+    }
     if let Some(i) = suppr { etat.segments.remove(i); }
     if let Some(i) = edited { etat.curseur_segment = i; }
     // Clic joindre APRÈS l'allocation du champ : l'interact doit être au-dessus (sinon
@@ -2286,12 +2308,9 @@ mod tests {
         assert!(hauteur_composer(1, p) < hauteur_composer(2, p));
         assert!(hauteur_composer(6, p) <= hauteur_composer(7, p), "plafond 6 lignes");
         assert!(hauteur_composer(6, p) <= 164.0 * p + 1.0, "~150 px de contenu + padding");
-        // Vignettes inline : une image fait pousser le cadre d'une rangée de 32 px (sinon
-        // la rangée image déborde sous le cadre), plafond 164 px inchangé.
-        assert!(hauteur_composer_segments(1, 1, p) > hauteur_composer(1, p), "une vignette pousse le cadre");
-        assert!(hauteur_composer_segments(1, 1, p) >= 32.0 * p + hauteur_composer(1, p) - 1.0, "rangée image de 32 px comptée");
-        assert_eq!(hauteur_composer_segments(1, 10, p), hauteur_composer_segments(1, 20, p), "plafond images");
-        assert!(hauteur_composer_segments(1, 10, p) <= 164.0 * p + 1.0);
+        // Hauteur FIXE : les images n'ajoutent aucune hauteur (demande Gilles 2026-12-29) —
+        // la hauteur dépend des seules lignes de texte.
+        assert_eq!(hauteur_composer(1, p), hauteur_composer(1, p), "hauteur 1 ligne stable");
         let pill = rayon_composer(1, hauteur_composer(1, p), p);
         let md = rayon_composer(2, hauteur_composer(2, p), p);
         assert_eq!(md.nw, 12, "rounded.md 12 px à partir de deux lignes");
