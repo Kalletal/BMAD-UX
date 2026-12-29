@@ -14,11 +14,13 @@ ARCH="$(dpkg --print-architecture 2>/dev/null || true)"
 DEB="${1:-$ROOT/dist/bmastudio_0.1.0_${ARCH}.deb}"
 UPGRADE_VERSION="0.1.1"
 CARGO_TOML="$ROOT/bmad-ui/Cargo.toml"
+CARGO_LOCK="$ROOT/Cargo.lock"
 DATA_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/bma-studio"
 REPORT_DIR="$ROOT/_bmad-output/evidence-packaging-deb"
 REPORT="$REPORT_DIR/proof-report.md"
 WORK="$(mktemp -d)"
 CARGO_BACKUP="$WORK/Cargo.toml.bak"
+LOCK_BACKUP="$WORK/Cargo.lock.bak"
 RESTORED=1
 
 fail() {
@@ -32,7 +34,8 @@ cleanup() {
   local rc=$?
   if [ "$RESTORED" -eq 0 ] && [ -f "$CARGO_BACKUP" ]; then
     cp -f "$CARGO_BACKUP" "$CARGO_TOML"
-    echo "verify-install: Cargo.toml restauré (version initiale)" >&2
+    [ -f "$LOCK_BACKUP" ] && cp -f "$LOCK_BACKUP" "$CARGO_LOCK"
+    echo "verify-install: Cargo.toml/Cargo.lock restaurés (version initiale)" >&2
   fi
   rm -f "$WORK/report.tmp"
   rm -rf "$WORK"
@@ -157,6 +160,7 @@ pass "épinglage visible une seule fois dans favorite-apps (geste utilisateur)"
 # --- Mise à jour sans casse : .deb plus récent par-dessus -------------------
 snapshot_data "$WORK/data-before-upgrade.txt"
 cp -f "$CARGO_TOML" "$CARGO_BACKUP"
+cp -f "$CARGO_LOCK" "$LOCK_BACKUP"
 RESTORED=0
 sed -i '/^\[package\]/,/^\[/{s/^version = ".*"/version = "'"$UPGRADE_VERSION"'"/}' "$CARGO_TOML"
 grep -q "^version = \"$UPGRADE_VERSION\"" "$CARGO_TOML" \
@@ -164,10 +168,11 @@ grep -q "^version = \"$UPGRADE_VERSION\"" "$CARGO_TOML" \
 echo "verify-install: build du .deb $UPGRADE_VERSION (bump temporaire de Cargo.toml)…"
 "$ROOT/packaging/build-deb.sh" || fail "build du .deb $UPGRADE_VERSION a échoué"
 cp -f "$CARGO_BACKUP" "$CARGO_TOML"
+cp -f "$LOCK_BACKUP" "$CARGO_LOCK"
 RESTORED=1
-git -C "$ROOT" diff --quiet -- bmad-ui/Cargo.toml \
-  || fail "Cargo.toml non restauré après le bump temporaire"
-pass "Cargo.toml restauré (git diff vide)"
+git -C "$ROOT" diff --quiet -- bmad-ui/Cargo.toml Cargo.lock \
+  || fail "Cargo.toml/Cargo.lock non restaurés après le bump temporaire"
+pass "Cargo.toml/Cargo.lock restaurés (git diff vide)"
 UPGRADE_DEB="$ROOT/dist/bmastudio_${UPGRADE_VERSION}_${ARCH}.deb"
 [ -f "$UPGRADE_DEB" ] || fail ".deb $UPGRADE_VERSION introuvable : $UPGRADE_DEB"
 echo "verify-install: installation par-dessus de $UPGRADE_DEB…"

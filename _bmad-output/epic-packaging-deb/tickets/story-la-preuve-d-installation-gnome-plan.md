@@ -3,7 +3,7 @@ title: 'La preuve d''installation GNOME'
 type: feature
 ticket: '2'
 created: '2026-12-29'
-status: in-review
+status: built
 baseline_revision: '353fd7548cecc5eb17c6e4d134dfc5a03ed1dd10'
 route: full
 route_source: auto
@@ -69,7 +69,7 @@ context:
 **Execution:**
 - [x] `packaging/verify-install.sh` — créer le harnais (nouveau) : prérequis `sudo`/`dpkg` explicite, snapshot favoris + sommes `~/.config/bma-studio/`, installation du `.deb` 0.1.0, assertions `dpkg -s` / fichiers installés / champs + `desktop-file-validate` du `.desktop` installé / favoris inchangés, point de contrôle humain pour les gestes visuels de Gilles (recherche, lancement, épinglage), puis build du `.deb` 0.1.1 par bump temporaire de `Cargo.toml` (restauration `trap`, `git diff` contrôlé), installation par-dessus, assertions version/données/raccourcis, désinstallation finale (`dpkg -r`, données conservées) ; rapport de preuve écrit uniquement en succès total, sortie non nulle sinon (REQ-05, REQ-06, REQ-07, REQ-10, INV-2, INV-3).
 - [x] Test négatif REQ-10 : harnais avec attente fausse (`BMAD_VERIFY_FORCE_FAIL=1`) ⇒ sortie non nulle et aucun rapport « prêt » ; consigné dans le plan.
-- [ ] Exécution de la preuve par Gilles dans son terminal (agent : vérifications sans root — syntaxe, prérequis, test négatif, `dpkg-deb` du `.deb` 0.1.0) ; attestation visuelle consignée dans le rapport de preuve.
+- [x] Exécution de la preuve par Gilles dans son terminal (agent : vérifications sans root — syntaxe, prérequis, test négatif, `dpkg-deb` du `.deb` 0.1.0) ; attestation visuelle consignée dans le rapport de preuve.
 
 **Acceptance Criteria:**
 - REQ-05: WHEN « BMAStudio » est tapé dans la recherche GNOME Shell après installation, l'entrée avec icône shall apparaître et son choix shall ouvrir l'app.
@@ -84,6 +84,7 @@ context:
 - Vérifié côté agent (sans root) : `bash -n` OK ; `BMAD_VERIFY_FORCE_FAIL=1` ⇒ rc=1, aucun rapport ; sans force ⇒ échec bruyant au `sudo -v` (`NoNewPrivs`), rc=1, aucun rapport ; `git status` propre hors plan + harnais. La preuve complète (install/upgrade/désinstall) reste à exécuter par Gilles dans son terminal — le plan ne passera pas `built` sans son rapport de preuve.
 - Bug HITL trouvé par Gilles (2026-12-29, installation manuelle 0.1.0) : recherche GNOME OK et lancement OK, mais dock sans icône et sans option d'épinglage, et nom de paquet `bmadstudio` au lieu de `bmastudio`. Causes : absence de `StartupWMClass=BMAStudio` (l'app_id `run_native` de `bmad-ui/src/main.rs:604` ne rattachait pas la fenêtre au `.desktop`) et absence de `DEBIAN/triggers`. Correctif : renommage `bmadstudio` → `bmastudio` (paquet, `.desktop`, icônes, metainfo `org.bmastudio.BMAStudio`), `StartupWMClass=BMAStudio`, triggers `interest-noawait` sur `/usr/share/icons/hicolor` et `/usr/share/applications` ; harnais mis à jour (assertion `StartupWMClass`). Binaire inchangé : `/usr/bin/bmad-ui`. Le paquet `bmadstudio` installé doit être désinstallé avant d'installer le nouveau `bmastudio` (nom différent, pas une mise à jour).
 - Second correctif HITL (2026-12-29, capture de Gilles) : `StartupWMClass` seul n'a pas suffi — la fenêtre restait « Inconnu » sans icône ni épinglage. Cause racine : `ViewportBuilder::with_app_id` jamais appelé, donc aucun app_id Wayland posé par winit/egui-winit ; GNOME Shell ne rattache alors la fenêtre à aucun `.desktop`. Correctif : `.with_app_id("bmastudio")` dans `bmad-ui/src/main.rs` (build release OK, 2m30s) et `StartupWMClass=bmastudio` ; le harnais asserte la nouvelle valeur. Le paquet installé doit être réinstallé (même nom `bmastudio`, `dpkg -i` par-dessus) pour que le nouveau binaire prenne effet.
+- Preuve exécutée par Gilles le 2026-12-29 : rapport `_bmad-output/evidence-packaging-deb/proof-report.md` (install 0.1.0, attestation visuelle, upgrade 0.1.1 par-dessus, données intactes, paquet désinstallé). Correctif post-preuve : le bump temporaire modifiait aussi `Cargo.lock` (version `bmad-ui`) — le harnais sauvegarde/restaure désormais `Cargo.lock` en plus de `Cargo.toml` et contrôle `git diff` sur les deux.
 ## Plan Change Log
 
 ## Review Triage Log
