@@ -254,9 +254,19 @@ pub fn inserer_image(segs: &mut Vec<Segment>, curseur: usize, img: ImageJointe) 
         segs.push(Segment::Image(img));
     }
 }
-/// Backspace juste après une image : retire la dernière image (curseur après elle).
-pub fn retirer_image_precedente(segs: &mut Vec<Segment>) -> bool {
-    if let Some(pos) = segs.iter().rposition(|x| matches!(x, Segment::Image(_))) { segs.remove(pos); true } else { false }
+/// Backspace au curseur : retire l'image juste avant le curseur (ou le segment image sous
+/// le curseur) — jamais une image plus loin dans le flux.
+pub fn retirer_image_au_curseur(segs: &mut Vec<Segment>, curseur: &mut usize) -> bool {
+    if *curseur > 0 && matches!(segs.get(*curseur - 1), Some(Segment::Image(_))) {
+        segs.remove(*curseur - 1);
+        *curseur = curseur.saturating_sub(1);
+        true
+    } else if matches!(segs.get(*curseur), Some(Segment::Image(_))) {
+        segs.remove(*curseur);
+        true
+    } else {
+        false
+    }
 }
 pub fn estimation_segments(segs: &[Segment]) -> usize { est_tokens(&texte_des_segments(segs)) + nb_images_segments(segs) * bmad_engine::COUT_IMAGE_TOKENS }
 pub fn parts_des_segments(segs: &[Segment]) -> Vec<bmad_engine::PartEnvoyee> {
@@ -366,7 +376,6 @@ pub struct EtatChat {
 
 impl EtatChat {
     pub fn texte_composer(&self) -> String { texte_des_segments(&self.segments) }
-    pub fn poser_texte_composer(&mut self, t: String) { self.segments = segments_depuis_texte(&t); self.curseur_segment = if self.segments.is_empty() { 0 } else { 0 }; }
     /// `session_cle` : la clé DE CE PANNEAU (E09 — V8 généralisée). `appliquer` ne consomme que
     /// les événements portant CETTE clé ; le pont émet que des commandes sur cette clé.
     /// Nouvelle conversation = clé unique en ordre ([`SESSION_CLE`], puis `principale-2`… — bug
@@ -1818,12 +1827,7 @@ fn peindre_composer(
         }
     }
     if actif && !streaming && ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
-        if etat.curseur_segment > 0 && matches!(etat.segments.get(etat.curseur_segment - 1), Some(Segment::Image(_))) {
-            etat.segments.remove(etat.curseur_segment - 1);
-            etat.curseur_segment = etat.curseur_segment.saturating_sub(1);
-        } else if etat.segments.get(etat.curseur_segment).is_some_and(|x| matches!(x, Segment::Image(_))) {
-            etat.segments.remove(etat.curseur_segment);
-        }
+        retirer_image_au_curseur(&mut etat.segments, &mut etat.curseur_segment);
     }
     let rayon = rayon_composer(lignes, hauteur_compo, p);
     ui.painter().rect_filled(rect_compo, rayon, teinte(super::SOFT, alpha));
@@ -3103,7 +3107,9 @@ mod tests {
         assert_eq!(nb_images_segments(&segs), 1);
         assert_eq!(texte_des_segments(&segs), "avant  ");
         assert!(estimation_segments(&segs) >= bmad_engine::COUT_IMAGE_TOKENS);
-        assert!(retirer_image_precedente(&mut segs));
+        let mut curseur = 2; // juste après l'image insérée
+        assert!(retirer_image_au_curseur(&mut segs, &mut curseur));
+        assert_eq!(curseur, 1);
         assert_eq!(nb_images_segments(&segs), 0);
         assert!(segments_vides(&segs) == false);
         assert_eq!(mime_depuis_octets(&[0x89, b'P', b'N', b'G']), Some("image/png"));

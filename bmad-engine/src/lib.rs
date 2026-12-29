@@ -1103,7 +1103,7 @@ async fn preparer_envoi(
     } else { Vec::new() };
 
     match texte {
-        Some(texte) if ledger_parts.is_some() => {
+        Some(_texte) if ledger_parts.is_some() => {
             let tour = { let mut t = state.tour.lock().unwrap_or_else(|e| e.into_inner()); *t += 1; *t };
             *state.tentative.lock().unwrap_or_else(|e| e.into_inner()) = 1;
             state.historique.lock().unwrap_or_else(|e| e.into_inner()).push(MessageWire::user_parts(wire_parts));
