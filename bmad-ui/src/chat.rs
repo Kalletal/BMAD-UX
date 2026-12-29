@@ -1979,7 +1979,7 @@ fn peindre_composer(
         // chemin de fichier du presse-papiers — chargé, jamais collé en texte.
         // Déclenché par `Event::Paste` (texte présent) ou par le relâchement de V
         // avec Ctrl (presse-papiers image seul : egui-winit n'émet rien à la frappe).
-        let mut coller_image = |etat: &mut EtatChat, vision_prouvee: bool| -> bool {
+        let coller_image = |etat: &mut EtatChat, vision_prouvee: bool| -> bool {
             let Some(img) = image_du_presse_papiers() else { return false; };
             if !vision_prouvee { etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned()); }
             else if img.est_video() { etat.ligne_mutee = Some(W_VIDEO.to_owned()); }
