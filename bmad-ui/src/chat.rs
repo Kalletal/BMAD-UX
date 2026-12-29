@@ -244,14 +244,27 @@ pub fn segments_depuis_texte(t: &str) -> Vec<Segment> { if t.is_empty() { Vec::n
 pub fn texte_des_segments(segs: &[Segment]) -> String { segs.iter().filter_map(|x| if let Segment::Texte(t) = x { Some(t.as_str()) } else { None }).collect() }
 pub fn nb_images_segments(segs: &[Segment]) -> usize { segs.iter().filter(|x| matches!(x, Segment::Image(_))).count() }
 pub fn segments_vides(segs: &[Segment]) -> bool { texte_des_segments(segs).trim().is_empty() && nb_images_segments(segs) == 0 }
-/// Insertion au curseur : dans le segment texte `curseur` (fin), sinon à la fin du flux.
-pub fn inserer_image(segs: &mut Vec<Segment>, curseur: usize, img: ImageJointe) {
-    if curseur < segs.len() {
-        if let Segment::Texte(t) = &mut segs[curseur] { t.push_str(" "); }
+/// Insertion AU CURSEUR CLIGNOTANT (demande Gilles 2026-12-29) : le segment texte
+/// `curseur` est DÉCOUPÉ à `curseur_caractere` (index de caractère) et l'image est
+/// insérée entre les deux moitiés — jamais en tête de ligne, jamais à la fin du flux.
+/// Renvoie l'index du segment APRÈS l'image insérée (le curseur y continue).
+/// Segment image ou hors limites : insertion juste après le segment (repli historique).
+pub fn inserer_image(segs: &mut Vec<Segment>, curseur: usize, curseur_caractere: usize, img: ImageJointe) -> usize {
+    if let Some(Segment::Texte(t)) = segs.get_mut(curseur) {
+        let n = t.chars().count().min(curseur_caractere);
+        let byte = t.char_indices().nth(n).map(|(b, _)| b).unwrap_or(t.len());
+        let apres = t[byte..].to_owned();
+        t.truncate(byte);
         segs.insert(curseur + 1, Segment::Image(img));
+        segs.insert(curseur + 2, Segment::Texte(apres));
+        curseur + 2
+    } else if curseur < segs.len() {
+        segs.insert(curseur + 1, Segment::Image(img));
+        curseur + 1
     } else {
         if segs.is_empty() { segs.push(Segment::Texte(String::new())); }
         segs.push(Segment::Image(img));
+        segs.len() - 1
     }
 }
 /// Backspace au curseur : retire l'image juste avant le curseur (ou le segment image sous
@@ -336,6 +349,9 @@ pub struct EtatChat {
     pub erreur: Option<ErreurAffichee>,
     pub segments: Vec<Segment>,
     pub curseur_segment: usize,
+    /// Position du curseur clignotant DANS le segment texte `curseur_segment`
+    /// (index de caractère, lu dans l'état du TextEdit à chaque frame focusée).
+    pub curseur_caractere: usize,
     /// Micro-caption tokens en en-tête — masquée tant qu'aucun token n'est dépensé (E06-REQ-04).
     pub tokens_affiches: Option<usize>,
     /// E11 S2 (V10 surface 2) — état « compacté » du tour courant : suffixe caption « · compacté »
@@ -402,6 +418,7 @@ impl EtatChat {
             erreur: None,
             segments: Vec::new(),
             curseur_segment: 0,
+            curseur_caractere: 0,
             tokens_affiches: None,
             compacte: false,
             note_resume_tour: None,
@@ -1830,13 +1847,18 @@ fn peindre_composer(
     // Cercle joindre HORS du champ (mockup `.crow` : attach, field, send), centré sur la
     // hauteur du champ — à gauche, dans la marge que le champ ne couvre plus.
     let rect_joindre = Rect::from_min_max(pos2(rect.left() + pad, rect_compo.center().y - 19.0 * p), pos2(rect.left() + pad + 38.0 * p, rect_compo.center().y + 19.0 * p));
-    // Collage image via presse-papiers (arboard, layout-indépendant).
+    // Collage image via presse-papiers (arboard, layout-indépendant) — AVANT l'allocation
+    // du TextEdit, et Ctrl+V CONSOMMÉ quand le presse-papiers porte une image : sinon le
+    // TextEdit colle le TEXTE du presse-papiers (chemin de fichier copié depuis un
+    // gestionnaire) en plus de l'image (constat Gilles 2026-12-29). Texte pur : rien
+    // n'est consommé, le collage texte habituel a lieu.
     if actif && !streaming && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::V)) {
-        if let Some(img) = lire_image_presse_papiers() {
+        if let Some(img) = image_du_presse_papiers() {
+            ui.ctx().input_mut(|i| { i.consume_key(egui::Modifiers::CTRL, egui::Key::V); });
             if !vision_prouvee { etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned()); }
             else if img.est_video() { etat.ligne_mutee = Some(W_VIDEO.to_owned()); }
             else if !img.taille_ok() { etat.ligne_mutee = Some("Image trop lourde (16 Mo max).".to_owned()); }
-            else { inserer_image(&mut etat.segments, etat.curseur_segment, img); }
+            else { etat.curseur_segment = inserer_image(&mut etat.segments, etat.curseur_segment, etat.curseur_caractere, img); etat.curseur_caractere = 0; }
         }
     }
     if actif && !streaming && ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
@@ -1863,63 +1885,62 @@ fn peindre_composer(
     ui.allocate_rect(rect_compo, Sense::click());
     let mut suppr: Option<usize> = None;
     let mut edited: Option<usize> = None;
-    // Bandeau images (hauteur FIXE, demande Gilles 2026-12-29) : les vignettes ne vivent
-    // PLUS dans le flux vertical (elles repoussaient le champ sous sa bordure) — elles sont
-    // peintes en absolu à gauche de la première ligne, et chaque TextEdit est décalé de la
-    // largeur du bandeau pour ne pas être masqué. 32 px au maximum, bornés à `inner`.
-    let nb_images = nb_images_segments(&etat.segments);
+    // Flux HORIZONTAL unique (mockup `.field` + `.inline-img`) : texte et vignettes
+    // défilent dans l'ordre des segments — l'image apparaît À SA PLACE (au curseur
+    // d'insertion), jamais en tête de ligne. Hauteur FIXE : la vignette est bornée à
+    // la hauteur interne du cadre (32 px au maximum) et la rangée tient sur une ligne.
     let taille_vig = (32.0 * p).min(inner.height()).max(16.0 * p);
-    let largeur_bandeau = if nb_images > 0 { nb_images as f32 * (taille_vig + 18.0 * p + 10.0 * p) } else { 0.0 };
-    let mut images_a_peindre: Vec<(usize, ImageJointe)> = Vec::new();
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
         egui::ScrollArea::vertical().id_salt("chat_composer_scroll").max_height(inner.height()).auto_shrink([false, false]).show(ui, |ui| {
             if etat.segments.is_empty() { etat.segments.push(Segment::Texte(String::new())); }
             let nb_segments = etat.segments.len(); let mut idx = 0;
+            ui.horizontal(|ui| {
             while idx < etat.segments.len() {
                 match &mut etat.segments[idx] {
                     Segment::Texte(t) => {
-                        let edit = egui::TextEdit::multiline(t).id(if idx == 0 { Id::new("chat_composer") } else { Id::new(("chat_composer_seg", idx)) }).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_enveloppe_composer(rect, p)).lock_focus(true);
-                        // Décalage horizontal = largeur du bandeau images (0 sans image) :
-                        // le texte ne passe jamais sous les vignettes.
-                        ui.horizontal(|ui| {
-                            ui.allocate_exact_size(egui::vec2(largeur_bandeau, 1.0), Sense::hover());
-                            let r = ui.add(edit);
-                            if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
-                            if r.has_focus() { etat.curseur_segment = idx; }
-                        });
+                        let edit_id = if idx == 0 { Id::new("chat_composer") } else { Id::new(("chat_composer_seg", idx)) };
+                        // Largeur = celle du texte seul (mesurée) : le segment suivant
+                        // (texte ou image) vient juste après, sur la même ligne.
+                        let largeur_texte = galley(ui, t, TAILLE_COMPOSER, Color32::WHITE).size().x + 8.0 * p;
+                        // Minimum 180 px : l'hint complet et une cible de clic raisonnable
+                        // même quand le segment est vide (la mesure seule donnerait ~0 px).
+                        let edit = egui::TextEdit::multiline(t).id(edit_id).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_texte.max(180.0 * p)).lock_focus(true);
+                        let r = ui.add(edit);
+                        if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
+                        if r.has_focus() {
+                            etat.curseur_segment = idx;
+                            // Position du curseur clignotant dans ce segment :
+                            // l'insertion d'image découpe le texte à cet index.
+                            if let Some(state) = egui::widgets::text_edit::TextEditState::load(ui.ctx(), edit_id) {
+                                if let Some(range) = state.cursor.char_range() {
+                                    etat.curseur_caractere = range.primary.index;
+                                }
+                            }
+                        }
                     }
                     Segment::Image(img) => {
-                        // Peint APRÈS le ScrollArea, en absolu (bandeau à gauche) — jamais
-                        // dans le flux vertical, qui faisait déborder la rangée sous le champ.
-                        images_a_peindre.push((idx, img.clone()));
+                        let img_clone = img.clone();
+                        let (rect_vig, _) = ui.allocate_exact_size(egui::vec2(taille_vig, taille_vig), Sense::hover());
+                        if let Some(tex) = vignette_texture(ui.ctx(), &img_clone) {
+                            ui.painter().image(tex.id(), rect_vig, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                        } else {
+                            ui.painter().rect_filled(rect_vig, CornerRadius::same(6), teinte(super::P2, alpha));
+                            ui.painter().rect_stroke(rect_vig, CornerRadius::same(6), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+                        }
+                        // ✕ TOUJOURS dessiné et TOUJOURS enregistré (jamais sous
+                        // `hovered()` : c'était la suppression impossible du 29/12).
+                        let (rect_x, _) = ui.allocate_exact_size(egui::vec2(18.0 * p, 18.0 * p), Sense::hover());
+                        let c = teinte(super::FAINT, alpha);
+                        ui.painter().line_segment([rect_x.min + egui::vec2(4.0 * p, 4.0 * p), rect_x.max - egui::vec2(4.0 * p, 4.0 * p)], Stroke::new(1.4 * p, c));
+                        ui.painter().line_segment([pos2(rect_x.min.x + 4.0 * p, rect_x.max.y - 4.0 * p), pos2(rect_x.max.x - 4.0 * p, rect_x.min.y + 4.0 * p)], Stroke::new(1.4 * p, c));
+                        if ui.interact(rect_x, Id::new(("chat_suppr_image", idx)), Sense::click()).clicked() { suppr = Some(idx); }
                     }
                 }
                 idx += 1;
             }
+            });
         });
     });
-    // Bandeau images : vignettes + ✕ en absolu, DANS le champ (hauteur fixe). Le ✕ est
-    // TOUJOURS dessiné et TOUJOURS enregistré — l'ancien code ne créait l'`interact` que
-    // sous `resp_x.hovered()` et la rangée sortait du cadre visible : suppression
-    // impossible après le changement de police (constat Gilles 2026-12-29).
-    {
-        let mut x_bandeau = inner.min.x;
-        for (idx, img) in &images_a_peindre {
-            let rect_vig = Rect::from_min_size(pos2(x_bandeau, inner.min.y), egui::vec2(taille_vig, taille_vig));
-            if let Some(tex) = vignette_texture(ui.ctx(), img) {
-                ui.painter().image(tex.id(), rect_vig, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            } else {
-                ui.painter().rect_filled(rect_vig, CornerRadius::same(6), teinte(super::P2, alpha));
-                ui.painter().rect_stroke(rect_vig, CornerRadius::same(6), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
-            }
-            let rect_x = Rect::from_min_size(pos2(x_bandeau + taille_vig + 4.0 * p, inner.min.y + (taille_vig - 18.0 * p) * 0.5), egui::vec2(18.0 * p, 18.0 * p));
-            let c = teinte(super::FAINT, alpha);
-            ui.painter().line_segment([rect_x.min + egui::vec2(4.0 * p, 4.0 * p), rect_x.max - egui::vec2(4.0 * p, 4.0 * p)], Stroke::new(1.4 * p, c));
-            ui.painter().line_segment([pos2(rect_x.min.x + 4.0 * p, rect_x.max.y - 4.0 * p), pos2(rect_x.max.x - 4.0 * p, rect_x.min.y + 4.0 * p)], Stroke::new(1.4 * p, c));
-            if ui.interact(rect_x, Id::new(("chat_suppr_image", *idx)), Sense::click()).clicked() { suppr = Some(*idx); }
-            x_bandeau += taille_vig + 18.0 * p + 10.0 * p;
-        }
-    }
     if let Some(i) = suppr { etat.segments.remove(i); }
     if let Some(i) = edited { etat.curseur_segment = i; }
     // Clic joindre APRÈS l'allocation du champ : l'interact doit être au-dessus (sinon
@@ -1959,7 +1980,32 @@ fn joindre_fichier(etat: &mut EtatChat, chemin: &std::path::Path) {
     if mime.starts_with("video/") { etat.ligne_mutee = Some(W_VIDEO.to_owned()); return; }
     let img = ImageJointe { octets, mime: mime.to_owned() };
     if !img.taille_ok() { etat.ligne_mutee = Some("Image trop lourde (16 Mo max).".to_owned()); return; }
-    inserer_image(&mut etat.segments, etat.curseur_segment, img);
+    etat.curseur_segment = inserer_image(&mut etat.segments, etat.curseur_segment, etat.curseur_caractere, img); etat.curseur_caractere = 0;
+}
+/// Presse-papiers image : pixels d'abord (capture d'écran, copier-coller d'une image),
+/// sinon un CHEMIN de fichier image copié (gestionnaire de fichiers : le presse-papiers
+/// ne porte que le texte du chemin — il faut le charger, pas le coller).
+fn image_du_presse_papiers() -> Option<ImageJointe> {
+    if let Some(img) = lire_image_presse_papiers() { return Some(img); }
+    let mut cb = arboard::Clipboard::new().ok()?;
+    let texte = cb.get_text().ok()?;
+    let texte = texte.lines().next().unwrap_or("").trim();
+    let chemin = texte.strip_prefix("file://").unwrap_or(texte);
+    let ext = std::path::Path::new(chemin).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") { return None; }
+    image_depuis_fichier(std::path::Path::new(chemin)).ok()
+}
+/// Chargement d'un fichier image avec les mêmes bornes que le dialogue (16 MiB,
+/// signature PNG/JPEG/WebP) — partagé par le bouton joindre et le collage de chemin.
+fn image_depuis_fichier(chemin: &std::path::Path) -> Result<ImageJointe, &'static str> {
+    let meta = std::fs::metadata(chemin).map_err(|_| "Fichier illisible.")?;
+    if meta.len() > 16 * 1024 * 1024 { return Err("Image trop lourde (16 Mo max)."); }
+    let octets = std::fs::read(chemin).map_err(|_| "Fichier illisible.")?;
+    let mime = mime_depuis_octets(&octets).ok_or("Format non supporté (PNG, JPEG, WebP).")?;
+    if mime.starts_with("video/") { return Err(W_VIDEO); }
+    let img = ImageJointe { octets, mime: mime.to_owned() };
+    if !img.taille_ok() { return Err("Image trop lourde (16 Mo max)."); }
+    Ok(img)
 }
 fn lire_image_presse_papiers() -> Option<ImageJointe> {
     let mut cb = arboard::Clipboard::new().ok()?;
@@ -1980,7 +2026,7 @@ fn envoyer_segments(etat: &mut EtatChat, gestes: &mut GestesChat) {
     let parts = parts_des_segments(&etat.segments);
     let images: Vec<ImageJointe> = etat.segments.iter().filter_map(|x| if let Segment::Image(i) = x { Some(i.clone()) } else { None }).collect();
     let texte = etat.texte_composer();
-    etat.segments.clear(); etat.curseur_segment = 0;
+    etat.segments.clear(); etat.curseur_segment = 0; etat.curseur_caractere = 0;
     etat.ligne_mutee = None; etat.signal_deja_vierge = false; etat.confirmation_effacement = false; etat.ligne_refus = None; etat.refus_lien = None; etat.collage_surveille = false;
     etat.phase = Phase::Attente; etat.erreur = None; etat.focus_composer = true;
     gestes.envoyer = Some(texte); gestes.envoyer_parts = parts; gestes.envoyer_images = images;
@@ -3146,9 +3192,15 @@ mod tests {
     #[test]
     fn segments_insertion_au_curseur_et_budget() {
         let mut segs = segments_depuis_texte("avant ");
-        inserer_image(&mut segs, 0, ImageJointe { octets: vec![1], mime: "image/png".into() });
+        inserer_image(&mut segs, 0, 6, ImageJointe { octets: vec![1], mime: "image/png".into() });
         assert_eq!(nb_images_segments(&segs), 1);
-        assert_eq!(texte_des_segments(&segs), "avant  ");
+        assert_eq!(texte_des_segments(&segs), "avant ", "découpage au caractère 6 : aucun espace ajouté");
+        // Découpage au milieu : l'image se place ENTRE les deux moitiés du texte.
+        let mut segs2 = segments_depuis_texte("bonjour");
+        let apres = inserer_image(&mut segs2, 0, 3, ImageJointe { octets: vec![2], mime: "image/png".into() });
+        assert_eq!(apres, 2, "curseur après l'image insérée");
+        assert_eq!(texte_des_segments(&segs2), "bonjour");
+        assert!(matches!(segs2[1], Segment::Image(_)) && matches!(segs2[2], Segment::Texte(ref t) if t == "jour"));
         assert!(estimation_segments(&segs) >= bmad_engine::COUT_IMAGE_TOKENS);
         let mut curseur = 2; // juste après l'image insérée
         assert!(retirer_image_au_curseur(&mut segs, &mut curseur));
