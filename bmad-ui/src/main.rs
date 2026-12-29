@@ -219,6 +219,58 @@ const FP_HIDDEN: FacePopPose = FacePopPose {
 /// style par défaut aujourd'hui (tout est peint à la main), et mapper les quatre états sans le
 /// premier widget consommateur serait de la structure spéculative — ce sera fait au slice qui
 /// introduira le premier widget native-views.
+/// Polices embarquées (2026-12-29, demande Gilles) — remplace la pile par défaut d'egui 0.31
+/// (Ubuntu-Light → NotoEmoji → emoji-icon-font, qui produisait des carrés tofu : ✕ U+2715,
+/// →, ⇒, ▶, ■, ▍ absents de Ubuntu-Light et des repliks emoji).
+///
+/// Pile choisie après inventaire des 52 glyphes non-ASCII des littéraux `bmad-ui/src/**`
+/// (couverture mesurée par inspection des cmap, `_bmad-output/.tmp-build/cmap.py`) :
+/// - **Inter Regular** (OFL, celle déclarée dans DESIGN.md) en principal : neutre, même
+///   famille d'esprit que l'actuelle ; couvre 64/73 glyphes testés, y compris → ↑ ↓ ←,
+///   ⇒ ⇔, ✓, ▶, ■, Δ, π, ≤ ≥ ≠ ≈ ± ° µ § — manquent seulement ✕, ▍, ▾, ∈, ∩, ≡.
+/// - **DejaVu Sans** en repli : couvre les 6 manquants d'Inter (seuls ＋ plein-largeur et
+///   ❌, non rendus, restent absents) ; n'est consultée que pour les glyphes absents d'Inter.
+/// - **DejaVu Sans Mono** en repli monospace après Hack (⟹ manquant dans Hack).
+/// Les polices emoji par défaut sont conservées en fin de pile (aucun emoji n'est rendu
+/// aujourd'hui, mais le repli reste disponible). Aucune dépendance au système : l'app rend
+/// la même chose sur n'importe quelle machine.
+fn installer_polices(ctx: &egui::Context) {
+    let mut definitions = egui::FontDefinitions::default();
+    definitions.font_data.insert(
+        "Inter".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf"))),
+    );
+    definitions.font_data.insert(
+        "DejaVu Sans".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/DejaVuSans.ttf"))),
+    );
+    definitions.font_data.insert(
+        "DejaVu Sans Mono".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/DejaVuSansMono.ttf"))),
+    );
+    definitions
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "Inter".to_owned());
+    definitions
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(1, "DejaVu Sans".to_owned());
+    definitions
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default()
+        .insert(1, "DejaVu Sans Mono".to_owned());
+    definitions
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default()
+        .insert(2, "DejaVu Sans".to_owned());
+    ctx.set_fonts(definitions);
+}
+
 fn transplanted_visuals() -> egui::Visuals {
     let mut visuals = egui::Visuals::dark();
 
@@ -555,6 +607,7 @@ fn main() -> eframe::Result {
         // E02-REQ-06 : LE style/Visuals unique du cockpit, posé UNE fois au démarrage et nourri
         // exclusivement des tokens DESIGN.md — cf. `transplanted_visuals`. Aucun rendu écran ne
         // change (tout est peint à la main depuis les mêmes tokens) ; c'est le verrou structurel.
+        installer_polices(&cc.egui_ctx);
         cc.egui_ctx.set_visuals(transplanted_visuals());
         // Les petits cercles pleins passent sinon par le chemin « prerasterized discs »
         // d'epaint (quad texturé) qui rendait notre mark en CARRÉ au lieu d'un rond
