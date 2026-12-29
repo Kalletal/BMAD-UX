@@ -1,1 +1,32 @@
-# Enfants de epic-packaging-deb. Epic créé 2026-12-29 (Sofia, confirmation Gilles) — pas de stories : passe Winston (outillage de paquetage) avant le découpage.
+# Enfants de epic-packaging-deb. Découpé 2026-12-29 (Sofia, sur confirmation Gilles).
+# Ordre de build : S1 produit le .deb, S2 en prouve l'installation GNOME.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Le script produit le .deb"
+description = "Une seule commande produit un .deb BMAStudio depuis le code source, version automatique, avec binaire, .desktop et icônes hicolor."
+verify = "La commande produit un .deb dont dpkg-deb --contents liste /usr/bin/bmad-ui, bmadstudio.desktop (Name=BMAStudio) et les icônes 48/256/512."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-08", "REQ-09"]
+okrs = ["OKR-1"]
+invariants = ["INV-1"]
+context = ["_bmad-output/epic-packaging-deb/epic-packaging-deb.md", "_bmad-output/epic-packaging-deb/tech-evaluation-packaging.md", "bmad-ui/Cargo.toml", "packaging/icons/BMas_logo_256.png"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "La preuve d'installation GNOME"
+description = "Un humain installe le .deb sur un poste, le retrouve dans la recherche GNOME Shell, le lance depuis le dock, puis installe un paquet plus récent par-dessus sans casse."
+verify = "Recherche GNOME « BMAStudio » lance l'app ; mise à jour par-dessus réussit sans supprimer données ni raccourcis ; une preuve en échec fait échouer le build."
+covers = ["REQ-05", "REQ-06", "REQ-07", "REQ-10"]
+okrs = ["OKR-1"]
+invariants = ["INV-2", "INV-3"]
+context = ["_bmad-output/epic-packaging-deb/epic-packaging-deb.md", "_bmad-output/epic-packaging-deb/tech-evaluation-packaging.md"]
+after = [1]
+hitl = true
+risk = "high"
+refine = true
+done_checkpoint = true
