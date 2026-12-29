@@ -1,0 +1,19 @@
+{
+  "modele": "muse-glimmer-1.5",
+  "date": "2026-12-29T09:26:09+01:00",
+  "chemin": "natif",
+  "tests": [
+    {
+      "id": "outil",
+      "type": "outil",
+      "pass": true
+    },
+    {
+      "id": "long-contexte",
+      "type": "long-contexte",
+      "pass": true
+    }
+  ],
+  "verdict": "conforme",
+  "vision": true
+}

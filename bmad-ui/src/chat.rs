@@ -729,6 +729,13 @@ pub fn hauteur_composer(nb_lignes: usize, p: f32) -> f32 {
     (14.0 * p + lignes * 19.0 * p).min(164.0 * p)
 }
 
+/// Hauteur du composer avec vignettes inline : chaque image occupe une rangée de 32 px
+/// (plus l'espacement de rangée) — sans ce comptage, la rangée image déborde sous le cadre
+/// (le cadre ne mesurait que les lignes de texte). Plafond 164 px inchangé, puis scroll interne.
+pub fn hauteur_composer_segments(nb_lignes_texte: usize, nb_images: usize, p: f32) -> f32 {
+    (hauteur_composer(nb_lignes_texte, p) + nb_images as f32 * 36.0 * p).min(164.0 * p)
+}
+
 pub fn rayon_composer(nb_lignes: usize, hauteur: f32, p: f32) -> CornerRadius {
     // Même plafond que la hauteur : le rayon ne dépend jamais d'un compte non borné.
     let nb_lignes = nb_lignes.clamp(1, 6);
@@ -1082,12 +1089,15 @@ pub fn peindre_chat(
     } else {
         lignes_vues(ui, &etat.texte_composer(), largeur_enveloppe_composer(rect, p))
     };
-    let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer(lignes, p) };
+    let nb_images = nb_images_segments(&etat.segments);
+    let hauteur_compo = if modele_vide { 34.0 * p } else { hauteur_composer_segments(lignes, nb_images, p) };
+    // Lignes effectives pour le rayon : une vignette fait passer le cadre au rayon md.
+    let lignes_eff = lignes + nb_images;
     let composer_haut = rect.bottom() - pied_h - hauteur_compo - 8.0 * p;
 
     let focus_bandeau =
         matches!(focus_clavier, Some(super::rail::Stop::BoutonApprouver) | Some(super::rail::Stop::BoutonRefuser));
-    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes, focus_bandeau, vision_prouvee, budget, &mut gestes);
+    peindre_composer(ui, etat, modele_vide, actif, alpha, p, rect, composer_haut, hauteur_compo, lignes_eff, focus_bandeau, vision_prouvee, budget, &mut gestes);
 
     // Signal « déjà vierge » (story 3.2) — ligne FAINT transitoire au-dessus du composer,
     // idiome `ligne_mutee` (pas de toast dans le Rust shippé). Le brouillon est préservé.
@@ -1872,7 +1882,15 @@ fn peindre_composer(
                                 ui.painter().rect_filled(r, CornerRadius::same(6), teinte(super::P2, alpha));
                                 ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
                             }
-                            if ui.button("✕").clicked() { suppr = Some(idx); }
+                            // ✕ au survol, dessiné au trait (le glyphe ✕ U+2715 est du tofu
+                            // dans la police embarquée — idiome du ✕ d'en-tête, ligne 1257).
+                            let (rect_x, resp_x) = ui.allocate_exact_size(egui::vec2(18.0 * p, 18.0 * p), Sense::hover());
+                            if resp_x.hovered() {
+                                let c = teinte(super::FAINT, alpha);
+                                ui.painter().line_segment([rect_x.min + egui::vec2(4.0 * p, 4.0 * p), rect_x.max - egui::vec2(4.0 * p, 4.0 * p)], Stroke::new(1.4 * p, c));
+                                ui.painter().line_segment([pos2(rect_x.min.x + 4.0 * p, rect_x.max.y - 4.0 * p), pos2(rect_x.max.x - 4.0 * p, rect_x.min.y + 4.0 * p)], Stroke::new(1.4 * p, c));
+                                if ui.interact(rect_x, Id::new(("chat_suppr_image", idx)), Sense::click()).clicked() { suppr = Some(idx); }
+                            }
                         });
                     }
                 }
@@ -2268,6 +2286,12 @@ mod tests {
         assert!(hauteur_composer(1, p) < hauteur_composer(2, p));
         assert!(hauteur_composer(6, p) <= hauteur_composer(7, p), "plafond 6 lignes");
         assert!(hauteur_composer(6, p) <= 164.0 * p + 1.0, "~150 px de contenu + padding");
+        // Vignettes inline : une image fait pousser le cadre d'une rangée de 32 px (sinon
+        // la rangée image déborde sous le cadre), plafond 164 px inchangé.
+        assert!(hauteur_composer_segments(1, 1, p) > hauteur_composer(1, p), "une vignette pousse le cadre");
+        assert!(hauteur_composer_segments(1, 1, p) >= 32.0 * p + hauteur_composer(1, p) - 1.0, "rangée image de 32 px comptée");
+        assert_eq!(hauteur_composer_segments(1, 10, p), hauteur_composer_segments(1, 20, p), "plafond images");
+        assert!(hauteur_composer_segments(1, 10, p) <= 164.0 * p + 1.0);
         let pill = rayon_composer(1, hauteur_composer(1, p), p);
         let md = rayon_composer(2, hauteur_composer(2, p), p);
         assert_eq!(md.nw, 12, "rounded.md 12 px à partir de deux lignes");
