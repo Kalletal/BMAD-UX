@@ -1808,16 +1808,6 @@ fn peindre_composer(
     // Bouton joindre (gauche) — désactivé pendant streaming ou sans preuve de vision.
     let joindre_actif = actif && !streaming && vision_prouvee;
     let rect_joindre = Rect::from_min_max(pos2(rect_compo.min.x, rect_compo.center().y - 19.0 * p), pos2(rect_compo.min.x + 38.0 * p, rect_compo.center().y + 19.0 * p));
-    ui.painter().rect_filled(rect_joindre, CornerRadius::same(19), teinte(super::P2, alpha));
-    ui.painter().rect_stroke(rect_joindre, CornerRadius::same(19), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
-    let g = galley(ui, "🖼", 14.0, teinte(if joindre_actif { super::TEXT } else { super::FAINT }, alpha));
-    ui.painter().galley(pos2(rect_joindre.center().x - g.size().x * 0.5, rect_joindre.center().y - g.size().y * 0.5), g, teinte(if joindre_actif { super::TEXT } else { super::FAINT }, alpha));
-    if actif && ui.interact(rect_joindre, Id::new("chat_joindre"), Sense::click()).clicked() {
-        if !vision_prouvee { etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned()); }
-        else if let Some(chemin) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file() {
-            joindre_fichier(etat, &chemin);
-        }
-    }
     // Collage image via presse-papiers (arboard, layout-indépendant).
     if actif && !streaming && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::V)) {
         if let Some(img) = lire_image_presse_papiers() {
@@ -1838,7 +1828,21 @@ fn peindre_composer(
     let rayon = rayon_composer(lignes, hauteur_compo, p);
     ui.painter().rect_filled(rect_compo, rayon, teinte(super::SOFT, alpha));
     ui.painter().rect_stroke(rect_compo, rayon, Stroke::new(p, super::LINE), egui::StrokeKind::Inside);
-    let inner = rect_compo.shrink2(egui::vec2(8.0 * p, 5.0 * p));
+    // Bouton joindre peint APRÈS le remplissage du champ (sinon recouvert) : cercle + icône
+    // image au trait (le glyphe emoji est du tofu dans la police embarquée).
+    ui.painter().rect_filled(rect_joindre, CornerRadius::same(19), teinte(super::P2, alpha));
+    ui.painter().rect_stroke(rect_joindre, CornerRadius::same(19), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+    {
+        let c = teinte(if joindre_actif { super::TEXT } else { super::FAINT }, alpha);
+        let r = rect_joindre.shrink2(egui::vec2(9.0 * p, 8.0 * p));
+        ui.painter().rect_stroke(r, CornerRadius::same(2), Stroke::new(1.4 * p, c), egui::StrokeKind::Inside);
+        ui.painter().circle_filled(pos2(r.min.x + r.width() * 0.28, r.min.y + r.height() * 0.30), 2.2 * p, c);
+        ui.painter().line_segment([pos2(r.min.x + 2.0 * p, r.max.y - 2.0 * p), pos2(r.center().x - 2.0 * p, r.center().y)], Stroke::new(1.4 * p, c));
+        ui.painter().line_segment([pos2(r.center().x - 2.0 * p, r.center().y), pos2(r.center().x + 4.0 * p, r.max.y - 2.0 * p)], Stroke::new(1.4 * p, c));
+        ui.painter().line_segment([pos2(r.center().x + 4.0 * p, r.max.y - 2.0 * p), pos2(r.max.x - 2.0 * p, r.max.y - 6.0 * p)], Stroke::new(1.4 * p, c));
+    }
+    // Zone d'édition décalée à droite du bouton joindre (comp : bouton à gauche du champ).
+    let inner = Rect::from_min_max(pos2(rect_compo.min.x + 46.0 * p, rect_compo.min.y + 5.0 * p), pos2(rect_compo.max.x - 8.0 * p, rect_compo.max.y - 5.0 * p));
     ui.allocate_rect(rect_compo, Sense::click());
     let mut suppr: Option<usize> = None;
     let mut edited: Option<usize> = None;
@@ -1849,7 +1853,7 @@ fn peindre_composer(
             while idx < etat.segments.len() {
                 match &mut etat.segments[idx] {
                     Segment::Texte(t) => {
-                        let edit = egui::TextEdit::multiline(t).id(Id::new(("chat_composer_seg", idx))).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_enveloppe_composer(rect, p)).lock_focus(true);
+                        let edit = egui::TextEdit::multiline(t).id(if idx == 0 { Id::new("chat_composer") } else { Id::new(("chat_composer_seg", idx)) }).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_enveloppe_composer(rect, p)).lock_focus(true);
                         let r = ui.add(edit);
                         if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
                         if r.has_focus() { etat.curseur_segment = idx; }
@@ -1874,6 +1878,14 @@ fn peindre_composer(
     });
     if let Some(i) = suppr { etat.segments.remove(i); }
     if let Some(i) = edited { etat.curseur_segment = i; }
+    // Clic joindre APRÈS l'allocation du champ : l'interact doit être au-dessus (sinon
+    // l'allocation du rect_compo le recouvre et le bouton ne répond jamais).
+    if actif && ui.interact(rect_joindre, Id::new("chat_joindre"), Sense::click()).clicked() {
+        if !vision_prouvee { etat.ligne_mutee = Some(W_COLLAGE_MUTE.to_owned()); }
+        else if let Some(chemin) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+            joindre_fichier(etat, &chemin);
+        }
+    }
     let bouton_h = 30.0 * p;
     let rect_bouton = Rect::from_min_max(pos2(rect_compo.max.x + 8.0 * p, rect_compo.max.y - bouton_h), pos2(rect_compo.max.x + 8.0 * p + bouton_l, rect_compo.max.y));
     let (label, actif_clic) = match etat.phase { Phase::Repos => (W_ENVOYER, !segments_vides(&etat.segments)), Phase::Attente | Phase::Streaming => (W_ARRETER, true), Phase::ArretEnCours => (W_ARRET_EN_COURS, false) };
