@@ -1902,9 +1902,11 @@ fn peindre_composer(
                         // Largeur = celle du texte seul (mesurée) : le segment suivant
                         // (texte ou image) vient juste après, sur la même ligne.
                         let largeur_texte = galley(ui, t, TAILLE_COMPOSER, Color32::WHITE).size().x + 8.0 * p;
-                        // Minimum 180 px : l'hint complet et une cible de clic raisonnable
-                        // même quand le segment est vide (la mesure seule donnerait ~0 px).
-                        let edit = egui::TextEdit::multiline(t).id(edit_id).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_texte.max(180.0 * p)).lock_focus(true);
+                        // Minimum 180 px UNIQUEMENT pour le premier segment (hint complet +
+                        // cible de clic) : les segments suivants (découpage au curseur) ne
+                        // réservent que 12 px — sinon un segment vide pousse la vignette
+                        // loin du curseur (gros espace constaté Gilles 2026-12-29).
+                        let edit = egui::TextEdit::multiline(t).id(edit_id).font(egui::FontId::new(TAILLE_COMPOSER, egui::FontFamily::Proportional)).text_color(teinte(super::TEXT, alpha)).hint_text(if idx == 0 && etat.approbation.as_ref().is_some_and(|a| a.complet) { W_ATTENTE_ACCORD } else if idx == 0 && nb_segments == 1 { W_HINT_COMPOSER } else { "" }).frame(false).desired_rows(1).desired_width(largeur_texte.max(if idx == 0 { 180.0 * p } else { 12.0 * p })).lock_focus(true);
                         let r = ui.add(edit);
                         if r.changed() { edited = Some(idx); etat.ligne_mutee = None; }
                         if r.has_focus() {
@@ -1920,17 +1922,21 @@ fn peindre_composer(
                     }
                     Segment::Image(img) => {
                         let img_clone = img.clone();
-                        let (rect_vig, _) = ui.allocate_exact_size(egui::vec2(taille_vig, taille_vig), Sense::hover());
+                        // Pastille image (demande Gilles 2026-12-29, idiome Bionic) :
+                        // vignette + ✕ dans un cadre arrondi à LISERÉ BLANC, dans la
+                        // ligne — pas de vignette nue. Le ✕ reste TOUJOURS dessiné et
+                        // TOUJOURS enregistré (jamais sous `hovered()`).
+                        let (rect_pastille, _) = ui.allocate_exact_size(egui::vec2(taille_vig + 28.0 * p, taille_vig), Sense::hover());
+                        ui.painter().rect_filled(rect_pastille, CornerRadius::same(6), teinte(super::P2, alpha));
+                        ui.painter().rect_stroke(rect_pastille, CornerRadius::same(6), Stroke::new(1.2 * p, teinte(super::BLANC_DOUX, alpha)), egui::StrokeKind::Inside);
+                        let rect_vig = Rect::from_min_size(pos2(rect_pastille.min.x + 4.0 * p, rect_pastille.min.y), egui::vec2(taille_vig, taille_vig));
                         if let Some(tex) = vignette_texture(ui.ctx(), &img_clone) {
                             ui.painter().image(tex.id(), rect_vig, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                         } else {
-                            ui.painter().rect_filled(rect_vig, CornerRadius::same(6), teinte(super::P2, alpha));
-                            ui.painter().rect_stroke(rect_vig, CornerRadius::same(6), Stroke::new(p, teinte(super::LINE, alpha)), egui::StrokeKind::Inside);
+                            ui.painter().rect_filled(rect_vig, CornerRadius::same(4), teinte(super::SOFT, alpha));
                         }
-                        // ✕ TOUJOURS dessiné et TOUJOURS enregistré (jamais sous
-                        // `hovered()` : c'était la suppression impossible du 29/12).
-                        let (rect_x, _) = ui.allocate_exact_size(egui::vec2(18.0 * p, 18.0 * p), Sense::hover());
-                        let c = teinte(super::FAINT, alpha);
+                        let rect_x = Rect::from_min_size(pos2(rect_pastille.min.x + 4.0 * p + taille_vig + 4.0 * p, rect_pastille.min.y + (taille_vig - 18.0 * p) * 0.5), egui::vec2(18.0 * p, 18.0 * p));
+                        let c = teinte(super::BLANC_DOUX, alpha);
                         ui.painter().line_segment([rect_x.min + egui::vec2(4.0 * p, 4.0 * p), rect_x.max - egui::vec2(4.0 * p, 4.0 * p)], Stroke::new(1.4 * p, c));
                         ui.painter().line_segment([pos2(rect_x.min.x + 4.0 * p, rect_x.max.y - 4.0 * p), pos2(rect_x.max.x - 4.0 * p, rect_x.min.y + 4.0 * p)], Stroke::new(1.4 * p, c));
                         if ui.interact(rect_x, Id::new(("chat_suppr_image", idx)), Sense::click()).clicked() { suppr = Some(idx); }
