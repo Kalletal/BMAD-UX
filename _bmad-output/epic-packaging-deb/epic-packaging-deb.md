@@ -57,4 +57,4 @@ sans casse.
   les mises à jour) : version automatique, une commande, mise à jour par-dessus sans casse.
 - Open question: outillage de paquetage (`cargo-deb` vs script maison) et métadonnées
   AppStream pour la recherche GNOME — Winston tranche.
-- Open question: nom d'affichage et icône de l'app dans GNOME — Sally, après Winston.
+- Decision: 2026-12-29 — nom d'affichage GNOME : « BMAStudio » (titre de fenêtre existant) ; icône : l'orbe dégradé `deep → glow` du `logo-mark` des comps, générée en 48/256/512 (`packaging/icons/bmadstudio-*.png`, Sally).
