@@ -51,3 +51,14 @@ observables.
 
 Méthode : build `cargo build -p bmad-ui`, captures via helper stdio `/tmp/cu.sh`.
 `cargo test --workspace` vert (341 tests bmad-ui).
+
+## Correctif suivant — croix de suppression inopérante (2026-12-29)
+
+Reproduction : `16-pastille-repro.png` (pastille jointe), `17-apres-clic-croix.png`
+(clic sur la croix : pastille toujours là). Cause : l'`interact` du champ entier
+était enregistré APRÈS les `interact` des croix ; egui tranche les chevauchements
+au profit du widget enregistré en dernier (« In tie, pick last = topmost »,
+`hit_test.rs`) — le champ avalait le clic. Correctif : champ enregistré d'abord,
+croix ensuite. Preuve : `18-pastille-avant-croix.png` → `19-apres-clic-croix-fix.png`
+(pastille supprimée, hint revenu) et `20-saisie-apres-croix.png` (clic champ +
+saisie toujours OK).

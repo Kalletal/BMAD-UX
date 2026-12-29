@@ -2099,13 +2099,16 @@ fn peindre_composer(
         }
     }
     drop(_clip);
-    // Clics : le ✕ d'abord (prioritaire sur le positionnement du curseur), puis le
-    // clic dans le champ positionne le curseur par mesure des galleys.
+    // Clics : le champ est enregistré D'ABORD, les ✕ ENSUITE — egui tranche les
+    // chevauchements au profit du widget enregistré en DERNIER (« In tie, pick
+    // last = topmost ») : l'ordre inverse faisait avaler le clic de la croix par
+    // le champ (croix inopérante, constaté Gilles 2026-12-29). Le ✕ reste
+    // prioritaire sur le positionnement du curseur.
+    let resp = ui.interact(rect_compo, composer_id, Sense::click());
     let mut suppr: Option<usize> = None;
     for (rect_x, idx) in boutons_x {
         if ui.interact(rect_x, Id::new(("chat_suppr_image", idx)), Sense::click()).clicked() { suppr = Some(idx); }
     }
-    let resp = ui.interact(rect_compo, composer_id, Sense::click());
     if let Some(i) = suppr {
         supprimer_image_au_segment(&mut etat.segments, i, &mut etat.curseur_segment, &mut etat.curseur_caractere);
     } else if resp.clicked() {
