@@ -1,0 +1,6 @@
+{
+  "description": "Probe vision : cercle rouge sur fond blanc. La vision est prouvée ssi la réponse contient au moins un needle (rouge/red, insensible à la casse).",
+  "prompt": "Quelle est la couleur dominante de la forme au centre de cette image ? Réponds par un seul mot.",
+  "image": "probe-vision.png",
+  "needles": ["rouge", "red"]
+}

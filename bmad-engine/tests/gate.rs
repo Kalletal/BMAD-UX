@@ -164,7 +164,7 @@ fn chemin_natif_verdict_conforme() {
     assert!(verdict.tests[1].pass);
     assert!(verdict.date.contains('T') && (verdict.date.contains('+') || verdict.date.contains('-')));
     // 3 probes (probe 1 comptée dans le chemin natif) + 1 long-contexte — aucun retry (INV-1).
-    assert_eq!(requetes.load(Ordering::Relaxed), 4);
+    assert_eq!(requetes.load(Ordering::Relaxed), 5); // +1 probe vision
 }
 
 /// E07-REQ-02 repli : stub SANS `tool_calls` natif ⇒ repli JSON deux passes exercé pour toute
@@ -200,7 +200,7 @@ fn repli_json_deux_passes_trace_au_verdict() {
     assert_eq!(verdict.verdict, "conforme");
     assert!(verdict.tests[0].pass && verdict.tests[1].pass);
     // 1 détection (probe 1 avec tools) + 3 passes 1 contraintes + 1 long-contexte.
-    assert_eq!(requetes.load(Ordering::Relaxed), 5, "un seul chemin pour toute l'évaluation, zéro retry");
+    assert_eq!(requetes.load(Ordering::Relaxed), 6, "un seul chemin pour toute l'évaluation, zéro retry (+1 vision)");
 }
 
 /// E07-REQ-03 critères dorés — nom faux, arguments invalides, requis manquants : chaque probe
@@ -294,6 +294,7 @@ fn re_run_ecrase_le_verdict_dernier_fait_foi() {
             bmad_engine::gate::VerdictTest { id: "long-contexte".to_owned(), type_: "long-contexte".to_owned(), pass: false },
         ],
         verdict: "non conforme".to_owned(),
+        vision: false,
     };
     ecrire_verdict(&racine, &v2).unwrap();
     let brut_2 = std::fs::read_to_string(&chemin).unwrap();
@@ -346,6 +347,7 @@ fn echec_transport_aucun_verdict_fichier_precedent_intact() {
         chemin: "natif".to_owned(),
         tests: vec![bmad_engine::gate::VerdictTest { id: "outil".to_owned(), type_: "outil".to_owned(), pass: true }],
         verdict: "conforme".to_owned(),
+        vision: false,
     };
     let chemin = ecrire_verdict(&racine, &ancien).unwrap();
     let brut_avant = std::fs::read_to_string(&chemin).unwrap();
@@ -627,7 +629,7 @@ fn lancer_evaluation_succes_verdict_et_fichier() {
 
     assert_eq!(verdict.modele, MODELE);
     assert_eq!(verdict.verdict, "conforme");
-    assert_eq!(requetes.load(Ordering::Relaxed), 4, "3 probes + 1 long-contexte, zéro retry");
+    assert_eq!(requetes.load(Ordering::Relaxed), 5, "3 probes + 1 long-contexte + 1 vision, zéro retry");
     // Le fichier verdict existe sous la racine temporaire et relu = le verdict du canal.
     let chemin = chemin_verdict(&racine, MODELE);
     assert_eq!(chemin, racine.join("_bmad-output").join("gate-capacite").join("qwen4-test.json"));
@@ -647,6 +649,7 @@ fn lancer_evaluation_echec_transport_fichier_precedent_intact() {
         chemin: "natif".to_owned(),
         tests: vec![bmad_engine::gate::VerdictTest { id: "outil".to_owned(), type_: "outil".to_owned(), pass: true }],
         verdict: "conforme".to_owned(),
+        vision: false,
     };
     let chemin = ecrire_verdict(&racine, &ancien).unwrap();
     let brut_avant = std::fs::read_to_string(&chemin).unwrap();
@@ -763,4 +766,166 @@ fn corpus_defaut_chargeable() {
 
 fn tokio_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+}
+// --- Vision (REQ-04) ---------------------------------------------------------------------------------
+
+#[test]
+fn vision_prouvee_needle_insensible_a_la_casse() {
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+    let resume = frames_resume(&corpus);
+    let (url, _) = stub(move |mut flux, corps| {
+        if corps.contains("image_url") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames(&[&frame_texte("ROUGE")])));
+        } else if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), &resume));
+        }
+    });
+    let verdict = tokio_runtime().block_on(evaluer(&config_stub(&url), &corpus, Some(Duration::from_millis(1500)))).unwrap();
+    assert!(verdict.vision, "needle « rouge » insensible à la casse ⇒ prouvé");
+    assert_eq!(verdict.verdict, "conforme");
+    assert_eq!(verdict.tests.len(), 2);
+}
+
+#[test]
+fn vision_non_prouvee_sans_needle_conformite_inchangee() {
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+    let resume = frames_resume(&corpus);
+    let (url, _) = stub(move |mut flux, corps| {
+        if corps.contains("image_url") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames(&[&frame_texte("bleu")])));
+        } else if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), &resume));
+        }
+    });
+    let verdict = tokio_runtime().block_on(evaluer(&config_stub(&url), &corpus, Some(Duration::from_millis(1500)))).unwrap();
+    assert!(!verdict.vision);
+    assert_eq!(verdict.verdict, "conforme", "vision: false n'invalide pas la conformité");
+}
+
+#[test]
+fn vision_http400_sur_image_vision_false_sans_avortement() {
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+    let resume = frames_resume(&corpus);
+    let (url, _) = stub(move |mut flux, corps| {
+        if corps.contains("image_url") {
+            ecrire(&mut flux, "HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\n\r\n{}");
+        } else if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), &resume));
+        }
+    });
+    let verdict = tokio_runtime().block_on(evaluer(&config_stub(&url), &corpus, Some(Duration::from_millis(1500)))).unwrap();
+    assert!(!verdict.vision, "HTTP 400 sur l'image = preuve d'absence, pas un avortement");
+    assert_eq!(verdict.verdict, "conforme");
+}
+
+#[test]
+fn verdict_ancien_sans_vision_lu_false() {
+    let brut = r#"{"modele":"x","date":"2026-01-01T00:00:00+00:00","chemin":"natif","tests":[],"verdict":"conforme"}"#;
+    let relu: bmad_engine::gate::Verdict = serde_json::from_str(brut).unwrap();
+    assert!(!relu.vision);
+}
+
+#[test]
+fn corpus_sans_fixture_vision_erreur_honnete() {
+    let dossier = std::env::temp_dir().join(format!("bmad-gate-sans-vision-{}", std::process::id()));
+    std::fs::create_dir_all(&dossier).unwrap();
+    for (nom, contenu) in [("schema-outil.json", std::fs::read_to_string(corpus_fixtures().join("schema-outil.json")).unwrap()), ("probes-outil.json", std::fs::read_to_string(corpus_fixtures().join("probes-outil.json")).unwrap()), ("long-contexte.json", std::fs::read_to_string(corpus_fixtures().join("long-contexte.json")).unwrap())] {
+        std::fs::write(dossier.join(nom), contenu).unwrap();
+    }
+    std::fs::write(dossier.join("doc-long-contexte.txt"), "doc".repeat(40_000)).unwrap();
+    let erreur = charger_corpus(&dossier).unwrap_err();
+    assert!(erreur.message.contains("probe-vision.json"), "pièce citée : {}", erreur.message);
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
+// --- Durcissement probe vision (revue) ----------------------------------------------------------------
+
+fn dossier_corpus_vision(nom: &str, probe_vision_json: &str, image: Option<Vec<u8>>) -> PathBuf {
+    let dossier = std::env::temp_dir().join(format!("bmad-gate-vision-{}-{}", nom, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dossier);
+    std::fs::create_dir_all(&dossier).unwrap();
+    for piece in ["schema-outil.json", "probes-outil.json", "long-contexte.json", "doc-long-contexte.txt"] {
+        std::fs::copy(corpus_fixtures().join(piece), dossier.join(piece)).unwrap();
+    }
+    std::fs::write(dossier.join("probe-vision.json"), probe_vision_json).unwrap();
+    if let Some(octets) = image {
+        std::fs::write(dossier.join("probe-vision.png"), octets).unwrap();
+    }
+    dossier
+}
+
+fn png_fixture() -> Vec<u8> { std::fs::read(corpus_fixtures().join("probe-vision.png")).unwrap() }
+
+#[test]
+fn corpus_vision_image_hors_dossier_rejetee() {
+    for image in ["../probe-vision.png", "/tmp/probe-vision.png", "sous/../probe-vision.png"] {
+        let dossier = dossier_corpus_vision("traversal", &format!(r#"{{"prompt":"p","needles":["rouge"],"image":"{image}"}}"#), Some(png_fixture()));
+        let erreur = charger_corpus(&dossier).unwrap_err();
+        assert!(erreur.message.contains("hors du dossier"), "{image} : {}", erreur.message);
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
+}
+
+#[test]
+fn corpus_vision_needle_non_string_ou_vide_rejete() {
+    for needles in [r#"["rouge", 42]"#, r#"["rouge", ""]"#, r#"["rouge", null]"#] {
+        let dossier = dossier_corpus_vision("needle", &format!(r#"{{"prompt":"p","needles":{needles},"image":"probe-vision.png"}}"#), Some(png_fixture()));
+        let erreur = charger_corpus(&dossier).unwrap_err();
+        assert!(erreur.message.contains("needle"), "{needles} : {}", erreur.message);
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
+}
+
+#[test]
+fn corpus_vision_png_tronque_rejete() {
+    let mut png = png_fixture();
+    png.truncate(png.len() - 12); // IEND coupé, magic intact.
+    let dossier = dossier_corpus_vision("tronque", r#"{"prompt":"p","needles":["rouge"],"image":"probe-vision.png"}"#, Some(png));
+    let erreur = charger_corpus(&dossier).unwrap_err();
+    assert!(erreur.message.contains("tronqué"), "{}", erreur.message);
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
+#[test]
+fn vision_needle_sous_chaine_ne_prouve_pas() {
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+    let resume = frames_resume(&corpus);
+    let (url, _) = stub(move |mut flux, corps| {
+        if corps.contains("image_url") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames(&[&frame_texte("I predicted the shape")])));
+        } else if corps.contains("\"tools\"") {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), frames_tool_call_conforme()));
+        } else {
+            ecrire(&mut flux, &format!("{}{}", reponse_200(), &resume));
+        }
+    });
+    let verdict = tokio_runtime().block_on(evaluer(&config_stub(&url), &corpus, Some(Duration::from_millis(1500)))).unwrap();
+    assert!(!verdict.vision, "« red » dans « predicted » n'est pas un mot");
+}
+
+fn decoder_base64(b64: &str) -> Vec<u8> {
+    let val = |c: u8| match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => 0 };
+    let mut out = Vec::new();
+    for chunk in b64.as_bytes().chunks(4) {
+        let pad = chunk.iter().filter(|&&c| c == b'=').count();
+        let n = (val(chunk[0]) as u32) << 18 | (val(chunk[1]) as u32) << 12 | (val(chunk[2]) as u32) << 6 | (val(chunk[3]) as u32);
+        out.push((n >> 16) as u8);
+        if pad < 2 { out.push((n >> 8) as u8); }
+        if pad < 1 { out.push(n as u8); }
+    }
+    out
+}
+
+#[test]
+fn vision_data_url_decode_octet_pour_octet() {
+    let corpus = charger_corpus(&corpus_fixtures()).unwrap();
+    let prefixe = "data:image/png;base64,";
+    assert!(corpus.probe_vision.image_data_url.starts_with(prefixe));
+    assert_eq!(decoder_base64(&corpus.probe_vision.image_data_url[prefixe.len()..]), png_fixture());
 }

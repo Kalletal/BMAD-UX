@@ -2353,7 +2353,8 @@ impl eframe::App for BmaStudioApp {
             // E11 S2 (option A V10) — le budget est TOUJOURS résolu (knob ou défaut du contrat
             // `BUDGET_TOKENS`) : caption + barre affichées en opération normale ; le gate 0-token
             // existant est conservé (la barre reste masquée sans compteur).
-            let chat_args = chat.as_mut().map(|c| (c, reglages.modele.clone(), Some(reglages::budget_effectif(&reglages))));
+            let vision_prouvee = gate.verdict.as_ref().is_some_and(|v| v.modele == reglages.modele) && reglages::vision_prouvee(gate.verdict.as_ref());
+            let chat_args = chat.as_mut().map(|c| (c, reglages.modele.clone(), Some(reglages::budget_effectif(&reglages)), vision_prouvee));
             gestes = egui::Area::new(Id::new("couches_overlay"))
                 .fixed_pos(pos2(0.0, 0.0))
                 .movable(false)

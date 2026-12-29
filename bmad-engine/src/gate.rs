@@ -151,6 +151,14 @@ pub struct ProbeOutil {
     pub prompt: String,
 }
 
+/// Probe vision : prompt + needles (insensibles à la casse) + data-URL de l'image à sujet connu.
+#[derive(Debug, Clone)]
+pub struct ProbeVision {
+    pub prompt: String,
+    pub needles: Vec<String>,
+    pub image_data_url: String,
+}
+
 /// Le corpus rejouable du gate, chargé depuis `bmad-engine/tests/fixtures/gate-capacite/`.
 #[derive(Debug, Clone)]
 pub struct CorpusGate {
@@ -164,6 +172,8 @@ pub struct CorpusGate {
     pub needles: Vec<String>,
     /// Le doc long (~40k tokens estimés) contre lequel le résumé est demandé.
     pub doc: String,
+    /// Probe vision (cercle rouge sur fond blanc), exécutée en dernier par [`evaluer`].
+    pub probe_vision: ProbeVision,
 }
 
 /// Erreur typée honnête de chargement du corpus — corpus absent/corrompu : erreur, AUCUN verdict
@@ -183,6 +193,20 @@ impl std::error::Error for ErreurGate {}
 
 fn erreur(message: impl Into<String>) -> ErreurGate {
     ErreurGate { message: message.into() }
+}
+
+/// Encodage base64 standard (RFC 4648), sans dépendance — pour la data-URL du probe vision.
+fn base64_std(octets: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(octets.len().div_ceil(3) * 4);
+    for chunk in octets.chunks(3) {
+        let b = [chunk.first().copied().unwrap_or(0), chunk.get(1).copied().unwrap_or(0), chunk.get(2).copied().unwrap_or(0)];
+        out.push(ALPHABET[(b[0] >> 2) as usize] as char);
+        out.push(ALPHABET[(((b[0] & 0b11) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 { ALPHABET[(((b[1] & 0b1111) << 2) | (b[2] >> 6)) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ALPHABET[(b[2] & 0b111111) as usize] as char } else { '=' });
+    }
+    out
 }
 
 /// Charge le corpus depuis son dossier fixtures. Toute pièce absente, illisible ou structurellement
@@ -252,7 +276,45 @@ pub fn charger_corpus(dossier: &Path) -> Result<CorpusGate, ErreurGate> {
         return Err(erreur("corpus : doc-long-contexte.txt vide".to_owned()));
     }
 
-    Ok(CorpusGate { fonction: fonction_wire, probes, prompt_resume, needles, doc })
+    // Probe vision : prompt + needles + image PNG versionnée (jamais générée à l'exécution).
+    let brut_vision = lire("probe-vision.json")?;
+    let valeur: serde_json::Value = serde_json::from_str(&brut_vision)
+        .map_err(|e| erreur(format!("corpus : probe-vision.json illisible ({e})")))?;
+    let prompt_vision = valeur
+        .get("prompt")
+        .and_then(|p| p.as_str())
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| erreur("corpus : probe-vision.json sans \"prompt\"".to_owned()))?
+        .to_owned();
+    let needles_vision: Vec<String> = valeur
+        .get("needles")
+        .and_then(|n| n.as_array())
+        .filter(|liste| !liste.is_empty())
+        .ok_or_else(|| erreur("corpus : probe-vision.json sans \"needles\" non vide".to_owned()))?
+        .iter()
+        .map(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+        .collect::<Option<Vec<String>>>()
+        .ok_or_else(|| erreur("corpus : probe-vision.json avec un needle non-chaîne ou vide".to_owned()))?;
+    let nom_image = valeur
+        .get("image")
+        .and_then(|i| i.as_str())
+        .filter(|i| !i.is_empty())
+        .ok_or_else(|| erreur("corpus : probe-vision.json sans \"image\"".to_owned()))?;
+    // L'image reste DANS le dossier du corpus : chemin absolu ou `..` rejeté.
+    let chemin_image = Path::new(nom_image);
+    if chemin_image.is_absolute() || chemin_image.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir)) {
+        return Err(erreur(format!("corpus : probe-vision.json image hors du dossier : {nom_image}")));
+    }
+    let octets_image = std::fs::read(dossier.join(nom_image))
+        .map_err(|e| erreur(format!("corpus : lecture impossible de {} ({e})", dossier.join(nom_image).display())))?;
+    const IEND: &[u8] = b"\x00\x00\x00\x00IEND\xaeB`\x82";
+    if octets_image.is_empty() || !octets_image.starts_with(&[0x89, b'P', b'N', b'G']) || !octets_image.ends_with(IEND) {
+        return Err(erreur(format!("corpus : {nom_image} vide, non-PNG ou tronqué (IEND manquant)")));
+    }
+    let image_data_url = format!("data:image/png;base64,{}", base64_std(&octets_image));
+    let probe_vision = ProbeVision { prompt: prompt_vision, needles: needles_vision, image_data_url };
+
+    Ok(CorpusGate { fonction: fonction_wire, probes, prompt_resume, needles, doc, probe_vision })
 }
 
 // --- Client appel-unique réutilisable (« tour_unique », sémantique AD-3) ----------------------------
@@ -277,6 +339,19 @@ pub async fn tour_unique(
     timeout_s: u64,
     idle: Duration,
     requete: &RequeteGate,
+) -> Result<ReponseUnique, CauseEchec> {
+    let valeur = serde_json::to_value(requete).map_err(|_| CauseEchec::ServeurEteint)?;
+    tour_unique_json(url_base, cle, timeout_s, idle, &valeur).await
+}
+
+/// Boucle SSE partagée : un POST `{url}/chat/completions` sur une requête JSON arbitraire
+/// (parts multimodales du probe vision — sans toucher au `MessageWire` partagé).
+pub async fn tour_unique_json(
+    url_base: &str,
+    cle: &str,
+    timeout_s: u64,
+    idle: Duration,
+    requete: &serde_json::Value,
 ) -> Result<ReponseUnique, CauseEchec> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(timeout_s.max(1)))
@@ -464,6 +539,10 @@ pub struct Verdict {
     pub chemin: String,
     pub tests: Vec<VerdictTest>,
     pub verdict: String,
+    /// Preuve de vision (probe vision en dernier) — hors `tests[]` figé à 2 entrées.
+    /// `#[serde(default)]` : un ancien verdict sans le champ se lit `false` (INV-2).
+    #[serde(default)]
+    pub vision: bool,
 }
 
 /// Slug déterministe et lisible d'un nom de modèle : minuscules, non-alphanumériques → `-`, trim.
@@ -606,7 +685,18 @@ pub async fn evaluer(
     }
     eprintln!("critère long-contexte (needles verbatim + doc ≥ {} tokens estimés) : {}", TOKENS_MIN_CONTEXTE, if long_pass { "PASSÉ" } else { "échoué" });
 
-    let conforme = outil_pass && long_pass;
+    // --- Probe vision : EN DERNIER. Son échec (dont HTTP ≠ 200 sur la part image_url) est la
+    // preuve d'absence de vision, pas une panne du gate : `vision: false` + trace, jamais d'avortement.
+    let vision = match prouver_vision(url, cle, timeout_s, idle, modele, &corpus.probe_vision).await {
+        Ok(v) => v,
+        Err(cause) => {
+            eprintln!("probe vision : échec ({cause:?}) — vision: false, verdict de conformité inchangé");
+            false
+        }
+    };
+    eprintln!("critère vision (needle insensible à la casse) : {}", if vision { "PROUVÉE" } else { "non prouvée" });
+
+    let conforme = outil_pass && long_pass; // `vision` ne change PAS le verdict de conformité.
     Ok(Verdict {
         modele: modele.to_owned(),
         date: date_locale_iso(),
@@ -616,7 +706,47 @@ pub async fn evaluer(
             VerdictTest { id: "long-contexte".to_owned(), type_: "long-contexte".to_owned(), pass: long_pass },
         ],
         verdict: if conforme { "conforme".to_owned() } else { "non conforme".to_owned() },
+        vision,
     })
+}
+
+/// Probe vision : UNE requête JSON à parts (`image_url` data-URL + texte). Prouvé ssi AU MOINS
+/// UN needle est présent, insensible à la casse. Un `CauseEchec` remonte tel quel — l'appelant
+/// (`evaluer`) l'avale en `vision: false`.
+async fn prouver_vision(url: &str, cle: &str, timeout_s: u64, idle: Duration, modele: &str, probe: &ProbeVision) -> Result<bool, CauseEchec> {
+    let requete = serde_json::json!({
+        "model": modele,
+        "stream": true,
+        "stream_options": { "include_usage": true },
+        "messages": [{
+            "role": "user",
+            "content": [
+                { "type": "image_url", "image_url": { "url": probe.image_data_url } },
+                { "type": "text", "text": probe.prompt }
+            ]
+        }]
+    });
+    let reponse = tour_unique_json(url, cle, timeout_s, idle, &requete).await?;
+    tracer_usage("vision", reponse.usage);
+    Ok(probe.needles.iter().any(|n| needle_present_mot(&reponse.texte, n)))
+}
+
+/// Needle présent comme MOT (insensible à la casse) : bornes non-alphanumériques des deux côtés —
+/// `red` dans `predicted` ne prouve rien.
+fn needle_present_mot(texte: &str, needle: &str) -> bool {
+    let texte = texte.to_lowercase();
+    let needle = needle.to_lowercase();
+    if needle.is_empty() { return false; }
+    let mut debut = 0;
+    while let Some(pos) = texte[debut..].find(&needle) {
+        let start = debut + pos;
+        let end = start + needle.len();
+        let avant_ok = texte[..start].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let apres_ok = texte[end..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+        if avant_ok && apres_ok { return true; }
+        debut = start + 1;
+    }
+    false
 }
 
 /// Passe 1 : requête contrainte (schéma inliné + consigne « strictement JSON ») ; passe 2 : parse

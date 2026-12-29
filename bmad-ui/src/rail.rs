@@ -1014,7 +1014,7 @@ pub fn dessiner_couches(
     // bloc vide est re-évalué à chaque frame — pas d'impasse périmée) + `budget_calibre` (AD-6 :
     // gate du « · X % du contexte », `None` = masqué par construction). `None` = couche Chat non
     // câblée (impossible via le shell).
-    mut chat: Option<(&mut super::chat::EtatChat, String, Option<usize>)>,
+    mut chat: Option<(&mut super::chat::EtatChat, String, Option<usize>, bool)>,
     // E10-REQ-01 — cache d'affichage de la preview partagée (couche dédiée `Couche::Aperçu`) :
     // état porté par l'app, rechargé du disque à chaque vN strictement supérieur (INV-3).
     mut apercu: Option<&mut super::documents_view::ApercuCouche>,
@@ -1151,7 +1151,7 @@ pub fn dessiner_couches(
                 // (contrat EXPERIENCE : états K0–K4, règle d'or). SEULE la couche du DESSUS est
                 // interactive — mêmes bornes que Sprint/Documents/Réglages.
                 Couche::Chat => {
-                    if let Some((etat_chat, modele, budget)) = chat.as_mut() {
+                    if let Some((etat_chat, modele, budget, vision_prouvee)) = chat.as_mut() {
                         // E14-REQ-04 — l'ouverture du chat suit la signature face-pop comme
                         // toute couche : le transform géométrique et le voile de fade sont
                         // portés par le rail.
@@ -1171,6 +1171,7 @@ pub fn dessiner_couches(
                             alpha,
                             *budget,
                             nav.focus,
+                            *vision_prouvee,
                         );
                         if retours.envoyer.is_some() {
                             gestes.envoyer = retours.envoyer;

@@ -1498,6 +1498,12 @@ pub fn mapper_carte(verdict: Option<&bmad_engine::gate::Verdict>) -> EtatCarte {
 
 /// Parse PUR du fichier verdict (schéma JSON exact de l'arch-epic) — garbage, structure attendue
 /// absente ⇒ `None` (⇒ FAINT « Jamais testé », jamais de faux vert ; esprit EDGE_CORRUPT).
+/// Preuve de vision PUR : vrai SEULEMENT si le verdict porte `vision: true` — absent, `false`
+/// ou champ manquant (ancien verdict) ⇒ `false` (INV-2, jamais de faux vert).
+pub fn vision_prouvee(verdict: Option<&bmad_engine::gate::Verdict>) -> bool {
+    verdict.is_some_and(|v| v.vision)
+}
+
 pub fn parser_verdict(brut: &str) -> Option<bmad_engine::gate::Verdict> {
     serde_json::from_str::<bmad_engine::gate::Verdict>(brut).ok()
 }
@@ -2701,6 +2707,7 @@ mod tests {
                 bmad_engine::gate::VerdictTest { id: "long-contexte".to_owned(), type_: "long-contexte".to_owned(), pass: true },
             ],
             verdict: verdict.to_owned(),
+        vision: false,
         }
     }
 
@@ -2730,6 +2737,37 @@ mod tests {
         let inconnu = verdict_test("bizarre");
         let relu = parser_verdict(&serde_json::to_string(&inconnu).unwrap()).unwrap();
         assert_eq!(mapper_carte(Some(&relu)), EtatCarte::JamaisTeste);
+    }
+
+    /// Preuve de vision : seulement `vision: true` ; absent / `false` / champ manquant ⇒ false.
+    #[test]
+    fn vision_prouvee_seulement_si_true() {
+        assert!(!vision_prouvee(None));
+        let mut v = verdict_test("conforme");
+        assert!(!vision_prouvee(Some(&v)), "vision: false par défaut");
+        v.vision = true;
+        assert!(vision_prouvee(Some(&v)));
+        // Ancien JSON sans champ `vision` : parse OK, lu `false`.
+        let mut brut = serde_json::to_string(&v).unwrap();
+        let objet: serde_json::Value = serde_json::from_str(&brut).unwrap();
+        let mut objet = objet; objet.as_object_mut().unwrap().remove("vision");
+        brut = serde_json::to_string(&objet).unwrap();
+        let relu = parser_verdict(&brut).expect("ancien verdict sans vision parse OK");
+        assert!(!relu.vision && !vision_prouvee(Some(&relu)));
+    }
+
+    /// Aller-retour `vision: true` : écriture via `ecrire_verdict`, relecture via
+    /// `lire_verdict_file`/`parser_verdict` — la preuve survit au disque, et `vision_prouvee` la voit.
+    #[test]
+    fn vision_true_aller_retour_disque() {
+        let racine = std::env::temp_dir().join(format!("bmad-ui-vision-{}", std::process::id()));
+        let mut v = verdict_test("conforme");
+        v.vision = true;
+        let chemin = bmad_engine::gate::ecrire_verdict(&racine, &v).unwrap();
+        let relu = lire_verdict_file(&racine, "qwen4-test").expect("verdict relu");
+        assert!(relu.vision && vision_prouvee(Some(&relu)));
+        assert_eq!(parser_verdict(&std::fs::read_to_string(&chemin).unwrap()).unwrap().vision, true);
+        let _ = std::fs::remove_dir_all(&racine);
     }
 
     /// Wrapper fs fin : aller-retour écriture (engine) → relecture directe (INV-3) ; fichier

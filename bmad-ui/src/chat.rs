@@ -906,6 +906,13 @@ fn galley_avec_caret(ui: &egui::Ui, texte: &str, taille: f32, couleur: Color32, 
 /// L'ancien tween E06 « fade + montée 12 px SANS face-pop » (le commentaire périmé du plan S2
 /// est recopié ici) est remplacé par la signature.
 /// `budget` = `budget_calibre` des Réglages (Option, AD-6) : gate du « · X % du contexte ».
+/// Garde pure de la surveillance collage : sans preuve de vision du gate, un collage non-textuel
+/// arme la ligne muted E06 ; avec `vision: true`, jamais. Les autres conditions (actif, modèle
+/// choisi, focus composer, touche de collage) sont nécessaires dans tous les cas.
+fn collage_a_surveiller(vision_prouvee: bool, actif: bool, modele_vide: bool, focus_composer: bool, touche_collage: bool) -> bool {
+    !vision_prouvee && actif && !modele_vide && focus_composer && touche_collage
+}
+
 pub fn peindre_chat(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -915,6 +922,7 @@ pub fn peindre_chat(
     tween: f32,
     budget: Option<usize>,
     focus_clavier: Option<super::rail::Stop>,
+    vision_prouvee: bool,
 ) -> GestesChat {
     let mut gestes = GestesChat::default();
     let p = ui.pixels_per_point();
@@ -936,10 +944,15 @@ pub fn peindre_chat(
     // presse-papiers ce frame (une image n'insère RIEN → le composer ne bouge pas → refus muted).
     // Le focus du composer est EXIGÉ : un Ctrl+V ailleurs (palette, fil) ne doit jamais afficher
     // une ligne muted fausse.
-    let collagepresse = actif
-        && !modele_vide
-        && ui.memory(|m| m.has_focus(Id::new("chat_composer")))
-        && ui.input(|i| (i.key_pressed(egui::Key::V) && (i.modifiers.ctrl || i.modifiers.command)) || i.key_pressed(egui::Key::Insert) && i.modifiers.shift);
+    // Sans preuve de vision du gate (INV-2), la surveillance arme la ligne muted E06 ; avec
+    // `vision: true`, l'affirmation « texte pour l'instant » serait fausse (4.2 livrera l'éditeur).
+    let collagepresse = collage_a_surveiller(
+        vision_prouvee,
+        actif,
+        modele_vide,
+        ui.memory(|m| m.has_focus(Id::new("chat_composer"))),
+        ui.input(|i| (i.key_pressed(egui::Key::V) && (i.modifiers.ctrl || i.modifiers.command)) || i.key_pressed(egui::Key::Insert) && i.modifiers.shift),
+    );
     if collagepresse {
         etat.collage_surveille = true;
         etat.composer_avant_collage = etat.composer.clone();
@@ -1847,6 +1860,18 @@ fn envoyer(etat: &mut EtatChat, gestes: &mut GestesChat, texte: String) {
 
 #[cfg(test)]
 mod tests {
+    /// Garde collage appairée : vision prouvée ⇒ pas de surveillance (donc pas de W_COLLAGE_MUTE),
+    /// non prouvée ⇒ surveillance armée — et les autres conditions restent nécessaires.
+    #[test]
+    fn collage_surveillance_gatee_par_la_preuve_vision() {
+        assert!(!collage_a_surveiller(true, true, false, true, true), "vision prouvée : pas de ligne muted");
+        assert!(collage_a_surveiller(false, true, false, true, true), "sans preuve : surveillance armée");
+        assert!(!collage_a_surveiller(false, false, false, true, true), "inactif");
+        assert!(!collage_a_surveiller(false, true, true, true, true), "modèle vide");
+        assert!(!collage_a_surveiller(false, true, false, false, true), "sans focus composer");
+        assert!(!collage_a_surveiller(false, true, false, true, false), "sans touche de collage");
+    }
+
     use super::*;
 
     /// Estimation tokens : `ceil(car/3)` en caractères (AD-6 — même formule que le gate moteur).
@@ -2263,7 +2288,7 @@ mod tests {
                 egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None);
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None, false);
                     });
                 },
             );
@@ -2401,7 +2426,7 @@ mod tests {
                             pos2(rect_primaire.borrow().max.x + 8.0, y),
                             egui::vec2(g_refus.size().x + 24.0, 30.0),
                         );
-                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None);
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None, false);
                     });
                 },
             );
@@ -2623,7 +2648,7 @@ mod tests {
         let sortie = std::cell::RefCell::new(None);
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             let reponse = egui::CentralPanel::default().show(ctx, |ui| {
-                peindre_chat(ui, rect, &mut etat, "modele-test", true, 1.0, None, None)
+                peindre_chat(ui, rect, &mut etat, "modele-test", true, 1.0, None, None, false)
             });
             *sortie.borrow_mut() = Some(reponse.inner);
         });
@@ -2663,7 +2688,7 @@ mod tests {
         let sortie = std::cell::RefCell::new(None);
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             let reponse = egui::CentralPanel::default().show(ctx, |ui| {
-                peindre_chat(ui, rect, &mut etat, "modele-test", true, 1.0, None, None)
+                peindre_chat(ui, rect, &mut etat, "modele-test", true, 1.0, None, None, false)
             });
             *sortie.borrow_mut() = Some(reponse.inner);
         });
@@ -2929,7 +2954,7 @@ mod tests {
                 egui::RawInput { screen_rect: Some(screen), events, ..Default::default() },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None);
+                        *retours = peindre_chat(ui, rect, etat, &modele, true, 1.0, None, None, false);
                     });
                 },
             );
