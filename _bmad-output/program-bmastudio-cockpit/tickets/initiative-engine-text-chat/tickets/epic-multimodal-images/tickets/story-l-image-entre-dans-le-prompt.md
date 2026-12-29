@@ -52,3 +52,4 @@ reçoit une réponse vision du modèle prouvé par la 4.1, relisible depuis le l
 
 - Risk: high — l'éditeur riche remplace le `TextEdit` du composer ; check au-delà des critères : preuve visuelle live (AGENTS.md) du flux texte + vignettes avant clôture.
 - Decision: 2026-12-29 — insertion inline dans le prompt (style Bionic), comp validé Gilles ; AD-41 (arch-epic).
+- Clôturée 2026-12-29 (validation Gilles) — éditeur unifié du composer, preuves visuelles dans `_bmad-output/evidence-editeur-unifie-2026-12-29/`.

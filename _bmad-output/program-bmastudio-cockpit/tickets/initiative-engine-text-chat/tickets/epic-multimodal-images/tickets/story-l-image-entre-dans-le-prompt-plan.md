@@ -3,7 +3,7 @@ title: "L'image entre dans le prompt"
 type: feature
 ticket: '2'
 created: '2026-12-29'
-status: built
+status: done
 baseline_revision: 'd0762e7'
 route: full
 route_source: auto
